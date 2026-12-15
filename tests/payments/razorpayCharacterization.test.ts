@@ -172,7 +172,11 @@ describe("payments characterization: owner questions from PR #1081 (current beha
   // subscription.pending. processFailedRenewalDunning() would set a 7-day grace period, but nothing calls it.
   // Is that intended, or should something call it?"
   describe("q1: payment.failed changes nothing; dunning is never called", () => {
-    it("payment.failed for a subscription payment: 200 ignored, no RPC, no subscriptions write, no dunning call", async () => {
+    // Rule since #908 (4 Dec, f0d0b029): payment.failed is a record-only provider incident, not a silent ignore.
+    // It is written for owner review with a webhook_events receipt, and it still changes nothing: no RPC, no
+    // subscriptions write, no dunning. This test used to pin the old rule (200 ignored); the money property it
+    // protects - a failed payment moves no subscription state - is unchanged.
+    it("payment.failed is recorded as a record-only incident and changes nothing: no RPC, no subscriptions write, no dunning call", async () => {
       const { handler, db } = makeHandler(() => ({ success: true }));
       const res = await handler(
         post({
@@ -182,9 +186,15 @@ describe("payments characterization: owner questions from PR #1081 (current beha
         })
       );
       expect(res.statusCode).toBe(200);
-      expect(JSON.parse(res.body)).toEqual({ received: true, ignored: true, event: "payment.failed" });
+      expect(JSON.parse(res.body)).toEqual({
+        received: true,
+        recorded: true,
+        recordOnly: true,
+        event: "payment.failed",
+        eventId: "evt_q1_fail",
+      });
       expect(db.rpc).not.toHaveBeenCalled();
-      expect(db.writes.filter((w) => w.table !== "webhook_events")).toEqual([]);
+      expect(db.writes.filter((w) => w.table !== "webhook_events" && w.table !== "failed_events")).toEqual([]);
       expect(h.dunningSpy).not.toHaveBeenCalled();
     });
 

@@ -193,18 +193,33 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
   });
 
   describe("payment failed -> grace / denied", () => {
-    it("payment.failed changes no subscription state: logged and ignored, no RPC, no update", async () => {
+    // Rule since #908 (4 Dec, f0d0b029): a failed payment is recorded as a record-only provider incident, so the
+    // owner can see it, and it still moves no subscription state - no RPC, no subscriptions write, no dunning.
+    it("payment.failed records a record-only incident and changes no subscription state: no RPC, no subscriptions write", async () => {
       const { handler, db } = makeHandler(() => ({ success: true }));
       const res = await handler(
         post({ id: "evt_payfail_1", event: "payment.failed", payload: { payment: { entity: { id: "pay_F1", subscription_id: "sub_OFFLINE1" } } } })
       );
       expect(res.statusCode).toBe(200);
-      expect(JSON.parse(res.body)).toEqual({ received: true, ignored: true, event: "payment.failed" });
+      expect(JSON.parse(res.body)).toEqual({
+        received: true,
+        recorded: true,
+        recordOnly: true,
+        event: "payment.failed",
+        eventId: "evt_payfail_1",
+      });
       expect(db.rpc).not.toHaveBeenCalled();
       expect(db.writes.filter((w) => w.table === "subscriptions")).toEqual([]);
+      // The only write is the dedupe receipt; the incident itself goes through recordFailedEvent, keyed by the
+      // payment, not by the delivery id.
       expect(db.writes).toEqual([
-        { table: "webhook_events", op: "insert", row: { event_id: "evt_payfail_1", provider: "razorpay", event_type: "payment.failed" }, error: null },
+        { table: "webhook_events", op: "upsert", row: { event_id: "evt_payfail_1", provider: "razorpay", event_type: "payment.failed" }, error: null },
       ]);
+      expect(h.recordFailedEvent).toHaveBeenCalledTimes(1);
+      expect(h.recordFailedEvent.mock.calls[0][0]).toMatchObject({
+        source: "razorpay_payment_incident",
+        eventId: "payment.failed:pay_F1",
+      });
     });
 
     it("so an active row stays Pro after a failed payment, until its period ends", async () => {
@@ -289,15 +304,34 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       expect(db.rpc).toHaveBeenCalledTimes(2);
     });
 
-    it("non-fulfilment event: duplicate insert error is ignored and both deliveries return 200", async () => {
+    // payment.failed no longer takes this generic path (#908 moved it to the record-only incident path), so this
+    // pins the path that is left: an event the handler has no rule for is acknowledged, and a duplicate delivery
+    // of it is absorbed by the unique event_id rather than failing the second delivery.
+    it("an event with no handler rule: duplicate insert error is ignored and both deliveries return 200", async () => {
       const { handler, db } = makeHandler(() => ({ success: true }));
-      const ev = { id: "evt_replay_fail", event: "payment.failed", payload: {} };
+      const ev = { id: "evt_replay_auth", event: "payment.authorized", payload: {} };
       const a = await handler(post(ev));
       const b = await handler(post(ev));
       expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
       const inserts = db.writes.filter((w) => w.op === "insert");
       expect(inserts).toHaveLength(2);
       expect(inserts[1].error?.code).toBe("23505");
+      expect(db.rpc).not.toHaveBeenCalled();
+    });
+
+    it("payment.failed replay: the second delivery is short-circuited by the receipt, the incident is recorded once", async () => {
+      const { handler, db } = makeHandler(() => ({ success: true }));
+      const ev = {
+        id: "evt_replay_fail",
+        event: "payment.failed",
+        payload: { payment: { entity: { id: "pay_REPLAY", subscription_id: "sub_OFFLINE1" } } },
+      };
+      const a = await handler(post(ev));
+      const b = await handler(post(ev));
+      expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+      expect(JSON.parse(b.body)).toMatchObject({ received: true, alreadyProcessed: true, eventId: "evt_replay_fail" });
+      expect(h.recordFailedEvent).toHaveBeenCalledTimes(1);
+      expect(db.writes.filter((w) => w.table === "subscriptions")).toEqual([]);
       expect(db.rpc).not.toHaveBeenCalled();
     });
   });
