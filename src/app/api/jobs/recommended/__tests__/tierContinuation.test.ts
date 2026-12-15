@@ -824,4 +824,59 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.error).toBeUndefined();
     expect(body.degraded).toBeUndefined();
   });
+
+  it("a continuation read that times out is retried on the fallback budget, so the retry can succeed", async () => {
+    // Keeper, 15 Dec, live on eede4724: the SAME cursor answered 200 + zero rows + hasNextPage false with no
+    // x-cm-degraded, then 24 rows on the next press. The continuation read had a 1200ms budget and its timeout path
+    // set nothing, so the answer lied by omission.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+
+    state.jobQueries = 0;
+    state.hangJobsQueryNo = 2;   // the continuation read itself never answers
+    state.slowJobsQueryNo = 3;   // the retry takes 2s: only the fallback budget can hold it
+    state.slowMs = 2000;
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    // 1. the retry happened at all
+    expect(state.jobQueries).toBeGreaterThanOrEqual(3);
+    // 2. it ran on the fallback budget, not the same 1200ms: a 2s retry only answers if the budget is bigger
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // 3. and the page is a real page, not an empty end
+    expect(res.status === 200 && body.jobs.length === 0 && body.hasNextPage === false).toBe(false);
+  });
+
+  it("a cursor that never answers after the retry ends marked, never as a 200 with an empty end", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+
+    state.jobQueries = 0;
+    state.hangJobsQueryNo = 2;   // the continuation read never answers
+    state.failJobsQueryNo = 3;   // and the retry fails
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    const marker = res.headers.get("x-cm-degraded");
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    // The exact shape the walk found is forbidden: 200, no rows, hasNextPage false, and no marker.
+    expect(res.status === 200 && body.jobs.length === 0 && body.hasNextPage === false && !marker).toBe(false);
+    // What it is instead: an answer that either carries rows or names a reason the client can act on. Here the pool
+    // window still supplied a page, so it is a marked 200 with rows; a bare "that is the end" is what is forbidden,
+    // and hasNextPage false on a marked answer is the route saying it does not know - the client keeps its cursor.
+    expect(marker).toBe("continuation-timeout");
+    expect(body.jobs.length > 0 || res.status === 503).toBe(true);
+    // And the one field that has lied all night does not lie here: we do not know, so it says so.
+    expect(body.hasNextPage).toBe(true);
+  });
 });
