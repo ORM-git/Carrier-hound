@@ -121,6 +121,8 @@ export function NavPrefetchOnIdle({ hrefs }: { hrefs: string[] }) {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
     if (connection?.saveData) return;
     let cancelled = false;
+    let idleHandle: number | undefined;
+    let timeoutHandle: number | undefined;
     const warm = () => {
       if (cancelled || document.visibilityState !== "visible") return;
       for (const href of key.split("|")) if (href) router.prefetch(href);
@@ -128,20 +130,26 @@ export function NavPrefetchOnIdle({ hrefs }: { hrefs: string[] }) {
     const idle = (
       window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number }
     ).requestIdleCallback;
+    const cancelIdle = (window as Window & { cancelIdleCallback?: (handle: number) => void }).cancelIdleCallback;
     const schedule = () => {
-      if (typeof idle === "function") idle(warm, { timeout: 20000 });
-      else window.setTimeout(warm, 20000);
+      if (typeof idle === "function") idleHandle = idle(warm, { timeout: 20000 });
+      else timeoutHandle = window.setTimeout(warm, 20000);
     };
     if (document.readyState === "complete") {
       schedule();
+      // The scheduled warm is cancelled on unmount, not just ignored: a 20s timer that outlives the nav is a leak.
       return () => {
         cancelled = true;
+        if (idleHandle !== undefined) cancelIdle?.(idleHandle);
+        if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
       };
     }
     window.addEventListener("load", schedule, { once: true });
     return () => {
       cancelled = true;
       window.removeEventListener("load", schedule);
+      if (idleHandle !== undefined) cancelIdle?.(idleHandle);
+      if (timeoutHandle !== undefined) window.clearTimeout(timeoutHandle);
     };
   }, [key, router]);
   return null;
