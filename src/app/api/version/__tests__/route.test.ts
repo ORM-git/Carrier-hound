@@ -78,12 +78,18 @@ describe("the build identity is published in exactly one place", () => {
     //   cache had one constant name for every deploy, so a reader - and every live check - could keep running the
     //   previous build's shell. That is why it is a consumer and not a publisher: it answers nothing about which build
     //   this is, it only makes the cache that build's own.
-    // A third consumer is a decision, not an addition: if it appears, this comment is the question it has to answer.
+    // - posthog.ts (15 Dec, owner decision) registers the build as one super property on every event, so a product event
+    //   can be placed on a build without matching its timestamp against the deploy log - which has already produced two
+    //   muddled measurements this week. It reads the same inlined values, publishes nothing and needs no request, so it
+    //   cannot drift from the version route. The alternative, fetching the id at runtime, is a request per page load for
+    //   a constant.
+    // A fourth consumer is a decision, not an addition: if it appears, this comment is the question it has to answer.
     const allowedFiles = new Set([
       "next.config.mjs",
       join("src", "app", "api", "version", "route.ts"),
       join("src", "lib", "monitoring", "sentryClient.ts"),
       join("src", "components", "pwa", "ServiceWorkerRegistrar.tsx"),
+      join("src", "lib", "analytics", "posthog.ts"),
     ]);
     const offenders: string[] = [];
     const walk = (dir: string) => {
