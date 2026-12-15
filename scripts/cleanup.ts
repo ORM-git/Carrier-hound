@@ -263,12 +263,17 @@ export async function runJobCleanup(
   // one. The live pass used to stop at 1,000 rows a run, and against a backlog that is fed faster than 1,000 a day
   // it could never catch up: on 15 Dec 2026 the corpus held 287,753 active rows past the 45-day rule. Paging reads
   // the pages first and the caller marks them afterwards, so the pages cannot skip rows by mutating while it reads.
+  // Ordered by the primary key, because both paths now read more than one page with .range, and an offset over an
+  // unordered result can skip or repeat rows between pages: a repeat is idempotent, a skip waits for the next run,
+  // but neither is deterministic. It costs nothing here - EXPLAIN on the production corpus plans this as
+  // "Index Scan using jobs_pkey ... Filter: (is_active AND (...))" with no Sort node, against a Seq Scan without it.
   const expirySelect = () =>
     supabase
       .from('jobs')
       .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
       .eq('is_active', true)
-      .or(orFilter);
+      .or(orFilter)
+      .order('id', { ascending: true });
   const res = dryRun
     ? await drainPages<any>((from, to) => expirySelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
     : await drainPages<any>((from, to) => expirySelect().range(from, to), 1000, MAX_EXPIRY_ROWS_PER_RUN)
@@ -408,12 +413,15 @@ export async function runJobCleanup(
   let purgeJobs: any[] | null = null;
   let selectPurgeError: any = null;
 
+  // Ordered for the same reason as the expiry read: the dry run pages this one, and a page boundary over an
+  // unordered result is not a page boundary.
   const purgeSelect = () =>
     supabase
       .from('jobs')
       .select('id, title, company, source, last_seen_at, status')
       .or(`is_active.eq.false,status.eq.expired`)
-      .lt('last_seen_at', deleteCutoff);
+      .lt('last_seen_at', deleteCutoff)
+      .order('id', { ascending: true });
   const purgeRes = dryRun
     ? await drainPages<any>((from, to) => purgeSelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
     : await purgeSelect().limit(1000);

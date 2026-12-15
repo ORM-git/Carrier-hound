@@ -320,21 +320,28 @@ async function runTests() {
     from: (table: string) => ({
       select: () => ({
         eq: () => ({
-          or: (filterStr: string) => ({
-            limit: async () => {
-              // Verify that when skipUnseenCheck is true, orFilter does NOT contain last_seen_at
-              return { data: mockJobs, error: null };
-            },
-            // The live query ends in .limit; the dry run pages with .range instead, because a dry run has to report
-            // the whole set rather than the first 1,000 rows. One short page ends the drain.
-            range: async () => ({ data: mockJobs, error: null }),
-          }),
+          or: (filterStr: string) => {
+            // Both paths page now, and the read names its order first: .range over an unordered result is not a
+            // page boundary. The mock carries the order step so the chain under test is the production chain.
+            const pageable = {
+              limit: async () => {
+                // Verify that when skipUnseenCheck is true, orFilter does NOT contain last_seen_at
+                return { data: mockJobs, error: null };
+              },
+              // One short page ends the drain.
+              range: async () => ({ data: mockJobs, error: null }),
+            };
+            return { ...pageable, order: () => pageable };
+          },
         }),
         or: () => ({
-          lt: () => ({
-            limit: async () => ({ data: [], error: null }),
-            range: async () => ({ data: [], error: null }),
-          }),
+          lt: () => {
+            const empty = {
+              limit: async () => ({ data: [], error: null }),
+              range: async () => ({ data: [], error: null }),
+            };
+            return { ...empty, order: () => empty };
+          },
         }),
       }),
       update: () => {
