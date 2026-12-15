@@ -87,6 +87,20 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     expect(screen.getByRole("button", { name: /^Job category filter:/ })).toBeTruthy();
   });
 
+  it("desktop: the paywall's own Back to jobs closes it, because the page it points at is the page it is drawn on", async () => {
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Country filter: Pro feature" }));
+    await flush();
+    const paywall = screen.getByTestId("locked-filter-paywall");
+    // Live 15 Dec: this control was a link to /jobs while the reader was already on /jobs, so the click replaced the
+    // history entry with the same URL and the paywall stayed exactly where it was. The card also covers the
+    // "Back to all jobs" button above it, so the dead link was the only way out a reader could reach.
+    fireEvent.click(within(paywall).getByRole("button", { name: "Back to jobs" }));
+    await flush();
+    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Job category filter:/ })).toBeTruthy();
+  });
+
   it("desktop: the category chip is the one filter that still opens its own control", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: /^Job category filter:/ }));
