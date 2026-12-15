@@ -31,6 +31,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,7 +53,7 @@ const LIST_MODE = new Set(['workable', 'breezy']);
  */
 const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
 const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
-const ALL_SOURCES = [...LIST_MODE, ...DETAIL_MODE];
+const ALL_SOURCES = BACKFILL_SOURCE_ORDER;
 
 const requested = (valueOf('source') || 'all')
   .split(',')
@@ -258,7 +259,15 @@ async function main() {
     }
   > = {};
 
+  const budgetMinutes = Number(valueOf('minutes') || 105);
+  const startedAt = Date.now();
+  const pendingSources: string[] = [];
+
   for (const type of sourcesToRun) {
+    if (Date.now() - startedAt >= budgetMinutes * 60_000) {
+      pendingSources.push(type);
+      continue;
+    }
     const only = valueOf('only');
     const onlySet = only ? new Set(only.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
     const boards = loadSources(type).filter((s) => !onlySet || onlySet.has(buildSourceId(type, s.target)));
@@ -398,6 +407,16 @@ async function main() {
       emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
     }
     if (blocked) break;
+  }
+
+  if (pendingSources.length > 0) {
+    // A job that runs into the 120-minute hard kill loses its summary and looks like a crash. Stop between
+    // sources instead, say what is left, and let the next fire resume: every batch is already committed.
+    console.error(
+      `\nOUT OF TIME after ${sourcesToRun.length - pendingSources.length} of ${sourcesToRun.length} sources: ` +
+        `${pendingSources.join(', ')} not attempted. Nothing was rolled back; re-run to continue.`
+    );
+    process.exit(5);
   }
 
   if (emptyRuns.length > 0) {
