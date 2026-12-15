@@ -46,3 +46,36 @@ export function isCardOpenInDemoWindow(
   if (!Number.isFinite(index) || index < 0) return false;
   return index < demoOpenCardCount(phase, rows);
 }
+
+/**
+ * THE SERVER-READABLE STATE: "the tour is in progress".
+ *
+ * The feed route cannot infer this. post_onboarding_demo_at is written when the demo FINISHES, so anything keyed to it
+ * describes the post-pricing state, which is the opposite of the tour. The tour needed its own fact, written by the one
+ * route that starts the demo and cleared by the one route that ends it:
+ *
+ *   post_onboarding_demo_started_at   ISO timestamp, written by POST /api/jobs/demo/session on the signed-in branch
+ *                                     (the mint IS the start), cleared by POST /api/demo/post-onboarding.
+ *
+ * It carries the token's own fifteen minutes, so a tour that is abandoned rather than finished cannot leave the feed
+ * opening seven cards forever. One writer (the mint), one clearer (the finish), one reader (demoInProgress below).
+ */
+export const DEMO_WINDOW_TTL_MS = 15 * 60 * 1000;
+
+export const DEMO_STARTED_KEY = "post_onboarding_demo_started_at";
+export const DEMO_FINISHED_KEY = "post_onboarding_demo_at";
+
+export function demoInProgress(
+  metadata: Record<string, unknown> | null | undefined,
+  now: number = Date.now()
+): boolean {
+  const meta = metadata || {};
+  const finished = meta[DEMO_FINISHED_KEY];
+  if (typeof finished === "string" && finished) return false;
+  const started = meta[DEMO_STARTED_KEY];
+  if (typeof started !== "string" || !started) return false;
+  const at = Date.parse(started);
+  if (!Number.isFinite(at)) return false;
+  const age = now - at;
+  return age >= 0 && age < DEMO_WINDOW_TTL_MS;
+}

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { DEMO_STARTED_KEY } from "@/lib/demo/demoWindow";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -289,6 +290,17 @@ export async function POST(request: Request) {
     const picked = await pickTen(supabaseAdmin, DEMO_DEFAULT_CATEGORY);
     if (!picked.ids.length) {
       return json({ error: "no_demo_jobs" }, 404);
+    }
+    // The tour starts here: this mint is the first thing a demo does, so it is the one place the "in progress" state is
+    // written. The feed route reads it (demoInProgress) and the finish route clears it - one writer, one clearer, no
+    // inference. A failed write does not stop the demo; the feed keeps its normal masking until the reader finishes.
+    try {
+      const meta = (reader.metadata as Record<string, any>) || {};
+      await supabaseAdmin.auth.admin.updateUserById(reader.id, {
+        user_metadata: { ...meta, [DEMO_STARTED_KEY]: new Date().toISOString() },
+      });
+    } catch (err: any) {
+      log.warn("demo session: could not stamp the tour as started", { error: String(err?.message || err) });
     }
     const token = await mintDemoSession({ ids: picked.ids, category: "", secret });
     log.info("demo session: signed-in mint", {

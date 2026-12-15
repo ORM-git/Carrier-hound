@@ -12,6 +12,7 @@
  */
 
 import { NextResponse } from "next/server";
+import { DEMO_STARTED_KEY } from "@/lib/demo/demoWindow";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -51,9 +52,13 @@ export async function POST(request: Request) {
       return json({ recorded: true, alreadyDone: true }, 200);
     }
     const now = new Date().toISOString();
+    // The tour is over: the finished record replaces the "in progress" stamp in the same write, so the feed cannot see
+    // both. Clearing it is what drops the window back to one open card.
+    const nextMetadata: Record<string, any> = { ...metadata, post_onboarding_demo_at: now };
+    delete nextMetadata[DEMO_STARTED_KEY];
     const { error } = await admin.auth.admin.updateUserById(user.id, {
       // Merged, never replaced: this is the account's whole metadata object, not a column.
-      user_metadata: { ...metadata, post_onboarding_demo_at: now },
+      user_metadata: nextMetadata,
     });
     if (error) {
       log.warn("post-onboarding demo: write failed", { error: error.message });

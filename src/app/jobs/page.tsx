@@ -1411,10 +1411,10 @@ function JobsPageInner() {
     // profile the FEED scores with and does not write candidate_profiles.confirmed_at, so the old check excluded
     // exactly the readers this funnel creates (measured on live, 15 Dec: an account that finished onboarding with a
     // parsed resume, whose feed showed 99%, never saw the demo).
-    // The wait/decide choice lives in one tested place. A settled feed with no numeric score on row 0 is a NO, not a
-    // wait: leaving it pending meant the reader got neither the demo nor the legacy welcome, which is worse than either.
-    if (postDemoGate === "wait") return;
-    if (postDemoGate === "none") { resolvePostDemoDecision("none"); return; }
+    // Owner, 15 Dec: the demo starts on onboarding completion, not on the feed's answer. The demo brings its own ten
+    // rows, so waiting for the feed only delayed the tour by the feed's own latency - and the case the old gate existed
+    // for (a feed that answers with no scores) is satisfied by construction now that the feed is not consulted at all.
+    // The feed resolves underneath the tour.
     if (postDemoCheckedRef.current) return;
     postDemoCheckedRef.current = true;
     (async () => {

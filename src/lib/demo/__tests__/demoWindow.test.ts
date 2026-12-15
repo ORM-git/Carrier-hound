@@ -32,3 +32,35 @@ describe("the demo window", () => {
     expect(isCardOpenInDemoWindow("tour", Number.NaN, 10)).toBe(false);
   });
 });
+
+import { DEMO_WINDOW_TTL_MS, demoInProgress } from "../demoWindow";
+
+describe("the tour-in-progress state", () => {
+  const now = Date.parse("2026-12-15T12:00:00.000Z");
+  const started = (msAgo: number) => new Date(now - msAgo).toISOString();
+
+  it("is true for a tour that started inside the token's fifteen minutes", () => {
+    expect(demoInProgress({ post_onboarding_demo_started_at: started(1000) }, now)).toBe(true);
+    expect(demoInProgress({ post_onboarding_demo_started_at: started(DEMO_WINDOW_TTL_MS - 1000) }, now)).toBe(true);
+  });
+
+  it("is false once the fifteen minutes are up, so an abandoned tour cannot open seven cards forever", () => {
+    expect(demoInProgress({ post_onboarding_demo_started_at: started(DEMO_WINDOW_TTL_MS + 1000) }, now)).toBe(false);
+  });
+
+  it("is false once the demo has finished - the finished record is the post-pricing state", () => {
+    expect(demoInProgress({ post_onboarding_demo_started_at: started(1000), post_onboarding_demo_at: started(500) }, now)).toBe(false);
+  });
+
+  it("is false with no stamp, a broken stamp, or no metadata at all", () => {
+    expect(demoInProgress({}, now)).toBe(false);
+    expect(demoInProgress(null, now)).toBe(false);
+    expect(demoInProgress(undefined, now)).toBe(false);
+    expect(demoInProgress({ post_onboarding_demo_started_at: "not a date" }, now)).toBe(false);
+    expect(demoInProgress({ post_onboarding_demo_started_at: "" }, now)).toBe(false);
+  });
+
+  it("is false for a stamp in the future, which is a clock skew and not a tour", () => {
+    expect(demoInProgress({ post_onboarding_demo_started_at: started(-60000) }, now)).toBe(false);
+  });
+});
