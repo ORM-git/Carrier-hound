@@ -297,7 +297,7 @@ async function getHandler(
           // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
-          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
+          let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
@@ -316,6 +316,24 @@ async function getHandler(
               ? settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null)
               : Promise.resolve(null),
           ]);
+          // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
+          // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
+          // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
+          // the response came back personalized:false with 0 of 10 rows scored, while four other loads in the same
+          // minute had personalized:true and 10 of 10 scored at the same value - the only difference was this read
+          // missing its budget, and nothing retried it. A reader who is already waiting on a slow pool must not also
+          // lose the answers that give their cards a number.
+          if (!prefsResult.data) {
+            const retriedPrefs = await supabaseAdmin
+              .from("user_preferences")
+              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
+              .eq("user_id", user.id)
+              .maybeSingle();
+            if (retriedPrefs?.data) prefsResult = retriedPrefs;
+          }
+          if (!resumeProfile && isOnboardingStep2EnabledServer(cfEnv)) {
+            resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
+          }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
           const loadedDisplayAnswers = prefsResult.data
