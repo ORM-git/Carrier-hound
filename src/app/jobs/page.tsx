@@ -27,7 +27,7 @@ import {
   isMatchingTrackerJob,
 } from "@/lib/tracker/storage";
 import { getProAccessStatus } from "@/lib/billing/subscription";
-import AppIconRail from "@/components/shell/AppIconRail";
+import AppIconRail, { NavPrefetchOnIdle } from "@/components/shell/AppIconRail";
 import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
@@ -3526,7 +3526,10 @@ function JobsPageInner() {
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}
 
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}
-      <AppIconRail />
+      {/* Nav prefetches are warmed on intent or idle here, not on mount: six of them plus the chunks behind them
+          were landing inside the window between the route commit and the first tour step (measured 15 Dec). */}
+      <AppIconRail prefetchMode="intent" />
+      <NavPrefetchOnIdle hrefs={["/", "/resume", "/tracker", "/profile", "/radar", "/settings"]} />
 
       {/* Main Content Area (offset by 72px or 240px on desktop) */}
       <div className={`flex-1 ${isExpanded ? "md:pl-[240px]" : "md:pl-[72px]"} flex flex-col min-w-0 pb-6 md:pb-0 lg:bg-slate-100 transition-[padding] duration-300 ease-[cubic-bezier(0.2,0,0,1)]`}>
@@ -3546,6 +3549,7 @@ function JobsPageInner() {
           // the promo rendering on /jobs while the entitlement read was stalled.
           isPro={isProDefinitive ? isPro : undefined}
           hidePlanPill
+          prefetchMode="intent"
           // Mobile feed shows the same tabs (the old External carve-out went away with the tab itself).
           mobileTabs={isListView ? jobTabs : undefined}
         />
