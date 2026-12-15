@@ -115,10 +115,8 @@ async function run() {
 
       // 3. Escape key closes menus/modals
       if (p.path === "/jobs") {
-        console.log(`\n[RAW ESCAPE KEY TEST]: FilterSlideOver & UserMenu`);
+        console.log(`\n[RAW ESCAPE KEY TEST]: UserMenu`);
         
-        // Check FilterSlideOver Escape handler in code
-        console.log(`   FilterSlideOver Escape listener: src/components/FilterSlideOver.tsx:64-74 (keydown handler: if (e.key === 'Escape') onClose())`);
         console.log(`   UserMenu Escape listener: src/components/UserMenu.tsx:44-50 (keydown handler: if (e.key === 'Escape') setIsOpen(false))`);
         
         // Dispatch Escape event on page
