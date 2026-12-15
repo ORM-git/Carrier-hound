@@ -115,17 +115,15 @@ beforeEach(() => {
 const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
 
 describe("the category holds until everything softer has opened", () => {
-  it("category + job type + country: job type opens, then the country - the category never opens", async () => {
-    // Owner, 13 Dec: the category and the work model are not relaxation rungs, on either feed. This case used to
-    // admit the sales row through a "role" rung placed mid-page; now no rung admits it, and it arrives last, from the
-    // tail - the state past every rung - marked with what gave way and printing no number.
+  it("category + job type + country: job type opens, then the category, then the country", async () => {
+    // Owner, 15 Dec, wiring the category rung on this route: the category is the reader's own statement of what they
+    // want, so it opens only after every softer filter has and only just before the country. Before this the category
+    // could not open here at all, so a category search that ran out widened job type and country and never left the
+    // category - the one thing he asked for on this route could not happen.
     const res = await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
-    // The rungs stop at the country; the sales row is not admitted by any rung. It arrives at the very end, from the
-    // tail, which is the state past every rung (owner, 13 Dec: the list does not end) - and it carries no score.
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id, SALES.id]);
-    expect(body.jobs.slice(0, 3).map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["other_countries"]]);
-    expect(body.jobs[3].tierProvenance.tier).toBe(3);
+    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
+    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["role"], ["other_countries"]]);
     // This fixture saves no answers, so no row here carries a number - measured, not assumed: all four rows
     // are unscored, the three strict ones included. That makes the old toBeNull() true for the wrong reason,
     // so it no longer stands as the guard for a relaxed row printing nothing. The relaxed-row rule is pinned
@@ -134,8 +132,8 @@ describe("the category holds until everything softer has opened", () => {
     // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels. The category is on the
     // list because the tail row names it: the summary is every reason a row on this page is here, and the tail row
     // stands on all three. A summary that named only the rungs would disagree with the card's own tooltip.
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "other_countries", "role"], labels: ["Job type", "Country", "Category"] });
-    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,other_countries,role");
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,role,other_countries");
   });
 
   it("an on-site row from another country never widens in (row 71 T7)", async () => {
@@ -144,6 +142,34 @@ describe("the category holds until everything softer has opened", () => {
     state.tables.jobs_public = state.tables.jobs;
     const body = await (await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest")).json();
     expect(ids(body)).not.toContain(onsite.id);
+  });
+});
+
+describe("the category rung's position (owner, 15 Dec)", () => {
+  it("opens only after place, and before country", async () => {
+    // A page that needs all three: one strict row, then a place row, a category row and a country row. The order the
+    // rows arrive in is the order the rungs gave way, which is the ladder's own order.
+    const PUNE = mk("00000000-0000-4000-8000-000000000006", { location: "Pune, India", title: "Backend Engineer II" });
+    state.tables.jobs = [STRICT, PUNE, SALES, WORLDWIDE];
+    state.tables.jobs_public = state.tables.jobs;
+    const body = await (await get("category=engineering&location=Bengaluru&country_code=IN&page=1&pageSize=10&sortBy=newest")).json();
+    const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance.relaxations]));
+    expect(byId.get(STRICT.id)).toEqual([]);
+    expect(byId.get(PUNE.id)).toEqual(["place"]);
+    expect(byId.get(SALES.id)).toEqual(["role"]);
+    expect(byId.get(WORLDWIDE.id)).toEqual(["other_countries"]);
+    expect(body.relaxed).toEqual({ rungs: ["place", "role", "other_countries"], labels: ["Location", "Category", "Country"] });
+  });
+
+  it("never opens before the softer rungs the same reader set", async () => {
+    // Job type and category both set: the job-type rung must give way first, and the category row may only follow it.
+    const body = await (await get("category=engineering&jobType=full-time&page=1&pageSize=10&sortBy=newest")).json();
+    const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance.relaxations]));
+    expect(byId.get(STRICT.id)).toEqual([]);
+    expect(byId.get(PART_TIME.id)).toEqual(["job_type"]);
+    expect(byId.get(SALES.id)).toEqual(["role"]);
+    // And the work model is still not a rung: nothing here names it.
+    expect(body.relaxed.rungs).not.toContain("work_model");
   });
 });
 
@@ -224,15 +250,17 @@ describe("the salary floor never relaxes itself (owner, 13 Dec)", () => {
 });
 
 describe("every reader, not only the personalised ones", () => {
-  it("a guest with only a category chip gets the strict page: the category is the one filter that never widens", async () => {
+  it("a reader with only a category chip keeps the strict page until that category is exhausted, then the category itself opens, marked", async () => {
+    // Owner, 15 Dec: the category is the last filter to give way, not a filter that never gives way. With nothing softer
+    // set it is the only rung, so a page it cannot fill opens it - and the row that arrives says so, in the data and in
+    // the response summary, exactly like every other rung. The reader's own rows still come first and unmarked.
     const body = await (await getGuest("category=engineering&page=1&pageSize=10&sortBy=newest")).json();
-    // This is the shape the old defect had: the only filter set was a category, so the category rung was the only
-    // rung that could fire, and it admitted the sales row. Owner, 13 Dec: the category is not a rung. With nothing
-    // softer set, nothing widens, and the page is the strict pool.
-    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, WORLDWIDE.id].sort());
-    expect(ids(body)).not.toContain(SALES.id);
-    expect(body.jobs.every((j: any) => j.tierProvenance === undefined)).toBe(true);
-    expect(body.relaxed).toBeUndefined();
+    expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id].sort());
+    const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance]));
+    expect(byId.get(STRICT.id)).toEqual({ tier: 0, relaxations: [] });
+    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["role"] });
+    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
   });
 });
 
