@@ -161,7 +161,7 @@ async function getHandler(
   deadlineMs: number,
   // Owner, 14 Dec: the deadline answer has to know what this request already resolved about the reader. Filled in as
   // soon as the entitlement read returns, so a deadline that fires later cannot report a paying reader as Free.
-  resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null },
+  resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null },
   // Owner, 14 Dec: set the moment this request's answer has already gone out (the deadline produced a fallback page).
   // A handler that lost that race keeps running - the deadline cannot cancel it - and it must not then write the
   // caches a healthy reader will be served from, or keep doing the work that follows.

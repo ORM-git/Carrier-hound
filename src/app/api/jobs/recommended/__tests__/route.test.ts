@@ -556,6 +556,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const signedInTiming = signedIn.headers.get("Server-Timing") || "";
       expect(signedInTiming).toContain("strict;dur=");
       expect(signedInTiming).toContain("app;dur=");
+      expect(signedInTiming).toContain("flags;dur="); // the pre-handler flag read stays visible to a resolved reader
       expect(signedInTiming).toContain("total;dur=");
 
       // No Authorization header at all: `req`'s default token would make this a resolved reader.
