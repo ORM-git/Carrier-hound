@@ -59,6 +59,21 @@ class PartitionTests(unittest.TestCase):
         self.assertNotIn("is_active", payload)
         self.assertEqual(payload["title"], "New title", "the content still updates")
 
+    def test_an_expired_row_is_not_a_hidden_row_and_keeps_its_liveness_columns(self):
+        """The guard must not over-block. Only a moderation hide is stripped; an expired row (status 'expired',
+        is_active false) is still the ingest's to relive, so its update carries both liveness columns.
+
+        Without this case the predicate can be widened to `status != 'active'` and every other test stays green,
+        which would hide real jobs from the feed by treating expiry as a moderation decision.
+        """
+        row = incoming(1, title="New title")
+        expired = existing_row(row, status="expired", is_active=False)
+        _, updates, _ = engine.partition_set_diff([row], [expired])
+        self.assertEqual(len(updates), 1, "an expired row is updated, not skipped")
+        payload = updates[0][1]
+        self.assertEqual(payload.get("status"), "active", "the ingest relives an expired row")
+        self.assertEqual(payload.get("is_active"), True)
+
     def test_a_visible_row_still_carries_liveness(self):
         row = incoming(1, title="New title")
         visible = existing_row(row, status="active", is_active=True)
