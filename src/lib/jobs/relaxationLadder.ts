@@ -64,8 +64,9 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   job_type: "job_type",
   seniority: "seniority",
   place: "place",
-  // The tier contract calls a category relaxation `role`; the rung is the filter the reader picked.
-  category: "role",
+  // The rung and the contract now use the same word (owner, 16 Dec, via main): the data must say what was actually
+  // loosened, because that is what makes a relaxed row reversible. Old cursors carry "role"; the route maps it on read.
+  category: "category",
   other_countries: "other_countries",
 };
 

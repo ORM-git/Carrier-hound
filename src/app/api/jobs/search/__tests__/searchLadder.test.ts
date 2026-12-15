@@ -123,7 +123,7 @@ describe("the category holds until everything softer has opened", () => {
     const res = await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
     expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
-    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["role"], ["other_countries"]]);
+    expect(body.jobs.map((j: any) => j.tierProvenance.relaxations)).toEqual([[], ["job_type"], ["category"], ["other_countries"]]);
     // This fixture saves no answers, so no row here carries a number - measured, not assumed: all four rows
     // are unscored, the three strict ones included. That makes the old toBeNull() true for the wrong reason,
     // so it no longer stands as the guard for a relaxed row printing nothing. The relaxed-row rule is pinned
@@ -132,8 +132,8 @@ describe("the category holds until everything softer has opened", () => {
     // Same vocabulary as /api/jobs/recommended: rungs in ladder order, reader-facing labels. The category is on the
     // list because the tail row names it: the summary is every reason a row on this page is here, and the tail row
     // stands on all three. A summary that named only the rungs would disagree with the card's own tooltip.
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
-    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,role,other_countries");
+    expect(body.relaxed).toEqual({ rungs: ["job_type", "category", "other_countries"], labels: ["Job type", "Category", "Country"] });
+    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,category,other_countries");
   });
 
   it("an on-site row from another country never widens in (row 71 T7)", async () => {
@@ -156,9 +156,9 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance.relaxations]));
     expect(byId.get(STRICT.id)).toEqual([]);
     expect(byId.get(PUNE.id)).toEqual(["place"]);
-    expect(byId.get(SALES.id)).toEqual(["role"]);
+    expect(byId.get(SALES.id)).toEqual(["category"]);
     expect(byId.get(WORLDWIDE.id)).toEqual(["other_countries"]);
-    expect(body.relaxed).toEqual({ rungs: ["place", "role", "other_countries"], labels: ["Location", "Category", "Country"] });
+    expect(body.relaxed).toEqual({ rungs: ["place", "category", "other_countries"], labels: ["Location", "Category", "Country"] });
   });
 
   it("never opens before the softer rungs the same reader set", async () => {
@@ -167,7 +167,7 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance.relaxations]));
     expect(byId.get(STRICT.id)).toEqual([]);
     expect(byId.get(PART_TIME.id)).toEqual(["job_type"]);
-    expect(byId.get(SALES.id)).toEqual(["role"]);
+    expect(byId.get(SALES.id)).toEqual(["category"]);
     // And the work model is still not a rung: nothing here names it.
     expect(body.relaxed.rungs).not.toContain("work_model");
   });
@@ -258,8 +258,8 @@ describe("every reader, not only the personalised ones", () => {
     expect(ids(body).slice().sort()).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id].sort());
     const byId = new Map((body.jobs as any[]).map((j: any) => [j.id, j.tierProvenance]));
     expect(byId.get(STRICT.id)).toEqual({ tier: 0, relaxations: [] });
-    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["role"] });
-    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    expect(byId.get(SALES.id)).toEqual({ tier: 1, relaxations: ["category"] });
+    expect(body.relaxed).toEqual({ rungs: ["category"], labels: ["Category"] });
     expect(body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
   });
 });

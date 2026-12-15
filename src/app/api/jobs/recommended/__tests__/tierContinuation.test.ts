@@ -193,7 +193,7 @@ describe("ladder on without an env var", () => {
       state.jobQueries = 0;
       const { body } = await call();
       expect(state.jobQueries).toBeGreaterThan(1);
-      for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("role");
+      for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("category");
     }
   });
 });
@@ -222,7 +222,7 @@ describe("a slow strict pool still continues", () => {
     // row used to arrive through the category rung and that rung is gone. The point of the case is unchanged: a slow
     // pool must not cancel the ladder, it shortens its budget.
     expect(state.jobQueries).toBeGreaterThan(1);
-    for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("role");
+    for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("category");
     // Which path produced the short page: the strict pool hit its own cap, so the answer says so. The point is that
     // "degraded" and "still filling the page" are not opposites - it is degraded AND continued.
     expect(body.degraded).toBe("pool-timeout");
@@ -318,8 +318,8 @@ describe("settled 14 Dec: the category opens last but one, and only after everyt
     // in its own batch carrying the relaxation, never as if it were a match for the category the reader picked.
     const walk = await walkBatches("&category=engineering&jobType=full-time&country_code=IN");
     expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)], [UID(3)]]);
-    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["role"]]]);
-    expect(walk.map((b) => b.rung)).toEqual(["job_type", "role", null]);
+    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["category"]]]);
+    expect(walk.map((b) => b.rung)).toEqual(["job_type", "category", null]);
   });
 
   it("a category chip with nothing softer keeps its own rows first, then widens once, labelled", async () => {
@@ -336,8 +336,8 @@ describe("settled 14 Dec: the category opens last but one, and only after everyt
     const walk = await walkBatches("&category=engineering", { token: "tok-user-no-answers" });
     expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)]]);
     expect(walk[0].relaxations).toEqual([[]]);
-    expect(walk[1].relaxations).toEqual([["role"]]);
-    expect(walk[0].rung).toBe("role");
+    expect(walk[1].relaxations).toEqual([["category"]]);
+    expect(walk[0].rung).toBe("category");
     expect(walk[1].rung).toBeNull();
   });
 
@@ -355,8 +355,8 @@ describe("settled 14 Dec: the category opens last but one, and only after everyt
     state.tables.jobs_public = state.tables.jobs;
     const walk = await walkBatches("&category=marketing&country_code=IN&jobType=full-time");
     expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)], [UID(3)], [UID(4)]]);
-    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["role"]], [["other_countries"]]]);
-    expect(walk.map((b) => b.rung)).toEqual(["job_type", "role", "other_countries", null]);
+    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["category"]], [["other_countries"]]]);
+    expect(walk.map((b) => b.rung)).toEqual(["job_type", "category", "other_countries", null]);
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
@@ -416,7 +416,7 @@ describe("no end-of-results message and no score changes", () => {
 
 // Owner, 14 Dec: "ek engineering catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki
 // loose karte hue". Measured on the deployed build (0cc2834) with category=engineering: pages 1-40 were engineering,
-// page 41 was sales and marketing with rung "role", and the pool's own oldest row was 11 Dec - engineering posted
+// page 41 was sales and marketing with rung "category", and the pool's own oldest row was 11 Dec - engineering posted
 // before that had never been asked for. The pool is a cap (RECOMMENDED_POOL_SIZE newest matching rows), so running
 // out of pool is not the same as running out of jobs, and the ladder may only relax on the second.
 describe("owner 14 Dec: the strict filters are finished before anything relaxes", () => {
@@ -505,7 +505,7 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     // Ten strict rows left below the anchor: the page is those ten, short, and the cursor says the category rung is next.
     expect(secondBody.jobs).toHaveLength(10);
     expect(secondBody.hasNextPage).toBe(true);
-    expect(parseFeedTailCursor(secondBody.nextCursor)?.rung).toBe("role");
+    expect(parseFeedTailCursor(secondBody.nextCursor)?.rung).toBe("category");
     for (const j of secondBody.jobs) expect(j.tierProvenance.relaxations).toEqual([]);
     // And nothing already served comes back.
     const served = new Set(firstBody.jobs.map((j: any) => j.id));
@@ -515,7 +515,7 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     const third = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(secondBody.nextCursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
     const thirdBody = await third.json();
     expect(thirdBody.jobs).toHaveLength(20);
-    for (const j of thirdBody.jobs) expect(j.tierProvenance.relaxations).toEqual(["role"]);
+    for (const j of thirdBody.jobs) expect(j.tierProvenance.relaxations).toEqual(["category"]);
     expect(thirdBody.nextCursor).toBeFalsy();
     expect(thirdBody.hasNextPage).toBe(false);
   });
@@ -592,14 +592,14 @@ describe("owner 14 Dec: the terminal state is read by the cursor too, so the lis
     const second = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(first.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     // The strict rows left below the anchor, a short page, and the category rung handed on in the cursor.
     expect(second.jobs).toHaveLength(5);
-    expect(parseFeedTailCursor(second.nextCursor)?.rung).toBe("role");
+    expect(parseFeedTailCursor(second.nextCursor)?.rung).toBe("category");
     const third = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(second.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(third.jobs.length).toBeGreaterThan(0);
     for (const j of third.jobs) {
-      expect(j.tierProvenance.relaxations).toContain("role");
+      expect(j.tierProvenance.relaxations).toContain("category");
       expect(j.tierProvenance.tier).toBeGreaterThan(0);
     }
-    expect(third.relaxed?.rungs).toContain("role");
+    expect(third.relaxed?.rungs).toContain("category");
     // Nothing already served comes back.
     const seen = new Set([...first.jobs, ...second.jobs].map((j: any) => j.id));
     expect(third.jobs.some((j: any) => seen.has(j.id))).toBe(false);
@@ -719,7 +719,7 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
     // Every batch serves rows from at most ONE rung, and the order is the settled ladder's: job type, category, country.
     for (const b of batches) expect(b.rungs.length).toBeLessThanOrEqual(1);
     const order = batches.flatMap((b) => b.rungs);
-    expect(order).toEqual(["job_type", "job_type", "role", "role", "other_countries"]);
+    expect(order).toEqual(["job_type", "job_type", "category", "category", "other_countries"]);
     // Nothing served twice across the whole walk.
     expect(new Set(seen).size).toBe(seen.length);
     // The strict batch is strict, and it hands the ladder on rather than borrowing the job-type row into itself.
@@ -730,7 +730,7 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
     // category rung, instead of filling the page with an off-category row.
     const shortBatch = batches.find((b) => b.short && b.rungs[0] === "job_type")!;
     expect(shortBatch.served).toHaveLength(1);
-    expect(shortBatch.rung).toBe("role");
+    expect(shortBatch.rung).toBe("category");
     // The last rung either fills or ends: here it ends, with no cursor and no promise.
     const last = batches[batches.length - 1];
     expect(last.rungs).toEqual(["other_countries"]);
@@ -771,7 +771,7 @@ describe("a rung read that does not answer", () => {
     const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1), UID(2)]);
     const cursor = first.nextCursor as string;
-    expect(parseFeedTailCursor(cursor)?.rung).toBe("role");
+    expect(parseFeedTailCursor(cursor)?.rung).toBe("category");
 
     ladderTail.fail = true;
     let failed: any;
@@ -791,7 +791,7 @@ describe("a rung read that does not answer", () => {
     // The rows are still there for the next load: a fresh request from the first cursor serves the rung.
     const again = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(again.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
-    for (const j of again.jobs) expect(j.tierProvenance.relaxations).toEqual(["role"]);
+    for (const j of again.jobs) expect(j.tierProvenance.relaxations).toEqual(["category"]);
   });
 });
 
@@ -812,7 +812,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1)]);
     const honest = parseFeedTailCursor(first.nextCursor)!;
-    expect(honest.rung).toBe("role");
+    expect(honest.rung).toBe("category");
 
     // A strict cursor, minted by the server, with the rung field bolted on by hand.
     const forged = encodeFeedTailCursor({ at: honest.at, id: honest.id }) + "|role";
@@ -951,5 +951,34 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.hasNextPage).toBe(true);
     expect(failed.nextCursor).toBeUndefined();
+  });
+
+
+  it("serves no relaxed-category row until the category's own rows are exhausted, and marks the one it does", async () => {
+    // Owner, 13 Dec (the Design-search screenshot) and 14 Dec (category loosens, provenance in the data, nothing on the
+    // card). Main, 16 Dec: the rung that admits an off-category row is the category rung, and the data must say so.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const eng = Array.from({ length: 30 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
+    const design = Array.from({ length: 20 }, (_, i) => job(UID(500 + i), { title: "Frontend Developer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(100 + i), created_at: at(100 + i) }));
+    state.tables.jobs = [...eng, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+
+    const served: Array<{ id: string; relaxations: string[] }> = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 10; i++) {
+      const url: string = `http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const body: any = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+      for (const j of body.jobs) served.push({ id: j.id, relaxations: j.tierProvenance?.relaxations ?? [] });
+      if (!body.nextCursor) break;
+      cursor = body.nextCursor;
+    }
+    const isDesign = (id: string) => Number(id.slice(-12)) >= 500;
+    const firstRelaxed = served.findIndex((r) => isDesign(r.id));
+    if (firstRelaxed !== -1) {
+      expect(served.slice(0, firstRelaxed).filter((r) => !isDesign(r.id)).length).toBe(eng.length);
+      expect(served[firstRelaxed].relaxations).toContain("category");
+    }
+    expect(new Set(served.map((r) => r.id)).size).toBe(served.length);
   });
 });
