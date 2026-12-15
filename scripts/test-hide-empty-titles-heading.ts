@@ -49,10 +49,9 @@ async function runHideEmptyTitlesHeadingSuite() {
 
   if (isNegativeControl) {
     console.log("\n[NEGATIVE CONTROL MODE] Intentionally asserting invalid condition (heading MUST exist when empty)...\n");
+    // Next 15: the page is an async server component and params is a Promise.
     const markup = renderWithRouter(
-      React.createElement(RoleTitlesPage, {
-        params: { slug: "devops-engineer" },
-      })
+      await RoleTitlesPage({ params: Promise.resolve({ slug: "devops-engineer" }) })
     );
     // Deliberately assert that empty jobs renders the ATS Snapshot heading and description
     assert.ok(
@@ -68,9 +67,7 @@ async function runHideEmptyTitlesHeadingSuite() {
   // ---------------------------------------------------------------------------
   console.log("Test 1: Verifying /remote/[slug]/titles completely hides heading and sentence when no jobs...");
   const devopsMarkup = renderWithRouter(
-    React.createElement(RoleTitlesPage, {
-      params: { slug: "devops-engineer" },
-    })
+    await RoleTitlesPage({ params: Promise.resolve({ slug: "devops-engineer" }) })
   );
 
   assert.strictEqual(
@@ -113,7 +110,7 @@ async function runHideEmptyTitlesHeadingSuite() {
 
   for (const slug of slugs) {
     const guide = ROLE_GUIDES[slug];
-    const meta = generateMetadata({ params: { slug } });
+    const meta = await generateMetadata({ params: Promise.resolve({ slug }) });
     assert.strictEqual(
       meta.title,
       `${guide.hero.title} | Career Monke`,

@@ -8,9 +8,9 @@ import { CATEGORY_LANDINGS } from "@/data/guides/categories";
 import { ChevronRight, ArrowRight, ShieldCheck } from "lucide-react";
 
 interface PageProps {
-  params: {
+  params: Promise<{
     category: string;
-  };
+  }>;
 }
 
 export const dynamicParams = false;
@@ -21,7 +21,8 @@ export function generateStaticParams() {
   }));
 }
 
-export function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   const data = CATEGORY_LANDINGS[params.category];
   if (!data) return { title: "Category Landing Not Found" };
 
@@ -31,7 +32,8 @@ export function generateMetadata({ params }: PageProps) {
   };
 }
 
-export default function CategoryLandingPage({ params }: PageProps) {
+export default async function CategoryLandingPage(props: PageProps) {
+  const params = await props.params;
   const data = CATEGORY_LANDINGS[params.category];
 
   if (!data) {

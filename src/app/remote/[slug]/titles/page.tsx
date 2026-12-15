@@ -16,9 +16,9 @@ import {
 } from "lucide-react";
 
 interface PageProps {
-  params: {
+  params: Promise<{
     slug: string;
-  };
+  }>;
 }
 
 export const dynamicParams = false;
@@ -29,7 +29,8 @@ export function generateStaticParams() {
   }));
 }
 
-export function generateMetadata({ params }: PageProps) {
+export async function generateMetadata(props: PageProps) {
+  const params = await props.params;
   const guide = ROLE_GUIDES[params.slug];
   if (!guide) return { title: "Role Guide Not Found" };
 
@@ -39,7 +40,8 @@ export function generateMetadata({ params }: PageProps) {
   };
 }
 
-export default function RoleTitlesPage({ params }: PageProps) {
+export default async function RoleTitlesPage(props: PageProps) {
+  const params = await props.params;
   const guide = ROLE_GUIDES[params.slug];
 
   if (!guide) {

@@ -18,6 +18,7 @@
  */
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import lighthouse from "lighthouse";
@@ -143,6 +144,12 @@ async function main() {
   let targetUrl = opts.url;
   let server = null;
   if (!targetUrl) {
+    // A Cloudflare (CF_PAGES=1) build has no static export, so there is nothing to serve. Say so explicitly and
+    // exit 0 rather than let Lighthouse run against an empty server and crash. This is NOT a pass: no score is measured.
+    if (!existsSync(resolve(ROOT, opts.dir, "index.html"))) {
+      console.log(`SKIPPED-no-export: ${opts.dir}/index.html not found (CF_PAGES build has no static export). No performance score was measured; run a non-CF build, or pass --url, to measure.`);
+      return;
+    }
     const started = await startStaticServer(opts.dir);
     server = started.server;
     const path = budget.url === "/" ? "/" : budget.url;
