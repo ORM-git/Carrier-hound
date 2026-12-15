@@ -200,22 +200,26 @@ describe("honest states: never a percentage", () => {
     // The unstated part keeps its row and says so in words; what it must never do is render as a 0% bar.
     expect(within(bars).getAllByRole("progressbar")).toHaveLength(4);
     expect(within(bars).getByText("Experience")).toBeTruthy();
+    // Owner, 15 Dec: the value slot carries a dash; the words moved to the line under the part.
+    expect(within(bars).getByText("—")).toBeTruthy();
     expect(within(bars).getByText("Not stated")).toBeTruthy();
     const experienceBar = within(bars).getAllByRole("progressbar")
       .find((b) => b.getAttribute("aria-label") === "Experience sub-score")!;
     expect(experienceBar.getAttribute("aria-valuenow")).toBeNull();
-    expect(experienceBar.getAttribute("aria-valuetext")).toBe("Not stated");
+    expect(experienceBar.getAttribute("aria-valuetext")).toBe("—");
   });
 
   it("an unstated tile names the side the scorer recorded, never a guess made here", () => {
     // Owner, 14 Dec: "not stated" alone leaves the reader to work out whether the job or their resume is the missing
     // side. The scorer records it (breakdown.unstated) and the tile repeats it.
+    // Owner, 15 Dec: in the line under the part, in plain words - the value slot itself is a dash, never a sentence.
     show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9, unstated: { experience: "job" } } } });
-    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Not stated by this job")).toBeTruthy();
+    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Posting doesn't list this")).toBeTruthy();
+    expect(within(screen.getByTestId("mobile-pref-score")).queryByText("Not stated by this job")).toBeNull();
     cleanup();
 
     show({ job: { ...job, matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: null, seniority: 100, industry: 100, recency: 9, unstated: { experience: "resume" } } } });
-    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Not stated by your resume")).toBeTruthy();
+    expect(within(screen.getByTestId("mobile-pref-score")).getByText("Your resume doesn't state this")).toBeTruthy();
     cleanup();
 
     // An older row that carries no side keeps the plain words rather than inventing one.
@@ -223,6 +227,23 @@ describe("honest states: never a percentage", () => {
     const plain = screen.getByTestId("mobile-pref-score");
     expect(within(plain).getByText("Not stated")).toBeTruthy();
     expect(within(plain).queryByText("Not stated by this job")).toBeNull();
+    expect(within(plain).queryByText("Posting doesn't list this")).toBeNull();
+  });
+
+  it("shows the job's own level when the reader's side is the one that is unknown", () => {
+    // Owner, 15 Dec: "idhar senior diya he tume fir b zero likha he". The job states Senior in its title, so the tile
+    // shows that fact and where it came from instead of a dash.
+    show({ job: { ...job, title: "Senior CPQ Developer", matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: 50, seniority: null, industry: 100, recency: 9, unstated: { seniority: "resume" } } } });
+    const tile = within(screen.getByTestId("mobile-pref-score"));
+    expect(tile.getByText("Senior")).toBeTruthy();
+    expect(tile.getByText("from the job title")).toBeTruthy();
+    cleanup();
+
+    // A title with no level word states nothing, so the tile keeps the dash rather than inventing "Mid-Senior".
+    show({ job: { ...job, title: "CPQ Developer", matchScore: 74, scoreRevision: "v.p.abc", matchBreakdown: { skills: 100, experience: 50, seniority: null, industry: 100, recency: 9, unstated: { seniority: "resume" } } } });
+    const plainTile = within(screen.getByTestId("mobile-pref-score"));
+    expect(plainTile.queryByText("Mid-Senior")).toBeNull();
+    expect(plainTile.getByText("Your resume doesn't state this")).toBeTruthy();
   });
 
   it("shows no number or bars for Wise when widened or zero-raw, but shows the strict job's number", () => {

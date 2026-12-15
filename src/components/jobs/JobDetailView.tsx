@@ -17,6 +17,7 @@ import React, { useMemo, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { LiveJob, isEarlyApplicant } from "@/lib/jobs/service";
 import { jobFacts } from "@/lib/jobs/jobFacts";
+import { inferJobLevel } from "@/lib/jobs/jobLevel";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { CandidateProfile } from "@/lib/resume/types";
@@ -173,7 +174,9 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 // percent of its own maximum (Role /40, Location /30, Level /20, Job type /10, Recency /5). A separate block from
 // MatchScoreTiles on purpose: the four-column resume tiles row is pinned by scripts/test-job-detail-redesign.ts.
 function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
-  overall: number | null; parts: { label: string; value: number | null; unknownLabel?: string }[]; matchLabel: string; testId: string; className?: string;
+  overall: number | null;
+  parts: { label: string; value: number | null; unknownLabel?: string; valueText?: string; note?: string }[];
+  matchLabel: string; testId: string; className?: string;
 }) {
   // Owner, 14 Dec (second shape): the overall is the headline, and the row under it is the four parts - always four,
   // always the same order, whatever their values. A part the job does not state keeps its tile and shows its own
@@ -198,7 +201,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
         </div>
       </dl>
       <dl className="grid grid-cols-4 gap-1.5 sm:gap-2">
-        {parts.map(({ label, value, unknownLabel }: { label: string; value: number | null; unknownLabel?: string }) => (
+        {parts.map(({ label, value, unknownLabel, valueText, note }: { label: string; value: number | null; unknownLabel?: string; valueText?: string; note?: string }) => (
           <div
             key={label}
             data-testid="match-tile"
@@ -210,9 +213,11 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
                   <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums">{value}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
+              ) : valueText ? (
+                // The job's own level stands in for a part the reader's side cannot answer: a fact, not a gap.
+                <span className="font-semibold text-[13px] sm:text-sm text-[#0F172A]">{valueText}</span>
               ) : unknownLabel ? (
-                // A part the job or the resume does not state says so, in words. A dash reads as "we could not
-                // measure it"; "Not stated" says why.
+                // A dash, never a sentence: the words belong on the line under the tile (owner, 15 Dec).
                 <span className="font-semibold text-[13px] sm:text-sm text-[#94A3B8]">{unknownLabel}</span>
               ) : (
                 <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] text-[#94A3B8]">—</span>
@@ -221,6 +226,11 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
             <dt className="px-0 sm:px-1 pb-2 text-center text-[11px] font-semibold leading-tight truncate text-[#475569]">
               {label}
             </dt>
+            {value === null && note ? (
+              <dd data-testid="match-tile-note" className="px-1 pb-2 -mt-1 text-center text-[11px] leading-tight text-[#94A3B8]">
+                {note}
+              </dd>
+            ) : null}
           </div>
         ))}
       </dl>
@@ -238,16 +248,21 @@ function scoreBasisLine(matchScore: number | null): string {
     : "Nothing in your preferences, resume or skills matched this job.";
 }
 
-function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—" }: { label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string }) {
+function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText, note }: {
+  label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string; valueText?: string; note?: string;
+}) {
   const shown = isUnlocked && value !== null;
   return (
     <div className="text-[#334155]">
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
-          {isUnlocked ? (value !== null ? `${value}%` : unknownLabel) : "••%"}
+          {isUnlocked ? (value !== null ? `${value}%` : valueText ?? unknownLabel) : "••%"}
         </span>
       </div>
+      {value === null && note ? (
+        <div data-testid="sub-score-note" className="text-[11px] leading-tight text-[#94A3B8]">{note}</div>
+      ) : null}
       {/* An unknown part has no value: omit aria-valuenow rather than announcing 0, and say so in words, so a screen
           reader hears "Unknown" instead of "0 percent" for a part nobody recorded. */}
       <div
@@ -475,15 +490,29 @@ export default function JobDetailView({
   // (breakdown.unstated), so the tile repeats that rather than working it out again from what the row happens to
   // carry: a reader told "not stated by your resume" on a job that did state a level is being told something false
   // about their own resume. Falls back to the plain words when the field is absent, which is what an older row sends.
-  const unstatedLabel = (side: "job" | "resume" | undefined): string =>
-    side === "job" ? "Not stated by this job" : side === "resume" ? "Not stated by your resume" : "Not stated";
+  // Owner, 15 Dec: no sentence in the value slot. A part nobody can measure shows a dash, and the plain words
+  // move to the line under it, naming only the side that is actually silent.
+  const unstatedNote = (side: "job" | "resume" | undefined): string =>
+    side === "job" ? "Posting doesn't list this" : side === "resume" ? "Your resume doesn't state this" : "Not stated";
+  // A job that says Senior is a fact about the job, and hiding it behind a dash was his complaint ("idhar senior diya
+  // he tume fir b zero likha he"). When the reader's own level is the silent side, the tile shows the job's level and
+  // says where it came from. "Mid-Senior" is inferJobLevel's fallback for a title with no level word, so it states
+  // nothing and is not shown.
+  const jobTitleLevel = inferJobLevel(job.title || "");
+  const jobStatesLevel = jobTitleLevel !== "Mid-Senior";
   const unstated = job.matchBreakdown?.unstated;
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
-        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: unstatedLabel(unstated?.skills) },
-        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: unstatedLabel(unstated?.experience) },
-        { label: "Seniority", value: job.matchBreakdown.seniority, unknownLabel: unstatedLabel(unstated?.seniority) },
-        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: unstatedLabel(unstated?.industry) },
+        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: "—", note: unstatedNote(unstated?.skills) },
+        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: "—", note: unstatedNote(unstated?.experience) },
+        {
+          label: "Seniority",
+          value: job.matchBreakdown.seniority,
+          unknownLabel: "—",
+          valueText: unstated?.seniority === "resume" && jobStatesLevel ? jobTitleLevel : undefined,
+          note: unstated?.seniority === "resume" && jobStatesLevel ? "from the job title" : unstatedNote(unstated?.seniority),
+        },
+        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: "—", note: unstatedNote(unstated?.industry) },
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -1154,7 +1183,7 @@ export default function JobDetailView({
                         it: under it this card dropped whichever part scored lowest, so the reader saw the number and
                         three quarters of its explanation, and the part they most needed to understand was the missing
                         one. A part the job does not state keeps its row and says so in words. */}
-                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} />)}
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} valueText={(part as any).valueText} note={(part as any).note} />)}
                   </div>
                   ) : (
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
