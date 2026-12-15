@@ -6,6 +6,8 @@ const db = vi.hoisted(() => ({
   jobRows: [] as any[],
   error: null as any,
   signedInUser: null as any,
+  /** Every auth user update the routes make, in order: the tour's start and its clearing are writes worth pinning. */
+  updates: [] as Array<{ id: string; payload: any }>,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
@@ -31,7 +33,15 @@ vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
     ...actual,
     getSupabaseAdminClient: () => ({
       from: () => builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error })),
-      auth: { getUser: async () => ({ data: { user: db.signedInUser } }) },
+      auth: {
+        getUser: async () => ({ data: { user: db.signedInUser } }),
+        admin: {
+          updateUserById: async (id: string, payload: any) => {
+            db.updates.push({ id, payload });
+            return { error: null };
+          },
+        },
+      },
     }),
   };
 });
@@ -77,6 +87,7 @@ beforeEach(async () => {
   db.jobRows = [];
   db.error = null;
   db.signedInUser = null;
+  db.updates = [];
   cf.env = undefined;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
   // The mint limiter is in-process memory keyed by client IP, and every test in this file calls the same helper from
@@ -92,6 +103,22 @@ afterEach(() => {
   for (const k of ENV_KEYS) delete process.env[k];
   cf.env = undefined;
 });
+
+/** A signed-in reader's mint: the branch that records the tour start and signs the seven-card window into the token. */
+async function mintSignedInSession() {
+  process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+  db.signedInUser = { id: "user-window", user_metadata: {} };
+  db.jobRows = IDS.map(jobRow);
+  const { POST } = await import("../demo/session/route");
+  const res = await POST(
+    new Request("https://careermonke.test/api/jobs/demo/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    })
+  );
+  return { res, body: await res.json() };
+}
 
 async function mintSession() {
   const { POST } = await import("../demo/session/route");
@@ -206,6 +233,50 @@ describe("POST /api/jobs/demo/session", () => {
     expect((await res.json()).error).toBe("already_demoed");
   });
 
+  it("records the tour start in the same call that mints, and signs the window into the token", async () => {
+    // Owner, 15 Dec: one writer, one clearer, one reader. The writer is this mint, in the same call that signs the ten
+    // ids; the clearer is /api/demo/post-onboarding; the reader is isDemoTourLive, and it decides how many cards the
+    // token opens so the read route never has to ask who is asking.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: {} };
+    db.jobRows = IDS.map(jobRow);
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(db.updates).toHaveLength(1);
+    const written = db.updates[0].payload.user_metadata.post_onboarding_demo_started_at;
+    expect(typeof written).toBe("string");
+    expect(Number.isFinite(Date.parse(written))).toBe(true);
+    // Merged, not replaced: the account's other metadata survives the write.
+    expect(db.updates[0].payload.user_metadata).not.toHaveProperty("post_onboarding_demo_at");
+  });
+
+  it("clears the tour start in the same write that records the finish", async () => {
+    // One clearer. It clears as it records, so no window can outlive the stamp that says the reader is done.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: { post_onboarding_demo_started_at: "2026-12-15T07:00:00.000Z" } };
+    const { POST } = await import("../../demo/post-onboarding/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/demo/post-onboarding", {
+        method: "POST",
+        headers: { authorization: "Bearer fixture-token" },
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.recorded).toBe(true);
+    expect(db.updates).toHaveLength(1);
+    const written = db.updates[0].payload.user_metadata;
+    expect(typeof written.post_onboarding_demo_at).toBe("string");
+    expect(written.post_onboarding_demo_started_at).toBeNull();
+  });
+
   it("puts a real logo ahead of everything else, then fills the ten", async () => {
     // Owner, 15 Dec: a letter tile on a recognisable employer is what makes the demo look fake, so a hosted logo
     // outranks everything. Owner, same day: the tour shows ten cards, so a row without a logo comes after every real
@@ -301,7 +372,11 @@ describe("GET /api/jobs/demo", () => {
     // Owner, 15 Dec: the tour shows the top six or seven cards fully open - company, logo, place and pay - and the three
     // beyond the window keep the masking every other surface applies. The masking is the payload's job: a masked row
     // carries no place and no pay, so there is nothing in the response to read behind the card.
-    const { body } = await mintSession();
+    //
+    // The window is a signed-in reader's, not a guest's: a guest session carries no count and opens every row, because
+    // the guest demo is the whole tour with nothing masked. The count rides in the token, which the mint signed from
+    // the tour's own state.
+    const { body } = await mintSignedInSession();
     db.jobRows = IDS.map(jobRow).reverse();
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
@@ -318,7 +393,7 @@ describe("GET /api/jobs/demo", () => {
   });
 
   it("opens the row it is asked for, even beyond the window, because that read is the post-pricing return", async () => {
-    const { body } = await mintSession();
+    const { body } = await mintSignedInSession();
     db.jobRows = [jobRow(IDS[8])];
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[8]}`));

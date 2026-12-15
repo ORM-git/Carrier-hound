@@ -14,6 +14,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { createLogger } from "@/lib/observability/logger";
+import { DEMO_TOUR_STARTED_KEY } from "@/lib/demo/demoWindow";
 
 export const runtime = "edge";
 
@@ -53,7 +54,9 @@ export async function POST(request: Request) {
     const now = new Date().toISOString();
     const { error } = await admin.auth.admin.updateUserById(user.id, {
       // Merged, never replaced: this is the account's whole metadata object, not a column.
-      user_metadata: { ...metadata, post_onboarding_demo_at: now },
+      // The tour's start is cleared in this same write: one clearer, and it clears as it records the finish, so no
+      // window can outlive the stamp that says the reader is done.
+      user_metadata: { ...metadata, post_onboarding_demo_at: now, [DEMO_TOUR_STARTED_KEY]: null },
     });
     if (error) {
       log.warn("post-onboarding demo: write failed", { error: error.message });
