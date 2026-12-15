@@ -1463,6 +1463,67 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a continued page whose tail read fails advances the cursor instead of returning the one it was given", async () => {
+      // Owner, 15 Dec: a page never returns the cursor it received. Echoing it on a failed tail read made one slow
+      // read a permanent re-serve - four pages, 25 distinct rows, the client asking for the next page and getting this
+      // one again. The rows in hand are a prefix, so the anchor advances past the last one actually served and the
+      // body says the page is degraded.
+      const day = 86_400_000;
+      const recent = (i: number) => new Date(Date.now() - i * day).toISOString();
+      // Twelve rows and a page of ten: page one is full, so the tail only has to answer on page two - which is the
+      // continued page this test is about.
+      const rows = Array.from({ length: 12 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        company: `Co ${i}`, company_id: `co_${i}`, category: "engineering", job_type: "full-time",
+        remote_eligibility: null, country_code: "IN", country: "India", location: "Bengaluru, India",
+        status: "active", is_active: true, verified: true, created_at: recent(1),
+        salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "₹10L - ₹15L",
+        apply_url: `https://careers.example.com/${i}`, description: `Description ${i}`, skills: ["Python"], logo_url: null,
+        title: `Junior Engineer ${i + 1}`, remote: true, remote_scope: "worldwide", posted_at: recent(1),
+      }));
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      try {
+        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=10&sortBy=match&level=entry&workModel=remote";
+        const first = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
+        expect(typeof first.nextCursor).toBe("string");
+        tailRead.fail = true;
+        const second = await (await recommendedRoute(req(`${url}&cursor=${encodeURIComponent(first.nextCursor)}`, "tok-user-no-answers"))).json();
+        expect(second.nextCursor).not.toBe(first.nextCursor);
+        expect(typeof second.nextCursor).toBe("string");
+        expect(second.degraded).toBe("tail-unavailable");
+        // And the next request moves forward rather than repeating the page it just got.
+        const third = await (await recommendedRoute(req(`${url}&cursor=${encodeURIComponent(second.nextCursor)}`, "tok-user-no-answers"))).json();
+        const secondIds = new Set((second.jobs || []).map((j: any) => j.id));
+        expect((third.jobs || []).filter((j: any) => secondIds.has(j.id)).length).toBe(0);
+      } finally {
+        process.env.TIER_CONTINUATION_ENABLED = "false";
+        tailRead.fail = false;
+      }
+    }, 25000);
+
+    it("a page that serves nothing and whose tail read fails ends the list instead of asking again", async () => {
+      // Owner, 15 Dec: a short honest page beats an infinite one. With no rows in hand there is no position to advance
+      // to, so the answer is the end of the list - no cursor, hasNextPage false - not the incoming cursor again.
+      state.tables.jobs = [];
+      state.tables.jobs_public = [];
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      try {
+        const cursor = encodeFeedTailCursor({ at: "2020-01-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000999" });
+        tailRead.fail = true;
+        const body = await (await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=10&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        )).json();
+        expect(body.jobs.length).toBe(0);
+        expect(body.nextCursor).toBeUndefined();
+        expect(Boolean(body.hasNextPage)).toBe(false);
+      } finally {
+        process.env.TIER_CONTINUATION_ENABLED = "false";
+        tailRead.fail = false;
+      }
+    }, 25000);
+
     it("a deadline answer keeps the cursor it was called with, so the walk is not moved past rows nobody served", async () => {
       // Owner, 14 Dec: the deadline answer's rows were never part of the ranked walk, so anchoring the next request at
       // their last row either re-served a band the walk had passed or skipped one. The answer now hands back the cursor

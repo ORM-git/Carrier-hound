@@ -2353,6 +2353,9 @@ async function getHandler(
     }
     return respond({
       jobs: formattedJobs,
+      // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
+      // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
+      ...(tailFailed || cursorTerminalFailed ? { degraded: "tail-unavailable" } : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
@@ -2405,17 +2408,22 @@ async function getHandler(
                 if (lastServed) {
                   return { nextCursor: encodeFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }) };
                 }
-                const incoming = searchParams.get("cursor");
-                return incoming ? { nextCursor: incoming } : {};
+                // Owner, 15 Dec: a page that served nothing and whose terminal read did not answer ends the list. Echoing
+                // the cursor it was called with turned one failed read into a permanent re-serve - the client cannot tell
+                // "same position, try again" from "next page", so it kept asking and got the same rows back forever.
+                return {};
               }
               if (tailFailed) {
-                // The tail that would have filled this page did not answer. The rows in hand are a prefix, not the end.
-                // On a continued page the anchor stays where this request started, so the next request re-asks the
-                // same position and the tail either fills it or honestly ends the list; advancing here is how a slow
-                // read lost rows. On page one there is no position to keep, so the rows in hand anchor the next
-                // request and the reader can still go on.
-                const incoming = searchParams.get("cursor");
-                if (incoming) return { nextCursor: incoming };
+                // The tail that would have filled this page did not answer. The rows in hand are a prefix, not the end,
+                // so the anchor advances past the last row actually served and the response says it is degraded.
+                //
+                // Owner, 15 Dec: this used to hand back the cursor it was called with on a continued page, "so the next
+                // request re-asks the same position". That is a permanent re-serve, not a retry: a client cannot tell a
+                // repeated cursor from a new one, so it asked for the next page and got this one again, indefinitely -
+                // measured as four pages, 25 distinct rows, every page carrying the same cursor. A page never returns
+                // the cursor it received; the protection the echo was there for (a slow tail must not lose rows) is
+                // kept by trying the tail once and advancing only when it fails, with the degradation recorded in the
+                // body instead of being hidden behind a cursor that does not move.
                 const lastServedRow = paginatedJobs[paginatedJobs.length - 1];
                 return lastServedRow
                   ? { nextCursor: encodeFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }) }

@@ -19,7 +19,10 @@ export function encodeFeedTailCursor(c: FeedTailCursor): string {
 
 export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null {
   if (!raw || typeof raw !== "string") return null;
-  const parts = raw.split("|");
+  // A cursor that travels through a URL or a query parser can arrive with the timestamp's "+" turned into a space.
+  // Rejecting that read as "no cursor" and silently serving page one again is how a feed repeats itself, so the
+  // space is put back before the timestamp is validated.
+  const parts = raw.replace(/ (\d{2}:?\d{2})$/, "+$1").split("|");
   if (parts.length !== 3 || parts[0] !== FEED_TAIL_TAG) return null;
   const at = parts[1] ? parts[1] : null;
   if (at !== null && !FEED_TAIL_TS.test(at)) return null;
