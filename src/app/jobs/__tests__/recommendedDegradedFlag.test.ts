@@ -3,8 +3,8 @@ import { getLiveJobs } from "@/lib/jobs/service";
 
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => { throw new Error("no client in test"); } }));
 
-const run = async (body: unknown) => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200 })));
+const run = async (body: unknown, headers: Record<string, string> = {}) => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers })));
   return getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
 };
 
@@ -40,6 +40,30 @@ describe("recommended path: degraded 200", () => {
     expect(r.error).toBeUndefined();
     expect(r.jobs).toHaveLength(25);
   });
+  // Owner, 16 Dec: a degraded answer that carries rows has to name its cause, or the event it produces cannot be acted
+  // on. Two things travel with it now: the reason, taken from the server's own header when the body did not name one,
+  // and the route's own phase durations.
+  it("carries the route's phase durations with a degraded answer, and only with one", async () => {
+    const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
+    const timing = "prepool;dur=81, pool;dur=8001, strict;dur=8020, total;dur=8100";
+    const degraded = await run({ jobs, totalCount: 400, degraded: "pool-timeout" }, { "server-timing": timing });
+    expect(degraded.serverTiming).toBe(timing);
+    expect(degraded.degradedReason).toBe("pool-timeout");
+
+    // A healthy answer carries no marks: the field exists to explain a degraded one, not to ride every response.
+    const healthy = await run({ jobs, totalCount: 400 }, { "server-timing": timing });
+    expect(healthy.serverTiming).toBeUndefined();
+    expect(healthy.isDegraded).toBe(false);
+  });
+
+  it("names the reason from the server header when the body does not carry a name", async () => {
+    const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
+    // The shape that produced "degraded answer carried 25 rows: unnamed": degraded, but not by a string in the body.
+    const r = await run({ jobs, totalCount: 400, degraded: true }, { "x-cm-degraded": "pool-timeout" });
+    expect(r.isDegraded).toBe(true);
+    expect(r.degradedReason).toBe("pool-timeout");
+  });
+
   // Owner, 14 Dec: the two fallbacks need two different signals. A deadline fallback never ranked anything, so the
   // page says so in its notice and offers the retry. A pool fallback that widened the list carries ranked, scored rows
   // that mark themselves, so it must raise no notice at all - before this, every degraded answer with rows did.
