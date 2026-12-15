@@ -410,6 +410,7 @@ export async function POST(req: Request) {
         transactionKey: paymentId,
         reason: "not_captured",
         env: await getCloudflareEnv(),
+        supabaseClient: supabaseAdmin,
       });
       return NextResponse.json(
         { error: `Payment is not captured (status: ${rzpPayment.status})`, code: "PAYMENT_NOT_CAPTURED" },
@@ -532,7 +533,7 @@ export async function POST(req: Request) {
     // through already_paid / ORDER_INVALID_STATE above, so payment_completed lands exactly once per order.
     if (!(fulfilRes as any).already_paid) {
       const paidPlan = orderRow.addon_code || orderRow.plan_code || null;
-      await capturePaymentEvent({
+      const capture = await capturePaymentEvent({
         distinctId: user.id,
         event: "payment_completed",
         plan: paidPlan,
@@ -543,7 +544,16 @@ export async function POST(req: Request) {
         transactionKey: orderRow.provider_order_id || orderId,
         personProperties: paymentPersonProperties(paidPlan, new Date()),
         env: await getCloudflareEnv(),
+        supabaseClient: supabaseAdmin,
       });
+      if (!capture.ok) {
+        log.warn("payment_completed not accepted by PostHog", {
+          orderId: orderRow.provider_order_id || orderId,
+          code: capture.code,
+          reason: capture.reason,
+          failedEventId: capture.failedEventId,
+        });
+      }
     }
 
     if (serverMode === "test") {
