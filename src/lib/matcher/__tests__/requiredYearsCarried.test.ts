@@ -43,12 +43,22 @@ const baseJob = {
 const scoreWith = (over: Record<string, unknown>) =>
   computeFitDiagnostics(candidate, { ...toFitInput({ ...baseJob, description: STATES_EIGHT_YEARS }), ...over } as any).score;
 
+// The two readers the defect actually moved: a senior (the requirement vanished, so the score went up) and a graduate
+// (the stated figure was what earned the points, so it went down). Same row, both profiles.
+const senior: any = { ...candidate, headline: "Senior Backend Engineer", summary: "Ten years",
+  experience: [{ id: "1", company: "X", role: "Engineer", startDate: "2014", endDate: "Present", bullets: ["a"], needsReview: false }] };
+const graduate: any = { ...senior, headline: "Graduate Software Engineer", summary: "New grad", experience: [] };
+
 describe("the years a posting states travel with the row", () => {
   const fromText = scoreWith({});
 
-  it("carrying the figure scores the same as reading it out of the description", () => {
-    const carried = scoreWith({ description: "", requiredYearsMin: 8 });
-    expect(carried).toBe(fromText);
+  it("carrying the figure scores the same as reading it out of the description, for a senior and for a graduate", () => {
+    for (const profile of [senior, graduate]) {
+      const text = computeFitDiagnostics(profile, toFitInput({ ...baseJob, description: STATES_EIGHT_YEARS }) as any);
+      const carried = computeFitDiagnostics(profile, { ...toFitInput({ ...baseJob, description: "" }), requiredYearsMin: 8 } as any);
+      expect(carried.score).toBe(text.score);
+      expect(carried.matchedSkills).toEqual(text.matchedSkills);
+    }
   });
 
   it("control: dropping the description WITHOUT the figure moves the score", () => {
