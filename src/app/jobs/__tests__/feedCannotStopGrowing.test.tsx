@@ -85,4 +85,23 @@ describe("a feed with more rows than one page cannot stop growing", () => {
     const cursorless = h.calls.slice(1).filter((c: any) => !c.cursor);
     expect(cursorless).toHaveLength(0);
   });
+
+  // Owner, 15 Dec, measured live at 1280x720: the walk stopped at 205 cards and no Load More control ever rendered on
+  // desktop, because the button only existed for an error or a paused chain. A stopped chain now always has a control.
+  it("offers the same Load More control on desktop when the chain is idle and the feed can still load", async () => {
+    h.desktop = true; // 1280x720, the width the live walk stopped at
+    h.transport = async ({ page: p }: any) => ({ ...page(jobs(range((p - 1) * 25 + 1, p * 25)), true), nextCursor: `c${p}` });
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+
+    const button = screen.getByRole("button", { name: "Load More Verified Positions" });
+    const before = h.calls.length;
+    fireEvent.click(button);
+    await flush(20);
+    await idle();
+    expect(h.calls.length).toBeGreaterThan(before);
+    expect(cards()).toBeGreaterThan(25);
+  });
 });

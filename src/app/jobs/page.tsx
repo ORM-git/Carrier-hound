@@ -4121,7 +4121,12 @@ function JobsPageInner() {
                         </p>
                       )}
                       {/* Load More Pagination: strictly scoped to tabs with active server-side pagination.
-                          Scrolling auto-loads via the sentinel; a button appears only for error or paused recovery. */}
+                          Scrolling auto-loads via the sentinel; the same button is the recovery control for an error or a
+                          paused chain, and on desktop it is also the way forward when the chain is simply idle and the
+                          feed can still load. A reader whose automatic continuation has stopped - for any reason - is
+                          never left at the bottom of the list with nothing to press (owner, 15 Dec, measured live at
+                          1280x720: the walk stopped at 205 cards and no control ever rendered). Same component, same
+                          label, same styling; it is a safety net, not the cure. */}
                       {showLoadMoreTail && (
                         // overflow-anchor:none: otherwise scroll anchoring keeps this block in view as cards are
                         // inserted above it, the sentinel stays visible and pages chain-load.
@@ -4139,7 +4144,7 @@ function JobsPageInner() {
                             </p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
-                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused)) && (
+                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || (!loadingMore && !loadingJobs && canLoadMore))) && (
                             <button
                               type="button"
                               onClick={handleLoadMore}
