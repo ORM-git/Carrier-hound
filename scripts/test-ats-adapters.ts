@@ -325,7 +325,18 @@ async function runTests() {
     const snakeJobs = await new WorkableAdapter().fetchJobs(workableSource);
     assert(snakeJobs.length === 1, 'Workable snake_case fixture returns 1 job');
     assert(Boolean(snakeJobs[0].posted_at), 'Workable maps published_on/created_at to posted_at');
-    assert(String(snakeJobs[0].posted_at).startsWith('2026-11-25'), 'Workable posted_at is the published_on date');
+    assert(String(snakeJobs[0].posted_at).startsWith('2026-11-25'), 'Workable posted_at is the created_at date');
+    WORKABLE_FIXTURE.jobs = saved.jobs;
+  }
+  // created_at wins when both are present: published_on is bumped by an edit or a republish (measured 15 Dec 2026:
+  // 2 of 5,596 postings moved their published_on to the day of observation while created_at stayed months old), so a
+  // row that carries both must be dated from created_at.
+  {
+    const saved = WORKABLE_FIXTURE;
+    WORKABLE_FIXTURE.jobs = [{ ...(saved.jobs as any)[0], publishedOn: undefined, published: undefined, published_on: '2026-12-14', created_at: '2026-03-03' }];
+    const bumped = await new WorkableAdapter().fetchJobs(workableSource);
+    assert(bumped.length === 1, 'Workable bumped-published_on fixture returns 1 job');
+    assert(String(bumped[0].posted_at).startsWith('2026-03-03'), 'Workable posted_at follows created_at, not a bumped published_on', bumped[0].posted_at);
     WORKABLE_FIXTURE.jobs = saved.jobs;
   }
 
