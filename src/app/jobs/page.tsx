@@ -733,9 +733,16 @@ function JobsPageInner() {
     // Only the funnel being dark sends a guest to the sign-up path. Every other failure stays on the demo with a line,
     // so a mismatch between what the demo asked for and what the server has can never quietly become "sign up".
     if (demoFeed.status === "unavailable") {
+      // Owner, 15 Dec: a signed-in reader must never be asked to sign up. The demo routes answer 401 signed_in for
+      // them, which lands here - and this branch used to send them to /signup, which is the "Join Career Monke free"
+      // sheet the verifier saw over a blank feed before onboarding took them. The signed-in redirect below is the
+      // only thing a session should get from this page.
       router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
       return;
     }
+    // The server said there is a session: the redirect below is the only thing a signed-in reader gets from /demo,
+    // and the sign-up sheet is never one of them.
+    if (demoFeed.status === "signed_in") return;
     if (demoFeed.status === "ready") {
       setDemoNotice("");
       return;
@@ -2807,6 +2814,10 @@ function JobsPageInner() {
     setUpgradeJobId(blockedId);
   }, [selectedJob, canOpenJobDetail, planUnknown]);
 
+  // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
+  // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's
+  // own path (Done, or a tap on a card) still ends the demo; this only hides the overlay.
+  const [demoTourClosed, setDemoTourClosed] = useState(false);
   // A tap that arrives while the billing read is still in the air is never answered with a guess: it waits for the
   // plan, shows the detail skeleton meanwhile, and then takes the branch the answer earns. Owner, 15 Dec: the detail
   // is Pro's alone, so "unknown" may not fall through to the listing (that was the leak), and it may not fall through
@@ -4239,7 +4250,7 @@ function JobsPageInner() {
         <JobsProductTour
           isActive={
             demo
-              ? demoPhase === "tour" && demoFeed.status === "ready"
+              ? demoPhase === "tour" && demoFeed.status === "ready" && !demoTourClosed
               : postDemo === "tour"
                 // Same rule as the guest demo: the tour only starts once its rows are on screen, so it can never
                 // activate against an empty feed and complete into the pricing hand-off.
@@ -4247,7 +4258,7 @@ function JobsPageInner() {
                 : tourActive && !welcomeOpen
           }
           onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
-          onExit={demo ? endDemoTour : postDemo === "tour" ? endPostDemo : endTour}
+          onExit={demo ? () => setDemoTourClosed(true) : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
         />

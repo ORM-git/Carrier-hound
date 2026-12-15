@@ -359,8 +359,12 @@ export default function JobsProductTour({
     <div
       role="dialog"
       aria-label="Guided Product Tour"
-      aria-modal="true"
-      className="fixed inset-0 z-50 pointer-events-auto"
+      // Owner, 15 Dec (found live at 390 by the verifier): the overlay covered the whole viewport, so a first-time
+      // visitor who tapped "Get started" or "Log in" while the tour was open got nothing - the backdrop took the
+      // pointer and the page read as an empty, dimmed feed. The header is 56px (top-14): the overlay now starts below
+      // it, so the nav stays tappable throughout the tour. aria-modal follows that - it is no longer a trap.
+      aria-modal="false"
+      className="fixed inset-x-0 bottom-0 top-14 z-50 pointer-events-auto"
     >
       {/* Target spotlight cutout - none when the tour had nothing to anchor on. */}
       {targetRect && !centred && (

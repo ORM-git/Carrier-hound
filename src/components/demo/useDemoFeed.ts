@@ -29,7 +29,7 @@ import type { DemoPhase } from "@/lib/demo/demoFunnel";
  * no active rows, `rate_limited` is the mint limit, `error` is anything else. The page returns a guest to the category
  * step for those, never to sign-up.
  */
-export type DemoFeedStatus = "idle" | "loading" | "ready" | "empty" | "rate_limited" | "unavailable" | "error";
+export type DemoFeedStatus = "idle" | "loading" | "ready" | "empty" | "rate_limited" | "unavailable" | "signed_in" | "error";
 
 export interface DemoFeed {
   /** The ten rows the tour renders. Empty outside the tour phase. */
@@ -164,8 +164,12 @@ export function useDemoFeed(input: {
             setRetryAfterSeconds(readRetryAfter(payload));
             return;
           }
-          // 404 not_found is the flag off; 401 is a signed-in reader. Both mean: no demo here.
-          if (res.status === 401) return setStatusSafe("unavailable");
+          // 404 not_found is the flag off; 401 is a signed-in reader, which is a different state and must not be
+          // mistaken for it. Owner, 15 Dec: the two used to collapse into "unavailable", and the page's fallback for
+          // that pushed /signup - so a signed-in reader was shown the "Join Career Monke free" sheet. The server
+          // saying "you have a session" is the one thing that can settle this without racing the client's own
+          // session read.
+          if (res.status === 401) return setStatusSafe("signed_in");
           if (res.status === 404 && code !== "no_demo_jobs") return setStatusSafe("unavailable");
           if (code === "no_demo_jobs") return setStatusSafe("empty");
           return setStatusSafe("error");
