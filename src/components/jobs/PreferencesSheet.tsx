@@ -32,6 +32,7 @@ import {
   preferencesFromDraft,
   summarize,
   validateDraft,
+  defaultSalaryCurrency,
   type PreferenceGroup,
   type PreferencesDraft,
 } from "@/lib/preferences/model";
@@ -82,6 +83,9 @@ const DATE_OPTIONS: Array<{ id: DatePostedWindow | null; label: string }> = [
 const SALARY_MAX: Record<string, number> = { USD: 500000, EUR: 300000, GBP: 300000, INR: 10000000 };
 const SALARY_STEP: Record<string, number> = { USD: 5000, EUR: 5000, GBP: 5000, INR: 50000 };
 const CURRENCIES = ["USD", "INR", "EUR", "GBP"];
+// Which field the blocked-save banner names first (owner, 15 Dec): "Fix the highlighted fields" told a reader nothing,
+// and the highlighted field was often in a group they had scrolled past.
+const BLOCKING_FIELD_ORDER = ["minSalary", "salaryCurrency", "requiredYears", "skills", "industries", "companyTypes", "companies"] as const;
 
 // Sheet-local level labels matching the reference layout. The shared EXPERIENCE_LEVEL_LABELS stays
 // untouched: it feeds other surfaces (filter bar, drawer, welcome) outside this change.
@@ -566,6 +570,7 @@ export default function PreferencesSheet({
   }, [isOpen, rolePickerOpen]);
 
   const validation = validateDraft(draft);
+  const bannerError = BLOCKING_FIELD_ORDER.map((k) => validation.errors[k]).find((v): v is string => Boolean(v));
   const conflicts = companyConflicts(draft);
   const draftCount = activeCount(draft, constraintsApplied, advancedAvailable);
   const counts = groupCounts(draft, constraintsApplied, advancedAvailable);
@@ -600,6 +605,11 @@ export default function PreferencesSheet({
   }
 
   const set = <K extends keyof PreferencesDraft>(key: K, value: PreferencesDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  // The currency select is the one field the reader never touches, and it used to block the whole update (owner,
+  // 15 Dec). An amount takes the country's currency at the moment it is entered; a currency the reader did pick is
+  // never overwritten.
+  const setMinSalary = (value: number | null) =>
+    setDraft((d) => ({ ...d, minSalary: value, salaryCurrency: d.salaryCurrency || (value && value > 0 ? defaultSalaryCurrency(d.countryCode) : d.salaryCurrency) }));
   const toggleIn = <T extends string>(list: T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 
   const handleUpdate = async () => {
@@ -896,7 +906,7 @@ export default function PreferencesSheet({
             <p role="alert" className="border-b border-rose-200 bg-rose-50 px-5 py-2.5 text-[13px] font-medium text-rose-700">{saveError}</p>
           )}
           {showErrors && !validation.ok && (
-            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{validation.errors.companies || "Fix the highlighted fields before updating."}</p>
+            <p role="alert" className="border-b border-amber-200 bg-amber-50 px-5 py-2.5 text-[13px] font-medium text-amber-800">{bannerError || "Fix the highlighted fields before updating."}</p>
           )}
         </div>
 
@@ -1155,7 +1165,7 @@ export default function PreferencesSheet({
                   <FieldLabel
                     id="pref-salary-label"
                     action={<LabelClear show={draft.minSalary != null} label="minimum salary" onClear={() => set("minSalary", null)} text="Clear All" />}
-                    help="Annual amount. Jobs listing a lower pay in the same currency rank lower; hourly and monthly pay is converted to a year, other currencies are never converted, and jobs without pay info stay in."
+                    help="Annual amount. Jobs listing a lower pay rank lower; pay in another currency and hourly or monthly pay is converted to a year, and jobs without pay info stay in."
                   >
                     Minimum annual salary <span className="ml-1">{draft.minSalary && currency ? formatMoney(draft.minSalary, currency) : draft.minSalary ? draft.minSalary.toLocaleString() : "Any"}</span>
                   </FieldLabel>
@@ -1166,7 +1176,7 @@ export default function PreferencesSheet({
                     max={sliderMax}
                     step={sliderStep}
                     value={Math.min(draft.minSalary ?? 0, sliderMax)}
-                    onChange={(e) => set("minSalary", Number(e.target.value) || null)}
+                    onChange={(e) => setMinSalary(Number(e.target.value) || null)}
                     aria-valuetext={draft.minSalary ? `${currency ? formatMoney(draft.minSalary, currency) : draft.minSalary} per year` : "No minimum"}
                     className="h-11 w-full appearance-none rounded-full bg-transparent [&::-webkit-slider-runnable-track]:h-2 [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:bg-[#E3E7EF] [&::-webkit-slider-thumb]:-mt-[9px] [&::-webkit-slider-thumb]:h-[26px] [&::-webkit-slider-thumb]:w-[26px] [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[2.5px] [&::-webkit-slider-thumb]:border-[#0B1437] [&::-webkit-slider-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)] [&::-webkit-slider-thumb]:shadow-md [&::-moz-range-track]:h-2 [&::-moz-range-track]:rounded-full [&::-moz-range-track]:bg-[#E3E7EF] [&::-moz-range-thumb]:h-[21px] [&::-moz-range-thumb]:w-[21px] [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[2.5px] [&::-moz-range-thumb]:border-[#0B1437] [&::-moz-range-thumb]:bg-[radial-gradient(circle,#0B1437_0_3.5px,#fff_4px)]"
                   />
@@ -1197,7 +1207,7 @@ export default function PreferencesSheet({
                       step={sliderStep}
                       value={draft.minSalary ?? ""}
                       placeholder="No minimum"
-                      onChange={(e) => set("minSalary", e.target.value === "" ? null : Number(e.target.value))}
+                      onChange={(e) => setMinSalary(e.target.value === "" ? null : Number(e.target.value))}
                       aria-invalid={Boolean(showErrors && validation.errors.minSalary)}
                       aria-describedby="pref-salary-error"
                       className="h-11 min-w-0 flex-1 rounded-xl border border-[#C5CCDA] aria-[invalid=true]:border-rose-500 aria-[invalid=true]:ring-2 aria-[invalid=true]:ring-rose-200 bg-white px-3 text-[16px] sm:text-[14px] focus:border-[#1C41BA] focus:outline-none focus:ring-2 focus:ring-[#DCE5FF]"
