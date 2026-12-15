@@ -96,6 +96,22 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
   });
 
+  it("phone, signed in: the same sheet and the same locks, not the preferences editor", async () => {
+    // Measured on live 15 Dec: a signed-in Free reader's Filters tap opened the preferences editor, which has no locks -
+    // Job type = Contract saved, the badge went 2 to 3, the feed filtered, no paywall - while the same eight fields are
+    // Pro on desktop. The tap now opens the sheet that already draws them.
+    h.desktop = false;
+    h.user = { id: "phone-free", email: "phone-free@fixture.test" };
+    await mount();
+    fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
+    await flush();
+
+    expect(screen.getByRole("button", { name: "Job type: Pro feature" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Job type: Pro feature" }));
+    await flush();
+    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
+  });
+
   it("phone: the sheet opens with the category live and every other field a lock that opens the paywall", async () => {
     h.desktop = false;
     await mount();

@@ -2,12 +2,30 @@
 // Owner, 14 Dec: the phone's category rows must reach the same `?category=` filter the All Filters drawer writes.
 // Before this, picking a titleless category saved a preference that only re-ranked the feed, so the reader saw the
 // same jobs in a different order and had no way to remove the filter. One mechanism, not two.
+//
+// Owner, 15 Dec: the pick is the phone filter sheet's own row now (PhoneVideoFilters), not the preferences sheet's
+// list. The row opens a second stage of the same dialog - a picker named for the field it picks - the pick lands in
+// the sheet's draft, and Update is what applies it to the page. So the harness carries a category catalog: the sheet
+// reads useCategoryCatalog for its options, and without one the picker is empty and the pick cannot be expressed.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 const saved = vi.hoisted(() => [] as Array<{ prefs: any; userId: string }>);
+
+// The category list at the hook boundary. The list is the data's, not this page's - the real hook reads it from
+// GET /api/jobs/categories - so it is stubbed to the two categories this file picks between. Shape is the hook's own
+// contract: options/loading/degraded/approximate.
+const catalog = vi.hoisted(() => ({
+  options: [
+    { id: "retail", label: "Retail", count: 12 },
+    { id: "engineering", label: "Engineering", count: 40 },
+  ],
+  loading: false,
+  degraded: false,
+  approximate: false,
+}));
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => {
@@ -26,6 +44,7 @@ vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigatio
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+vi.mock("@/components/jobs/useCategoryCatalog", () => ({ useCategoryCatalog: () => catalog }));
 
 import JobsPage from "@/app/jobs/page";
 
@@ -41,9 +60,45 @@ const basePrefs = {
   updatedAt: "2026-12-14T00:00:00.000Z",
 };
 
-const openSheet = async () => {
+// The page writes its filters to the URL through router.replace; the harness router is wired to do the same here, so
+// these assertions read the page's real URL rather than the last call it happened to make.
+const lastUrl = () => window.location.pathname + window.location.search;
+
+const openFilterSheet = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
-  await flush(3);
+  await flush(4);
+};
+
+// The sheet's category row. Its group header names the section it heads, and the row that opens the option list is
+// the one inside that section - the sheet draws one "Add" per pickable field, so the section is what says which.
+const categoryRow = () => {
+  const dialog = within(screen.getByRole("dialog", { name: "Filter positions" }));
+  const section = dialog.getByRole("button", { name: /^Job category/ }).closest("section");
+  if (!section) throw new Error("the sheet's Job category group is not on screen");
+  return within(section);
+};
+
+// Row -> picker. The picker is the second stage of the same dialog, named for the field being picked.
+const openCategoryPicker = async () => {
+  fireEvent.click(categoryRow().getByRole("button", { name: /^(Add|Change)$/ }));
+  await flush(2);
+  return within(screen.getByRole("dialog", { name: "Job category" }));
+};
+
+// Pick an option, then come back to the sheet without applying: the sheet's Update is what commits the draft.
+const pickCategory = async (label: string) => {
+  const picker = await openCategoryPicker();
+  fireEvent.click(picker.getByRole("button", { name: label }));
+  await flush();
+  // The pick registered on the option itself before anything is applied.
+  expect(picker.getByRole("button", { name: label }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Back to filters" }));
+  await flush();
+};
+
+const applySheet = async () => {
+  fireEvent.click(screen.getByRole("button", { name: "Update" }));
+  await flush(4);
 };
 
 beforeAll(installBrowserStandIns);
@@ -52,6 +107,7 @@ beforeEach(() => {
   saved.length = 0;
   localStorage.clear();
   window.history.replaceState(null, "", "/jobs");
+  h.router.replace.mockImplementation((u: string) => window.history.replaceState(null, "", u));
   h.desktop = false; // 390px phone
   h.user = { id: "fx-pro", email: "pro@example.invalid" };
   h.isPro = true;
@@ -60,26 +116,29 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, "", "/jobs");
 });
 
 describe("a phone category pick applies the page's category filter", () => {
   it("writes ?category=, counts as one active filter, and sends the category on the feed request", async () => {
     render(<JobsPage />);
     await flush();
-    await openSheet();
+    await openFilterSheet();
 
-    // Before the pick: no category filter, nothing counted on the trigger.
-    expect(h.router.replace.mock.calls.some(([u]) => String(u).includes("category="))).toBe(false);
+    // Before the pick: no category filter in the URL, nothing counted, and the row is empty.
+    expect(lastUrl()).not.toContain("category=");
     expect(screen.getByRole("button", { name: "Job category filter: All" })).toBeTruthy();
+    expect(categoryRow().getByRole("button", { name: "Add" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
-    await flush(2);
-    const rows = within(screen.getByRole("group", { name: "Categories" }));
-    fireEvent.click(rows.getByRole("checkbox", { name: "Retail" }));
-    await flush();
+    await pickCategory("Retail");
+    // The row behind the picker carries the pick, and nothing has been applied yet.
+    expect(categoryRow().getByText("Retail")).toBeTruthy();
+    expect(lastUrl()).not.toContain("category=");
 
-    // 1. The URL param - the same one the All Filters drawer writes (the page writes it through router.replace).
-    await waitFor(() => expect(h.router.replace.mock.calls.some(([u]) => String(u).includes("category=retail"))).toBe(true));
+    await applySheet();
+
+    // 1. The URL param - the same one the All Filters drawer writes.
+    await waitFor(() => expect(lastUrl()).toContain("category=retail"));
     // 2. The filter bar's category control shows the pick, the same chip the All Filters drawer sets.
     await waitFor(() => expect(screen.getByRole("button", { name: "Job category filter: retail" })).toBeTruthy());
     // 3. The feed request is a hard category filter, not a re-rank.
@@ -87,26 +146,40 @@ describe("a phone category pick applies the page's category filter", () => {
     // 4. Nothing was written to the saved preferences: the row is a filter now, not a stored preference.
     expect(saved).toHaveLength(0);
     expect(h.prefs.categories).toEqual([]);
+    // 5. One applied filter, counted once. Two surfaces say so on the phone: the sheet's own header count, and the
+    // Filters badge staying clear - for a signed-in reader that badge counts saved preferences, and this pick is a
+    // filter, not a saved preference (the All Filters drawer's own count is activeFilterGroupCount, covered by
+    // src/lib/jobs/__tests__/activeFilterCount.test.ts).
+    await openFilterSheet();
+    expect(screen.getByLabelText("1 selected filters")).toBeTruthy();
+    const trigger = within(screen.getByRole("button", { name: "Open filter settings" }));
+    expect(trigger.queryByText(/^\d+$/)).toBeNull();
   });
 
-  it("reopens the sheet with the applied row checked, and picking it again clears the filter", async () => {
+  it("reopens the sheet with the applied row checked, and clearing the row removes the filter", async () => {
     window.history.replaceState(null, "", "/jobs?category=retail");
     render(<JobsPage />);
     await flush();
-    await openSheet();
-    fireEvent.click(screen.getByRole("button", { name: /Choose job functions|Add job function/ }));
-    await flush(2);
-    const rows = within(screen.getByRole("group", { name: "Categories" }));
-    expect((rows.getByRole("checkbox", { name: "Retail" }) as HTMLInputElement).checked).toBe(true);
+    await openFilterSheet();
 
-    const before = h.router.replace.mock.calls.length;
-    fireEvent.click(rows.getByRole("checkbox", { name: "Retail" }));
+    // The row shows what is applied - the category's label, not an empty "Add".
+    expect(categoryRow().getByText("Retail")).toBeTruthy();
+    expect(categoryRow().getByRole("button", { name: "Change" })).toBeTruthy();
+    // and the option list opens with Retail as the selected option.
+    const picker = await openCategoryPicker();
+    expect(picker.getByRole("button", { name: "Retail" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Back to filters" }));
     await flush();
-    await waitFor(() =>
-      expect(
-        h.router.replace.mock.calls.slice(before).some(([u]) => String(u).startsWith("/jobs") && !String(u).includes("category="))
-      ).toBe(true)
-    );
+
+    // Clearing the same row. The picker is single-select, so the row's own remove control is how a category comes
+    // off; Update is still what drops it from the page.
+    fireEvent.click(categoryRow().getByRole("button", { name: "Remove Job category" }));
+    await flush();
+    expect(categoryRow().queryByText("Retail")).toBeNull();
+    await applySheet();
+
+    await waitFor(() => expect(lastUrl().startsWith("/jobs")).toBe(true));
+    await waitFor(() => expect(lastUrl()).not.toContain("category="));
     await waitFor(() => expect(h.calls.at(-1)?.category ?? "").toBe(""));
   });
 });

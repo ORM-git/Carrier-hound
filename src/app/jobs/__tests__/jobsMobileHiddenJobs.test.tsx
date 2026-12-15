@@ -82,8 +82,10 @@ describe("phone: Hidden Jobs removed", () => {
     await mount("/jobs");
     fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
     await flush();
-    // The saved sheet, not the guest one: a signed-in reader is never handed the browse filters.
-    const sheet = within(screen.getByRole("dialog", { name: "Preference" }));
+    // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not - the preferences
+    // editor has no Pro locks. The property this test protects is unchanged: whichever sheet a reader gets, it has no
+    // Hidden Jobs switch, chip or count.
+    const sheet = within(screen.getByRole("dialog", { name: "Filter positions" }));
     sheet.getByRole("button", { name: "Update" });
     expect(sheet.queryByRole("switch", { name: /Hidden Positions/i })).toBeNull();
     expect(sheet.queryByText(/View Hidden Positions|jobs currently hidden|No jobs hidden yet/)).toBeNull();

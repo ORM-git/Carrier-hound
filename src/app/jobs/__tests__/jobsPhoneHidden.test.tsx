@@ -86,7 +86,7 @@ it("real phone Update sends multi-facet browse options and resets pagination; di
 const SIGNED_IN = { id: "u-1", email: "u@example.com" };
 const PREFS = { roles: ["Business Analyst"], employmentTypes: ["full-time"], updatedAt: "2026-11-01T00:00:00Z" };
 
-it("signed-in phone: no Preferences row; Filters opens the saved-preferences sheet with its count; Active strip hidden", async () => {
+it("signed-in phone: no Preferences row; Filters opens the filter sheet, not the preferences editor, with the saved count; Active strip hidden", async () => {
   phone = true;
   h.user = SIGNED_IN;
   h.isPro = true;
@@ -98,9 +98,11 @@ it("signed-in phone: no Preferences row; Filters opens the saved-preferences she
   expect(within(screen.getByTestId("mobile-reference-filters")).getByText("2")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
   await flush();
-  const dialog = screen.getByRole("dialog");
-  expect(dialog.getAttribute("aria-label")).not.toBe("Filter positions");
-  expect(within(dialog).getByText(/Update saves these to your account/)).toBeTruthy();
+  // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not. The preferences
+  // editor has no Pro locks, so routing a signed-in reader there let a Free account set and keep eight paid filters.
+  // Preferences keeps its own entry through the saved-summary row's Edit.
+  const dialog = screen.getByRole("dialog", { name: "Filter positions" });
+  expect(within(dialog).queryByText(/Update saves these to your account/)).toBeNull();
   expect(screen.getByTestId("active-filters-strip").className.split(/\s+/)).toEqual(expect.arrayContaining(["hidden", "md:flex"]));
 });
 
@@ -133,7 +135,8 @@ it("signed-in desktop: saved-priorities banner and Recommended/Preferences row a
   expect(screen.queryByText("Recommended uses your saved preferences")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
   await flush();
-  expect(screen.getAllByRole("dialog").some((d) => d.getAttribute("aria-label") !== "Filter positions")).toBe(true);
+  // The same tap on the same signed-in reader now opens the filter sheet, which is where the Pro locks live.
+  expect(screen.getByRole("dialog", { name: "Filter positions" })).toBeTruthy();
 });
 
 it("phone: the Active chips strip is removed below md; filters, the Filters badge and sort stay", async () => {
