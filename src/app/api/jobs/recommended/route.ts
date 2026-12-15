@@ -822,11 +822,18 @@ async function getHandler(
     }
 
     // 11. Salary min hard filter (server-side, jobs table only)
+    //
+    // Owner, 15 Dec: the number carries the currency the reader entered it in, and this route was comparing it as if it
+    // were USD. A reader whose target is INR 20,00,000 sent 2000000, the query asked for salary_min >= 2000000 in every
+    // row's own currency, and only rows with no salary at all came back - so the floor looked like it did nothing. The
+    // search route has converted since the INR fix; this one never did. Both now read the currency the page sends
+    // (`salaryCurrency`, with `salaryMinCurrency` accepted as an alias) and convert to USD-yearly before the predicate.
     if (filters.salaryMin) {
       if (hasServiceKey) {
         const minVal = parseInt(filters.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          query = applySalaryMin(query, minVal, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
+          const minUsdYearly = salaryMinToUsdYearly(minVal, querySalaryCurrency || dbAnswers.salaryCurrency || null);
+          query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
     }

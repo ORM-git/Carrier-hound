@@ -2320,6 +2320,23 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(got).not.toContain("below-floor");
   });
 
+  // Owner, 15 Dec: the floor is the number the reader typed, in the currency they typed it in. This route compared it
+  // as USD, so an INR target of 20,00,000 asked for salary_min >= 2,000,000 in every row's own currency and only the
+  // rows with no salary at all came back - the floor looked like it did nothing. The page sends `salaryCurrency`; both
+  // routes read it now (and still accept `salaryMinCurrency`).
+  it("salaryMin converts the reader's currency, so the same number in INR and in USD is a different floor", async () => {
+    const usd30k = mk("usd-30k", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: 30000, salary_max: 40000, currency: "USD", salary_period: "yearly" });
+    const unknown = mk("unknown-salary-2", "Software Engineer II", { location: "Pune, India", country_code: "IN", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
+    state.tables.jobs = [usd30k, unknown];
+    state.tables.jobs_public = [usd30k, unknown];
+    const inr = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=INR", TOKEN))).json();
+    expect(inr.jobs.map((j: any) => j.id)).toContain("usd-30k");
+    const usd = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=USD", TOKEN))).json();
+    expect(usd.jobs.map((j: any) => j.id)).not.toContain("usd-30k");
+    // Unknown is still not too low (owner, 11 Dec), in either currency.
+    expect(usd.jobs.map((j: any) => j.id)).toContain("unknown-salary-2");
+  });
+
   // 12 Dec: the saved-country superset used to reach the database as one or() whose country half is an
   // equality and whose remote half is three unindexed booleans. That shape seq-scans the visible table
   // (measured on jobs_public: 873-1613 ms, 642,459 rows removed) because no index can serve either half in
