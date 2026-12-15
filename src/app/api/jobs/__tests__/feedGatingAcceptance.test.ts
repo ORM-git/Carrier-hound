@@ -304,20 +304,53 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
       const { status, body } = await ROUTES[route](tier, qs);
       expect(status).toBe(200);
       // Owner 9 Dec (reading B) and 13 Dec: an explicit datePosted relaxes as its own rung once the strict list is
-      // exhausted, so the 48h-old row follows as a date-rung row. That is now true of BOTH routes - the search route
-      // gained the same ladder (#2016) - so this asserts the shipped behaviour on each rather than exempting one.
-      const wantIds = _n.startsWith("datePosted") ? [...want, IDC] : want;
-      expect(ids(body)).toEqual([...wantIds].sort());
+      // exhausted, so the 48h-old row follows as a date-rung row. Both routes do that; where the row lands is what
+      // differs, and each is asserted as the browser walks it.
+      if (!_n.startsWith("datePosted")) {
+        expect(ids(body)).toEqual([...want].sort());
+        return;
+      }
+      // Search still serves the relaxed row on the page itself (unchanged by this PR).
+      if (route === "search") {
+        expect(ids(body)).toEqual([...want, IDC].sort());
+        return;
+      }
+      // Recommended walks, so this follows the browser's own contract rather than asking for a cursor by hand: the
+      // strict page holds exactly the strict rows, says there is more, and hands over the cursor. Only then is the next
+      // batch asked for, and it is the relaxed row alone - no strict row is served twice - after which the walk ends.
+      expect(ids(body)).toEqual([...want].sort());
+      expect(body.hasNextPage).toBe(true);
+      expect(body.nextCursor).toBeTruthy();
+      const next = await ROUTES.recommended(tier, { ...qs, cursor: body.nextCursor });
+      expect(ids(next.body)).toEqual([IDC]);
+      const relaxed = (next.body.jobs || []).find((j: any) => j.id === IDC);
+      expect(relaxed.tierProvenance.tier).toBeGreaterThan(0);
+      expect(relaxed.tierProvenance.relaxations).toEqual(["date"]);
+      expect(next.body.hasNextPage).toBe(false);
+      expect(next.body.nextCursor ?? null).toBeNull();
     });
 
   it.each(ROUTE_NAMES.flatMap((route) => (["free", "pro"] as const).map((tier) => [route, tier] as const)))(
     "%s / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec T6, 13 Dec both routes)",
     async (route, tier) => {
       const { body } = await ROUTES[route](tier, { datePosted: "24h" });
-      const idc = body.jobs.find((j: any) => j.id === IDC);
+      // Search answers with the relaxed row on the page itself, and every other row there is strict.
+      if (route === "search") {
+        const idc = body.jobs.find((j: any) => j.id === IDC);
+        expect(idc.tierProvenance.tier).toBeGreaterThan(0);
+        expect(idc.tierProvenance.relaxations).toEqual(["date"]);
+        for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+        return;
+      }
+      // Recommended: the strict page carries no widened row at all, and the page that does carries only that row.
+      expect((body.jobs || []).some((j: any) => j.id === IDC)).toBe(false);
+      for (const j of body.jobs) expect(j.tierProvenance.tier).toBe(0);
+      expect(body.hasNextPage).toBe(true);
+      const next = await ROUTES.recommended(tier, { datePosted: "24h", cursor: body.nextCursor });
+      const idc = (next.body.jobs || []).find((j: any) => j.id === IDC);
       expect(idc.tierProvenance.tier).toBeGreaterThan(0);
       expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-      for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+      for (const j of next.body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
     });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {

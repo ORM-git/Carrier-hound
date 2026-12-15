@@ -584,6 +584,8 @@ async function getHandler(
     // empty page in the middle of the feed, which reads as a broken list rather than an end.
     let rungProbe: ((rung: Relaxation, anchor: { at: string | null; id: string }) => Promise<boolean>) | null = null;
     let mintedEnd = false;
+    // A cursor was handed on that carries the next rung: the promise and the cursor are one decision (owner, 15 Dec).
+    let cursorCarriesRung = false;
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
     // rows nobody has seen.
     let rungReadFailed = false;
@@ -2566,6 +2568,7 @@ async function getHandler(
                 if (!mintedRung) { mintedEnd = true; return {}; }
               }
               if (mintedRung === null && !(fullPage && rungWalkNext === undefined)) return {};
+              if (mintedRung) cursorCarriesRung = true;
               return { nextCursor: await signFeedTailCursor({ at: last.posted_at ?? null, id: String(last.id), rung: mintedRung }, cursorSecret) };
             })()),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
@@ -2593,7 +2596,7 @@ async function getHandler(
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
               // A page that ended short because a rung is still ahead of it is not the end of the list: the cursor it
               // carries says which rung the next request walks (owner, 15 Dec).
-              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext),
+              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
       // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
       // promise of another page for a page that served the window it was already given.
       ...(cursorStuck ? { nextCursor: undefined, hasNextPage: false } : {}),
