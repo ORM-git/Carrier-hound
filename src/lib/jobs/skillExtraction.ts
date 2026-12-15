@@ -79,6 +79,8 @@ export interface SkillExtractionInput {
 }
 
 export interface SkillExtractionResult {
+  /** Characters of description the caller made available, whether or not they were read. */
+  skippedDescriptionChars?: number;
   /** Canonical taxonomy names, deduped, capped at SKILL_MATCH_LIMIT. */
   skills: string[];
   /** True when at least one skill came from the title (a title hit is stronger evidence). */
@@ -93,11 +95,35 @@ export interface SkillExtractionResult {
  * Extracts canonical skills from a job title and description.
  * Deterministic and side-effect free: same input, same output, no clock, no network.
  */
-export function extractJobSkills(input: SkillExtractionInput): SkillExtractionResult {
+/**
+ * Options for a caller that needs less than the full extractor.
+ *
+ * `titleOnly` exists because the live write path cannot yet be trusted with body text (13 Dec 2026): a sample of 50
+ * rows it had written found about one in four skills wrong, and every wrong one came from the description - a company
+ * blurb ("we process every payment through our own payroll partner" -> Payroll), a product description ("the Platform
+ * for AI Success" -> Machine Learning), or a neighbouring function ("at the intersection of Product Management" ->
+ * Product Management). The skills filter is live, so a wrong skill makes it exclude a job a reader should have seen.
+ * The title is the strongest single signal we have, so this writes what the title supports and leaves the rest null.
+ */
+export interface SkillExtractionOptions {
+  titleOnly?: boolean;
+}
+
+/** What the extractor saw and what it read. `skippedDescriptionChars` is the coverage trade, in characters. */
+export interface SkillExtractionStats {
+  descriptionChars: number;
+  skippedDescriptionChars: number;
+}
+
+export function extractJobSkills(input: SkillExtractionInput, options: SkillExtractionOptions = {}): SkillExtractionResult {
   const title = (input.title || "").trim();
-  const description = (input.description || "").slice(0, DESCRIPTION_SCAN_CHARS);
+  const fullDescription = (input.description || "").slice(0, DESCRIPTION_SCAN_CHARS);
+  const description = options.titleOnly ? "" : fullDescription;
+  const skippedDescriptionChars = options.titleOnly ? fullDescription.length : 0;
   const haystack = `${title}\n${description}`;
-  if (!haystack.trim()) return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: description.length };
+  if (!haystack.trim()) {
+    return { skills: [], fromTitle: false, contextRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  }
 
   const found = new Set<string>();
   let contextRejected = 0;
@@ -114,5 +140,5 @@ export function extractJobSkills(input: SkillExtractionInput): SkillExtractionRe
     if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: description.length };
+  return { skills: Array.from(found), fromTitle, contextRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
