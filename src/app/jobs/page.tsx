@@ -289,6 +289,30 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
   return cardMatchScore(job, candidate, isPro, signedIn);
 }
 
+/** How long the bootstrap waits before re-reading a session the browser is still holding. */
+const AUTH_GATE_RETRY_MS = 800;
+
+/**
+ * True when the browser still holds a Supabase session, even if the client could not read it this instant.
+ *
+ * The auth read can answer null for a signed-in reader: the cookie restore on a cold navigation, a token
+ * refresh in flight, or the 5s getUser timeout. That answer is not evidence of a guest, and this is the
+ * check that keeps the page from treating it as one.
+ */
+function hasStoredSession(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    if (/(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(document.cookie)) return true;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith("sb-") && key.includes("-auth-token")) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 
 /** The first laid-out job card still on screen and its viewport offset, or null when none is. */
 function readScrollAnchor(): { id: string; top: number } | null {
@@ -1188,7 +1212,17 @@ function JobsPageInner() {
         const candidatePromise = getCandidateProfile();
         const [authResult] = await Promise.allSettled([getAuthUser()]);
         if (cancelled) return;
-        const u = authResult.status === "fulfilled" ? authResult.value : null;
+        let u = authResult.status === "fulfilled" ? authResult.value : null;
+        // A null here is not always a guest. Opened as one, this page sends the feed without an Authorization
+        // header, so the route answers as a guest and every card prints "Not scored yet" - and resumeState
+        // "none" puts "Upload your resume" on a reader who has one. This bootstrap has no second chance, so a
+        // session still on disk buys one retry before the gate opens (owner report, 15 Dec).
+        if (!u && hasStoredSession()) {
+          await new Promise((resolve) => setTimeout(resolve, AUTH_GATE_RETRY_MS));
+          if (cancelled) return;
+          const retried = await Promise.allSettled([getAuthUser()]);
+          u = retried[0].status === "fulfilled" ? retried[0].value : null;
+        }
         hasUser = Boolean(u);
         if (!cancelled) setSessionResolved(true);
         if (!u) {
@@ -1196,7 +1230,9 @@ function JobsPageInner() {
           // its own (it is drained so a rejection cannot surface as unhandled).
           candidatePromise.catch(() => null);
           setUser(null);
-          setResumeState("none");
+          // A reader whose session is still on disk is not a reader without a resume: leaving the state at
+          // "loading" keeps the card from claiming they never uploaded one.
+          if (!hasStoredSession()) setResumeState("none");
           setAccessContextReady(true);
           // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
           // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
