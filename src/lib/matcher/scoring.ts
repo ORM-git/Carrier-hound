@@ -199,6 +199,16 @@ export interface StandardJobScoringInput {
   lean?: boolean;
   salary_text?: string;
   salary?: string;
+  /**
+   * The years a posting states, carried from the row instead of read out of its description.
+   *
+   * Why this exists (16 Dec): the feed's pool is about to stop carrying description text, and the experience
+   * component reads the years a posting asks for out of that text. Blanking it turns "the ad asks for 8 years" into
+   * "the ad asks for nothing", which falls back to the candidate-side ladder - measured on 900 real rows, that moved
+   * the score on 3.4% to 17.4% of them depending on the profile, always upward for a senior reader and downward for a
+   * graduate. So the figure travels with the row, and the description is only the fallback when nothing was stored.
+   */
+  requiredYearsMin?: number | null;
   apply_url?: string;
   applyUrl?: string;
   /** Server-side paywall mask marker; true means location/salary are intentionally blanked. */
@@ -424,6 +434,7 @@ export function computeFitDiagnostics(
     evidencedSkills: job.lean === true && Array.isArray(job.evidencedSkills) ? job.evidencedSkills : undefined,
     lean: job.lean === true ? true : undefined,
     salary_text: job.salary_text || job.salary || "",
+    requiredYearsMin: job.requiredYearsMin === undefined ? undefined : job.requiredYearsMin,
   };
 
   const candidateSkillTokens = (candidate.skills || []).map(normalizeSkillToTokens);
@@ -567,7 +578,10 @@ export function computeFitDiagnostics(
   // not penalised here - the seniority rule owns over-qualification, and penalising one mismatch twice would stop the
   // composition being explainable. A row that states no figure keeps the old candidate-side ladder, because absent
   // data must not become a penalty.
-  const jobYears = extractJobExperience({ title: normalizedJob.title, description: normalizedJob.description });
+  const jobYears = normalizedJob.requiredYearsMin === undefined || normalizedJob.requiredYearsMin === null
+    // Nothing stored: read the figure from the text, exactly as before this field existed.
+    ? extractJobExperience({ title: normalizedJob.title, description: normalizedJob.description })
+    : { requiredYearsMin: normalizedJob.requiredYearsMin };
   let experienceScore = 0;
 
   if (jobYears.requiredYearsMin !== null) {
