@@ -107,17 +107,22 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
 export async function drainPages<T>(
   build: (from: number, to: number) => any,
   pageSize = 1000,
-  maxRows = 200_000
-): Promise<{ rows: T[]; error: any }> {
+  maxRows = DRAIN_MAX_ROWS
+): Promise<{ rows: T[]; error: any; truncated: boolean }> {
   const rows: T[] = [];
+  let truncated = false;
   for (let from = 0; from < maxRows; from += pageSize) {
     const { data, error } = await build(from, from + pageSize - 1);
-    if (error) return { rows, error };
+    if (error) return { rows, error, truncated: false };
     const batch = (data ?? []) as T[];
     rows.push(...batch);
-    if (batch.length < pageSize) break;
+    if (batch.length < pageSize) return { rows, error: null, truncated: false };
+    // The loop can end because the set ended (short page above) or because the bound was reached. Only the
+    // second is a truncation, and it has to be said out loud: a capped read that reports itself as complete is
+    // the defect this helper exists to prevent.
+    truncated = from + pageSize >= maxRows;
   }
-  return { rows, error: null };
+  return { rows, error: null, truncated };
 }
 
 /** Which of the three expiry rules a reason string belongs to. */
@@ -166,6 +171,12 @@ export const MAX_USABLE_POSTED_DAYS = 1825; // five years: longer than any live 
  *  reports is what a reader decides on. */
 export const MAX_EXPIRY_ROWS_PER_RUN = 10_000;
 
+/** Rows one paged read may return before it stops and says so. The dry run reads the whole matching set, so this
+ *  bound is above any backlog seen so far and exists only to keep a pathological corpus from being read into
+ *  memory in one go. When it is reached the read reports `truncated`, and the dry-run summary prints the bound
+ *  instead of letting a capped number read as the whole answer. */
+export const DRAIN_MAX_ROWS = 500_000;
+
 /** Whether a posted_at is inside the usable window, i.e. is a date we can reason about at all. */
 export function isUsablePostedAt(postedAt: string | null | undefined, floorIso: string): boolean {
   if (!postedAt) return false;
@@ -180,6 +191,9 @@ export interface CleanupConfig {
   maxPostedDays?: number; // default: 45 days
   maxUsablePostedDays?: number; // default: 1825 days; a posted_at older than this is ignored rather than aged
   permanentDeleteDays?: number; // default: 14 days
+  /** Row bound for the DRY RUN's paged read. Above it the run reports `truncated` rather than a complete count.
+   *  It never bounds a live run: that has its own budget, MAX_EXPIRY_ROWS_PER_RUN. */
+  drainMaxRows?: number;
   dryRun?: boolean;
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
 }
@@ -188,6 +202,10 @@ export interface CleanupResult {
   markedExpired: number;
   permanentlyDeleted: number;
   preservedBoardJobs?: number;
+  /** True when a paged read stopped at its row bound, so the counts above are a floor and not the whole set. */
+  truncated?: boolean;
+  /** The bound that was reached, when truncated. */
+  truncationBound?: number;
 }
 
 /**
@@ -224,6 +242,7 @@ export async function runJobCleanup(
     permanentDeleteDays = 14,
     dryRun = false,
     skipUnseenCheck = false,
+    drainMaxRows = DRAIN_MAX_ROWS,
   } = config;
 
   const now = new Date();
@@ -274,10 +293,22 @@ export async function runJobCleanup(
       .eq('is_active', true)
       .or(orFilter)
       .order('id', { ascending: true });
-  const res = dryRun
-    ? await drainPages<any>((from, to) => expirySelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
-    : await drainPages<any>((from, to) => expirySelect().range(from, to), 1000, MAX_EXPIRY_ROWS_PER_RUN)
-        .then((drained) => ({ data: drained.rows, error: drained.error }));
+  const expiryDrain = await drainPages<any>(
+    (from, to) => expirySelect().range(from, to),
+    1000,
+    dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN
+  );
+  const res = { data: expiryDrain.rows, error: expiryDrain.error };
+  // A read that stopped at its bound is not a complete answer. The dry run is the number a reader decides on, so
+  // it says so in the log and carries the flag out; a live run's bound is a per-run budget and says so too.
+  const expiryTruncated = expiryDrain.truncated;
+  const expiryBound = dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN;
+  if (expiryTruncated) {
+    console.warn(
+      `   ⚠️ [Cleanup] Read stopped at the ${expiryBound.toLocaleString()}-row bound; the set may be larger. ` +
+        `The count below is a floor, not the whole backlog.`
+    );
+  }
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
@@ -422,9 +453,15 @@ export async function runJobCleanup(
       .or(`is_active.eq.false,status.eq.expired`)
       .lt('last_seen_at', deleteCutoff)
       .order('id', { ascending: true });
-  const purgeRes = dryRun
-    ? await drainPages<any>((from, to) => purgeSelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
+  const purgeDrain = dryRun
+    ? await drainPages<any>((from, to) => purgeSelect().range(from, to), 1000, drainMaxRows)
+    : null;
+  const purgeRes = purgeDrain
+    ? { data: purgeDrain.rows, error: purgeDrain.error }
     : await purgeSelect().limit(1000);
+  if (purgeDrain?.truncated) {
+    console.warn(`   ⚠️ [Cleanup] Purge read stopped at the ${drainMaxRows.toLocaleString()}-row bound; the set may be larger.`);
+  }
 
   if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
     const fallbackPurge = await supabase
@@ -467,5 +504,10 @@ export async function runJobCleanup(
     console.log(`   ✨ No old inactive jobs need permanent purging.`);
   }
 
-  return { markedExpired, permanentlyDeleted, preservedBoardJobs: preservedBoardJobs.length };
+  return {
+    markedExpired,
+    permanentlyDeleted,
+    preservedBoardJobs: preservedBoardJobs.length,
+    ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
+  };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_EXPIRY_ROWS_PER_RUN, runJobCleanup } from "../../../scripts/cleanup";
+import { DRAIN_MAX_ROWS, MAX_EXPIRY_ROWS_PER_RUN, drainPages, runJobCleanup } from "../../../scripts/cleanup";
 
 /**
  * The live expiry pass used to read one page of 1,000 rows per run, so against a backlog that keeps being fed it
@@ -115,6 +115,50 @@ describe("the live expiry pass", () => {
     const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
 
     expect(result.markedExpired).toBe(25_000);
+    expect(result.truncated).toBeUndefined();
     expect(updated).toHaveLength(0);
+  });
+
+  it("says so when the dry run stops at its bound, instead of reporting a capped number as complete", async () => {
+    // The reviewer's defect: the dry run reads through drainPages, which stops at a row bound. A backlog above it
+    // would have been reported as a complete count - the same silent truncation the paging was written to end.
+    const { supabase } = fakeCorpus(2_500);
+    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true, drainMaxRows: 2_000 });
+
+    expect(result.markedExpired).toBe(2_000);
+    expect(result.truncated).toBe(true);
+    expect(result.truncationBound).toBe(2_000);
+  });
+
+  it("carries the bound it reached, so a live run that hits its budget is visible too", async () => {
+    const { supabase } = fakeCorpus(25_000);
+    const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
+
+    expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);
+    expect(result.truncated).toBe(true);
+    expect(result.truncationBound).toBe(MAX_EXPIRY_ROWS_PER_RUN);
+  });
+
+  it("defaults the dry-run bound above every backlog measured so far", () => {
+    // 287,753 active rows past the 45-day rule on 15 Dec 2026. The default has to sit above that or the dry run
+    // would truncate on today's corpus and only the flag would save it.
+    expect(DRAIN_MAX_ROWS).toBeGreaterThan(287_753);
+  });
+});
+
+describe("drainPages", () => {
+  const corpus = (total: number) => async (from: number, to: number) => ({
+    data: Array.from({ length: Math.max(0, Math.min(1000, total - from)) }, (_, i) => ({ id: from + i })),
+    error: null,
+  });
+
+  it("reports truncation when the bound stops it, and not when the set simply ends", async () => {
+    const cut = await drainPages<any>(corpus(5_000), 1000, 2_000);
+    expect(cut.rows).toHaveLength(2_000);
+    expect(cut.truncated).toBe(true);
+
+    const whole = await drainPages<any>(corpus(5_000), 1000, 50_000);
+    expect(whole.rows).toHaveLength(5_000);
+    expect(whole.truncated).toBe(false);
   });
 });
