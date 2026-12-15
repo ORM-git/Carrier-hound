@@ -65,13 +65,18 @@ describe("the card's score states", () => {
     expect(body()).toContain("74%");
   });
 
-  it("Pro, relaxed rung row with a score: prints the number and keeps the Broader match pill", () => {
+  it("Pro, relaxed rung row with a score: prints the number and nothing on the card about the widening", () => {
+    // Owner, 15 Dec: no pill, no label, no tooltip on a card that is only here because a filter gave way. The number is
+    // printed like any other; the provenance stays in the data (tierProvenance on the row, `relaxed` on the response),
+    // which is what makes the rule reversible and keeps the widening auditable.
     renderCard({
       job: { ...fixtureJob(1), tierProvenance: { tier: 1, relaxations: ["job_type"] } },
       matchScore: 63,
     });
     expect(body()).toContain("63%");
-    expect(body()).toContain("Broader match");
+    expect(body()).not.toContain("Broader match");
+    expect(screen.queryByTestId("job-card-relaxed-pill")).toBeNull();
+    expect(screen.queryByTestId("job-card-relaxed-note")).toBeNull();
   });
 
   it("Pro, row nobody scored: a few words where the number goes, never a number", () => {

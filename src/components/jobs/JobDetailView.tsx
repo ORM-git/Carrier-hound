@@ -22,7 +22,7 @@ import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
-import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
+
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
@@ -432,7 +432,7 @@ export default function JobDetailView({
   };
 
   const scoreSuppressed = isMatchScoreSuppressed(job);
-  const broaderReason = (job.tierProvenance?.tier ?? 0) > 0 ? relaxedReason(job.tierProvenance?.relaxations) : null;
+  // Owner, 15 Dec: no visible "broader match" copy on the detail either; the provenance stays in the payload.
   const diagnostics: FitDiagnosticsResult | null = useMemo(() => {
     if (scoreSuppressed || !hasConfirmedResume || !candidate) return null;
     try {
@@ -1237,7 +1237,8 @@ export default function JobDetailView({
             )}
           </div>}
         </div>
-        {broaderReason && <p data-testid="detail-broader-match" title={broaderReason} className="text-xs text-[#475569]">{RELAXED_PILL}</p>}
+        {/* Owner, 15 Dec: no visible label for a widened row, on the detail either. The reason stays in the payload
+            (`relaxed`, per-row tierProvenance); it is simply not printed. */}
 
         {/* Match score below desktop (phones + tablets): heading, four tiles in one row (overall highlighted with its
             match label, then Experience Level, Skill and Role Match). Numbers only with real diagnostics. */}

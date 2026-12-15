@@ -12,7 +12,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
-import { RELAXED_PILL, relaxedReason } from "@/lib/jobs/relaxationLadder";
+
 
 export interface JobCardContentProps {
   /** Optional landing preview slots. Default Jobs presentation/actions are unchanged. */
@@ -143,9 +143,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // Owner, 13 Dec: a row that is only here because a filter gave way says so on the card, in the same pill row the
   // category uses. No new visual language - one more pill, same size, same colours - and the tooltip names the
   // filters that relaxed. Rows from the strict pool carry tier 0 and print nothing.
-  const relaxedNote = job.tierProvenance && job.tierProvenance.tier > 0
-    ? relaxedReason(job.tierProvenance.relaxations)
-    : null;
+  // Owner, 15 Dec: the reason a row is here is data, not card copy. Nothing on the card says a filter gave way; the
+  // provenance rides on the row (tierProvenance) and on the response (`relaxed`, x-cm-relaxed) for anything that needs
+  // to audit or explain it later.
   const destinationLabel = applyDestinationLabel(isPro ? job.applyUrl : "");
   // Owner (3 Dec): the unverified label is never shown; verified kinds keep their honest label.
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
@@ -317,15 +317,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           ))}
                                         </div>
                                       )}
-                                      {relaxedNote && (
-                                        <span
-                                          data-testid="job-card-relaxed-pill"
-                                          title={relaxedNote}
-                                          className="inline-flex items-center h-5 px-1.5 py-0.5 rounded text-[11px] font-medium border leading-none border-[#CBD5E1] bg-[#F1F5F9] text-[#475569]"
-                                        >
-                                          {RELAXED_PILL}
-                                        </span>
-                                      )}
+                                      {/* Owner, 15 Dec: nothing is written on a card to say a filter gave way - no pill, no
+                                          label, no tooltip. He accepted that the chip keeps reading his chosen category while
+                                          broader rows appear, so the card stays silent. The provenance is still in the data
+                                          (tierProvenance per row, `relaxed` and x-cm-relaxed on the response), which is what
+                                          makes this reversible and keeps the widening auditable. */}
                                     </div>
                                   </div>
                                 </div>
@@ -634,11 +630,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     {job.category ? (
                                       <div className="text-xs text-[#475569] truncate mt-0.5">
                                         {job.category && <span className="capitalize">{job.category}</span>}
-                                        {relaxedNote && <span data-testid="job-card-relaxed-note" className="ml-1.5 text-[#8A94AE]" title={relaxedNote}>· {RELAXED_PILL}</span>}
                                       </div>
-                                    ) : (relaxedNote ? (
-                                      <div data-testid="job-card-relaxed-note" className="text-xs text-[#8A94AE] truncate mt-0.5" title={relaxedNote}>{RELAXED_PILL}</div>
-                                    ) : null)}
+                                    ) : null}
                                   </div>
                                 </div>
 
