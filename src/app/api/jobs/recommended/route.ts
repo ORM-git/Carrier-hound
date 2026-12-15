@@ -1572,8 +1572,11 @@ async function getHandler(
     // in chunks, so a page is normally a mix, and a per-request fallback would score the whole page one way or the other
     // and turn a partial rollout into a mixed-quality page. Rows without a stored value have no description in this
     // select, so their text is fetched by id, once, for exactly those rows.
-    if (leanScoringInputsOn && hasResume && Array.isArray(poolOutcome.result?.data)) {
-      const poolRows: any[] = poolOutcome.result.data;
+    // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
+    // transform never runs on it and the existing timeout path below is untouched.
+    if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
+      const okPool = poolOutcome;
+      const poolRows: any[] = okPool.result.data;
       const stored = poolRows.map((row) => readScoringInputs(row.scoring_inputs));
       const missingIds = poolRows.filter((row, i) => !stored[i]).map((row) => row.id).filter(Boolean);
       const textById = new Map<string, any>();
@@ -1606,7 +1609,7 @@ async function getHandler(
         return textById.has(row.id) ? { ...row, description: textById.get(row.id) } : row;
       });
       if (!textReadFailed) {
-        poolOutcome = { kind: "ok", result: { ...poolOutcome.result, data: transformed } };
+        poolOutcome = { kind: "ok", result: { ...okPool.result, data: transformed } };
       } else {
         // A text read failed, so this request is answered the non-lean way rather than with a short page: the pool is
         // re-read with description and scored exactly as the flag-off path scores it. A second pool query on an error
@@ -1624,7 +1627,7 @@ async function getHandler(
           poolOutcome = {
             kind: "ok",
             result: {
-              ...poolOutcome.result,
+              ...okPool.result,
               data: poolRows.map((row, i) => (stored[i] ? (leanScoringRow(row, row.scoring_inputs) ?? row) : row)),
             },
           };
