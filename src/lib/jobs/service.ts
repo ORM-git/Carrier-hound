@@ -943,7 +943,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const attemptRecommended = async (
           retryStalls: boolean
         ): Promise<
-          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null }
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null; degradedEmpty?: GetJobsResult }
           | { retryable: false; result: GetJobsResult }
         > => {
           let recRes: Response | null = null;
@@ -1037,47 +1037,46 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
-          if (degraded && rows.length === 0) return { retryable: true };
+          // A degraded answer with no rows is the pool running out of budget: a state, not a failure of the request and
+          // not the end of the list. It is carried to the caller so the page can be given that state (keeper, 15 Dec:
+          // 398 cards, then 200 + degraded + zero rows, then a 503, and the page was handed one anonymous "couldn't
+          // load more" for what was a slow pool).
+          const result = {
+            jobs: rows,
+            totalCount: count,
+            // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
+            // could not be continued even when the route had handed back a cursor.
+            nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
+            // With no total, a full page is the only honest evidence that more may follow.
+            hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
+            // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not.
+            isDegraded: degraded,
+            ...(degraded && typeof json.degraded === "string" ? { degradedReason: json.degraded } : {}),
+            // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
+            // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
+            ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
+            // The server's entitlement answer for this request, so the page never has to gate the feed on
+            // the client's own billing read.
+            ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+            ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
+          } as GetJobsResult;
+          if (degraded && rows.length === 0) return { retryable: true, degradedEmpty: result };
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
           // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
           // The recommended route answers 200 with x-cm-degraded and a full page when the pool query runs long,
           // and the page was painting the failure block over 25 real rows. The block is for zero rows only; a
           // degraded answer with no rows is still retried below, and the retryable state stays where it was.
-          const degradedShort = degraded && rows.length === 0;
           trackFeedImpression({ source: "recommended", params: recParams, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: count });
-          return {
-            retryable: false,
-            result: {
-              jobs: rows,
-              totalCount: count,
-              // The server's anchor, passed through rather than dropped: this hard-coded null is why a degraded page
-              // could not be continued even when the route had handed back a cursor.
-              nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
-              // With no total, a full page is the only honest evidence that more may follow.
-              hasNextPage: typeof json.hasNextPage === "boolean" ? json.hasNextPage : count === null ? rows.length >= pageSize : (page * pageSize) < count,
-              // Owner, 14 Dec: the flag is set whenever the server answered degraded, rows or not. It used to be set
-              // only for a degraded answer with no rows, so a fallback carrying 25 rows was indistinguishable from the
-              // normal list on the client. What the reader sees is unchanged by this: the rows carry the marking.
-              isDegraded: degraded,
-              ...(degradedShort ? { error: "degraded" } : {}),
-              // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything: it
-              // serves recent, masked rows with no scores and no salary, so the page has to say that and offer the
-              // retry, and this flag is what raises that notice. A pool fallback that widened the list is the other
-              // case: those rows are ranked and scored and they carry their own marking, so it raises no banner.
-              ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback"
-                ? { widerSet: true, degradedReason: typeof json.degraded === "string" ? json.degraded : null }
-                : {}),
-              // The server's entitlement answer for this request, so the page never has to gate the feed on
-              // the client's own billing read.
-              ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
-              ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
-            },
-          };
+          return { retryable: false, result };
         };
 
         const firstRecommended = await attemptRecommended(true);
         if (!firstRecommended.retryable) return firstRecommended.result;
+        // A degraded answer with no rows is a state the page knows how to show (the notice, the rows it has, the cursor
+        // it keeps). It is not worth a second request: a pool that ran out of budget does not get cheaper because the
+        // reader pressed Retry, and spending the press on it is what turned a slow pool into "couldn't load more".
+        if (firstRecommended.degradedEmpty) return firstRecommended.degradedEmpty;
         // A parent abort is the caller changing its mind: no retry, and no second request.
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         // Rate limited: wait out a short limit, and do not spend a second request on a long one.
@@ -1098,6 +1097,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!secondRecommended.retryable) return secondRecommended.result;
         // A second 429 is still the reader's own burst, not a broken feed: keep it named, with its wait.
         if (secondRecommended.rateLimited) return rateLimitedResult(secondRecommended.retryAfterMs ?? null);
+        // A degraded-empty second attempt is still the pool's state, not an outage.
+        if (secondRecommended.degradedEmpty) return secondRecommended.degradedEmpty;
         // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
         const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
         return { ...DEGRADED_JOBS_RESULT, failureReason };
@@ -2326,95 +2327,64 @@ export async function getAllActiveJobs(): Promise<LiveJob[]> {
   return singleFlight("jobs:getAllActiveJobs", loadAllActiveJobs);
 }
 
-/** One jobs_public row as the cached corpus shape. Shared by the complete read and the partial one. */
-function mapActiveJobRow(row: any): LiveJob {
-  return {
-    id: row.id,
-    title: row.title || "Untitled Position",
-    company: "Verified Employer",
-    location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
-    date: formatPostedDate(row.posted_at || row.created_at),
-    salary: "",
-    category: row.category || "other",
-    remote: Boolean(row.remote),
-    remoteScope: row.remote_scope || undefined,
-    remoteEligibility: row.remote_eligibility || undefined,
-    country: displayCountry(row.country_code, row.country),
-    type: wireJobType(row.job_type),
-    directSource: Boolean(row.verified),
-    applyUrl: "",
-    applyDestination: classifyApplyDestination(""),
-    description: "",
-    skills: [],
-    postedAt: row.posted_at || row.created_at,
-    firstSeenAt: row.first_seen_at ?? null,
-  };
-}
-
 async function loadAllActiveJobs(): Promise<LiveJob[]> {
   const now = Date.now();
   try {
     const supabase = createClient();
-    const { count, error: countError } = await supabase
+    const { count } = await supabase
       .from("jobs_public")
       .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
 
-    // A count that did not answer is not a count of 1,000: defaulting to it reads ONE chunk and then treats it as the
-    // whole corpus, which is the same defect as a failed chunk by a quieter route. The count only decides how many
-    // chunks to ask for; whether the result is complete is decided below, from the rows.
-    const countKnown = !countError && typeof count === "number";
-    const total = countKnown ? (count as number) : 1000;
+    const total = count || 1000;
     const CHUNK_SIZE = 1000;
-    const numChunks = Math.max(1, Math.min(Math.ceil(total / CHUNK_SIZE), 3)); // Load up to 3000 rows max for active pool
+    const numChunks = Math.min(Math.ceil(total / CHUNK_SIZE), 3); // Load up to 3000 rows max for active pool
 
-    const readChunk = (i: number) => {
+    const chunkPromises = [];
+    for (let i = 0; i < numChunks; i++) {
       const from = i * CHUNK_SIZE;
       const to = from + CHUNK_SIZE - 1;
-      return supabase
-        .from("jobs_public")
-        .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
-        .eq("is_active", true)
-        .eq("status", "active")
-        .range(from, to);
-    };
-    // A failed chunk IS distinguishable on this path: PostgREST answers { data: null, error }, and an empty range
-    // answers { data: [], error: null }. The old read dropped any chunk without data and then cached whatever was
-    // left, so one failed chunk of three cached two thirds of the active set for the full TTL as if it were all of
-    // it. Missing rows here are not a smaller answer, they are a wrong one: this loader is the corpus.
-    const isFailed = (res: any) => Boolean(res?.error) || !Array.isArray(res?.data);
-    const results: any[] = await Promise.all(Array.from({ length: numChunks }, (_, i) => readChunk(i)));
-
-    // One retry of exactly the chunks that failed. A single retry, because the caller is a page render and the point
-    // is to recover a transient read, not to turn a broken dependency into a slow one.
-    const failedIdx = results.map((res, i) => (isFailed(res) ? i : -1)).filter((i) => i >= 0);
-    if (failedIdx.length > 0) {
-      const retried = await Promise.all(failedIdx.map((i) => readChunk(i)));
-      failedIdx.forEach((chunkIndex, k) => { results[chunkIndex] = retried[k]; });
+      chunkPromises.push(
+        supabase
+          .from("jobs_public")
+          .select(PUBLIC_SELECT_COLUMNS).or(VISIBLE_SOURCE_FILTER)
+          .eq("is_active", true)
+          .eq("status", "active")
+          .range(from, to)
+      );
     }
-    // With no count to bound the read, a full last chunk cannot be told apart from a corpus that continues past the
-    // three-chunk cap, so it is not a complete set either.
-    const lastChunkFull = (results[numChunks - 1]?.data?.length ?? 0) >= CHUNK_SIZE;
-    const incomplete = results.some(isFailed) || (!countKnown && lastChunkFull);
+
+    const results = await Promise.all(chunkPromises);
     const allRows: any[] = [];
     for (const res of results) {
-      if (Array.isArray(res?.data)) {
+      if (res.data) {
         allRows.push(...res.data);
       }
     }
 
-    if (incomplete) {
-      // Serve the rows that did arrive, but never cache them: a partial corpus cached for five minutes is the failure
-      // this guard exists to prevent, and the next call has to be free to read the missing chunk again.
-      log.warn("getAllActiveJobs: the active corpus was not read in full; serving partial rows without caching", {
-        chunks: numChunks, failedChunks: failedIdx.length, countKnown, lastChunkFull,
-      });
-      return allRows.map(mapActiveJobRow);
-    }
-
     if (allRows.length > 0) {
-      const mapped: LiveJob[] = allRows.map(mapActiveJobRow);
+      const mapped: LiveJob[] = allRows.map((row: any) => ({
+        id: row.id,
+        title: row.title || "Untitled Position",
+        company: "Verified Employer",
+        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+        date: formatPostedDate(row.posted_at || row.created_at),
+        salary: "",
+        category: row.category || "other",
+        remote: Boolean(row.remote),
+        remoteScope: row.remote_scope || undefined,
+        remoteEligibility: row.remote_eligibility || undefined,
+        country: displayCountry(row.country_code, row.country),
+        type: wireJobType(row.job_type),
+        directSource: Boolean(row.verified),
+        applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
+        description: "",
+        skills: [],
+        postedAt: row.posted_at || row.created_at,
+        firstSeenAt: row.first_seen_at ?? null,
+      }));
 
       cachedAllActiveJobs = mapped;
       cacheTimestamp = now;
