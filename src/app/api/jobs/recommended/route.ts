@@ -342,6 +342,16 @@ async function getHandler(
 
     // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
     // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
+    // Owner, 16 Dec: the pre-pool stage published one span for four things - the token verification and the three
+    // per-reader reads it gates. It is the largest fixed cost in a signed-in load (427-548ms on every sample, hit or
+    // miss, about 40% of a 1.2s first card) and one span could not say which part of it to attack. Each part is
+    // recorded here as it settles and published next to `prepool` below. Durations only, and only for a reader whose
+    // identity was resolved: nothing about the reader travels through the header.
+    let prepoolAuthMs: number | null = null;
+    let prepoolReadsMs: number | null = null;
+    let prepoolEntitlementMs: number | null = null;
+    let prepoolPrefsMs: number | null = null;
+    let prepoolResumeMs: number | null = null;
     const handlerStart = Date.now();
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
@@ -353,7 +363,9 @@ async function getHandler(
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
       try {
+        const authStart = Date.now();
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        prepoolAuthMs = Date.now() - authStart;
         if (user) {
           timingReader = true;
           // GET owns the post-handler marks and the deadline fallback is a different function, so the verdict travels
@@ -379,12 +391,21 @@ async function getHandler(
           // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
+          const readsStart = Date.now();
+          // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
+          // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
+          const settleMarks: { ent?: number; prefs?: number; resume?: number } = {};
+          const marked = <T>(work: Promise<T> | PromiseLike<T>, key: "ent" | "prefs" | "resume"): Promise<T> =>
+            Promise.resolve(work).then(
+              (value) => { settleMarks[key] = Date.now() - readsStart; return value; },
+              (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
+            );
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
-            resolveFeedEntitlement(() => getServerEntitlement(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }),
-            settleWithin(
+            marked(resolveFeedEntitlement(() => getServerEntitlement(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
+            marked(settleWithin(
               supabaseAdmin
                 .from("user_preferences")
                 // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
@@ -393,11 +414,15 @@ async function getHandler(
                 .maybeSingle(),
               PREPOOL_READ_BUDGET_MS,
               { data: null, error: null } as { data: any; error: any }
-            ),
+            ), "prefs"),
             isOnboardingStep2EnabledServer(cfEnv)
-              ? settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null)
+              ? marked(settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null), "resume")
               : Promise.resolve(null),
           ]);
+          prepoolReadsMs = Date.now() - readsStart;
+          prepoolEntitlementMs = settleMarks.ent ?? null;
+          prepoolPrefsMs = settleMarks.prefs ?? null;
+          prepoolResumeMs = settleMarks.resume ?? null;
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
           // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
           // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
@@ -1388,6 +1413,17 @@ async function getHandler(
     // Promise.resolve assimilates it into a real promise so the watchdog paths below are safe.
     const strictStart = Date.now();
     serverTiming.push(`prepool;dur=${strictStart - handlerStart}`);
+    // The split of the span above (owner, 16 Dec). Every value is null for a request that resolved no reader, and the
+    // header is already narrowed to one coarse total for an anonymous request (timingHeaderValue), so these ride the
+    // same resolved-reader gate as every other phase name rather than a second one of their own.
+    // `prepoolauth` is the token verification; `prepoolreads` is the group's wall time, and the three entries under it
+    // are each read's own round trip inside that group. Whatever is left over - the unbudgeted retries and the display
+    // answers - is `prepool` minus these, which is the point of publishing them.
+    if (prepoolAuthMs !== null) serverTiming.push(`prepoolauth;dur=${prepoolAuthMs}`);
+    if (prepoolReadsMs !== null) serverTiming.push(`prepoolreads;dur=${prepoolReadsMs}`);
+    if (prepoolEntitlementMs !== null) serverTiming.push(`prepoolent;dur=${prepoolEntitlementMs}`);
+    if (prepoolPrefsMs !== null) serverTiming.push(`prepoolprefs;dur=${prepoolPrefsMs}`);
+    if (prepoolResumeMs !== null) serverTiming.push(`prepoolresume;dur=${prepoolResumeMs}`);
     // Saved-country superset, read as two ordered arms when the equality rule is on. The country arm is
     // served by jobs_active_country_type_posted_idx in list order and the remote arm by the covering index;
     // the single or() over the same superset has no index for either half and seq-scans the visible table
