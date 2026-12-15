@@ -15,9 +15,39 @@ function resolvePlanName(planId?: string | null): string {
 }
 
 /**
+ * Reads one runtime variable the way every other edge route in this repo does.
+ *
+ * process.env is checked first, so this is a no-op wherever it already works. On Cloudflare the
+ * deployment's variables live in the request context, not in process.env, which is why the jobs
+ * routes use getRuntimeEnv(key, cfEnv). This helper is the same order with the same fallback.
+ */
+function runtimeVariable(name: string, envOverrides?: Record<string, any>): { value?: string; source: string } {
+  const fromEnv = typeof process !== "undefined" && process?.env ? process.env[name] : undefined;
+  if (typeof fromEnv === "string" && fromEnv.trim()) return { value: fromEnv.trim(), source: `process.env.${name}` };
+  if (envOverrides && typeof envOverrides[name] === "string" && envOverrides[name].trim()) {
+    return { value: envOverrides[name].trim(), source: `request context ${name}` };
+  }
+  try {
+    // The same request-context symbol getRuntimeEnv reads. Importing @cloudflare/next-on-pages here instead pulls in
+    // "server-only", which no unit test can resolve, and every suite that imports this module fails to load.
+    const ctx = (globalThis as any)[Symbol.for("__cloudflare-request-context__")];
+    const bound = ctx?.env?.[name];
+    if (typeof bound === "string" && bound.trim()) return { value: bound.trim(), source: `request context ${name}` };
+  } catch {
+    // No request context (tests, build, node runtime): nothing to fall back to.
+  }
+  return { source: "" };
+}
+
+/**
  * Shared server-side helper: The SINGLE source of truth for Pro entitlement.
  * Reads ONLY from the server-managed Supabase `subscriptions` table.
  * Strictly ignores user_metadata, localStorage, or any client-editable fields.
+ *
+ * Owner report 9 Dec: a genuine Pro account got isPro:false from /api/jobs/recommended. The key
+ * lookup below used process.env only, which on this edge runtime can be empty even when the
+ * deployment has the key, so this returned the free default for every signed-in user. The lookup
+ * now falls back to the request context; what counts as Pro is untouched.
  */
 export async function getServerEntitlement(userId: string, existingClient?: any): Promise<ProAccessStatus> {
   const freeDefault: ProAccessStatus = {
@@ -35,12 +65,24 @@ export async function getServerEntitlement(userId: string, existingClient?: any)
     const supabaseUrl =
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
+      runtimeVariable("NEXT_PUBLIC_SUPABASE_URL").value ||
+      runtimeVariable("SUPABASE_URL").value ||
       "https://szakevhxhwpeskidvtfs.supabase.co";
-    const serviceRoleKey =
-      process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+    const serviceRoleRoleKey = runtimeVariable("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleLegacyKey = runtimeVariable("SUPABASE_SERVICE_KEY");
+    const serviceRoleKey = serviceRoleRoleKey.value || serviceRoleLegacyKey.value;
 
     if (!supabaseUrl || !serviceRoleKey) {
-      log.warn("[getServerEntitlement] Missing Supabase service credentials on server");
+      log.warn("[getServerEntitlement] Missing Supabase service credentials on server", {
+        checked: [
+          "process.env.SUPABASE_SERVICE_ROLE_KEY",
+          "process.env.SUPABASE_SERVICE_KEY",
+          "request context SUPABASE_SERVICE_ROLE_KEY",
+          "request context SUPABASE_SERVICE_KEY",
+        ],
+        foundUrl: Boolean(supabaseUrl),
+        urlSource: process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL ? "process.env" : "request context or default",
+      });
       return freeDefault;
     }
 
