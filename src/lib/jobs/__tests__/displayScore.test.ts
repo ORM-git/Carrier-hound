@@ -55,7 +55,10 @@ describe("an unstated part says which side was silent", () => {
     const b = sharedDisplayBreakdown(noLevel, answers)!;
     expect(b.seniority).toBeNull();
     expect(b.unstated?.seniority).toBe("job");
-    expect(b.unstated?.experience).toBe("job");
+    // Owner, 15 Dec: a posting that lists no years is no longer a dash, so there is no silence to attribute - the tile
+    // reads the floor of the band and the caption says the posting listed no years.
+    expect(b.unstated?.experience).toBeUndefined();
+    expect(b.experience).toBe(10);
   });
 
   it("a resume that states no years blames the resume", () => {
@@ -124,6 +127,8 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     // The side of an unstated part rides along with it (owner, 14 Dec), so the object is the parts plus that record.
     // Everything else about it is unchanged: a stated part is still a whole % of its own maximum, an unstated one null.
     expect(sharedDisplayBreakdown(row as any, a, true, now)).toEqual({
+      // How much each part counts, so the panel can state it instead of leaving the reader to add the tiles up.
+      weights: { skills: 56, experience: 14, seniority: 14, industry: 15 },
       skills: b.stated.skills ? pct(b.skillsScore, 35) : null,
       experience: b.stated.experience ? pct(b.experienceScore, 30) : null,
       seniority: b.stated.seniority ? pct(b.seniorityScore, 20) : null,

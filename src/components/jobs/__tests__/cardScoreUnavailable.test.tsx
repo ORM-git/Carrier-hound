@@ -141,8 +141,11 @@ describe("the card's score states", () => {
   // (matchTier + MATCH_TIER_CARD_LABEL). A verdict prints only when a score was actually computed, so a slot that says
   // "Not scored yet" can never be sitting above "FAIR MATCH".
   it("a computed score prints its verdict with it", () => {
+    // Cutoffs re-derived for MATCH_SCORE_VERSION 13: 74 is the strong boundary now, so this reads STRONG MATCH.
     renderCard({ matchScore: 74 });
     expect(screen.getAllByTestId("card-score-verdict").length).toBeGreaterThan(0);
+    expect(body()).toContain("STRONG MATCH");
+    renderCard({ matchScore: 73 });
     expect(body()).toContain("GOOD MATCH");
   });
 

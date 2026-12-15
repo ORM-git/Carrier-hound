@@ -174,18 +174,19 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
   it("labels: one descending ladder from the shared table, pinned at both boundaries", () => {
     // 80 and above is strong on every surface (owner report 9 Dec: 95 used to read "Great match" in
     // the detail and "STRONG MATCH" on the card; the cutoffs are 80/60, the pair cut on the 50-99 display band).
-    for (const n of [80, 95, 99]) {
+    // Re-derived for MATCH_SCORE_VERSION 13 (owner, 15 Dec): 74 / 64, the same percentile method as the grade table.
+    for (const n of [74, 95, 99]) {
       expect(matchTier(n)).toBe("strong");
       expect(getMatchThresholdLabel(n)).toBe("Strong match");
       expect(detailLabel(n)).toBe("Strong match");
       expect(cardLabel(n)).toBe("STRONG MATCH");
     }
-    for (const n of [60, 70, 79]) {
+    for (const n of [64, 70, 73]) {
       expect(matchTier(n)).toBe("good");
       expect(getMatchThresholdLabel(n)).toBe("Good match");
       expect(cardLabel(n)).toBe("GOOD MATCH");
     }
-    for (const n of [49, 50, 59]) {
+    for (const n of [49, 50, 63]) {
       expect(matchTier(n)).toBe("fair");
       expect(getMatchThresholdLabel(n)).toBe("Fair match");
       expect(cardLabel(n)).toBe("FAIR MATCH");

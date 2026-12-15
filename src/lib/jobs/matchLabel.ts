@@ -16,8 +16,11 @@ export type MatchTier = "strong" | "good" | "fair";
 /** The single threshold table. 80 and above is strong, 60 and above is good, anything else is fair. */
 export function matchTier(score: number | null | undefined): MatchTier | null {
   if (score === null || score === undefined || !Number.isFinite(score)) return null;
-  if (score >= 80) return "strong";
-  if (score >= 60) return "good";
+  // Re-derived for MATCH_SCORE_VERSION 13 (owner, 15 Dec, via main): same percentile method as gradeForScore, so a card
+  // that said STRONG MATCH yesterday still says it today. 80 -> 74 and 60 -> 64 keep the card mix identical on the
+  // corpus that measures it: strong 3 / good 5 / fair 44 before and after.
+  if (score >= 74) return "strong";
+  if (score >= 64) return "good";
   return "fair";
 }
 
