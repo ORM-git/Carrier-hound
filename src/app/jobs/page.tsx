@@ -574,6 +574,9 @@ function JobsPageInner() {
   const [feedRequestStartedAt, setFeedRequestStartedAt] = useState<number | null>(null);
   const [bootstrapSlow, setBootstrapSlow] = useState(false);
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
+  // Query keys whose page already came back with rows but no computed score: one automatic retry each, so a
+  // route that cannot score this reader never turns into a request loop.
+  const scoresRetriedKeysRef = useRef<Set<string>>(new Set());
   // The answer carried rows, but they came from the server's degraded fallback pool: a real list, wider than the
   // filters the reader set. Said in one line above the cards rather than passed off as their own feed.
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
@@ -1879,14 +1882,36 @@ function JobsPageInner() {
           // to render now takes the error state with its Retry. The two rejections keep their own surfaces below
           // (a forbidden answer has a surface, an unknown category has its own message), so they are excluded here.
           const isRequestFailure = Boolean(res.error) && res.error !== "unknown-category" && res.error !== "forbidden";
+          // A signed-in reader's page that carries rows the server itself stamped "not-computed" is not that
+          // reader's answer: it is the route's per-user answers read missing, which the route names as an upstream
+          // bug ("if most of a page's zeros are not-computed, the bug is upstream in the answers read"). The
+          // answers are cached for a minute after a successful read, so one automatic retry usually scores the
+          // page; past that the list says so above the cards instead of printing 25 "Not scored yet" tiles that
+          // read as "you match nothing". Per-card honesty is untouched: a row nobody scored still prints its own
+          // placeholder.
+          //
+          // The trigger is the server's own stamp on EVERY row, not the absence of a number. A page whose rows
+          // simply carry no score field is a page with no scores, which is not a failure and gets no retry and no
+          // notice: reading absence as failure is what put a retry and a "scores unavailable" line on pages that
+          // had nothing wrong with them.
+          const scoresUnavailablePage =
+            Boolean(user) &&
+            res.jobs.length > 0 &&
+            res.jobs.every((job) => job.scoreBasis === "not-computed");
+          if (scoresUnavailablePage && !scoresRetriedKeysRef.current.has(visibleKey)) {
+            scoresRetriedKeysRef.current.add(visibleKey);
+            setRetryNonce((n) => n + 1);
+          }
           // Owner, 14 Dec: the server sets isDegraded whenever it answered degraded, rows or not. What this flag
           // decides is whether the page shows its failure block instead of the list, so the answer only counts as a
           // failure here when it left nothing to show. A fallback that carried rows renders them, and those rows
           // carry their own marking. Rows held in memory are not rows on screen (a filter change keeps the old rows
           // while the list shows skeletons), which is what !keepRowsOnScreen already says.
           setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
-          setFeedWiderSet(Boolean(res.widerSet));
-          setFeedDegradedReason(res.degradedReason ?? null);
+          // A reason the server already gave wins: the notice names what actually happened, and this branch only
+          // speaks when the server said nothing.
+          setFeedWiderSet(Boolean(res.widerSet) || (scoresUnavailablePage && !res.degradedReason));
+          setFeedDegradedReason(res.degradedReason ?? (scoresUnavailablePage ? "scores-unavailable" : null));
           setFeedFailureReason(res.failureReason ?? null);
           setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface

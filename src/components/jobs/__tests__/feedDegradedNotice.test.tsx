@@ -33,6 +33,19 @@ describe("the line above a degraded list", () => {
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
   });
 
+  it("names a page whose rows carry no score, and offers the retry", () => {
+    // A signed-in page with rows and no computed score: the rows are the reader's own answer, the number is
+    // what the route could not produce. It says that instead of leaving 25 "Not scored yet" tiles to explain
+    // themselves.
+    const onRetry = vi.fn();
+    render(<FeedDegradedNotice reason="scores-unavailable" onRetry={onRetry} />);
+
+    expect(screen.getByTestId("feed-degraded-scores").textContent).toMatch(/without a match score/i);
+    expect(screen.queryByTestId("feed-degraded-deadline")).toBeNull();
+    fireEvent.click(screen.getByTestId("feed-degraded-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it("names the preview fallback as a list the reader did not ask for", () => {
     // A 5xx on the search is answered from the general list: defensible, but it must not pass itself off as the
     // search the reader ran. Same line, same register, its own words.
