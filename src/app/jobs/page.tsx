@@ -1391,13 +1391,13 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
   // The feed's own answer about whether the demo can be judged yet, in one tested place.
-  const postDemoGate = resolvePostDemoGate({ loading: loadingJobs, firstScore: (liveJobs[0] as any)?.matchScore });
+  const postDemoGate = resolvePostDemoGate({ loading: loadingJobs, rows: liveJobs.length });
 
   // The ceiling on the bounded wait. It starts only once the feed has settled with a scored row - the moment the demo's
   // answer is one status read away - so it never cuts short a slow feed, and a reader whose demo cannot be decided still
   // gets the legacy welcome a few seconds later instead of nothing at all.
   useEffect(() => {
-    if (!user?.id || postDemoGate !== "scored" || postDemoDecisionRef.current !== "pending") return;
+    if (!user?.id || postDemoGate !== "ready" || postDemoDecisionRef.current !== "pending") return;
     const timer = setTimeout(() => resolvePostDemoDecision("none"), POST_DEMO_DECISION_CEILING_MS);
     return () => clearTimeout(timer);
   }, [user?.id, postDemoGate, resolvePostDemoDecision]);
@@ -1430,7 +1430,6 @@ function JobsPageInner() {
         const run = shouldRunPostOnboardingDemo({
           onboardingCompletedAt: status?.onboardingCompletedAt ?? null,
           dismissed: alreadySeen,
-          scoresAvailable: typeof (liveJobs[0] as any)?.matchScore === "number",
           enabled: true,
         });
         // A reader who has already had the demo still has the demo as their first tour: the legacy welcome stays shut.
