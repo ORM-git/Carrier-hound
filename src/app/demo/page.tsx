@@ -1,11 +1,27 @@
+"use client";
+
 /**
- * /demo - the guest demo funnel's own public address.
+ * /demo used to be the guest demo funnel's public address.
  *
- * Owner, 14 Dec: the landing's "View jobs" sends a guest into the demo instead of a sign-up wall, and /jobs itself
- * stays behind a session ("login jaroori he", 13 Dec). So the funnel gets a public route of its own that renders the
- * jobs page: one page, one feed, one set of cards - the funnel is the shell around it, not a copy.
- *
- * A page's default export cannot declare props, so this route re-exports the page and the page reads its own mode
- * from the path (/demo). That is what the build rejected on the first attempt.
+ * Owner, 15 Dec, verbatim: "View jobs ke baad sign up ke baad onboarding and resume upload then demo then pricing
+ * page". The demo belongs after sign-up, onboarding and the resume upload, so there is no guest demo to open here any
+ * more. The route is kept as a redirect rather than deleted, because old links and bookmarks point at it: a session
+ * goes to /jobs, and a guest is sent there too - middleware turns that into /login?returnTo=/jobs, which is the same
+ * door every other guest uses.
  */
-export { default } from "@/app/jobs/page";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+
+export default function DemoRedirectPage() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace("/jobs");
+  }, [router]);
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center">
+      <p className="text-[14px] text-[#475569]">Taking you to your jobs…</p>
+    </div>
+  );
+}
