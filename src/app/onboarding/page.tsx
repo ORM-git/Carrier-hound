@@ -58,10 +58,10 @@ function OnboardingPageInner() {
    *
    * Measured on live, build 8742241b1c9c, from the Finish click on a brand-new account: the /jobs route spent ~1.8s
    * fetching its RSC payload and then ~6.6s loading its page chunk bundle before it could commit, out of ~11.6s to
-   * commit in total - the single largest term in the ~25s from Finish to the demo's first tour step. Prefetching here
-   * moves that download into the reader's own time on step 2 (uploading a resume is not a network-bound screen), so
-   * Finish lands on a route whose code is already in the browser. It is the same router.prefetch the app already uses
-   * for ordinary links; no page, layout, card state or funnel rule changes.
+   * commit in total - the single largest term in the ~25s from Finish to the demo's first tour step. This effect fires
+   * on mount of step 1, not when step 2 opens, so that download happens in the reader's own time on the onboarding
+   * screen instead of after the Finish click. It is the same router.prefetch the app already uses for ordinary links;
+   * no page, layout, card state or funnel rule changes.
    */
   useEffect(() => {
     try {

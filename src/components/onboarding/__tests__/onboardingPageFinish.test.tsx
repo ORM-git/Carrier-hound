@@ -74,6 +74,15 @@ afterEach(() => {
 });
 
 describe("Onboarding page finish", () => {
+  it("warms the validated return route, not /jobs, when the reader arrived with a returnTo", async () => {
+    search = new URLSearchParams("returnTo=/tracker");
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    render(<OnboardingPage />);
+    await waitFor(() => expect(router.prefetch).toHaveBeenCalledWith("/tracker"), { timeout: 2000 });
+    expect(router.prefetch).not.toHaveBeenCalledWith("/jobs");
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
   it("warms the route it will land on, and does not navigate there by itself", async () => {
     const fetchMock = vi.fn(async () => saveOk());
     vi.stubGlobal("fetch", fetchMock);
