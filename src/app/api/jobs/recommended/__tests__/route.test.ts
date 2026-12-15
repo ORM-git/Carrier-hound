@@ -1770,6 +1770,36 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("the open card carries its company's hosted logo, and only that row is hydrated", async () => {
+      // Owner, 15 Dec: a card showed the company name and a letter tile, because the pool query never selects a logo
+      // column. The open row is hydrated by primary key; nothing else on the page pays for it.
+      const base = state.tables.jobs[0] as any;
+      const withLogo = { ...base, id: "job-logo", logo_url: null, companies: { logo_url: "https://cdn.example.com/novaspace.png", domain: "nova.space" } };
+      const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+      state.tables.jobs = [withLogo];
+      state.tables.jobs_public = [withLogo];
+      const testUser = state.users["tok-free-with-answers"] as any;
+      testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
+      try {
+        const body = await (await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        )).json();
+        const open = body.jobs.find((job: any) => job.comp_masked === false);
+        expect(open).toBeTruthy();
+        expect(open.logoUrl).toBe("https://cdn.example.com/novaspace.png");
+        expect(open.companyLogoUrl).toBe("https://cdn.example.com/novaspace.png");
+        expect(open.companyDomain).toBe("nova.space");
+        // The hydration is one read of the opened rows, not a join added to the feed query.
+        const logoReads = state.queries.filter((q: any) => typeof q.cols === "string" && q.cols.includes("logo_url"));
+        expect(logoReads.length).toBeLessThanOrEqual(1);
+        expect(logoReads.every((q: any) => q.rows <= 1)).toBe(true);
+      } finally {
+        delete testUser.user_metadata.post_onboarding_demo_at;
+        state.tables.jobs = before.jobs;
+        state.tables.jobs_public = before.jobs_public;
+      }
+    });
+
     it("Pro user: unmasked company name, companyId, salary, applyUrl, and skills on Page 1 AND Page 11", async () => {
       for (const pageNum of [1, 11]) {
         const res = await recommendedRoute(

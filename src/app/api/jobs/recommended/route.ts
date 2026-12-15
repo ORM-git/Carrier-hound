@@ -484,6 +484,14 @@ async function getHandler(
       : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
+/**
+ * How many cards a signed-in Free reader sees fully open once their post-onboarding demo is recorded (owner, 15 Dec).
+ * One after the reader comes back from pricing. The demo window itself opens several, because one card demonstrates
+ * nothing - that count belongs to the demo lane's state and is wired when its signal reaches this route; it is a named
+ * constant rather than a number inside a ternary so the two states cannot be confused.
+ */
+const OPEN_CARDS_AFTER_DEMO = 1;
+
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
     // Excluded skills: filtered on the rows this route has already fetched. The owner readiness flag decides only
     // whether the database RPC may run in front of that; with it off the filter still runs in memory and the route
@@ -2270,18 +2278,40 @@ async function getHandler(
      * orders, so the open row has to be the first row of the page in the READER's order, decided with the same
      * comparator module the browser uses so the two cannot drift apart.
      */
-    const openRowId = postDemoRecorded && page === 1
+    const openRowIds: string[] = postDemoRecorded && page === 1
       ? [...paginatedJobs]
           .filter((row: any) => row.comp_masked !== true)
           .sort((a: any, b: any) => compareByRecommendedRanking(
             { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
             { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
             null,
-          ))[0]?.id ?? null
-      : null;
+          ))
+          .slice(0, OPEN_CARDS_AFTER_DEMO)
+          .map((row: any) => row.id)
+      : [];
+    const openRowSet = new Set(openRowIds);
+    // The pool query never selects a logo column (selectColsBase), so a row about to be opened arrives without one even
+    // when its company has a hosted logo, and the card fell back to the letter tile (owner, 15 Dec: a card showing the
+    // company name and no mark). Hydrate only the rows being opened, in one indexed read by primary key, and only when
+    // one of them is actually missing the data - no logo read on the feed path for anyone else. A failure here costs the
+    // logo, never the feed.
+    const openLogos = new Map<string, { logoUrl: string | null; domain: string | null }>();
+    if (openRowIds.length > 0 && paginatedJobs.some((row: any) => openRowSet.has(row.id) && !row.logo_url && !row.companies?.logo_url)) {
+      try {
+        const { data: logoRows } = await supabaseAdmin
+          .from(targetTable)
+          .select("id, logo_url, companies(logo_url, domain)")
+          .in("id", openRowIds);
+        for (const r of ((logoRows as any[]) || [])) {
+          openLogos.set(r.id, { logoUrl: r.logo_url || r.companies?.logo_url || null, domain: r.companies?.domain || null });
+        }
+      } catch {
+        // The tile is the fallback, not an error page.
+      }
+    }
     const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
-      const openTopRow = openRowId !== null && row.id === openRowId;
+      const openTopRow = openRowSet.has(row.id);
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
@@ -2380,10 +2410,10 @@ async function getHandler(
         salary_display: displaySalary,
         salary_original: originalSalary,
         comp_masked: false,
-        companyDomain: row.companies?.domain || null,
-        companyLogoUrl: row.companies?.logo_url || null,
-        logoUrl: row.logo_url || row.companies?.logo_url || null,
-        logo_url: row.logo_url || row.companies?.logo_url || null,
+        companyDomain: openLogos.get(row.id)?.domain ?? row.companies?.domain ?? null,
+        companyLogoUrl: openLogos.get(row.id)?.logoUrl ?? row.companies?.logo_url ?? null,
+        logoUrl: openLogos.get(row.id)?.logoUrl ?? row.logo_url ?? row.companies?.logo_url ?? null,
+        logo_url: openLogos.get(row.id)?.logoUrl ?? row.logo_url ?? row.companies?.logo_url ?? null,
       };
     });
 
