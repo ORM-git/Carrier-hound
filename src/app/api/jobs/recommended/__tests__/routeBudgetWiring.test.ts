@@ -69,9 +69,13 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
     expect(getRouteBudgetMs("/api/jobs/recommended")).toBe(3000);
   });
 
-  it("the search route wrapper is untouched", () => {
+  it("the search route keeps both wrappers", () => {
     const search = fs.readFileSync("src/app/api/jobs/search/route.ts", "utf8");
     expect(search).toContain('withRouteSpan("/api/jobs/search", req, () =>');
-    expect(search).toContain('measureRouteBudget("/api/jobs/search", () => getHandler(req))');
+    // The handler now also receives the request's timing object, so the search route can publish the app/db
+    // Server-Timing split (15 Dec). That is an argument, not a wrapper: the call is still the handler run inside
+    // measureRouteBudget, which is what this pins. Matched loosely on the argument list only, so adding or removing
+    // what the handler is handed does not read as the wrapper being removed.
+    expect(search).toMatch(/measureRouteBudget\("\/api\/jobs\/search", \(\) => getHandler\(req[,)]/);
   });
 });
