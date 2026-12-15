@@ -110,6 +110,7 @@ import JobsProductTour from "@/components/jobs/JobsProductTour";
 import {
   POST_DEMO_DECISION_CEILING_MS,
   isPostOnboardingDemoDismissed,
+  keepDemoPool,
   markPostOnboardingDemoSeen,
   postDemoOwnsFirstTour,
   resolvePostDemoGate,
@@ -694,16 +695,27 @@ function JobsPageInner() {
    * what he called scammy. The route picks the ten (logo first, then details, then this order) and serves them
    * unmasked for the fifteen-minute token; the paywall resumes when it expires.
    */
-  const postDemoIds = useMemo(
-    () =>
-      postDemo === "tour"
-        ? [...liveJobs]
-            .sort((a, b) => ((b as any).matchScore ?? -1) - ((a as any).matchScore ?? -1))
-            .slice(0, 40)
-            .map((job) => job.id)
-        : [],
-    [postDemo, liveJobs]
-  );
+  const [postDemoIds, setPostDemoIds] = useState<string[]>([]);
+  /**
+   * The pool is a snapshot taken when the tour starts, not a live query.
+   *
+   * Measured on live (15 Dec, build 8bc9ea38d64e): the session was minted twice, the second time 3ms after the feed's
+   * third page arrived, because this list is recomputed from `liveJobs` and the demo hook keys its session on it - so
+   * every later page that changed the top forty bought another mint and another ten rows for a tour already showing.
+   * keepDemoPool holds the first non-empty pool for the whole tour and drops it when the tour ends.
+   */
+  useEffect(() => {
+    if (postDemo !== "tour") {
+      if (postDemoIds.length) setPostDemoIds([]);
+      return;
+    }
+    const ids = [...liveJobs]
+      .sort((a, b) => ((b as any).matchScore ?? -1) - ((a as any).matchScore ?? -1))
+      .slice(0, 40)
+      .map((job) => job.id);
+    const kept = keepDemoPool(postDemoIds, ids) as string[];
+    if (kept !== postDemoIds) setPostDemoIds(kept);
+  }, [postDemo, liveJobs, postDemoIds]);
   const postDemoFeed = useDemoFeed({
     category: "",
     phase: postDemo === "tour" ? "tour" : null,
