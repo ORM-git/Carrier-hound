@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 // appliedEligibility.filteredOut is the drop inside the served page (search route.ts:836) or the accumulated drop
 // across scanned candidates (:968), never a corpus count: the route's own comment at :975 says the DB count ignores
-// the country filter. So the banner says what it is eligible in, and prints no number at all. Owner decision, 10 Dec.
+// the country filter. So the banner says what it is eligible in, and prints no number at all. Decided 10 Dec.
 const PAGE = readFileSync(resolve(__dirname, "../page.tsx"), "utf8");
 
 describe("eligibility banner copy", () => {
