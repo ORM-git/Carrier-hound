@@ -137,11 +137,14 @@ async function readEvidenceWindow(
 
 type DeadTargetScan = {
   dead: DeadTarget[];
-  probed: { failing: number; dead: number; alive: number; unknown: number };
+  probed: { failing: number; known: number; probed: number; dead: number; alive: number; unknown: number };
   candidates: DeadTarget[];
 };
 
-async function findDeadTargets(client: ReturnType<typeof createClient>, knownDead: string[]): Promise<DeadTargetScan> {
+async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTargetScan> {
+  // `any` on purpose: main's `createClient(url, key)` infers SupabaseClient<any, "public", "public", any, any>, which is
+  // not assignable to ReturnType<typeof createClient> (that resolves the database type to unknown). readEvidenceWindow
+  // below already takes the client loosely for the same reason.
   const since = new Date(Date.now() - DEAD_TARGET_WINDOW_HOURS * 60 * 60 * 1000).toISOString();
   const failures = await readEvidenceWindow(client, since, "failures");
 
