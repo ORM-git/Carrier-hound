@@ -546,6 +546,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111"); // Top match
     });
 
+    it("Server-Timing names the phases to a resolved reader and gives everyone else one coarse total", async () => {
+      // The phase names (strict, windowed, cheapprobe, poolcache, app, flags) describe how the route is built. A
+      // resolved reader keeps them, because the perf lane measures through them walking as the QA account; an
+      // anonymous reader gets one number. Owner, 16 Dec.
+      const signedIn = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+      );
+      const signedInTiming = signedIn.headers.get("Server-Timing") || "";
+      expect(signedInTiming).toContain("strict;dur=");
+      expect(signedInTiming).toContain("app;dur=");
+      expect(signedInTiming).toContain("total;dur=");
+
+      // No Authorization header at all: `req`'s default token would make this a resolved reader.
+      const anonymous = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25")
+      );
+      expect(anonymous.status).toBe(200);
+      const anonymousTiming = anonymous.headers.get("Server-Timing") || "";
+      expect(anonymousTiming, `anonymous header: ${anonymousTiming}`).toMatch(/^total;dur=\d+$/);
+    });
+
     it("thenable-only pool builder (real PostgrestBuilder shape: .then, no .catch) does not break the watchdog", async () => {
       // Regression (QA, 6 Dec): buildPoolQuery returns a raw PostgrestBuilder, a thenable with only
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.
