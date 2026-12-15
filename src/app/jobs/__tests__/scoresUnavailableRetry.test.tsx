@@ -131,3 +131,27 @@ describe("a signed-in page the server stamped unscored", () => {
     expect(screen.getAllByTestId("job-card").length).toBe(2);
   }, 20000);
 });
+
+describe("a reader with no resume", () => {
+  it("does not ask for the page a second time, because no retry can score it", async () => {
+    // Owner-visible cost, measured live 15 Dec: the QA account has no resume, every row comes back not-computed,
+    // and the automatic retry below turned that into a second full page-1 request on every single load. Every
+    // reader is in this state before they upload a resume, so this is the most common new-reader load there is.
+    h.candidateProfile = async () => null;
+    let calls = 0;
+    h.transport = async () => {
+      calls += 1;
+      return page([unscored(1), unscored(2)], false, 2);
+    };
+
+    render(<JobsPage />);
+    await settle();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 900)); });
+    await settle();
+
+    // One request, and the list still says what is missing.
+    expect(calls).toBe(1);
+    expect(screen.getByTestId("feed-degraded-scores").textContent).toMatch(/without a match score/i);
+    expect(screen.getAllByTestId("job-card").length).toBe(2);
+  }, 20000);
+});
