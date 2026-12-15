@@ -3260,6 +3260,84 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     });
     afterEach(() => { delete process.env[STEP2]; });
 
+    // Owner, 16 Dec: description is the expensive column in the pool, and the score only needs the skills and the years
+    // that can be derived from it once at ingest. Behind a flag the pool carries the stored inputs instead - and a row
+    // without them is scored from its own text exactly as today, which is what makes a partial backfill safe.
+    it("with lean scoring inputs on, the pool carries the stored value and reads text only for the rows that lack one", async () => {
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = "1";
+      try {
+        state.queries = [];
+        const lean = await recommendedRoute(req(url, "tok-free-with-answers"));
+        expect(lean.status).toBe(200);
+        const poolReads = state.queries.filter((q: any) => q.table === "jobs" && /scoring_inputs/.test(q.cols));
+        expect(poolReads.length).toBeGreaterThan(0);
+        // The pool asks for the derived value instead of the text it came from.
+        expect(poolReads.some((q: any) => /\bdescription\b/.test(q.cols))).toBe(false);
+        // Every row in this fixture lacks a stored value, so the per-row fallback reads their text by id - in chunks of
+        // 100, and between them covering every missing id. A prefix would leave the rest scored from no text at all.
+        const textReads = state.queries.filter((q: any) => q.table === "jobs" && /^id,\s*description$/.test(q.cols.trim()));
+        expect(textReads.length).toBe(Math.ceil(poolReads[0].ids.length / 100));
+        expect(textReads.every((q: any) => q.ids.length <= 100)).toBe(true);
+        const covered = new Set(textReads.flatMap((q: any) => q.ids));
+        expect(covered.size).toBe(poolReads[0].ids.length);
+        expect(poolReads[0].ids.every((id: string) => covered.has(id))).toBe(true);
+        const leanBody = await lean.json();
+
+        delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+        state.queries = [];
+        const full = await recommendedRoute(req(url, "tok-free-with-answers"));
+        const fullBody = await full.json();
+
+        // The acceptance that matters: the same page and the same scores, whichever way a row reached the scorer.
+        expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(fullBody.jobs.map((j: any) => [j.id, j.matchScore]));
+        expect(state.queries.filter((q: any) => q.table === "jobs" && /^id,\s*description$/.test(q.cols.trim()))).toHaveLength(0);
+      } finally {
+        delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      }
+    });
+
+    // Owner, 16 Dec: the acceptance for the whole flag. With it on, the answer is never worse than with it off - same
+    // ids, same scores, same order - whether the text read succeeds, partly fails or fails outright. A short page is
+    // never the answer: a failed text read re-reads the pool the non-lean way for that request instead.
+    const leanVsFull = async (fail: null | ((call: number) => boolean)) => {
+      delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      state.failWhen = null;
+      state.queries = [];
+      const full = await (await recommendedRoute(req(url, "tok-free-with-answers"))).json();
+
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = "1";
+      let call = 0;
+      state.failWhen = fail
+        ? (table: string, cols: string) => table === "jobs" && /^id,\s*description$/.test(cols.trim()) && fail(++call)
+        : null;
+      state.queries = [];
+      const lean = await recommendedRoute(req(url, "tok-free-with-answers"));
+      const leanBody = await lean.json();
+      state.failWhen = null;
+      delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      return { full, leanBody, timing: lean.headers.get("Server-Timing") || "" };
+    };
+
+    it("flag on, text read succeeds: same ids, same scores, same order as the flag-off answer", async () => {
+      const { full, leanBody } = await leanVsFull(null);
+      expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(full.jobs.map((j: any) => [j.id, j.matchScore]));
+    });
+
+    it("flag on, one chunk of the text read fails: the pool is re-read the non-lean way, and the answer is still identical", async () => {
+      // The second chunk only. A prefix-and-truncate implementation would serve the rows from chunks 3-4 with no text.
+      const { full, leanBody, timing } = await leanVsFull((call) => call === 2);
+      expect(timing).toMatch(/leanpoolretry;dur=\d+/);
+      expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(full.jobs.map((j: any) => [j.id, j.matchScore]));
+      expect(leanBody.jobs.length).toBe(full.jobs.length);
+    });
+
+    it("flag on, the whole text read fails: still the same answer, never a short page", async () => {
+      const { full, leanBody } = await leanVsFull(() => true);
+      expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(full.jobs.map((j: any) => [j.id, j.matchScore]));
+      expect(leanBody.jobs.length).toBe(full.jobs.length);
+      expect(leanBody.jobs.length).toBeGreaterThan(0);
+    });
+
     it("keeps description and skills in the candidate query; order and eligibility equal ranking the full rows", async () => {
       const body = await (await recommendedRoute(req(url, "tok-free-with-answers"))).json();
       expect(body.personalized).toBe(true);
