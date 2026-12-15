@@ -5,6 +5,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
+  stripSuccessFactorsGradePrefix,
   cleanAndTruncateDescription,
   detectRemote,
   detectCategory,
@@ -203,13 +204,16 @@ export class SuccessFactorsAdapter implements SourceAdapter {
 
     return kept.map((j): NormalizedJob => {
       const location = cleanText(j.location || 'Unspecified');
-      const remote = detectRemote(j.title, location);
+      // The grade prefix comes off before anything reads the title, so the row, the seniority and the category all
+      // agree on the name a reader sees.
+      const title = stripSuccessFactorsGradePrefix(cleanText(j.title), 'successfactors');
+      const remote = detectRemote(title, location);
       const url = new URL(j.href, `https://${host}`).toString();
       return {
         source: 'successfactors',
         source_type: 'ats',
         source_job_id: `${slug}-${j.id}`,
-        title: cleanText(j.title),
+        title,
         company: companyName,
         company_slug: slug,
         location,
@@ -218,14 +222,14 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
-        seniority: detectSeniority(j.title),
+        seniority: detectSeniority(title),
         description: descriptionById.get(j.id) ?? '',
         apply_url: url,
         source_url: url,
         salary_text: null,
         salary_min: null,
         salary_max: null,
-        category: source.category || detectCategory(j.title, [j.department || '']),
+        category: source.category || detectCategory(title, [j.department || '']),
         posted_at: parseSfDate(j.date),
         discovered_at: nowIso,
         last_seen_at: nowIso,
