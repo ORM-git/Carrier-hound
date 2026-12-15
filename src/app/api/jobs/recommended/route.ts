@@ -62,7 +62,7 @@ import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
-import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor, parseFeedTailCursor, cursorAdvances } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
@@ -1638,6 +1638,8 @@ async function getHandler(
     let strictContinuationHasNext = false;
     let strictContinuationCovered = false;
     let cursorPageServed = false;
+    // A continued page that cannot advance past its own anchor is the end of the list (owner, 15 Dec).
+    let cursorStuck = false;
     if (tierContinuationOn && !dbPaging && !cachedIds && (!skipTierContinuation || feedCursor) && (cappedJobs.length > 0 || feedCursor)) {
       // A cursor page is a keyset page: the anchor is the row the client last served, so the read is the same
       // whatever page number it sent, and nothing above the anchor is re-read. Without one, the anchor is the pool's
@@ -2447,6 +2449,19 @@ async function getHandler(
                   ? { nextCursor: encodeFeedTailCursor(lastServedRow.posted_at ? { at: lastServedRow.posted_at, id: String(lastServedRow.id) } : { at: null, id: String(lastServedRow.id) }) }
                   : {};
               }
+              // Owner, 15 Dec: a continued page must advance. If the last row it served is not strictly below the anchor
+              // it was given, this page is the same window again - measured live on an exhausted set: pages two to four
+              // served 0 new rows while hasNextPage stayed true and the cursors alternated 65 and 69 characters. The
+              // reader saw the same jobs with "load more" still offered, forever. A page that cannot advance ends the
+              // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
+              const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
+              if (feedCursor && lastServedHere) {
+                const advanced = cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
+                if (!advanced) {
+                  cursorStuck = true;
+                  return {};
+                }
+              }
               const last = paginatedJobs[paginatedJobs.length - 1];
               return last && formattedJobs.length >= pageSize
                 ? { nextCursor: encodeFeedTailCursor(last.posted_at ? { at: last.posted_at, id: String(last.id) } : { at: null, id: String(last.id) }) }
@@ -2476,6 +2491,9 @@ async function getHandler(
               // and strictContinuationHasNext is the probe row past them. Nothing here consults a cached list, because
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
               : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize,
+      // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
+      // promise of another page for a page that served the window it was already given.
+      ...(cursorStuck ? { nextCursor: undefined, hasNextPage: false } : {}),
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
