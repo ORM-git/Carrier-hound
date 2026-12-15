@@ -279,6 +279,9 @@ async function getHandler(
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
+    // One primary-key read for the one open card's company mark. Small enough that a slow database is simply not
+    // waited on: the card keeps its letter tile rather than the page arriving late.
+    const OPEN_ROW_LOGO_BUDGET_MS = Math.max(100, parseInt(getRuntimeEnv("RECOMMENDED_OPEN_ROW_LOGO_BUDGET_MS", cfEnv) || "400", 10) || 400);
 
     // Handler entry, before the pre-pool group. Those four reads run before `strictStart` and were therefore
     // invisible in Server-Timing: the header reported ~1.7s while the client waited ~3.4s. Measured, not inferred.
@@ -2314,6 +2317,34 @@ async function getHandler(
             null,
           ))[0]?.id ?? null
       : null;
+    /**
+     * The one open card's company mark.
+     *
+     * A Free reader's candidate query is narrow on purpose and carries no company join, so the open row had the
+     * company's NAME and nothing to draw beside it: the card fell back to a letter tile even when that company had a
+     * hosted mark. What this does NOT do is widen anything. Only the row this route has already decided to open is
+     * read, and only its logo comes back, so the entitlement rule is exactly the one the demo patch set: a masked row
+     * is never enriched, and no row that was not already open can gain identity from this read.
+     *
+     * Cost, accounted for rather than hidden: one primary-key read, issued only when there IS an open row (signed-in
+     * Free, demo recorded, page 1) - a request with no open row issues none, so the narrow Free path is unchanged.
+     * It runs behind its own deadline and fails soft: a miss or a timeout leaves the card exactly as it is today.
+     */
+    let openRowLogoUrl: string | null = null;
+    if (openRowId) {
+      // The deadline carries the read floor so the attempt is not skipped outright when the pool has spent the tier
+      // budget; the cap is what actually bounds the wait, and it is the small number above.
+      const logoDeadline = cappedBy(Date.now() + CONTINUATION_QUERY_FLOOR_MS + OPEN_ROW_LOGO_BUDGET_MS);
+      const logoOutcome = await withQueryBudget(
+        supabaseAdmin.from("jobs").select("id, companies(logo_url)").eq("id", openRowId).maybeSingle(),
+        OPEN_ROW_LOGO_BUDGET_MS,
+        logoDeadline,
+      );
+      if (logoOutcome.kind === "ok") {
+        const mark = (logoOutcome.result?.data as any)?.companies?.logo_url;
+        openRowLogoUrl = typeof mark === "string" && mark.trim() ? mark.trim() : null;
+      }
+    }
     const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowId !== null && row.id === openRowId;
@@ -2416,9 +2447,10 @@ async function getHandler(
         salary_original: originalSalary,
         comp_masked: false,
         companyDomain: row.companies?.domain || null,
-        companyLogoUrl: row.companies?.logo_url || null,
-        logoUrl: row.logo_url || row.companies?.logo_url || null,
-        logo_url: row.logo_url || row.companies?.logo_url || null,
+        // The row's own company mark, read above for this one row only. Nothing else on the page is hydrated.
+        companyLogoUrl: openRowLogoUrl,
+        logoUrl: openRowLogoUrl ?? row.logo_url ?? null,
+        logo_url: openRowLogoUrl ?? row.logo_url ?? null,
       };
     });
 

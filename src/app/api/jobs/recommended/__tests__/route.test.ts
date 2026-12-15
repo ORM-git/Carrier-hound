@@ -1758,6 +1758,68 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("the open card draws the company mark it is entitled to, and no masked row gains a logo or a domain from that read", async () => {
+      // Main, 15 Dec: the open Free Recommended row showed a letter tile while its company had a hosted mark, because a
+      // Free candidate query carries no company join. The fix reads the mark for that one row. This is the keeper that
+      // matters: the open row gains its logo, and every locked neighbour still carries no logo AND no domain - even
+      // though each of these companies has both, so a widening of the read would show up here immediately.
+      const rows = state.tables.jobs.slice(0, 5).map((r: any, i: number) => ({
+        ...r,
+        company_id: `co_mark_${i}`,
+        logo_url: null,
+        companies: { logo_url: `https://cdn.example.com/co-mark-${i}.png`, domain: `co-mark-${i}.example.com` },
+      }));
+      const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      const testUser = state.users["tok-free-with-answers"] as any;
+      testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
+        expect(res.status).toBe(200);
+        const body = await res.json();
+
+        const open = body.jobs.filter((job: any) => job.comp_masked === false);
+        expect(open).toHaveLength(1);
+        const markIndex = String(open[0].companyId).replace("co_mark_", "");
+        expect(open[0].logoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
+        expect(open[0].companyLogoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
+
+        const locked = body.jobs.filter((job: any) => job.comp_masked !== false);
+        expect(locked.length).toBeGreaterThan(0);
+        for (const job of locked) {
+          expect(job.company).toBe("Verified Employer");
+          expect(job.companyId).toBeUndefined();
+          expect(job.logoUrl).toBeNull();
+          expect(job.companyLogoUrl).toBeUndefined();
+          expect(job.companyDomain).toBeUndefined();
+        }
+
+        // The extra read is accounted for rather than incidental: exactly one, on the open row's id, and it asks for
+        // the company mark and nothing else.
+        const markReads = state.queries.filter((q: any) => q.table === "jobs" && /companies\(logo_url\)/.test(q.cols));
+        expect(markReads).toHaveLength(1);
+        expect(markReads[0].ids).toEqual([open[0].id]);
+      } finally {
+        delete testUser.user_metadata.post_onboarding_demo_at;
+        state.tables.jobs = before.jobs;
+        state.tables.jobs_public = before.jobs_public;
+      }
+    });
+
+    it("a Free reader with no open row issues no company read at all", async () => {
+      // The other half of the accounting: the extra read belongs to the open row, so the ordinary masked feed must not
+      // pay for it. This is what keeps the narrow Free candidate path narrow.
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      for (const job of body.jobs) {
+        expect(job.logoUrl).toBeNull();
+        expect(job.companyLogoUrl).toBeUndefined();
+      }
+      expect(state.queries.filter((q: any) => q.table === "jobs" && /companies\(/.test(q.cols))).toHaveLength(0);
+    });
+
     it("Pro user: unmasked company name, companyId, salary, applyUrl, and skills on Page 1 AND Page 11", async () => {
       for (const pageNum of [1, 11]) {
         const res = await recommendedRoute(
