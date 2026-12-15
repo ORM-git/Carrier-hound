@@ -223,7 +223,7 @@ async function main() {
 
   // ---- 4. planExistingWrites: unchanged vs update vs insert -----------------------------------
   const rows = [storedRow()];
-  const { client, log } = fakeClient(rows);
+  const { client } = fakeClient(rows);
   const existing = await findExistingJobs(client, [payloadRow() as any], { canonical: true, compareColumns });
   check('the identity lookup carries the compared columns', Boolean(existing[0]?.row?.title), existing[0]);
 
