@@ -13,7 +13,7 @@ import { applyLocationPoolFilter, locationMatchesFilter } from "@/lib/jobs/locat
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
@@ -2381,6 +2381,28 @@ async function getHandler(
         openRowLogoUrl = typeof mark === "string" && mark.trim() ? mark.trim() : null;
       }
     }
+    // Instrumentation only (owner-approved, 15 Dec): `?scoreDebug=1` attaches the parts each printed number was
+    // made of, so a flat feed can be read instead of argued about. A request without the param computes nothing
+    // extra and gains no field; the flag travels in the URL, so the edge cache never serves one answer for the other.
+    const scoreDebug = new URL(req.url).searchParams.get("scoreDebug") === "1";
+    const scoreDebugFor = (row: any) => {
+      const answers = displayAnswersFor(row);
+      return {
+        raw: sharedRawScore(row, answers, isPro, scoredAt),
+        display: sharedDisplayScore(row, answers, isPro, scoredAt),
+        parts: sharedDisplayBreakdown(row, answers, isPro, scoredAt),
+        inputs: answers
+          ? {
+              roles: answers.roles?.length ?? 0,
+              experienceLevel: answers.experienceLevel ?? null,
+              resumeRoles: answers.resumeProfile?.preferredRoles?.length ?? 0,
+              resumeJobTitles: answers.resumeProfile?.jobTitles?.length ?? 0,
+              resumeSkills: answers.resumeProfile?.skills?.length ?? 0,
+            }
+          : null,
+      };
+    };
+
     const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowId !== null && row.id === openRowId;
@@ -2427,6 +2449,7 @@ async function getHandler(
           matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
           scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
+          ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
           ...(categoryMatch === undefined ? {} : { categoryMatch }),
         }, lockOn, true);
@@ -2464,6 +2487,7 @@ async function getHandler(
         matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
         scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
+        ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         ...(categoryMatch === undefined ? {} : { categoryMatch }),
       }, lockOn, false);
