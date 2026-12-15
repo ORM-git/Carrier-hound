@@ -90,6 +90,8 @@ import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, next
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
+// How long a loader may hold the tail control back before the reader gets a way forward anyway.
+const TAIL_WAIT_MS = 8000;
 import { datePostedCutoff, savedFeedConstraintsEnforced } from "@/lib/preferences/feedConstraints";
 import { COMPANY_CATEGORY_LABELS, normalizeCompanyTypes } from "@/lib/preferences/advancedFilters";
 import { INDUSTRY_LABELS, normalizeIndustryIds, type IndustryId } from "@/lib/companies/industryTaxonomy";
@@ -1485,6 +1487,14 @@ function JobsPageInner() {
   // A new floor is a new question: the old answer ("show me below it") no longer applies to it.
   useEffect(() => { setBelowFloor(false); }, [selectedSalaryMin]);
   const [autoLoadPaused, setAutoLoadPaused] = useState(false);
+  // The way forward must not be taken away by a single answer (owner, 15 Dec, via main). A chain that stops growing
+  // in silence is the failure he named, so the tail control is driven by "we still hold a cursor that produced rows"
+  // rather than by the last response's hasNextPage alone. The end is PROVEN only when the same cursor has come back
+  // empty twice; one empty or truncated answer leaves a control up.
+  const [tailEndProven, setTailEndProven] = useState(false);
+  const [tailWaitExpired, setTailWaitExpired] = useState(false);
+  const lastGoodCursorRef = useRef<string | null>(null);
+  const emptyEndStreakRef = useRef<{ cursor: string | null; count: number }>({ cursor: null, count: 0 });
   // One next-page request at a time; reset (abort + stale) when the list query (filters/tab/search/sort) changes.
   const pageLoaderRef = useRef(createNextPageLoader<GetJobsResult>());
   const loadedPageRef = useRef(1);
@@ -1701,6 +1711,8 @@ function JobsPageInner() {
       refillTargetRef.current = restored.loadedPage;
       hasNextPageRef.current = restored.hasNextPage;
       cursorRef.current = null;
+      lastGoodCursorRef.current = null;
+      emptyEndStreakRef.current = { cursor: null, count: 0 };
       tailCursorRef.current = null;
       seenCursorsRef.current = new Set();
       seenJobIdsRef.current = new Set();
@@ -1756,6 +1768,8 @@ function JobsPageInner() {
     setPage(1);
     loadedPageRef.current = 1;
     cursorRef.current = null;
+    lastGoodCursorRef.current = null;
+    emptyEndStreakRef.current = { cursor: null, count: 0 };
     tailCursorRef.current = null;
     hasNextPageRef.current = false;
 
@@ -1805,8 +1819,11 @@ function JobsPageInner() {
           // walk, so the cursor it carries is the position the walk was already at; keeping the previous anchor means
           // the next request asks the same place again instead of resuming past rows nobody served.
           if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
+          if (!servedFallbackRows && res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
           tailCursorRef.current = res.tailCursor ?? null;
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+          // Any cursor the server issued is a way forward we hold, whatever a later answer says.
+          if (res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           // The server's own isPro is authoritative for what it sent us. While the client's billing answer
           // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
@@ -1922,8 +1939,11 @@ function JobsPageInner() {
                 setTotalCountScope(res.totalCountScope ?? "matched");
                 setHasNextPage(Boolean(res.hasNextPage));
                 if (!servedFallbackRows) cursorRef.current = res.nextCursor ?? null;
+                if (!servedFallbackRows && res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
                 tailCursorRef.current = res.tailCursor ?? null;
                 if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+                // Any cursor the server issued is a way forward we hold, whatever a later answer says.
+                if (res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
                 hasNextPageRef.current = Boolean(res.hasNextPage);
                 setAppliedEligibility(res.appliedEligibility || null);
                 setIsDegraded(false);
@@ -2096,6 +2116,8 @@ function JobsPageInner() {
           missingContinuation = continuation.missing;
           stalled = !continuation.missing && isStalledCursor(sentCursor, res, seenCursorsRef.current);
           if (res.nextCursor) seenCursorsRef.current.add(res.nextCursor);
+          // Any cursor the server issued is a way forward we hold, whatever a later answer says.
+          if (res.nextCursor) lastGoodCursorRef.current = res.nextCursor;
           liveJobsRef.current = nextRows;
           setLiveJobs(nextRows);
           setHasNextPage(Boolean(res.hasNextPage));
@@ -2106,6 +2128,18 @@ function JobsPageInner() {
             loadedPageRef.current = nextPage;
           }
           cursorRef.current = continuation.cursor;
+          if (added.length > 0) {
+            // This cursor produced rows: it stays a way back in even if a later answer about it says otherwise.
+            if (sentCursor) lastGoodCursorRef.current = sentCursor;
+            emptyEndStreakRef.current = { cursor: null, count: 0 };
+            if (tailEndProven) setTailEndProven(false);
+          } else if (!res.nextCursor && !res.hasNextPage) {
+            const streak = emptyEndStreakRef.current;
+            const count = streak.cursor === sentCursor ? streak.count + 1 : 1;
+            emptyEndStreakRef.current = { cursor: sentCursor ?? null, count };
+            // Twice empty at the same cursor is an answer; once is a truncated read, and a truncated read is not an end.
+            if (count >= 2) setTailEndProven(true);
+          }
           tailCursorRef.current = res.tailCursor ?? null;
           hasNextPageRef.current = Boolean(res.hasNextPage);
           if (res.totalCount) setTotalCount(res.totalCount);
@@ -2189,14 +2223,36 @@ function JobsPageInner() {
   // Load More / Retry: the user's own intent. Retry resumes the unfinished chain at the failed
   // continuation; otherwise one more bounded refill.
   const handleLoadMore = () => {
+    // Re-probe the last cursor that produced rows when the page no longer holds one: asking is the reader's right, and
+    // a response that cleared the cursor does not get to take it away.
+    if (!cursorRef.current && lastGoodCursorRef.current) {
+      cursorRef.current = lastGoodCursorRef.current;
+      // The refill gate reads this ref, not the state, so the way forward has to be visible to it too.
+      hasNextPageRef.current = true;
+    }
     autoLoadArmedRef.current = false;
     if (refillTargetRef.current <= loadedPageRef.current) refillTargetRef.current = loadedPageRef.current + PREFETCH_PAGES;
     void loadAhead();
   };
 
+  // A loader that never settles is the second way to the same silence (owner, 15 Dec, via main): while "Loading
+  // Positions..." is on screen the tail control is suppressed, so a stuck loader hides the only way forward. After
+  // TAIL_WAIT_MS with nothing settling, the control comes back regardless of what the loader thinks it is doing.
+  useEffect(() => {
+    if (!loadingMore && !loadingJobs) {
+      setTailWaitExpired(false);
+      return;
+    }
+    const t = setTimeout(() => setTailWaitExpired(true), TAIL_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [loadingMore, loadingJobs]);
+
   // getLiveJobs always reports hasNextPage; a totalCount fallback would show a phantom button once
   // duplicates are dropped (shown < total while the server has no next page).
-  const canLoadMore = activeTab === "recommended" && hasNextPage;
+  // The server's flag, OR a cursor we still hold that has produced rows and whose end is not proven. The second half
+  // is the rule: no single response can leave the reader with a list that has stopped growing and nothing to press.
+  const tailCanAsk = Boolean(hasNextPage) || (!tailEndProven && Boolean(lastGoodCursorRef.current));
+  const canLoadMore = activeTab === "recommended" && tailCanAsk;
 
   // Keep the feed supplied while scrolling on every screen size. Cards the reader has seen drive the
   // bounded refill; the tail sentinel is the fallback when the reader outruns the network, and it still
@@ -4160,7 +4216,7 @@ function JobsPageInner() {
                             </p>
                           )}
                           {loadingMore && <p className="text-xs text-[#475569] py-3" role="status">Loading Positions...</p>}
-                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || (!loadingMore && !loadingJobs && canLoadMore))) && (
+                          {(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || tailWaitExpired || (!loadingMore && !loadingJobs && canLoadMore))) && (
                             <button
                               type="button"
                               onClick={handleLoadMore}
