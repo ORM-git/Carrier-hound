@@ -96,6 +96,7 @@ import {
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
 import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
+import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
 import { employerIdentityIngestColumns } from '../src/lib/companies/employerIdentityIngest';
@@ -1564,7 +1565,10 @@ export function planExistingWrites(
       continue;
     }
     // Keep the existing row's source so the legacy (source, source_job_id) key never collides.
-    const merged = { ...item, source: hit.source };
+    // The posting date is clamped against the stored row here, before anything is compared or
+    // written: a re-stamp that would move it forward is dropped, so a row whose only difference
+    // was that date plans as unchanged (a heartbeat) rather than as a content write.
+    const merged = clampPostingDate({ ...item, source: hit.source }, hit.row);
     // Compare exactly what the update would write. A column the write leaves alone (posted_at on an
     // unknown source date, insert-only columns) can never justify a write, and a null value on a
     // defaulted column says nothing rather than "changed" (#1862).
@@ -2745,9 +2749,13 @@ async function main() {
               // The compared columns ride along with the identity lookup, so the change decision costs
               // no extra read: one select per 100 ids, same as before, just wider rows.
               const compareColumns = comparableJobColumns(jobsPayload.flatMap((item) => Object.keys(item)));
+              // The posting-date clamp reads the stored date and the row's first-seen moment; both ride
+              // along with this same lookup (a wider select on the same query), so the clamp adds no read
+              // of its own. See scripts/utils/postingDate.ts for why the date never moves forward.
+              const lookupColumns = Array.from(new Set([...compareColumns, ...POSTING_DATE_LOOKUP_COLUMNS]));
               const existing = await findExistingJobs(supabase, jobsPayload, {
                 canonical: hasSourceIdColumn,
-                compareColumns,
+                compareColumns: lookupColumns,
               });
 
               const { toInsert, toUpdate, unchanged } = planExistingWrites(jobsPayload, batchChunk, existing, compareColumns);
