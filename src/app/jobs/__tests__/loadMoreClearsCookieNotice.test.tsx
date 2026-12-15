@@ -49,8 +49,10 @@ describe("the load-more control clears the cookie notice", () => {
     // The block that holds the button is the page's last content: it carries the notice's measured height as bottom
     // padding, so the button sits above the fixed notice instead of underneath it.
     const block = button.parentElement as HTMLElement;
-    expect(block.className).toContain("--cm-cookie-notice-height");
-    expect(block.className).toMatch(/pb-\[calc\(/);
+    // The padding is the notice's height alone: with the notice gone the variable is 0px, so the block keeps exactly
+    // the spacing it had before this change. A base padding added to the variable would shift the tail for every reader.
+    expect(block.className).toContain("pb-[var(--cm-cookie-notice-height,0px)]");
+    expect(block.className).not.toContain("calc(");
     // The notice itself is untouched: nothing here raises the list above it in stacking order.
     expect(block.className).not.toContain("z-50");
     // And the control still works with the notice on screen - no consent is required to load more.
