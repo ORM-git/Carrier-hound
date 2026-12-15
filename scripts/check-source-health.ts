@@ -7,6 +7,7 @@
  * red while the classifier was saying nothing had failed. The exit code is now decided by decideSourceHealthGate,
  * which is unit-tested for exactly that combination: incomplete with judged freshness exits 0 and attempts no alert.
  */
+import { appendFileSync } from "node:fs";
 import { createClient } from "@supabase/supabase-js";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
@@ -56,13 +57,17 @@ async function readRadarDataAsOf(): Promise<string | null> {
 // Row 46: the failing run also emails the owner (SOURCE_HEALTH_ALERT_EMAIL, else EARLY_ACCESS_NOTIFY_EMAIL) through the
 // existing Apps Script mail route. Exit codes are unchanged. Not configured = a notice, never a crash. This step
 // passes neither variable, so on this workflow the call is an attempt that ends in a notice, not a delivered email.
-async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise<void> {
+async function emailAlert(kind: SourceHealthAlertKind, summary: string): Promise<boolean> {
   const runUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
     ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`
     : undefined;
   const r = await sendSourceHealthAlert({ kind, summary, runUrl, at: new Date().toISOString() }, process.env, dispatchAppsScriptMail);
-  if (r.reason === "sent") console.log("[SOURCE-HEALTH] alert email sent.");
-  else console.log(`::notice::source-health alert email not sent (${r.reason}); set APPS_SCRIPT_MAIL_URL, APPS_SCRIPT_MAIL_SECRET and SOURCE_HEALTH_ALERT_EMAIL.`);
+  if (r.reason === "sent") {
+    console.log("[SOURCE-HEALTH] alert email sent.");
+    return true;
+  }
+  console.log(`::notice::source-health alert email not sent (${r.reason}); set APPS_SCRIPT_MAIL_URL, APPS_SCRIPT_MAIL_SECRET and SOURCE_HEALTH_ALERT_EMAIL.`);
+  return false;
 }
 
 async function main() {
@@ -131,9 +136,32 @@ async function main() {
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
   if (decision.notice) console.log(`::notice::${decision.notice}`);
   if (decision.error) console.error(decision.error);
-  if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
+  // A delivered alert is the signal; a run that raised one and delivered it is not itself a failure. An alert that
+  // could not be delivered is, because then nobody knows - that is the state this workflow was in for a week.
+  // The workflow's issue route (#2044) sets SOURCE_HEALTH_ALERT_DELIVERED=1 once it has filed the issue, so delivery
+  // counts whichever channel carried it.
+  // The workflow needs to know an alert was raised, because a delivered alert exits 0 and `if: failure()` would then
+  // never fire the step that files the issue.
+  if (decision.alert && process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, "alert=1\n");
+  }
+  let delivered = false;
+  if (decision.alert) {
+    delivered = (await emailAlert(decision.alert.kind, decision.alert.summary)) || process.env.SOURCE_HEALTH_ALERT_DELIVERED === "1";
+  }
+  // Logged on every run, green or not: a green that says nothing is how a working watchdog gets forgotten.
+  console.log(
+    `[SOURCE-HEALTH] hours since last completed cycle: ${successGaps.maxGapHours ?? "n/a"} ` +
+      `(gap open: ${successGaps.open === true}); alert raised: ${decision.alert ? "yes" : "no"}; alert delivered: ${
+        decision.alert ? (delivered ? "yes" : "no") : "n/a"
+      }`,
+  );
   if (decision.message) console.log(decision.message);
-  process.exit(decision.exitCode);
+  // Only a degraded alert (exit 1) is softened by delivery: a delivered alert is the signal, so the run itself is not
+  // a failure. The unavailable code (2) means "the gate judged nothing" and keeps its own meaning whether or not an
+  // alert went out - collapsing it to 1 would report "ingest is unwell" when the truth is "we could not tell".
+  const exitCode = decision.exitCode === 1 && delivered ? 0 : decision.exitCode;
+  process.exit(exitCode);
 }
 
 main().catch((error) => {

@@ -62,6 +62,7 @@ function freshnessUnavailableError(freshness: SourceFreshnessResult): string {
 export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHealthGateDecision {
   const { health, freshness } = input;
   const expected = input.expectedSourceCount ?? 0;
+  let closedGapNotice: string | undefined;
 
   // A failing shard or a stale success is red, whatever freshness says. These two keep their own exit code and
   // their own alert: one signal must not swallow the other.
@@ -70,12 +71,19 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${reason}`, alert: { kind: "degraded", summary: reason } };
   }
 
-  // A gap that already opened and closed inside the window. The stale-success rule above measures the age of the
-  // newest success at the moment this runs, which is a sample: a 23-hour outage that ended an hour ago reads healthy.
+  // A gap that is STILL OPEN is a failure: nothing has completed since it started.
+  //
+  // A gap that opened and closed inside the window is history, and it is reported as a notice instead. The gate used to
+  // fail on both, and because the window is seven days, one closed gap kept the cron red for a week - 13 Dec 2026, a
+  // 12.5h gap on 11 Dec had every hourly run exiting 1 until roughly 18 Dec. A red that is always red is not a signal,
+  // and the one real alert it raised went unread. Red now means the watchdog is broken; an alert means ingest is unwell.
   if (input.successGaps?.status === "exceeded") {
     const g = input.successGaps;
     const summary = `no ingest cycle completed for ${g.maxGapHours}h (${g.from} to ${g.to}), threshold ${g.thresholdHours}h`;
-    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+    if (g.open) {
+      return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+    }
+    closedGapNotice = `ingest had a ${g.maxGapHours}h gap this week that has since closed (${g.from} to ${g.to}, threshold ${g.thresholdHours}h) - history, not a live failure; the job passes.`;
   }
 
   // The globe is stale even though ingest is healthy: the refresh is not picking up what ingest finished. Read from the
@@ -141,6 +149,7 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
 
   return {
     exitCode: 0,
+    notice: closedGapNotice,
     message:
       freshness.status === "healthy"
         ? `Source health is healthy; per-source freshness healthy for ${expected} configured source(s).`
