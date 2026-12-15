@@ -78,9 +78,10 @@ vi.mock("@supabase/supabase-js", () => {
 // Owner, 14 Dec: the read that decides whether the list goes on has to be makeable-not-answer in a test, at the read
 // boundary rather than by counting queries. ladderTailRead is that seam for the page-number tail; the cursor page's
 // terminal read now goes through it too, so both can be made to fail the same way.
-const ladderTail = vi.hoisted(() => ({ fail: false }));
+const ladderTail = vi.hoisted(() => ({ fail: false, calls: 0 }));
 vi.mock("@/lib/jobs/ladderTailRead", () => ({
   readLadderTail: async (run: () => Promise<any>) => {
+    ladderTail.calls += 1;
     if (ladderTail.fail) throw new Error("injected: the terminal read did not answer");
     return await run();
   },
@@ -754,7 +755,7 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
 // This coverage moved here from route.test.ts, whose Supabase stand-in does not apply a keyset, so a cursor page there
 // cannot show whether the walk advanced.
 describe("a rung read that does not answer", () => {
-  it("says the page is degraded, and a page with nothing in hand ends the list rather than asking again", async () => {
+  it("says the page is degraded, keeps hasNextPage true when the read did not answer, and echoes no cursor", async () => {
     // Owner, 14 Dec: the chain must not shorten because a read was slow - but owner, 15 Dec, a page that served nothing
     // is the end of the list, not a cursor the client cannot tell from a new one. The rung read is what decides whether
     // the list goes on now that the all-filters-dropped fill is gone, so its failure is tested here: the body says the
@@ -779,12 +780,14 @@ describe("a rung read that does not answer", () => {
     } finally {
       ladderTail.fail = false;
     }
-    // Nothing in hand and the read did not answer: the page says so, and it does not hand back a cursor that would be
-    // the one it was given (which a client cannot tell from a new one) - it ends.
+    // Nothing in hand and the read did not answer: the page says so, and it still does not hand back a cursor that
+    // would be the one it was given (which a client cannot tell from a new one). What changed on the owner's word,
+    // 15 Dec: it no longer claims the list ended - a read that did not answer is not evidence of the end. The client
+    // keeps its own cursor and its press asks again; the fresh request below proves the rows are still there.
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.nextCursor).toBeUndefined();
-    expect(failed.hasNextPage).toBe(false);
+    expect(failed.hasNextPage).toBe(true);
     // The rows are still there for the next load: a fresh request from the first cursor serves the rung.
     const again = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(again.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
@@ -878,5 +881,75 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs.length > 0 || res.status === 503).toBe(true);
     // And the one field that has lied all night does not lie here: we do not know, so it says so.
     expect(body.hasNextPage).toBe(true);
+  });
+
+  const emptyContinuation = async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 30 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+    // Nothing left below the anchor: the strict continuation finds no rows, so the tail read is the one that decides.
+    state.tables = { ...state.tables, jobs: rows.slice(0, 25), jobs_public: rows.slice(0, 25) };
+    state.jobQueries = 0;
+    return firstBody.nextCursor as string;
+  };
+
+  it("an empty page whose tail read failed is not the end: it keeps hasNextPage true and says why", async () => {
+    // Keeper, 15 Dec, live: pages 2-7 fine, then 0 rows + degraded "tail-unavailable" + hasNextPage false after 4.9s.
+    // The marker was already there; the lie was the empty page forcing hasNextPage false on a read that did not answer.
+    const cursor = await emptyContinuation();
+    state.failJobsQueryNo = 3; // 1: pool, 2: strict continuation, 3: the tail read that fills the page
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(body.degraded).toBe("tail-unavailable");
+    expect(body.jobs).toHaveLength(0);
+    // A read that did not answer is not evidence of the end.
+    expect(body.hasNextPage).toBe(true);
+  });
+
+  it("a genuinely exhausted pool still ends cleanly, with the end state the page already has", async () => {
+    const cursor = await emptyContinuation();
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    // Every read answered and there was nothing left: that IS the end, and it must not be dressed as a retry state.
+    expect(body.jobs).toHaveLength(0);
+    expect(body.hasNextPage).toBe(false);
+    expect(body.degraded).toBeUndefined();
+  });
+
+  it("a cursor page whose tail read was reached and failed keeps hasNextPage true, marked, with no cursor echoed", async () => {
+    // Keeper, 15 Dec: the earlier fixture emptied the corpus, so the strict continuation short-circuited and the tail
+    // read was never consulted - the case passed without exercising what it named. Here the corpus has rows, the
+    // request carries a cursor, and the seam proves the tail read was actually reached before it failed.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = [UID(1), UID(2)].map((id, i) => job(id, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
+    const design = [UID(3), UID(4)].map((id, i) => job(id, { title: "Designer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(10 + i), created_at: at(10 + i) }));
+    state.tables.jobs = [...strict, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+    const url = "http://localhost/api/jobs/recommended?pageSize=50&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1), UID(2)]);
+    const cursor = first.nextCursor as string;
+
+    ladderTail.calls = 0;
+    ladderTail.fail = true;
+    let failed: any;
+    try {
+      failed = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    } finally {
+      ladderTail.fail = false;
+    }
+    // The read this case is about was reached, or the assertions below prove nothing.
+    expect(ladderTail.calls).toBeGreaterThan(0);
+    expect(failed.jobs).toHaveLength(0);
+    expect(failed.degraded).toBe("tail-unavailable");
+    expect(failed.hasNextPage).toBe(true);
+    expect(failed.nextCursor).toBeUndefined();
   });
 });

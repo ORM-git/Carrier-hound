@@ -2020,11 +2020,18 @@ async function getHandler(
         const terminalFrom = Math.max(0, from - composedLength);
         const need = Math.max(0, to + 1 - Math.max(from, composedLength));
         const take = need + 1; // one probe row, so hasNextPage is exact and there is no empty trailing page
-        const outcome = await readLadderTail(() => withQueryBudget(buildPoolQuery(
+        const readTail = (budgetMs: number) => readLadderTail(() => withQueryBudget(buildPoolQuery(
           answers, true, false,
           { cursor: { postedAt: ((oldest as any).posted_at as string | null) ?? null, id: String(oldest.id) }, from: terminalFrom, to: terminalFrom + take - 1 },
           terminalFilters, ladderRungs.includes("other_countries"),
-        ), Math.min(1200, TIER_QUERY_CAP_MS)));
+        ), budgetMs));
+        let outcome = await readTail(Math.min(1200, TIER_QUERY_CAP_MS));
+        // The tail is the last read that can fill a page, and a 1200ms budget on it is why a deep walk ends with
+        // degraded "tail-unavailable" and hasNextPage false while rows exist (keeper, 15 Dec: pages 2-7 fine, page 8
+        // empty after 4.9s). One retry on the reserved fallback budget, the same shape as the strict continuation.
+        if (outcome.kind !== "ok" || outcome.result?.error) {
+          outcome = await readTail(Math.max(1200, FALLBACK_RESERVE_MS));
+        }
         if (outcome.kind === "ok" && !outcome.result?.error) {
           const rawTerminalAll: any[] = outcome.result?.data || [];
           // The tail fills the page past the pool, so it has to honour the same exclusion: without this, an excluded
@@ -2685,7 +2692,10 @@ async function getHandler(
       // `page=500` answered 200, zero rows, `hasNextPage: true`, not degraded. A client that trusts the flag keeps
       // paging and an anonymous caller can do it forever, so the empty page decides this one on its own.
       hasNextPage: formattedJobs.length === 0
-        ? false
+        // An empty page is the end ONLY when every read answered. When a read that could have filled it did not answer
+        // (tail, terminal or rung), empty means "we could not read", not "there is nothing", and saying false here ends
+        // the reader's list on a timeout (owner, 15 Dec, measured: 0 rows + degraded tail-unavailable + hasNextPage false).
+        ? Boolean(searchParams.get("cursor")) && (tailFailed || cursorTerminalFailed || rungReadFailed)
         : dbPaging
           ? dbHasNext
           : tailActive
@@ -2700,7 +2710,9 @@ async function getHandler(
               : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
       // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
       // promise of another page for a page that served the window it was already given.
-      ...(cursorStuck ? { nextCursor: undefined, hasNextPage: false } : {}),
+      // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not
+      // evidence of the end, and the client's own press is what asks again (owner, 15 Dec).
+      ...(cursorStuck && !(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed)) ? { nextCursor: undefined, hasNextPage: false } : {}),
       // The rung walk reached the end of its last rung: that is the end of the list, whatever a full page would otherwise
       // have promised. The cursor and the promise are the same decision and are made once (owner, 15 Dec).
       ...(rungWalkNext === null ? { hasNextPage: false } : {}),
@@ -2711,6 +2723,10 @@ async function getHandler(
       // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
       // and the cursor the client holds stays a way to ask (owner, 15 Dec).
       ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
+      // Last word on the flag, and it belongs to the reads that did not answer: a tail, terminal or rung read that
+      // failed is not evidence that the list ended, so nothing below may dress it as one (owner, 15 Dec). The answer is
+      // still marked degraded; the client keeps its cursor and asks again.
+      ...(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed) ? { hasNextPage: true } : {}),
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
