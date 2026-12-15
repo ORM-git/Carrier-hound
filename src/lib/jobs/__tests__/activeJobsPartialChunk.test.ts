@@ -32,7 +32,7 @@ const db = {
   },
 };
 
-function builder(table: string) {
+function builder(_table: string) {
   let head = false;
   let range: [number, number] | null = null;
   const self: any = {
