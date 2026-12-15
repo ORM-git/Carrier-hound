@@ -120,7 +120,9 @@ export class PaylocityAdapter implements SourceAdapter {
       }
     }
     // The ids whose body cost a request of its own, so the pipeline can count the ones that never landed.
-    if (ctx?.report) ctx.report.detailFetchedIds = Array.from(descriptionById.keys());
+    // descriptionById is keyed by Paylocity's numeric JobId; the row is written under `${guid}-${JobId}`, so the
+    // report says the id the pipeline will look for rather than the adapter's internal key.
+    if (ctx?.report) ctx.report.detailFetchedIds = Array.from(descriptionById.keys()).map((jobId) => `${guid}-${jobId}`);
     logDetailPass(source.name, stats);
 
     const companyName = source.name.trim();

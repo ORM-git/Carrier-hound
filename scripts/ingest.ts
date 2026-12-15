@@ -1342,10 +1342,6 @@ export async function preloadKnownJobs(
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
 async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
   const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
-  // Bodies this fetch paid a request for. The set below records which of them landed, so the run can report the
-  // difference instead of counting a dropped body as "fetched" and saying nothing more.
-  const detailFetchedIds = fetchCtx?.report?.detailFetchedIds ?? [];
-  if (detailFetchedIds.length > 0) stats.writtenSourceJobIds = new Set<string>();
   return rawJobs;
 }
 
@@ -2476,6 +2472,10 @@ async function main() {
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
         rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
+        // Bodies this fetch paid a request for. The set records which of them landed, so the run can report the
+        // difference instead of counting a dropped body as "fetched" and saying nothing more.
+        stats.detailFetchedIds = fetchCtx?.report?.detailFetchedIds ?? [];
+        if (stats.detailFetchedIds.length > 0) stats.writtenSourceJobIds = new Set<string>();
       } else {
         try {
           // A probe is a single attempt; a normal run retries transient errors with backoff (same polite fetch path, same UA and rate limits).
@@ -2931,6 +2931,7 @@ async function main() {
             }
           }
           console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated, ${stats.unchanged || 0} unchanged - heartbeat only).`);
+          const detailFetchedIds = stats.detailFetchedIds ?? [];
           if (detailFetchedIds.length > 0) {
             // A body that cost a request and did not land is refetched on the next visit. It is its own number
             // because "fetched" hides it: the request was paid, the row is not there, and nothing else in the run

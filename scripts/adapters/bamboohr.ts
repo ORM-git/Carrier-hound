@@ -123,7 +123,9 @@ export class BambooHRAdapter implements SourceAdapter {
       }
     }
     // The ids whose body cost a request of its own, so the pipeline can count the ones that never landed.
-    if (ctx?.report) ctx.report.detailFetchedIds = Array.from(descriptionById.keys());
+    // The report carries the same id the row will be written under, so the pipeline can compare it with what it
+    // wrote without knowing this adapter's key shape.
+    if (ctx?.report) ctx.report.detailFetchedIds = Array.from(descriptionById.keys()).map((jobId) => `${slug}-${jobId}`);
     logDetailPass(source.name, stats);
 
     return rawList
