@@ -2,6 +2,7 @@
 
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { useDailyJobsCount } from "@/lib/api/stats";
 import Link from "next/link";
 import { ArrowRight, Compass, Play, RotateCcw } from "lucide-react";
 import * as d3 from "d3";
@@ -77,6 +78,10 @@ export default function LandingGlobeFeatureSection() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  // The daily count comes from the one shared definition of fresh (lib/api/stats: today's IST day, and
+  // nothing at all when the payload is older or the refresh failed), never from this component's own fetch.
+  const jobsTodayCount = useDailyJobsCount();
+
   // Stats state from /api/stats
   const [stats, setStats] = useState<StatsData>({
     jobsToday: null,
@@ -136,10 +141,8 @@ export default function LandingGlobeFeatureSection() {
           ? data.activeJobs
           : null;
 
-      const jobsToday = typeof data.jobsToday === "number" ? data.jobsToday : null;
-
       setStats({
-        jobsToday,
+        jobsToday: null,
         totalJobs,
         fetchStatus: "success",
         lastFetchedAt: Date.now(),
@@ -776,7 +779,7 @@ export default function LandingGlobeFeatureSection() {
         {/* Cell 3: Real Jobs Today count from /api/stats (0 displays 0) */}
         <div className="flex-1 text-center min-w-0">
           <div className="text-xl sm:text-2xl font-black text-[#090E34] tracking-tight">
-            {typeof stats.jobsToday === "number" ? stats.jobsToday.toLocaleString() : "—"}
+            {typeof jobsTodayCount === "number" ? jobsTodayCount.toLocaleString() : "—"}
           </div>
           <div className="text-[11px] sm:text-xs text-slate-500 font-medium">New today</div>
         </div>
