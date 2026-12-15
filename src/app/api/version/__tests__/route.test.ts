@@ -70,8 +70,15 @@ describe("the build identity is published in exactly one place", () => {
   it("only the build config and version route use the build identity variables", () => {
     const root = process.cwd();
     const ignoredDirectories = new Set([".git", ".next", "node_modules", "__tests__"]);
-    // The config defines the build values; the version route is their only reader.
-    const allowedFiles = new Set(["next.config.mjs", join("src", "app", "api", "version", "route.ts")]);
+    // The config defines the build values; the version route is their only reader, with one exception the owner
+    // made on 15 Dec: the server Sentry capture stamps the commit onto each event as its release, so an error
+    // report names the deploy it came from. That is not a second published answer to "which build is this" - it
+    // never reaches page markup - and without it a report cannot be tied to a deploy at all.
+    const allowedFiles = new Set([
+      "next.config.mjs",
+      join("src", "app", "api", "version", "route.ts"),
+      join("src", "lib", "monitoring", "sentryClient.ts"),
+    ]);
     const offenders: string[] = [];
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
