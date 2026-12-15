@@ -6,7 +6,7 @@ import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { signFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
