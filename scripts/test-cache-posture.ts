@@ -15,6 +15,8 @@
  *    - SSE /api/ai/stream uses "no-cache, no-transform", explicitly distinguished from "private/no-store" (no-store absent).
  *    - Both /jobs/top10 endpoints strictly require Bearer authentication (never guest) and target "private/no-store".
  * 5. Docs accurately describe the guard as a textual snapshot guard and match computed summary counts.
+ * 6. Every route that stores its own answer in the Workers Cache API declares `usesWorkerCacheApi`, and the
+ *    declaration is checked against the route's own source (section 2b) - a cacheable header is not a stored answer.
  *
  * Run: npx tsx scripts/test-cache-posture.ts
  */
@@ -58,6 +60,15 @@ export interface RouteCacheBaseline {
   /** Authenticated/Bearer caller classification when endpoint behavior depends on auth/preferences. */
   authenticatedClassification?: CacheClassification;
   hasCacheControl: boolean;
+  /**
+   * True when the route itself stores its answer in the Workers Cache API (`caches.default`), directly or through
+   * `publicEdgeCache`/`edgePayloadCache`. This is a different fact from `hasCacheControl`: a route can send a
+   * perfectly cacheable header and still have every request recomputed at the edge, because a CDN that marks the
+   * response DYNAMIC never stores it. Measured on 15 Dec, `/api/jobs/countries` did exactly that (277-916ms on every
+   * call) until it was given its own Cache API entry. Derived from source by the check in section 2b, never asserted
+   * by hand alone.
+   */
+  usesWorkerCacheApi?: boolean;
   /** True when private/authenticated responses actually emit no-store on disk today. */
   directiveProvidesNoStore?: boolean;
   expectedHeaderSnippet?: string;
@@ -527,6 +538,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/jobs/categories/route.ts": {
     filePath: "src/app/api/jobs/categories/route.ts",
+    // Stores its own answer in the Workers Cache API, direct `caches.default` in the handler: a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Public",
     classification: "public cacheable",
     hasCacheControl: true,
@@ -535,6 +548,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/jobs/countries/route.ts": {
     filePath: "src/app/api/jobs/countries/route.ts",
+    // Stores its own answer in the Workers Cache API, direct `caches.default` in the handler (15 Dec, #2524): a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Public",
     classification: "public cacheable",
     hasCacheControl: true,
@@ -551,6 +566,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/jobs/recommended/route.ts": {
     filePath: "src/app/api/jobs/recommended/route.ts",
+    // Stores its own answer in the Workers Cache API, via `edgePayloadCache` (read/writeEdgePayload): a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Dual-Mode: Public (masked) / User Auth (Bearer: Pro & prefs)",
     classification: "public cacheable",
     authenticatedClassification: "private/no-store",
@@ -677,6 +694,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/radar/route.ts": {
     filePath: "src/app/api/radar/route.ts",
+    // Stores its own answer in the Workers Cache API, via `edgePayloadCache` (read/writeEdgePayload): a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Public",
     classification: "public cacheable",
     hasCacheControl: true,
@@ -685,6 +704,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/stats/route.ts": {
     filePath: "src/app/api/stats/route.ts",
+    // Stores its own answer in the Workers Cache API, via `publicEdgeCache` (read/writePublicPayload): a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Dual-Mode: Public (anon) / Approved User Auth (Bearer)",
     classification: "public cacheable",
     authenticatedClassification: "private/no-store",
@@ -699,6 +720,8 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
   },
   "src/app/api/ticker/route.ts": {
     filePath: "src/app/api/ticker/route.ts",
+    // Stores its own answer in the Workers Cache API, via `publicEdgeCache` (read/writePublicPayload): a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     authRequirement: "Public",
     classification: "public cacheable",
     hasCacheControl: true,
@@ -949,6 +972,62 @@ if (fs.existsSync(docPath)) {
     "every cataloged route is documented in docs/cache-posture.md",
     missingFromDoc.length === 0,
     missingFromDoc.join(", ")
+  );
+}
+
+// -----------------------------------------------------------------------------
+// 2b. Workers Cache API usage: a cacheable header is not a stored answer
+// -----------------------------------------------------------------------------
+// `hasCacheControl` says what a route tells the edge to do; this says whether the route keeps its own copy in the
+// Workers Cache API (`caches.default`). The two came apart in the field: `/api/jobs/countries` sent a five-minute
+// public header and still answered in 277-916ms on every call, `cf-cache-status: DYNAMIC` each time, because nothing
+// ever stored the response. The declaration below is checked against the route's own source in both directions, so a
+// new route that starts using the Cache API cannot go unrecorded, and a recorded route cannot quietly stop using it.
+const EDGE_CACHE_HELPER_CALLS = /readPublicPayload|writePublicPayload|readEdgePayload|writeEdgePayload/;
+
+function sourceUsesWorkerCacheApi(file: string): boolean {
+  if (!fs.existsSync(file)) return false;
+  const src = fs.readFileSync(file, "utf8");
+  const direct = /\bcaches\s*(?:\?\.|\.)\s*default\b/.test(src);
+  const viaHelper = /cache\/(?:publicEdgeCache|edgePayloadCache)/.test(src) && EDGE_CACHE_HELPER_CALLS.test(src);
+  return direct || viaHelper;
+}
+
+const cacheApiDerived = Object.keys(BASELINE_CACHE_CATALOG).filter(sourceUsesWorkerCacheApi);
+const cacheApiDeclared = Object.entries(BASELINE_CACHE_CATALOG)
+  .filter(([, baseline]) => baseline.usesWorkerCacheApi === true)
+  .map(([file]) => file);
+
+check(
+  "every cataloged route whose source uses the Workers Cache API declares usesWorkerCacheApi",
+  cacheApiDerived.every((file) => BASELINE_CACHE_CATALOG[file].usesWorkerCacheApi === true),
+  cacheApiDerived.filter((file) => BASELINE_CACHE_CATALOG[file].usesWorkerCacheApi !== true).join(", ")
+);
+check(
+  "no cataloged route declares usesWorkerCacheApi without using it in its own source",
+  cacheApiDeclared.every((file) => sourceUsesWorkerCacheApi(file)),
+  cacheApiDeclared.filter((file) => !sourceUsesWorkerCacheApi(file)).join(", ")
+);
+// The two routes that hold their own edge entry directly in the handler. If one of them loses it, the guard says so
+// by name instead of only by count.
+check(
+  "/api/jobs/countries and /api/jobs/categories store their own answer in the Workers Cache API",
+  [ "src/app/api/jobs/countries/route.ts", "src/app/api/jobs/categories/route.ts" ].every(
+    (file) => BASELINE_CACHE_CATALOG[file]?.usesWorkerCacheApi === true && sourceUsesWorkerCacheApi(file)
+  )
+);
+// The doc is the human-readable half of the same fact, so it is held to the same list.
+if (fs.existsSync(docPath)) {
+  const docContent = fs.readFileSync(docPath, "utf8");
+  check(
+    "docs/cache-posture.md explains the Workers Cache API layer as its own fact",
+    /Workers Cache API/.test(docContent) && /usesWorkerCacheApi/.test(docContent)
+  );
+  const undocumentedCacheApi = cacheApiDerived.filter((file) => !docContent.includes(file));
+  check(
+    "every route that stores its own answer in the Workers Cache API is named in docs/cache-posture.md",
+    undocumentedCacheApi.length === 0,
+    undocumentedCacheApi.join(", ")
   );
 }
 
