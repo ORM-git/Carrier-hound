@@ -476,3 +476,55 @@ describe("extractTimeline rejects responsibility lines as titles (TCS layout)", 
     expect(titles).toEqual(["Systems Engineer"]);
   });
 });
+
+describe("location is a place, not a title-cased comma pair (checklist row 34)", () => {
+  // Production held 10 resume profiles with five stored locations, and every stored value was a skills, languages,
+  // product or employer line, because the shape test accepted any two or three capitalised words. A wrong location
+  // feeds location scoring, so it moves jobs in and out of a person's feed without anyone seeing it. Null is the
+  // correct answer when no line names a place.
+  const header = (loc: string) =>
+    ["Pragyan Mishra", "Phone: +91 8144931543", loc, "Skills", "React", "TypeScript"].join("\n");
+
+  it.each([
+    "SQL, MS Excel",
+    "English, Hindi",
+    "Freshrelease, ServiceNow",
+    "System Engineer, Tata Consultancy Services",
+    "Proveer Consulting, Virtual",
+  ])("stores null for the production value %s", (line) => {
+    expect(parseResumeProfileRules(header(line), NOW).location).toBeNull();
+  });
+
+  it("stores null for an education line the institution guard does not know", () => {
+    expect(parseResumeProfileRules(header("B.Tech, Computer Science"), NOW).location).toBeNull();
+  });
+
+  it("keeps a genuine city and country", () => {
+    expect(parseResumeProfileRules(header("Bangalore, India"), NOW).location).toBe("Bangalore, India");
+  });
+
+  it("keeps a genuine one-word city", () => {
+    expect(parseResumeProfileRules(header("Bangalore"), NOW).location).toBe("Bangalore");
+  });
+
+  it("keeps the real place when a junk comma pair sits above it", () => {
+    const text = ["Pragyan Mishra", "SQL, MS Excel", "Bangalore, India", "Skills", "React"].join("\n");
+    expect(parseResumeProfileRules(text, NOW).location).toBe("Bangalore, India");
+  });
+
+  it("documents the cost: a real city outside the registry stores null rather than a guess", () => {
+    expect(parseResumeProfileRules(header("Bhubaneswar, India"), NOW).location).toBeNull();
+  });
+
+  it("validates a stored profile on read, so a junk value already in the database reads as null", () => {
+    const stored = normalizeStoredProfile({
+      jobTitles: [],
+      skills: ["SQL"],
+      yearsOfExperience: null,
+      education: [],
+      location: "SQL, MS Excel",
+      preferredRoles: [],
+    });
+    expect(stored?.location).toBeNull();
+  });
+});
