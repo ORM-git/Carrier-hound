@@ -36,7 +36,11 @@ function fakeDb(pages: Row[][]) {
       return q;
     },
     lt: () => q,
+    // Both reads page now and name their order first, so the fake has to carry both steps: a chain that stops at
+    // .or() is not the chain cleanup builds.
+    order: () => q,
     limit: async () => ({ data: pages[reads++] ?? [], error: null }),
+    range: async () => ({ data: pages[reads++] ?? [], error: null }),
     update: () => q,
     in: async () => ({ error: null }),
     delete: () => q,
