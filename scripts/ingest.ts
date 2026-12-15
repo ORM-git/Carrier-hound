@@ -10,7 +10,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
-import { buildRunCoverage } from '../src/lib/observability/sourceHealth';
+import { buildRunCoverage, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -1822,7 +1822,7 @@ export async function insertRunStart(
         isScheduledRun: opts.isScheduledRun,
         coveredShards: COVERED_SHARDS,
         shardStartedAt: opts.startedAt,
-        previousCoverage: await readPreviousRunCoverage(supabase),
+        previousCoverage: await readPreviousRunCoverage(supabase, opts.startedAt),
       }),
       in_flight: true,
     };
@@ -1858,28 +1858,6 @@ export async function insertRunStart(
  * table has no row" and "the shard never ran" looked identical. A row that says failed is the most useful
  * row in the table. Insert errors are logged, never swallowed.
  */
-/**
- * The coverage the previous fire wrote, so this fire can continue its cycle instead of starting a new one.
- *
- * Owner, 14 Dec: the shard-8 fire and the shard-9 fire that followed each reported `shards_remaining: 11`, because the
- * cycle id is `<run_id>-1` - every fire looked like the first of a brand new cycle. The rotation was right; the counter
- * could not see across fires. One row read at start and at finish is cheaper than a counter nobody can trust.
- */
-async function readPreviousRunCoverage(supabase: any): Promise<any | null> {
-  try {
-    const { data } = await supabase
-      .from('ingest_runs')
-      .select('per_source_counts')
-      .order('started_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    const coverage = data?.per_source_counts?.coverage;
-    return coverage && typeof coverage === 'object' ? coverage : null;
-  } catch {
-    return null;
-  }
-}
-
 export async function recordIngestRun(
   supabase: SupabaseClient | null,
   summary: IngestionRunSummary,
@@ -1896,7 +1874,7 @@ export async function recordIngestRun(
       coveredShards: COVERED_SHARDS,
       // The fire's own start, so the cycle's completion estimate is anchored to a time the record can show.
       shardStartedAt: summary.startedAt,
-      previousCoverage: await readPreviousRunCoverage(supabase),
+      previousCoverage: await readPreviousRunCoverage(supabase, summary.startedAt),
     });
     const coverageWithProgress = opts.shardProgress ? { ...coverageData, shard_progress: opts.shardProgress } : coverageData;
     const runRecord: Record<string, any> = {
