@@ -106,6 +106,7 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
   "scripts/test-navigation-history.ts": "offline",
   "scripts/test-lifecycle-cleanup.ts": "offline",
   "scripts/test-audit-sweep-db-fe-1.ts": "offline",
+  "scripts/test-expression-index-audit.ts": "offline",
 
   // DB-capable suites: read operations
   "scripts/test-enhanced-scoring.ts": "db-read",
