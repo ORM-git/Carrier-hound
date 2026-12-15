@@ -263,6 +263,27 @@ async function runSuite() {
     });
     console.log("  -> [PASS-LOCAL] 429 Retry-After and fallback 2000*2^attempt paths verified.\n");
 
+    // 4c. A hard 4xx is final; a 403 is not - the rest of the scraper treats 403 as a block, not a refusal
+    // (scripts/scraper/ats_discovery.py:34 BLOCK_STATUSES = (403, 429), and watchdog_gate.py:10 groups
+    // 401/403/429/timeout). So a board answering 403 under load is throttling and must still be retried,
+    // while a 404 or a 410 is the source saying it is gone and retrying it only burns the source's budget.
+    for (const [status, expectedAttempts] of [[404, 1], [410, 1], [403, 3], [408, 3]] as const) {
+      lastRequestByDomain.clear();
+      await withVirtualClock(100_000, 0.5, async () => {
+        let attempts = 0;
+        globalThis.fetch = (async () => {
+          attempts += 1;
+          return new Response("nope", { status, statusText: "Status " + status });
+        }) as typeof fetch;
+        await assert.rejects(
+          () => politeFetch("https://api.smartrecruiters.com/v1/companies/acme/postings", { skipRobotsCheck: true }),
+          new RegExp(`HTTP error ${status}`)
+        );
+        assert.strictEqual(attempts, expectedAttempts, `status ${status} should be attempted ${expectedAttempts} time(s)`);
+      });
+    }
+    console.log("  -> [PASS-LOCAL] hard 4xx is final, 403/408 still retry.\n");
+
     // -------------------------------------------------------------------------
     // TEST 5: Retry attempts respect per-domain pacing (throttleDomain)
     // -------------------------------------------------------------------------
