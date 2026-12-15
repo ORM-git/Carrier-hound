@@ -53,6 +53,22 @@ function OnboardingPageInner() {
   const [isSaving, setIsSaving] = useState(false);
   const [processingError, setProcessingError] = useState<string | null>(null);
 
+  /**
+   * Warm the route the reader lands on, while they are still on onboarding (latency pass, 15 Dec).
+   *
+   * Measured on live, build 8742241b1c9c, from the Finish click on a brand-new account: the /jobs route spent ~1.8s
+   * fetching its RSC payload and then ~6.6s loading its page chunk bundle before it could commit, out of ~11.6s to
+   * commit in total - the single largest term in the ~25s from Finish to the demo's first tour step. Prefetching here
+   * moves that download into the reader's own time on step 2 (uploading a resume is not a network-bound screen), so
+   * Finish lands on a route whose code is already in the browser. It is the same router.prefetch the app already uses
+   * for ordinary links; no page, layout, card state or funnel rule changes.
+   */
+  useEffect(() => {
+    try {
+      router.prefetch(next);
+    } catch {}
+  }, [router, next]);
+
   // Form state - strictly NO invented defaults
   const [roles, setRoles] = useState<string[]>([]);
   const [employmentTypes, setEmploymentTypes] = useState<string[]>([]);
