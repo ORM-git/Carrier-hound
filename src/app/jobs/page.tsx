@@ -2082,6 +2082,12 @@ function JobsPageInner() {
           // above the list. So it renders that, keeps the rows it has, keeps Retry, and stops asking. Throwing here
           // reported a handled state as a bug and gave the reader the generic failure copy instead of the state the
           // answer named.
+          // A slow pool is a state, not an outage and not the end of the list (keeper, 15 Dec): record the reason and
+          // claim nothing that was not observed - no "no more jobs", and no widened-set notice, because no wider rows
+          // were shown.
+          if (!res.error && res.isDegraded && res.jobs.length === 0) {
+            setFeedDegradedReason(res.degradedReason ?? "pool-timeout");
+          }
           if (res.error) {
             // A degraded answer is a state the page knows how to name, not an anonymous failure (owner, 15 Dec, from
             // a live Sentry event: six of these reached the error reporter as exceptions from three readers in two

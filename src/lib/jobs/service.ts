@@ -943,7 +943,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const attemptRecommended = async (
           retryStalls: boolean
         ): Promise<
-          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null }
+          | { retryable: true; rateLimited?: boolean; retryAfterMs?: number | null; failureReason?: FeedFailureReason | null; degradedEmpty?: GetJobsResult }
           | { retryable: false; result: GetJobsResult }
         > => {
           let recRes: Response | null = null;
@@ -1037,7 +1037,25 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // A degraded answer with no rows cannot fill a page: retry it. A degraded answer that does
           // carry rows is a real list and renders (owner: never blank rows we already have), marked
           // degraded so the notice shows.
-          if (degraded && rows.length === 0) return { retryable: true };
+          // A degraded answer with no rows is the pool running out of budget: a STATE, not a failure of the request and
+          // not the end of the list (keeper, 15 Dec: 398 cards, then 200 + degraded + zero rows, then a 503, and the
+          // page was handed one anonymous "couldn't load more" for what was a slow pool). It travels with the retryable
+          // answer so the caller can hand the page that state instead of spending a second request on a pool that will
+          // not get cheaper.
+          if (degraded && rows.length === 0) {
+            return {
+              retryable: true,
+              degradedEmpty: {
+                jobs: [],
+                totalCount: count,
+                nextCursor: typeof json.nextCursor === "string" && json.nextCursor ? json.nextCursor : null,
+                hasNextPage: false,
+                isDegraded: true,
+                ...(typeof json.degraded === "string" ? { degradedReason: json.degraded } : {}),
+                ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
+              } as GetJobsResult,
+            };
+          }
           // A degraded answer that cannot fill a page is the retryable state (the notice + Retry);
           // a degraded full page is a plain-pool fallback and renders as a normal list.
           // Owner-visible rule (QA live, 11 Dec): a response that carries rows renders its rows, degraded or not.
@@ -1078,6 +1096,8 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 
         const firstRecommended = await attemptRecommended(true);
         if (!firstRecommended.retryable) return firstRecommended.result;
+        // A slow pool is a state the page can show, not something to spend the reader's press on twice.
+        if (firstRecommended.degradedEmpty) return firstRecommended.degradedEmpty;
         // A parent abort is the caller changing its mind: no retry, and no second request.
         if (options.signal?.aborted) return DEGRADED_JOBS_RESULT;
         // Rate limited: wait out a short limit, and do not spend a second request on a long one.
@@ -1098,6 +1118,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         if (!secondRecommended.retryable) return secondRecommended.result;
         // A second 429 is still the reader's own burst, not a broken feed: keep it named, with its wait.
         if (secondRecommended.rateLimited) return rateLimitedResult(secondRecommended.retryAfterMs ?? null);
+        if (secondRecommended.degradedEmpty) return secondRecommended.degradedEmpty;
         // Both attempts failed: the answer keeps the name the route gave, so the page can say which read it was.
         const failureReason = secondRecommended.failureReason ?? firstRecommended.failureReason ?? null;
         return { ...DEGRADED_JOBS_RESULT, failureReason };
