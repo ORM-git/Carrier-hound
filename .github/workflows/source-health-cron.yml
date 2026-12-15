@@ -34,4 +34,9 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # Row 46: a failing cycle also emails the owner. Without these the script fails closed to
+          # not_configured and logs that it did not send, so the alert silently never happens.
+          APPS_SCRIPT_MAIL_URL: ${{ secrets.APPS_SCRIPT_MAIL_URL }}
+          APPS_SCRIPT_MAIL_SECRET: ${{ secrets.APPS_SCRIPT_MAIL_SECRET }}
+          SOURCE_HEALTH_ALERT_EMAIL: ${{ secrets.SOURCE_HEALTH_ALERT_EMAIL || secrets.EARLY_ACCESS_NOTIFY_EMAIL }}
         run: npx tsx scripts/check-source-health.ts
