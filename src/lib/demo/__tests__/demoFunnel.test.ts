@@ -8,6 +8,7 @@ import {
   demoFlagsFor,
   demoOnboardingHref,
   demoPricingHref,
+  demoRetiredTarget,
   demoReturnHref,
   demoSignupHref,
   isDemoLastStep,
@@ -180,5 +181,22 @@ describe("the flags the card and filter lanes read", () => {
     expect(flags.demoOneOpenRestMasked).toBe(true);
     expect(flags.demoOpenJobId).toBe("job-1");
     expect(flags.demoCategory).toBe("engineering");
+  });
+});
+
+describe("the retired /demo address", () => {
+  it("sends a session to the gated feed", () => {
+    expect(demoRetiredTarget(true)).toBe("/jobs");
+  });
+
+  it("sends a guest to the login door with /jobs as its returnTo", () => {
+    expect(demoRetiredTarget(false)).toBe("/login?returnTo=%2Fjobs");
+    // The same door every other guest uses: /jobs stays gated (owner, 13 Dec, "login jaroori he").
+    expect(
+      getValidReturnUrl(
+        new URL(demoRetiredTarget(false), "https://careermonke.com").searchParams.get("returnTo"),
+        "/"
+      )
+    ).toBe("/jobs");
   });
 });

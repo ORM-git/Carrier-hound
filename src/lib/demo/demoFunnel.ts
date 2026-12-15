@@ -83,6 +83,19 @@ export function parseDemoQuery(search: string): { category: string; phase: DemoP
   return { category, phase };
 }
 
+/**
+ * Where /demo sends a caller now that it is retired as a guest entry.
+ *
+ * Owner, 15 Dec: the demo runs after sign-up, onboarding and the resume upload, so there is no guest demo to open.
+ * Main, 15 Dec: the redirect is answered server-side rather than by the page, so the old demo never renders first - a
+ * client redirect still ships the retired page and flashes its persona, its five-step tour and its sample-profile
+ * scores before it leaves. A session goes to /jobs; a guest goes to the login door every other guest uses, carrying
+ * /jobs as its returnTo. The 13 Dec call stands underneath it ("login jaroori he"): /jobs itself stays gated.
+ */
+export function demoRetiredTarget(hasSession: boolean): string {
+  return hasSession ? "/jobs" : `/login?returnTo=${encodeURIComponent("/jobs")}`;
+}
+
 /** Step 1: the category on its own, so a reload of the chosen category starts the tour instead of asking again. */
 export function demoCategoryHref(category: string): string {
   const picked = category.trim();
