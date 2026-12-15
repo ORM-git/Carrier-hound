@@ -37,3 +37,18 @@ export function serverTimingHeaders(
     );
   return parts.length > 0 ? { ...base, "Server-Timing": parts.join(", ") } : { ...base };
 }
+
+/**
+ * Appends one mark to a response that was built elsewhere, for cost paid before the handler's own clock started.
+ * A response whose headers are immutable keeps whatever timing it already carried; this never throws.
+ */
+export function appendServerTiming(response: Response, name: string, ms: number): Response {
+  try {
+    const mark = `${name.replace(/[^A-Za-z0-9_-]/g, "")};dur=${Math.round(Math.max(0, ms))}`;
+    const existing = response.headers.get("Server-Timing");
+    response.headers.set("Server-Timing", existing ? `${existing}, ${mark}` : mark);
+  } catch {
+    /* A frozen response keeps its own timing. */
+  }
+  return response;
+}

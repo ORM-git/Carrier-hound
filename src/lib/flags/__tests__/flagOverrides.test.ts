@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  FLAG_OVERRIDES_REDIS_KEY,
   RUNTIME_FLAGS,
   RUNTIME_FLAG_NAMES,
   _resetFlagOverridesCache,
@@ -10,6 +11,25 @@ import {
   runtimeFlagOn,
   validateOverride,
 } from "../flagOverrides";
+
+// The shared cache is the managed Redis this codebase already runs. Hoisted so the module under test gets the fake.
+const redisMock = vi.hoisted(() => {
+  const shared = new Map<string, string>();
+  return {
+    shared,
+    adapter: {
+      get: async (key: string) => shared.get(key) ?? null,
+      set: async (key: string, value: string) => {
+        shared.set(key, value);
+        return true;
+      },
+      del: async (key: string) => shared.delete(key),
+      incr: async () => null,
+      isEnabled: () => true,
+    },
+  };
+});
+vi.mock("@/lib/cache/redis", () => ({ getRedis: () => redisMock.adapter }));
 
 const rows = { data: [] as any[], error: null as any };
 const select = vi.fn(async () => rows);
@@ -115,5 +135,53 @@ describe("resolveFlag and runtimeFlagOn", () => {
   it("never reads the table for a flag outside the allowlist", async () => {
     expect(await runtimeFlagOn("NEXT_PUBLIC_BILLING_ENABLED", { client, envOn: true, now: 1000 })).toBe(true);
     expect(select).not.toHaveBeenCalled();
+  });
+});
+
+describe("the read that gates every job request", () => {
+  const shared = redisMock.shared;
+
+  beforeEach(() => {
+    shared.clear();
+    _resetFlagOverridesCache();
+  });
+
+  it("a cold isolate with a warm shared entry still reads the paused row", async () => {
+    // The deployment read the rows 10s ago; this isolate has read nothing at all.
+    shared.set(FLAG_OVERRIDES_REDIS_KEY, JSON.stringify([{ flag: "PLATFORM_JOBS_API_PAUSED", enabled: true }]));
+    expect(await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")).toBe(true);
+    // And an unrelated flag is still off, from the same rows.
+    expect(await runtimeFlagOn("PLATFORM_SIGNUPS_PAUSED")).toBe(false);
+  });
+
+  it("a shared entry that says the switch is off does not invent a pause", async () => {
+    shared.set(FLAG_OVERRIDES_REDIS_KEY, JSON.stringify([{ flag: "PLATFORM_JOBS_API_PAUSED", enabled: false }]));
+    expect(await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")).toBe(false);
+  });
+
+  it("a malformed shared entry is a miss, not an answer", async () => {
+    shared.set(FLAG_OVERRIDES_REDIS_KEY, "not json at all");
+    expect(await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")).toBe(false);
+  });
+
+  it("fills the shared cache after a database read, under its own key", async () => {
+    rows.data = [{ flag: "PLATFORM_JOBS_API_PAUSED", enabled: true }];
+    await loadFlagOverrides(client, 1000);
+    expect(JSON.parse(shared.get(FLAG_OVERRIDES_REDIS_KEY)!)).toEqual([{ flag: "PLATFORM_JOBS_API_PAUSED", enabled: true }]);
+    _resetFlagOverridesCache();
+    // The next isolate reads the same rows from the shared cache without touching the database.
+    const calls = select.mock.calls.length;
+    expect(await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")).toBe(true);
+    expect(select.mock.calls.length).toBe(calls);
+  });
+
+  it("a runtime whose shared cache holds nothing reads straight through and never throws", async () => {
+    shared.clear();
+    expect(await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")).toBe(false);
+  });
+
+  it("concurrent cold callers in one isolate share a single read", async () => {
+    const [a, b] = await Promise.all([loadFlagOverrides(), loadFlagOverrides()]);
+    expect(a).toBe(b);
   });
 });
