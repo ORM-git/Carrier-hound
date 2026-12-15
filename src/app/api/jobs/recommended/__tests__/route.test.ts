@@ -898,6 +898,109 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 20000);
 
+    it("a degraded page's rows carry scores from the reader's answers, and a reader with none gets no number", async () => {
+      // The rule this pins, because it rots quietly: a degraded page's rows are scored against the READER, exactly like
+      // a healthy page's. The fallback pool is selected without the reader's role or country, so an earlier version of
+      // this route ranked it with null answers and the display filled the gap with the floor - a page of identical
+      // percentages on rows nobody had measured. Two halves, and both matter: a reader with saved answers gets a real
+      // number on every served row; a reader with none gets no number, because there is nothing to compute it from.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
+      // The number is the resume against the job (owner, 14 Dec), so the reader needs a parsed resume for a score to
+      // exist at all. Without this row the first half would assert "a number" over rows that have none for an unrelated
+      // reason - the same trap that made the earlier version of this rule invisible.
+      process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+      (state.tables as any).candidate_profiles = [
+        {
+          user_id: "u_free_answers",
+          confirmed_at: "2026-11-20T00:00:00Z",
+          headline: "Frontend Developer",
+          location: "Bengaluru",
+          skills: ["React", "TypeScript"],
+          experience_json: [{ role: "Frontend Developer", startDate: "2020-01", endDate: "2024-01" }],
+          education_json: [],
+        },
+      ];
+      const corpus = generateTestCorpus(320);
+      const now = Date.now();
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      const installStalledPool = () => {
+        jobsQueries = 0;
+        (globalThis as any).__mockSupabaseClient = {
+          ...db,
+          from: (table: string) => {
+            const builder = db.from(table);
+            // The strict pool and the plain-pool fallback stall; the windowed rung serves the page.
+            if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
+            return builder;
+          },
+        };
+      };
+      try {
+        installStalledPool();
+        const scored = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-free-with-answers")
+        );
+        expect(scored.status).toBe(200);
+        const scoredBody = await scored.json();
+        // It really is the degraded path, or this would be measuring the healthy one.
+        expect(scoredBody.degraded).toBe("pool-timeout");
+        expect(scoredBody.jobs.length).toBeGreaterThan(0);
+        for (const job of scoredBody.jobs) {
+          expect(typeof job.matchScore).toBe("number");
+        }
+
+        installStalledPool();
+        const unscored = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        expect(unscored.status).toBe(200);
+        const unscoredBody = await unscored.json();
+        expect(unscoredBody.degraded).toBe("pool-timeout");
+        expect(unscoredBody.jobs.length).toBeGreaterThan(0);
+        // No saved answers means no score to compute: the row carries none rather than a filled-in number.
+        for (const job of unscoredBody.jobs) {
+          expect(job.matchScore).toBeNull();
+        }
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+        delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+        delete (state.tables as any).candidate_profiles;
+      }
+    }, 25000);
+
     it("walks the window ladder: an empty rung hands over to the next narrower one, and says which answered", async () => {
       // The ladder exists so a degraded page keeps honouring the filter bar while the window shrinks: 7 days, then 2,
       // then 1. This case answers the 7-day rung with zero rows, so the page can only come from the 2-day rung - and
