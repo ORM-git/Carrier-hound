@@ -161,6 +161,11 @@ export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; so
  */
 export const MAX_USABLE_POSTED_DAYS = 1825; // five years: longer than any live posting, far shorter than a placeholder
 
+/** Rows one live cleanup run may expire. Ten pages of a thousand: enough to drain a backlog over a few runs, small
+ *  enough that a run stays a run and not a migration. The dry run is not bounded by this, because the number it
+ *  reports is what a reader decides on. */
+export const MAX_EXPIRY_ROWS_PER_RUN = 10_000;
+
 /** Whether a posted_at is inside the usable window, i.e. is a date we can reason about at all. */
 export function isUsablePostedAt(postedAt: string | null | undefined, floorIso: string): boolean {
   if (!postedAt) return false;
@@ -253,8 +258,11 @@ export async function runJobCleanup(
     ? `expires_at.lt.${nowIso},${postedClause}`
     : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},${postedClause}`;
 
-  // The live query keeps the exact chain it always had, ending in .limit(1000). Only the dry run pages, and it pages
-  // with .range on its own chain, so the live read shape does not change with the dry run's reporting needs.
+  // Both paths page now, at different bounds. The dry run reads everything because its number is the one a reader
+  // decides on; the live pass reads up to MAX_EXPIRY_ROWS_PER_RUN, which is a per-run bound rather than a per-read
+  // one. The live pass used to stop at 1,000 rows a run, and against a backlog that is fed faster than 1,000 a day
+  // it could never catch up: on 15 Dec 2026 the corpus held 287,753 active rows past the 45-day rule. Paging reads
+  // the pages first and the caller marks them afterwards, so the pages cannot skip rows by mutating while it reads.
   const expirySelect = () =>
     supabase
       .from('jobs')
@@ -263,7 +271,8 @@ export async function runJobCleanup(
       .or(orFilter);
   const res = dryRun
     ? await drainPages<any>((from, to) => expirySelect().range(from, to)).then((drained) => ({ data: drained.rows, error: drained.error }))
-    : await expirySelect().limit(1000);
+    : await drainPages<any>((from, to) => expirySelect().range(from, to), 1000, MAX_EXPIRY_ROWS_PER_RUN)
+        .then((drained) => ({ data: drained.rows, error: drained.error }));
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
