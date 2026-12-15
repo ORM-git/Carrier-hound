@@ -78,9 +78,23 @@ describe("Onboarding page finish", () => {
     expect(track).toHaveBeenCalledWith("onboarding_completed", { path: "/onboarding" });
   });
 
+  it("finish reuses the save that started when step 2 opened: one request, and the navigation is not queued behind it", async () => {
+    const fetchMock = vi.fn(async () => saveOk());
+    vi.stubGlobal("fetch", fetchMock);
+    const finish = await reachFinish();
+    // Let the background save settle while the reader is still on the step, as they are in real use.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(finish);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("save rejection: no marker, no completion event, no navigation; error shown and retry works", async () => {
+    // The save now starts when step 2 opens, so the click's attempt is the second one; both fail here so the
+    // retry below is the third attempt and the only one that is accepted.
     const fetchMock = vi
       .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Invalid preferences" }), { status: 400 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ error: "Invalid preferences" }), { status: 400 }))
       .mockResolvedValueOnce(saveOk());
     vi.stubGlobal("fetch", fetchMock);
@@ -93,7 +107,7 @@ describe("Onboarding page finish", () => {
 
     fireEvent.click(screen.getByTestId("btn-onboarding-finish")); // retry
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(hasFirstJobsMarker(USER_ID)).toBe(true);
   });
 
