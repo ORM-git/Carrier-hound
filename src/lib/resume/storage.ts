@@ -147,7 +147,10 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
 
     const scopedKey = getCandidateProfileStorageKey(resolvedUserId);
 
-    // 4. Try fetching from Supabase for this specific user
+    // 4. Try fetching from Supabase for this specific user. A read that answers with no row at all is the source of
+    // truth: only that answer, or a read that fails, decides the local copy below. A flaky network must never erase
+    // a reader's profile, and a stale copy must never resurrect a deleted one.
+    let serverAnsweredWithoutRow = false;
     try {
       const supabase = getSupabase();
       const queryPromise = supabase
@@ -161,6 +164,8 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
       );
 
       const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
+
+      if (!error && !data) serverAnsweredWithoutRow = true;
 
       if (!error && data && data.confirmed_at) {
         const remoteProfile: CandidateProfile = {
@@ -188,7 +193,28 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
       log.warn("Could not fetch remote candidate profile from Supabase:", { error: err });
     }
 
-    // 5. If Supabase has no confirmed row, check strictly user-scoped localStorage
+    // 4b. The server answered and holds no row at all for this user, so that answer wins: the local copy is a
+    // mirror of a resume that no longer exists. Serving it is how a deleted resume came back on the next load
+    // (measured 15 Dec on the QA Pro account: candidate_profiles held no row and the card still drew from here).
+    // A row that exists but is not confirmed yet is deliberately NOT this case: that is a resume mid-parse, and
+    // dropping the local copy there would blank a profile that is about to be confirmed. It falls through to the
+    // local copy like a failed read does.
+    if (serverAnsweredWithoutRow) {
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.removeItem(PROFILE_STORAGE_KEY);
+          localStorage.removeItem(scopedKey);
+        } catch (e) {
+          log.warn("Could not drop the stale local candidate profile", { error: e });
+        }
+      }
+      memoizedProfile = null;
+      memoizedUserId = resolvedUserId;
+      return null;
+    }
+
+    // 5. If the Supabase read failed, or the server holds a row that is still unconfirmed, check strictly
+    // user-scoped localStorage
     if (typeof window !== "undefined") {
       try {
         // Clean up legacy un-scoped key if present to prevent cross-account leak
@@ -396,21 +422,6 @@ export const saveCandidateProfileToSupabase = saveConfirmedCandidateProfile;
  * Deletes candidate profile from local storage and Supabase
  */
 export async function deleteCandidateProfile(): Promise<void> {
-  const currentUserId = memoizedUserId;
-  clearCandidateProfileMemoryCache();
-  if (typeof window !== "undefined") {
-    try {
-      localStorage.removeItem(PROFILE_STORAGE_KEY);
-      if (currentUserId) {
-        localStorage.removeItem(getCandidateProfileStorageKey(currentUserId));
-      }
-      window.dispatchEvent(new Event("careermonke_profile_updated"));
-      emitProfileUpdate(null);
-    } catch (e) {
-      log.warn("Could not remove local candidate profile", { error: e });
-    }
-  }
-
   // The delete has to be able to fail loudly. It used to skip when the session read came back empty, swallow a
   // thrown error, and ignore the response - so a delete that removed nothing still ended in a success toast
   // (measured 15 Dec on the QA Pro account). Every one of those paths now throws, and the caller reports it.
@@ -420,15 +431,15 @@ export async function deleteCandidateProfile(): Promise<void> {
     throw new Error("Your session expired before your resume could be deleted. Sign in again and try once more.");
   }
 
+  // Server first, in both stores. candidate_profiles holds the facts the profile page and the scorer read;
+  // onboarding_resume_uploads and onboarding_resume_profiles hold the document and the parse, and only the
+  // service-role route can remove those. A delete that covers one store is what left a reader being scored from a
+  // resume the product said it had deleted.
   const { error: profileError } = await supabase.from("candidate_profiles").delete().eq("user_id", user.id);
   if (profileError) {
     throw new Error(`Your resume facts were not deleted: ${profileError.message}`);
   }
 
-  // The resume lives in two stores. candidate_profiles holds the facts the profile page and the scorer read;
-  // onboarding_resume_uploads and onboarding_resume_profiles hold the document and the parse, and only the
-  // service-role route can remove those. A delete that covers one store is what left a reader being scored from a
-  // resume the product said it had deleted.
   const { data: { session } } = await supabase.auth.getSession();
   const token = session?.access_token;
   if (!token) {
@@ -443,6 +454,23 @@ export async function deleteCandidateProfile(): Promise<void> {
     throw new Error(
       `Your resume facts were deleted, but the stored resume could not be removed${body?.code ? ` (${body.code})` : ""}. Try again, or contact support if it keeps failing.`
     );
+  }
+
+  // Local state goes last, and only once the server has nothing left. The page reloads the profile when this
+  // module says it changed, and that reload re-caches whatever the server still returns - doing this before the
+  // server deletes put the deleted profile straight back into the cache, so the next load drew the reader's
+  // "deleted" resume out of it (measured 15 Dec: candidate_profiles was empty and the card still showed the
+  // resume). The key comes from the session user, not from the memoized one, which is not set on every page.
+  clearCandidateProfileMemoryCache();
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.removeItem(PROFILE_STORAGE_KEY);
+      localStorage.removeItem(getCandidateProfileStorageKey(user.id));
+      window.dispatchEvent(new Event("careermonke_profile_updated"));
+      emitProfileUpdate(null);
+    } catch (e) {
+      log.warn("Could not remove local candidate profile", { error: e });
+    }
   }
 }
 
