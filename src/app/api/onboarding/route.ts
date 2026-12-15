@@ -283,15 +283,6 @@ export async function POST(req: Request) {
     const dailyDigestOptIn = existingDbPrefs?.daily_digest_opt_in === true;
     const updatedAt = new Date().toISOString();
 
-    // Owner, 15 Dec, from a live abandoned signup: a reader typed their roles, pressed Next, uploaded a resume and
-    // closed the tab. Step 2's upload was on record, the Step 1 answers were gone, and /onboarding sent them straight
-    // to the feed, so they could never supply them again. Step 1 now saves here with partial: true, which writes the
-    // preferences without claiming the account is finished - rule 3 in lib/auth/onboarding.ts already treats a
-    // partial answer as unfinished, so the gate stays shut. A partial save never downgrades an account that already
-    // finished, and never stamps the completion marker.
-    const isPartialSave = body.partial === true;
-    const onboardingCompletedValue = isPartialSave ? existingDbPrefs?.onboarding_completed === true : true;
-
     // The validated preferences exactly as written, returned so the client caches what the DB holds.
     const savedPreferences: UserPreferences = {
       roles: sanitizedRoles,
@@ -306,7 +297,7 @@ export async function POST(req: Request) {
       minSalary: minSalary ?? undefined,
       salaryCurrency: salaryCurrency || undefined,
       dailyDigestOptIn,
-      onboardingCompleted: onboardingCompletedValue,
+      onboardingCompleted: true,
       eligibilityFilter: existingDbPrefs?.eligibility_filter ?? true,
       updatedAt,
     };
@@ -329,7 +320,7 @@ export async function POST(req: Request) {
         min_salary: minSalary,
         salary_currency: salaryCurrency,
         daily_digest_opt_in: dailyDigestOptIn,
-        onboarding_completed: onboardingCompletedValue,
+        onboarding_completed: true,
         deleted_at: null,
         updated_at: updatedAt,
       }, { onConflict: "user_id" });
@@ -357,7 +348,7 @@ export async function POST(req: Request) {
           min_salary: minSalary,
           salary_currency: salaryCurrency,
           daily_digest_opt_in: dailyDigestOptIn,
-          onboarding_completed: onboardingCompletedValue,
+          onboarding_completed: true,
           updated_at: updatedAt,
         }, { onConflict: "user_id" })).error;
     }
@@ -379,11 +370,8 @@ export async function POST(req: Request) {
       return jsonResponse({ error: "Failed to save preferences to database" }, 500);
     }
 
-    // Persist account onboarding completion timestamp. A partial Step 1 save is not completion: stamping it here
-    // would open the gate the save was designed to leave closed.
-    if (!isPartialSave) {
-      await markAccountOnboardingCompleted(supabaseAdmin, user.id);
-    }
+    // Persist account onboarding completion timestamp
+    await markAccountOnboardingCompleted(supabaseAdmin, user.id);
 
     return jsonResponse({
       success: true,
