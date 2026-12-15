@@ -188,8 +188,9 @@ export async function GET(request: Request) {
   // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
   // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
   const singleRow = Boolean(wantedId);
+  const openCards = typeof session.openCards === "number" ? session.openCards : wanted.length;
   const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
-    const open = singleRow || isDemoWindowOpen(index);
+    const open = singleRow || isDemoWindowOpen(index, openCards);
     return {
       ...withLockedFields(toDemoCard(byId.get(id)), true, open),
       score: scoreOf(byId.get(id)),

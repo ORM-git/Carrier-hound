@@ -39,6 +39,12 @@ type DemoPayload = {
   i: string[];
   /** Expiry, epoch milliseconds. */
   e: number;
+  /**
+   * How many of the ids this session leaves open, from the top. Absent on a guest session, where every id is open -
+   * the guest demo is the whole tour with nothing masked. A signed-in reader's session carries the number the tour's
+   * own state decided, so the read route never has to ask who is asking: the signed token is the answer.
+   */
+  w?: number;
 };
 
 const encoder = new TextEncoder();
@@ -88,6 +94,8 @@ export interface MintDemoSessionInput {
   secret: string;
   /** Epoch milliseconds, for tests. */
   now?: number;
+  /** How many of the ids the tour leaves open, from the top. Omitted for a guest session: all of them are open. */
+  openCards?: number;
 }
 
 /**
@@ -99,12 +107,21 @@ export interface MintDemoSessionInput {
  * shape either way.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
-  const { ids, category, secret, now = Date.now() } = input;
+  const { ids, category, secret, now = Date.now(), openCards } = input;
   if (!secret) throw new Error("demo session needs a signing secret");
   if (ids.length === 0) throw new Error("demo session needs at least one id");
   if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
   if (ids.some((id) => typeof id !== "string" || !id)) throw new Error("demo session ids must be non-empty strings");
-  const payload: DemoPayload = { v: 1, c: category, i: ids, e: now + DEMO_SESSION_TTL_SECONDS * 1000 };
+  if (openCards !== undefined && (!Number.isInteger(openCards) || openCards < 0 || openCards > ids.length)) {
+    throw new Error("demo session open-card count must be between 0 and the number of ids");
+  }
+  const payload: DemoPayload = {
+    v: 1,
+    c: category,
+    i: ids,
+    e: now + DEMO_SESSION_TTL_SECONDS * 1000,
+    ...(openCards === undefined ? {} : { w: openCards }),
+  };
   const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
   return `${body}.${await sign(body, secret)}`;
 }
@@ -114,6 +131,8 @@ export interface VerifiedDemoSession {
   category: string;
   /** Epoch milliseconds. */
   expiresAt: number;
+  /** How many of the ids the tour leaves open, from the top. Undefined means every id is open (a guest session). */
+  openCards?: number;
 }
 
 /**
@@ -153,5 +172,17 @@ export async function verifyDemoSession(
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > DEMO_SESSION_MAX_IDS) return null;
   if (ids.some((id) => typeof id !== "string" || !id)) return null;
   if (expiresAt <= now) return null;
-  return { ids: ids as string[], category, expiresAt };
+  const openCards = record.w;
+  if (
+    openCards !== undefined &&
+    (typeof openCards !== "number" || !Number.isInteger(openCards) || openCards < 0 || openCards > ids.length)
+  ) {
+    return null;
+  }
+  return {
+    ids: ids as string[],
+    category,
+    expiresAt,
+    ...(openCards === undefined ? {} : { openCards: openCards as number }),
+  };
 }

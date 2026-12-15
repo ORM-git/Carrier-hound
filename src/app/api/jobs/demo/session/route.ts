@@ -4,6 +4,12 @@ import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
+import {
+  DEMO_OPEN_CARD_COUNT,
+  DEMO_TOUR_STARTED_KEY,
+  demoTourStateFromMetadata,
+  isDemoTourLive,
+} from "@/lib/demo/demoWindow";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -344,7 +350,38 @@ export async function POST(request: Request) {
     if (!picked.ids.length) {
       return json({ error: "no_demo_jobs" }, 404);
     }
-    const token = await mintDemoSession({ ids: picked.ids, category: "", secret });
+    // One writer for "the tour is in progress": the start is recorded here, in the same call that signs the ten ids.
+    // The finished stamp is the clearer's job (/api/demo/post-onboarding), and nothing else writes either key. The
+    // reader below then decides how many cards the token opens, so the read route never has to ask who is asking - the
+    // signed token carries the answer, and it dies with the fifteen minutes it was minted for.
+    const startedAt = new Date().toISOString();
+    try {
+      const adminAuth = (supabaseAdmin as any)?.auth?.admin;
+      if (adminAuth?.updateUserById) {
+        const { error: startError } = await adminAuth.updateUserById(reader.id, {
+          // Merged, never replaced: this is the account's whole metadata object, not a column.
+          user_metadata: { ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt },
+        });
+        if (startError) {
+          log.warn("demo session: could not record the tour start", { error: String(startError?.message || startError) });
+        }
+      }
+    } catch (err: any) {
+      log.warn("demo session: tour start write threw", { error: String(err?.message || err) });
+    }
+    // Read back through the one reader rather than assumed: a finished stamp already on the account (the 403 above
+    // covers it) or a clock that cannot be trusted falls back to the single open card every other reader sees.
+    const tourLive = isDemoTourLive(
+      demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt })
+    );
+    const token = await mintDemoSession({
+      ids: picked.ids,
+      category: "",
+      secret,
+      // Never more open cards than the session has rows: a short pool still shows its own cards open rather than
+      // failing the mint on a window wider than itself.
+      openCards: tourLive ? Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length) : 1,
+    });
     log.info("demo session: signed-in mint", {
       requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,
       ignoredClientIds: Array.isArray(body?.ids) && body.ids.length > 0,
