@@ -1783,6 +1783,7 @@ function JobsPageInner() {
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+          reportNonDeadlineDegradedAnswer(res);
           setFallbackRows(servedFallbackRows);
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
@@ -1903,6 +1904,7 @@ function JobsPageInner() {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
                 const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+                reportNonDeadlineDegradedAnswer(res);
                 setFallbackRows(servedFallbackRows);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
@@ -2040,9 +2042,28 @@ function JobsPageInner() {
           // rows. Its rows are real rows; the wider-set line is what tells the reader what they are.
           // The reason the continuation failed travels with the throw: the tail names the read that failed, and the
           // rows above it are untouched.
+          // A degraded continuation is the degraded state, not a failure (owner, 15 Dec, from a live Sentry event:
+          // six of these reached the error reporter as exceptions from three readers in two hours). The answer says
+          // the read did not finish in time, and the page already has the surface for that - the wider-set notice
+          // above the list. So it renders that, keeps the rows it has, keeps Retry, and stops asking. Throwing here
+          // reported a handled state as a bug and gave the reader the generic failure copy instead of the state the
+          // answer named.
           if (res.error) {
+            // A degraded answer is a state the page knows how to name, not an anonymous failure (owner, 15 Dec, from
+            // a live Sentry event: six of these reached the error reporter as exceptions from three readers in two
+            // hours). The notice above the list says which fallback it was, so the reader is told what happened
+            // rather than "couldn't load more". The throw stays because it is the loader's only way to say "pause
+            // here and offer Retry at this cursor" - it is control flow, and the error reporter no longer sees it.
             setLoadMoreFailureReason(res.failureReason ?? null);
-            throw new Error(res.error);
+            if (res.error === "degraded" && !res.failureReason) {
+              // No named read: the answer is the read running out of budget. The notice above the list says which
+              // fallback it was, and this is not a client error, so the throw carries the bare name and the reporter
+              // skips it. A degraded answer that DOES name a read keeps the named sentence and is reported as before.
+              setFeedWiderSet(res.widerSet !== false);
+              setFeedDegradedReason(res.degradedReason ?? null);
+              throw new Error("degraded");
+            }
+            throw new Error(res.failureReason ? `${res.error}:${res.failureReason}` : res.error);
           }
           // Server order kept; ids already shown or repeated within this page are skipped.
           const prevRows = liveJobsRef.current;
@@ -2072,7 +2093,13 @@ function JobsPageInner() {
         },
         // The tail shows Retry in place of Load More, which reads as the end of the list; without this the
         // failure is invisible in the dashboards and a broken feed looks like a short one.
-        (error) => reportClientError(error instanceof Error ? error : new Error(`jobs continuation failed: ${String(error)}`))
+        (error) => {
+          // A degraded continuation is the read running out of budget, and the tail already shows it with Retry.
+          // Reporting it as a client error turns a handled state into a bug in the error tracker (15 Dec: 6 events,
+          // 3 readers, in two hours). Every other failure is still reported.
+          if (error instanceof Error && error.message === "degraded") return;
+          reportClientError(error instanceof Error ? error : new Error(`jobs continuation failed: ${String(error)}`));
+        }
       );
       if (outcome !== "applied") break;
     }
@@ -4338,6 +4365,19 @@ function JobsPageFallback() {
       </div>
     </div>
   );
+}
+
+/**
+ * A degraded answer that carries rows is only honest if the page says so. The deadline fallback has the notice above
+ * the list and is a budget overrun we expect; any other reason is a real signal about the read, so it goes to the
+ * error reporter once per answer rather than being left to a reader noticing (owner, 15 Dec).
+ */
+function reportNonDeadlineDegradedAnswer(res: { isDegraded?: boolean; jobs?: unknown[]; degradedReason?: string | null }) {
+  const rows = res.jobs?.length ?? 0;
+  if (!res.isDegraded || rows === 0) return;
+  const reason = res.degradedReason ?? "unnamed";
+  if (reason === "deadline-fallback") return;
+  reportClientError(new Error(`degraded answer carried ${rows} rows: ${reason}`));
 }
 
 export default function JobsPage() {
