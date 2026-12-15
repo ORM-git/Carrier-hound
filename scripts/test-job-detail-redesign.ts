@@ -77,15 +77,19 @@ function run() {
   const tileStart = detailCode.indexOf("const prefParts = job.matchBreakdown");
   const tileEnd = tileStart >= 0 ? detailCode.indexOf(": null;", tileStart) : -1;
   const tileCode = tileEnd > tileStart ? detailCode.slice(tileStart, tileEnd) : "";
+  // The tile entry is matched on its label alone, not on "{ label:" on one line: the Seniority entry is written
+  // across lines now that it carries a caption ("Senior - from the job title"), and the old pattern read that as a
+  // missing tile. The panel still renders exactly four, in this order - src/components/jobs/__tests__/
+  // jobDetailMatchScore.test.tsx renders the row and asserts all four on both surfaces.
   const tilePositions = ["Skills", "Experience", "Seniority", "Industry"]
-    .map((label) => tileCode.indexOf(`{ label: "${label}"`));
-  const tileLabelCount = (tileCode.match(/\{ label: "/g) ?? []).length;
+    .map((label) => tileCode.indexOf(`label: "${label}"`));
+  const tileLabelCount = (tileCode.match(/\blabel: "/g) ?? []).length;
   const hasFourScoreTiles =
     tileCode.length > 0 &&
     tilePositions.every((position, index) => position >= 0 && (index === 0 || position > tilePositions[index - 1])) &&
     tileLabelCount === 4 &&
     tileCode.includes("job.matchBreakdown.industry") &&
-    !/\{ label: "(Role|Location|Job type|Recency|Level)"/.test(tileCode);
+    !/\blabel: "(Role|Location|Job type|Recency|Level)"/.test(tileCode);
 
   const hasHeaderBody = hasMetadataGrid && hasFourScoreTiles;
 
