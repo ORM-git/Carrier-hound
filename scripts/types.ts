@@ -119,6 +119,15 @@ export interface SourceStats {
   unchanged?: number;
   /** Unchanged rows whose heartbeat actually landed (unchanged - unchangedTouched = touch failures). */
   unchangedTouched?: number;
+  /**
+   * source_job_ids this run actually wrote (inserted or updated). Filled only when an adapter reported the bodies
+   * it fetched this run, so the run can say how many of those bodies were fetched and then dropped: a body that
+   * cost a request and did not land is refetched next visit, and it used to be counted as "fetched" and nothing
+   * else. Optional so no other caller has to carry a set it does not use.
+   */
+  writtenSourceJobIds?: Set<string>;
+  /** The source_job_ids whose body this fetch paid a request for; empty when the adapter's list carries the body. */
+  detailFetchedIds?: string[];
   /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
   raceSkipped?: number;
   /** Per compared column, how many rows in this source actually differed. The churn measurement. */

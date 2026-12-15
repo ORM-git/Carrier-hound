@@ -9,6 +9,13 @@ export interface AdapterFetchReport {
   pages: { index: number; status: 'ok' | 'error' | 'rate_limited' | 'timeout'; httpStatus: number | null; jobsReturned: number }[];
   /** Total the provider reported for the whole board, or null when it reports none. */
   reportedTotal: number | null;
+  /**
+   * source_job_ids whose body this fetch obtained with a request of its own (a per-posting detail GET). The pipeline
+   * compares this with what it managed to write, so a body that was paid for and then dropped is counted rather than
+   * disappearing into "fetched". Adapters whose list response already carries the body do not set it: nothing extra
+   * was spent, so nothing can be wasted.
+   */
+  detailFetchedIds?: string[];
 }
 /** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
 export interface KnownJob {
