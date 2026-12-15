@@ -46,6 +46,14 @@ export function normalizeShardIds(raw: unknown): number[] {
  *  set changes, because the whole point of recording it is that a reader can see what the coverage claim costs. */
 export const MEASURED_MINUTES_PER_SHARD = 64.1;
 
+/** The shard count a fire's cycle is measured against: the machine's shard count when the run has one, else the
+ *  scheduled default of twelve, else a single-shard run. One rule, used by buildRunCoverage and by the read that
+ *  finds the fire's predecessor, so the two cannot disagree about which rows belong to the same cycle scheme. */
+export function cycleShardCount(totalShards: number | null | undefined, isScheduledRun: boolean): number {
+  const total = typeof totalShards === "number" && totalShards > 0 ? totalShards : null;
+  return total ?? (isScheduledRun ? 12 : 1);
+}
+
 export interface RunCoverageInput {
   cycleId: string;
   shardId: number | null;
@@ -82,14 +90,14 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   // expected_shards stays this run's own claim (a light run claims its subset); total_shards_in_cycle is the
   // machine's shard count, and the timing is measured against that, because "when is a board seen again" is a
   // question about the whole cycle, not about what one fire set out to do.
-  const cycleShards = total ?? (input.isScheduledRun ? 12 : 1);
+  const cycleShards = cycleShardCount(total, input.isScheduledRun);
   // Continue the previous fire's cycle when this fire adds a shard it has not covered. Owner, 14 Dec: the shard-8 and
   // shard-9 fires both said "11 remaining" because the cycle id was `<run_id>-1`, so the counter could never show a
   // cycle advancing and the completion estimate was per-fire arithmetic that never moved.
   const previous = input.previousCoverage ?? null;
   const previousCovered = previous ? normalizeShardIds(previous.covered_shards ?? []) : [];
   const continuesCycle =
-    Boolean(previous && previous.cycle_id) &&
+    isSameCycleScheme(previous, cycleShards) &&
     previousCovered.length > 0 &&
     previousCovered.length < cycleShards &&
     declared.length > 0 &&
@@ -117,6 +125,34 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   };
 }
 
+/** How many earlier rows the predecessor read looks through. Two lanes interleave at most one row per fire, so a
+ *  page of ten is several cycles of slack; the read stays one small query. */
+const PREVIOUS_COVERAGE_PAGE = 10;
+
+/** The cycle id the Python pipeline mints for its own rows (`<run_id>-python`, scripts/scraper/run_ingestion.py). */
+const PYTHON_LANE_CYCLE = /-python$/i;
+
+/**
+ * Whether a row's cycle is the same scheme as this fire's, so continuing it would mean something.
+ *
+ * Both lanes write ingest_runs, in the same column, with different cycle schemes: a TypeScript fire claims twelve
+ * shards and records `total_shards_in_cycle`; the Python pipeline claims two cohorts and records only
+ * `expected_shards`. Carrying the Python lane's cycle into a fire produced a real wrong row on 15 Dec - the 06:08Z
+ * fire recorded cycle 49471569099-python with covered [0,1,3] instead of 49445552250-1 with [1,2,3], so the
+ * shard count was right by arithmetic and the cycle identity was another pipeline's.
+ *
+ * The scheme is the load-bearing test: a row with no `total_shards_in_cycle`, or one measured against a different
+ * shard count, is not this fire's predecessor. The id suffix is a second, independent signal, so a Python row that
+ * later gains a shard count still cannot be mistaken for a TypeScript cycle.
+ */
+export function isSameCycleScheme(coverage: IngestRunCoverage | null | undefined, cycleShards: number): boolean {
+  if (!coverage || typeof coverage !== "object") return false;
+  const cycleId = typeof coverage.cycle_id === "string" ? coverage.cycle_id : "";
+  if (!cycleId) return false;
+  if (PYTHON_LANE_CYCLE.test(cycleId)) return false;
+  return typeof coverage.total_shards_in_cycle === "number" && coverage.total_shards_in_cycle === cycleShards;
+}
+
 /**
  * The coverage the previous fire wrote, so this fire can continue its cycle instead of starting a new one.
  *
@@ -133,7 +169,8 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
  */
 export async function readPreviousRunCoverage(
   supabase: any,
-  beforeStartedAt: string | null | undefined
+  beforeStartedAt: string | null | undefined,
+  cycleShards: number
 ): Promise<IngestRunCoverage | null> {
   if (!supabase) return null;
   try {
@@ -141,11 +178,15 @@ export async function readPreviousRunCoverage(
       .from('ingest_runs')
       .select('per_source_counts')
       .order('started_at', { ascending: false })
-      .limit(1);
+      .limit(PREVIOUS_COVERAGE_PAGE);
     if (beforeStartedAt) query = query.lt('started_at', beforeStartedAt);
-    const { data } = await query.maybeSingle();
-    const coverage = data?.per_source_counts?.coverage;
-    return coverage && typeof coverage === 'object' ? coverage : null;
+    const { data } = await query;
+    const rows: any[] = Array.isArray(data) ? data : data ? [data] : [];
+    for (const run of rows) {
+      const coverage = run?.per_source_counts?.coverage;
+      if (isSameCycleScheme(coverage, cycleShards)) return coverage as IngestRunCoverage;
+    }
+    return null;
   } catch {
     return null;
   }
