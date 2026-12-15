@@ -5,7 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
-import { isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import { DEMO_ROUTE, demoRetiredTarget, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 
@@ -595,6 +595,23 @@ async function middlewareImpl(request: NextRequest) {
   // gone. scripts/check-jobs-detail-route.cjs asserts exactly that against a live host.
   if (pathname === "/jobs/detail" || pathname === "/jobs/detail/") {
     return NextResponse.redirect(new URL(`/jobs${search}`, request.url), 301);
+  }
+
+  // 1a''''. Retired guest demo: /demo answers with a redirect here, before the app renders anything.
+  //
+  // Owner, 15 Dec: the demo belongs after sign-up, onboarding and the resume upload, so a visitor has no demo to open.
+  // Main, 15 Dec: it has to be a server-side redirect - a page that redirects on mount still ships the retired demo,
+  // and its persona, five-step tour and sample-profile scores flash before it leaves. 307 so the method survives.
+  // A session goes to /jobs; a guest goes to /login?returnTo=/jobs, the same door every other guest uses, because the
+  // owner's 13 Dec call stands: "login jaroori he", /jobs itself stays gated.
+  if (gatePath === DEMO_ROUTE || gatePath === `${DEMO_ROUTE}/`) {
+    const { hasValidSession, signedOutNonAllowedUser, response } = await verifyAuthenticatedRequest(request);
+    const redirect = NextResponse.redirect(
+      new URL(demoRetiredTarget(hasValidSession && !signedOutNonAllowedUser), request.url),
+      307
+    );
+    for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+    return redirect;
   }
 
   // 1b. CSRF same-origin barrier (Backend sheet rank 60): reject mutating

@@ -8,6 +8,11 @@
  * more. The route is kept as a redirect rather than deleted, because old links and bookmarks point at it: a session
  * goes to /jobs, and a guest is sent there too - middleware turns that into /login?returnTo=/jobs, which is the same
  * door every other guest uses.
+ *
+ * Since 15 Dec the redirect is answered in middleware, before this page is ever sent (the retired-demo rule in
+ * src/middleware.ts): a page that redirects on mount still ships the retired demo, and its persona, five-step tour
+ * and sample-profile score badges flash before it leaves. What is left here is the fallback for a host that does not
+ * run middleware.
  */
 
 import { useEffect } from "react";
