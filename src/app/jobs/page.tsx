@@ -837,6 +837,15 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
+  // The exact question the last successful page-1 request asked: the fields that go on the wire, without the two
+  // version markers that only say "preferences/profile finished loading". A re-attempt that would ask the identical
+  // question right after a successful answer is the same answer, so it is not sent again (measured live 15 Dec: a
+  // signed-in load asked page 1 twice, 1.76s and 1.86s, for the same rows - one full feed query and one round trip
+  // spent on nothing). Time-bounded, so coming back to the tab later still refetches.
+  const lastWireRef = useRef<{ key: string; at: number } | null>(null);
+  // Set when preferences or the profile were refreshed because the reader changed them (a save event), so a re-key
+  // caused by that always goes to the server even if the request it produces is identical to the last one.
+  const prefsTouchedRef = useRef(false);
   // The query the reader can see, without the version markers that re-key the feed when preferences or the
   // candidate profile land late. It decides whether a re-attempt may take the rows off screen.
   const lastVisibleKeyRef = useRef<string>("");
@@ -1368,6 +1377,7 @@ function JobsPageInner() {
     };
 
     const handlePreferencesUpdate = () => {
+      prefsTouchedRef.current = true;
       getAuthUser().then(async (currentUser) => {
         if (!currentUser) return;
         const nextPreferences = await getUserPreferences(currentUser.id);
@@ -1719,6 +1729,8 @@ function JobsPageInner() {
       requestWorkModel: requestIdentity.workModel,
     };
     const queryKey = JSON.stringify(queryFields);
+    // The same question without the two version markers: they say a read landed, not that the request changed.
+    const wireKey = JSON.stringify({ ...queryFields, candidateUpdated: null, preferencesUpdated: null });
 
     // One object, two views. The query key above carries everything, including the retry counter and the two
     // version markers, so a preferences or candidate version landing late refires the feed. The visible key
@@ -1737,6 +1749,21 @@ function JobsPageInner() {
       return;
     }
     lastQueryKeyRef.current = queryKey;
+
+    // A preferences or profile read landing late re-keys the feed. When it lands with the values the page is already
+    // showing, the request it would issue is byte-for-byte the one that just succeeded: keep the rows, skip the call.
+    const priorWire = lastWireRef.current;
+    const fromReaderChange = prefsTouchedRef.current;
+    prefsTouchedRef.current = false;
+    if (
+      !fromReaderChange &&
+      priorWire &&
+      priorWire.key === wireKey &&
+      Date.now() - priorWire.at < 10_000 &&
+      liveJobsRef.current.length > 0
+    ) {
+      return;
+    }
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
     const restored = readFeedSnapshot(queryKey);
@@ -1845,6 +1872,7 @@ function JobsPageInner() {
     })
       .then((res) => {
         if (isCurrentAttempt()) {
+          lastWireRef.current = { key: wireKey, at: Date.now() };
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
