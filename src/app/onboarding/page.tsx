@@ -224,7 +224,8 @@ function OnboardingPageInner() {
               "Content-Type": "application/json",
               Authorization: `Bearer ${authToken}`,
             },
-            body: JSON.stringify(payload),
+            // The answers are saved here; completion is sent by the Finish click, not by this save.
+            body: JSON.stringify({ ...payload, complete: false }),
           });
         } catch {
           // Network failure only: fall back to client session persistence below
@@ -311,6 +312,11 @@ function OnboardingPageInner() {
 
     try {
       await savePreferencesOnce();
+
+      // The click is what marks the account onboarded: the early save deliberately left that alone, because the
+      // demo and the "already onboarded" redirect both hang off onboarding_completed_at. A failure here is not
+      // worth stranding the reader on a dead button - the answers are already saved, so it navigates either way.
+      await markAccountOnboardingCompleted(createClient(), userId).catch(() => {});
 
       // First-run only: publish account-scoped first-Jobs marker on successful accepted save!
       if (!isEditMode) {
