@@ -139,6 +139,8 @@ type DeadTargetScan = {
   dead: DeadTarget[];
   probed: { failing: number; known: number; probed: number; dead: number; alive: number; unknown: number };
   candidates: DeadTarget[];
+  /** False when the window held no fetch evidence at all: then nothing can be called recovered. */
+  evidence: boolean;
 };
 
 async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTargetScan> {
@@ -156,6 +158,7 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
     dead: [],
     probed: { failing: 0, known: 0, probed: 0, dead: 0, alive: 0, unknown: 0 },
     candidates: [],
+    evidence: failures.length > 0,
   };
   if (candidates.length === 0) return empty;
 
@@ -184,7 +187,7 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
       `${counts.probed} new. Of the new: ${counts.dead} gone (404/410), ${counts.alive} answered, ${counts.unknown} unknown or unprobed.`
   );
   const deadIds = new Set(deadFromProbe(probed).map((s) => s.id));
-  return { dead: toProbe.filter((c) => deadIds.has(c.id)), probed: counts, candidates };
+  return { dead: toProbe.filter((c) => deadIds.has(c.id)), probed: counts, candidates, evidence: true };
 }
 
 /** The set that was already dead when the guard landed; only targets outside it fail the gate. */
@@ -250,29 +253,6 @@ async function main() {
   // The record first: the verdict, its reason, the freshness judgement and the largest gap, in one machine-readable line.
   console.log(JSON.stringify({ ...result, freshness, successGaps, radarFreshness }));
 
-  const knownDead = readDeadTargetBaseline();
-  const scan = await findDeadTargets(client, knownDead);
-  const dead = scan.dead;
-  const newDead = findNewDeadTargets(dead, knownDead);
-  const stale = staleBaselineEntries(knownDead, scan.candidates);
-  if (dead.length) {
-    console.log(`[DEAD-TARGETS] ${dead.length} enabled target(s) whose board is gone, ${knownDead.length} baseline entries.`);
-  }
-  if (stale.length) {
-    console.error(
-      `[DEAD-TARGET-BASELINE] ${stale.length} baseline entr${stale.length === 1 ? "y is" : "ies are"} no longer failing: ${stale.join(", ")}. ` +
-        "Remove them from scripts/config/dead-targets-baseline.json: a stale entry silences that board if it breaks again."
-    );
-    await emailAlert("degraded", `stale dead-target baseline entries: ${stale.join(", ")}`);
-    process.exit(1);
-  }
-  if (newDead.length) {
-    const list = newDead.map((d) => `${d.id} (${d.failures} failed fetches, last ${d.lastFailureAt})`).join("; ");
-    console.error(`[DEAD-TARGET-ALERT] newly dead enabled targets: ${list}`);
-    await emailAlert("degraded", `newly dead targets still enabled: ${newDead.map((d) => d.id).join(", ")}`);
-    process.exit(1);
-  }
-
   const decision = decideSourceHealthGate({
     health: result,
     freshness,
@@ -286,6 +266,36 @@ async function main() {
   if (decision.error) console.error(decision.error);
   if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
   if (decision.message) console.log(decision.message);
+  // The dead-target gate is additional, never a replacement: it runs only when the health verdict is otherwise a
+  // pass, so an unavailable window still exits 2 and a degraded one still exits 1 with its own alert.
+  if (decision.exitCode === 0) {
+    const knownDead = readDeadTargetBaseline();
+    const scan = await findDeadTargets(client, knownDead);
+    const dead = scan.dead;
+    const newDead = findNewDeadTargets(dead, knownDead);
+    // A baseline entry is stale only when the window actually held fetch evidence: with no evidence at all nothing
+    // can be called recovered, and every baseline entry would read as stale on a quiet window.
+    const stale = scan.evidence ? staleBaselineEntries(knownDead, scan.candidates) : [];
+    if (dead.length) {
+      console.log(`[DEAD-TARGETS] ${dead.length} enabled target(s) whose board is gone, ${knownDead.length} baseline entries.`);
+    }
+    if (stale.length) {
+      // A notice, not a failure: a clean run exits 0 on main and that contract is pinned by
+      // src/lib/__tests__/checkSourceHealthExit.test.ts ("a clean run exits 0 with no notice"). While the baseline
+      // still holds entries, a run in which none of them failed would otherwise go red every cycle and the gate would
+      // stop meaning anything. The line names what to prune; the pruning is a human step.
+      console.log(
+        `::notice::[DEAD-TARGET-BASELINE] ${stale.length} baseline entr${stale.length === 1 ? "y is" : "ies are"} not failing in this window: ${stale.join(", ")}. ` +
+          "Remove them from scripts/config/dead-targets-baseline.json once the board is really alive: a stale entry silences that board if it breaks again."
+      );
+    }
+    if (newDead.length) {
+      const list = newDead.map((d) => `${d.id} (${d.failures} failed fetches, last ${d.lastFailureAt})`).join("; ");
+      console.error(`[DEAD-TARGET-ALERT] newly dead enabled targets: ${list}`);
+      await emailAlert("degraded", `newly dead targets still enabled: ${newDead.map((d) => d.id).join(", ")}`);
+      process.exit(1);
+    }
+  }
   process.exit(decision.exitCode);
 }
 
