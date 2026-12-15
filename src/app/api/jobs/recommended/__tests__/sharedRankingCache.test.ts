@@ -257,3 +257,39 @@ describe("negative control: no network primitive in the changed module (AST)", (
     expect(hits).toEqual([]);
   });
 });
+
+describe("a zero-row answer is never stored and never served", () => {
+  beforeEach(() => Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" }));
+  const rankedSets = () => state.redisCalls.filter((c) => c.startsWith("set cc:v1:ranking:"));
+
+  it("no empty answer writes a ranked-list entry, whatever shape empties it", async () => {
+    for (const qs of ["pageSize=3&country_code=ZZ", "pageSize=3&country_code=ZZ&page=2", "pageSize=3&country_code=ZZ&remoteOnly=true"]) {
+      state.redisCalls = [];
+      const empty = await call(qs);
+      expect(empty.status, qs).toBe(200);
+      expect(empty.body.jobs, qs).toEqual([]);
+      // A zero-row answer is far more often a transient than a settled result, and storing it hands every request
+      // with this key an empty feed for the entry's whole life. The pool edge cache already refuses length 0; this
+      // was the one cache that stored it. The underfill rule blocks some of these shapes today, which is why the
+      // guard is written as its own condition rather than left to depend on that rule.
+      expect(rankedSets(), qs).toEqual([]);
+    }
+  });
+
+  it("an empty entry already under the request's key is a miss, so the request serves its rows", async () => {
+    const first = await call("pageSize=3");
+    expect(first.body.jobs.length).toBeGreaterThan(0);
+    const key = rankedSets()[0].slice(4);
+    const stored = JSON.parse(state.redis.get(key)!);
+    expect(stored.jobIds.length).toBeGreaterThan(0);
+    // An entry written before the write-side guard existed: the right key, the right revisions, a value the contract
+    // accepts in every shape check (`[].every(str)` is vacuously true, and provenance is one entry per id at zero),
+    // fresh, and truthy. Every cachedIds branch downstream would treat it as a hit: pool skipped, empty page, for the
+    // entry's whole life. Only the length test makes it a miss.
+    state.redis.set(key, JSON.stringify({ ...stored, jobIds: [], provenance: [] }));
+    state.jobQueries = [];
+    const second = await call("pageSize=3");
+    expect(state.jobQueries).toContain("pool");
+    expect(second.body.jobs.map((j: any) => j.id)).toEqual(first.body.jobs.map((j: any) => j.id));
+  });
+});

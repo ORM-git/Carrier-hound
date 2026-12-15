@@ -1076,7 +1076,11 @@ async function getHandler(
           null
         );
         const decoded = decodeRankedListValue(cachedRaw);
+        // A stored EMPTY list is a miss, not a hit. An empty array passes the contract's shape checks (`[].every(str)` is
+        // true), so an entry written before the write-side guard existed - or by any path that still stores zero rows -
+        // would otherwise short-circuit the pool for its whole life and answer "no jobs" to a key that has rows.
         if (decoded.state === "present" && valueMatchesKey(cacheKeyInput, decoded.value!).state === "present"
+          && decoded.value!.jobIds.length > 0
           && entryFreshness({ computedAt: decoded.value!.scoredAt, ttlSeconds: decoded.value!.ttlSeconds }, new Date().toISOString()).state === "present") {
           cachedIds = decoded.value!.jobIds;
           cachedProvenance = decoded.value!.provenance;
@@ -2153,7 +2157,12 @@ async function getHandler(
     // so the next request read that single row back and the slug appeared to answer differently seconds apart (QA, 12
     // Dec: ai answered 1 row and then 25). Length is deliberately not part of the test - a narrow filter really does
     // have three matches, and refusing to store it meant every repeat went back to a pool query for the same rows.
-    const cacheableList = !degradedReason;
+    // A zero-row answer is never stored. Length is deliberately not part of the test for a NON-empty list - a narrow
+    // filter really does have three matches - but zero is the one length that cannot mean that: a healthy empty page is
+    // far more often a transient (a pool read that returned nothing inside its budget, an eligibility predicate that
+    // momentarily excluded everything) than a settled result, and storing it hands every request with this key an empty
+    // feed for the entry's whole life. The pool edge cache above already refuses length 0 for the same reason.
+    const cacheableList = !degradedReason && cappedJobs.length > 0;
     // A list filled by the underfill rule is not stored: the ranked-list cache holds matched ids only, so a repeat
     // request would lose the filled rows and differ from the first response.
     // A page continued with terminal ladder rows is not stored either, for the same reason as the underfill rule: those
