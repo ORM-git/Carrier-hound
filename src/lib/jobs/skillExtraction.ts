@@ -166,6 +166,15 @@ const COMPILED: CompiledSkill[] = SKILLS_TAXONOMY.map((name) => {
 export interface SkillExtractionInput {
   title?: string | null;
   description?: string | null;
+  /**
+   * The employer the posting is for, when the caller knows it.
+   *
+   * Rule 3 rejects a skill whose sentence names the employer rather than the role (a customer list, a partnership
+   * statement). The phrase list catches "trusted by", "our customers include" and the like; this field catches the
+   * case the phrase list cannot - the sentence simply names the company, e.g. "Kailera Therapeutics uses GCP".
+   * Optional: without it the rule works exactly as before.
+   */
+  company?: string | null;
 }
 
 export interface SkillExtractionResult {
@@ -217,6 +226,8 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
   const description = options.titleOnly ? "" : fullDescription;
   const skippedDescriptionChars = options.titleOnly ? fullDescription.length : 0;
   const haystack = `${title}\n${description}`;
+  // Lowercased once: rule 3 compares a sentence against the employer's name when the caller supplies it.
+  const companyName = (input.company || "").trim().toLowerCase();
   if (!haystack.trim()) {
     return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
@@ -249,9 +260,12 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
     }
     // Rule 3: the sentence names the employer, not the role (customer list, partnership statement).
     const mention = skill.pattern.exec(haystack);
-    if (mention && COMPANY_MENTION_RE.test(sentenceAround(haystack, mention.index))) {
-      companyMentionRejected++;
-      continue;
+    if (mention) {
+      const sentence = sentenceAround(haystack, mention.index);
+      if (COMPANY_MENTION_RE.test(sentence) || (companyName.length > 0 && sentence.toLowerCase().includes(companyName))) {
+        companyMentionRejected++;
+        continue;
+      }
     }
     found.add(skill.name);
     if (!fromTitle && skill.pattern.test(title)) fromTitle = true;    if (found.size >= SKILL_MATCH_LIMIT) break;
