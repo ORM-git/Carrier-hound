@@ -90,3 +90,24 @@ describe("a degraded continuation", () => {
     expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
   });
 });
+
+describe("a degraded answer that carries rows", () => {
+  it("is reported when the reason is not the deadline, and not reported when it is", async () => {
+    h.user = USER;
+    // A pool timeout with rows: the list is real, the reason is not the deadline, and it is a signal worth seeing.
+    h.transport = async () => ({ ...page(range(1, 25).map((i) => fixtureJob(i)), false), isDegraded: true, widerSet: true, degradedReason: "pool-timeout" });
+    render(<JobsPage />);
+    await act(async () => { await flush(); });
+    await waitFor(() => expect(vi.mocked(reportClientError)).toHaveBeenCalled());
+    expect(String(vi.mocked(reportClientError).mock.calls[0][0])).toContain("pool-timeout");
+  });
+
+  it("is not reported when the reason is the deadline fallback", async () => {
+    h.user = USER;
+    h.transport = async () => ({ ...page(range(1, 25).map((i) => fixtureJob(i)), false), isDegraded: true, widerSet: true, degradedReason: "deadline-fallback" });
+    render(<JobsPage />);
+    await act(async () => { await flush(); });
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
+    expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
+  });
+});

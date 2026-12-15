@@ -1783,6 +1783,7 @@ function JobsPageInner() {
           liveJobsRef.current = res.jobs;
           setLiveJobs(res.jobs);
           const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+          reportNonDeadlineDegradedAnswer(res);
           setFallbackRows(servedFallbackRows);
           setTotalCount(res.totalCount);
           setTotalCountScope(res.totalCountScope ?? "matched");
@@ -1898,6 +1899,7 @@ function JobsPageInner() {
                 liveJobsRef.current = res.jobs;
                 setLiveJobs(res.jobs);
                 const servedFallbackRows = Boolean(res.isDegraded && res.jobs.length > 0);
+                reportNonDeadlineDegradedAnswer(res);
                 setFallbackRows(servedFallbackRows);
                 setTotalCount(res.totalCount);
                 setTotalCountScope(res.totalCountScope ?? "matched");
@@ -4354,6 +4356,19 @@ function JobsPageFallback() {
       </div>
     </div>
   );
+}
+
+/**
+ * A degraded answer that carries rows is only honest if the page says so. The deadline fallback has the notice above
+ * the list and is a budget overrun we expect; any other reason is a real signal about the read, so it goes to the
+ * error reporter once per answer rather than being left to a reader noticing (owner, 15 Dec).
+ */
+function reportNonDeadlineDegradedAnswer(res: { isDegraded?: boolean; jobs?: unknown[]; degradedReason?: string | null }) {
+  const rows = res.jobs?.length ?? 0;
+  if (!res.isDegraded || rows === 0) return;
+  const reason = res.degradedReason ?? "unnamed";
+  if (reason === "deadline-fallback") return;
+  reportClientError(new Error(`degraded answer carried ${rows} rows: ${reason}`));
 }
 
 export default function JobsPage() {
