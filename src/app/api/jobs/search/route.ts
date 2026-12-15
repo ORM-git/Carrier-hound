@@ -1415,6 +1415,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
         || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
       place: Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"),
+      // Owner, 15 Dec: the category is the reader's own statement of what they want, and it is the second-to-last rung,
+      // so it opens only after every softer filter has and only just before the country. It was planned by the
+      // recommended route and not by this one, which meant the one thing he asked for on this route - keep showing his
+      // category until it is genuinely exhausted, then loosen the other filters one at a time - could not happen here
+      // at all: a category search that ran out widened job type and country and never left the category.
+      category: Boolean(categoryResolution.kind === "resolved" || (category && category.trim().toLowerCase() !== "all")),
       other_countries: Boolean(countryCodeParam && countryCodeParam.trim() && countryCodeParam.trim().toLowerCase() !== "all"),
     });
     // The work-model chip filters in the query, and the tail is the one state that clears it, so the tail must be able
@@ -1438,10 +1444,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         const have = servedIds;
         // One entry per rung, and no entry for a filter that is not one: keying this map by LadderRung is what makes
         // "a rung that clears a filter the reader can see and that is not a rung" impossible to write by accident.
-        // The category is a rung again (settled 14 Dec): it is planned second to last, after place, and it can never
-        // clear before place because the order comes from LADDER_RUNGS. This route does not pass a category flag to
-        // planRungs yet, so the entry below is unreachable here until the feed lane adds it - the map is complete so
-        // that a planned rung always has a recipe, not because this route steps the category today.
+        // The category is a rung again (settled 14 Dec, wired 15 Dec): it is planned second to last, after place, and it
+        // can never clear before place because the order comes from LADDER_RUNGS. This route now passes the category flag,
+        // so the entry below is live: a category search that has exhausted its own rows widens the category before it
+        // widens the country, and every row it adds says which filter gave way.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
           date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
