@@ -55,6 +55,9 @@ function installFetch(onboardingCompletedAt: string | null) {
     // "funnel is dark" answer, so the page correctly dropped the tour and this file went red. Answering the two routes
     // the way the server does is the fix; the assertion that an eligible reader gets the demo was right all along.
     if (url.startsWith("/api/jobs/demo/session")) {
+      // The mint must carry the reader's own bearer token (15 Dec): without it the route answers as a guest, signs
+      // only the ids the page sent and the tour runs over unscored feed rows.
+      (globalThis as any).__demoMintAuth = init?.headers?.authorization ?? null;
       const body = init?.body ? JSON.parse(String(init.body)) : {};
       const ids = Array.isArray(body?.ids) && body.ids.length ? body.ids : SCORED.map((job) => job.id);
       return jsonResponse({ token: "one-tour-token", ids });
@@ -95,6 +98,9 @@ describe("one reader, one first tour", () => {
     render(<JobsPage />);
 
     await waitFor(() => expect(tour()).toBeTruthy(), { timeout: 5000 });
+    // A signed-in reader's demo mint carries the session token, so the route personalizes it instead of treating the
+    // page as a guest and handing back only the ids it already had.
+    expect((globalThis as any).__demoMintAuth).toBe("Bearer fixture-token");
     await new Promise((resolve) => setTimeout(resolve, PAST_THE_CEILING_MS));
     expect(tour()).toBeTruthy();
     expect(welcome()).toBeNull();

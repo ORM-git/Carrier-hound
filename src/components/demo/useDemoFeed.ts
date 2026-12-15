@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiveJob } from "@/lib/jobs/service";
 import type { DemoPhase } from "@/lib/demo/demoFunnel";
+import { createClient } from "@/lib/supabase/client";
 
 /**
  * `unavailable` is the funnel being dark (the flag off: 404 not_found) - the one failure that sends a guest to the
@@ -81,6 +82,27 @@ export function readDemoSession(payload: unknown): { token: string; ids: string[
   const rawIds = record.ids ?? record.jobIds ?? record.job_ids;
   const ids = Array.isArray(rawIds) ? rawIds.filter((id): id is string => typeof id === "string" && Boolean(id)) : [];
   return { token, ids };
+}
+
+/**
+ * The caller's own bearer token, or no header at all.
+ *
+ * Main, 15 Dec, on the live measurement: the demo routes personalize on the Authorization header, and this hook used to
+ * rely on the session cookie being read server-side instead. On build 8d8457b756d7 the mint answered the page as a
+ * guest - it signed only the six ids the page already had instead of the reader's padded ten - and the tour then ran
+ * over six unscored feed rows, four steps instead of five. The same mint with the token returned ten. A client that
+ * sends the same credential to every route cannot drift from one route to the next, so it is sent here too.
+ *
+ * No session is a normal case (the guest funnel): the header is simply absent and the route answers as a guest.
+ */
+async function demoAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const { data } = await createClient().auth.getSession();
+    const token = data?.session?.access_token;
+    return typeof token === "string" && token ? { authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
 }
 
 /**
@@ -158,7 +180,7 @@ export function useDemoFeed(input: {
         // profile on its own, so nothing needs translating on the way out.
         const res = await fetch("/api/jobs/demo/session", {
           method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
+          headers: { ...(await demoAuthHeaders()), "content-type": "application/json", accept: "application/json" },
           // Owner, 15 Dec: there is no category to send any more. The route picks the ten itself and signs them into
           // the token, so an empty body is the normal request; a category is still sent when an older link names one.
           body: JSON.stringify(idsKey ? { ids: idsKey.split(",") } : category ? { category } : {}),
@@ -191,7 +213,7 @@ export function useDemoFeed(input: {
 
       if (phase === "tour") {
         const res = await fetch(`/api/jobs/demo?token=${encodeURIComponent(session.token)}`, {
-          headers: { accept: "application/json" },
+          headers: { ...(await demoAuthHeaders()), accept: "application/json" },
         });
         if (res.status === 429) {
           // The budget is spent (see DEMO_USED_SESSION_* in the read route): the guest stays on the demo with the wait.
@@ -215,7 +237,7 @@ export function useDemoFeed(input: {
       if (!topId) return setStatusSafe("error");
       const res = await fetch(
         `/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${encodeURIComponent(topId)}`,
-        { headers: { accept: "application/json" } }
+        { headers: { ...(await demoAuthHeaders()), accept: "application/json" } }
       );
       if (res.status === 429) {
         const payload = await res.json().catch(() => null);
