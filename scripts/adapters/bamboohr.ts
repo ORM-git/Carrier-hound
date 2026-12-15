@@ -122,6 +122,8 @@ export class BambooHRAdapter implements SourceAdapter {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
     }
+    // The ids whose body cost a request of its own, so the pipeline can count the ones that never landed.
+    if (ctx?.report) ctx.report.detailFetchedIds = Array.from(descriptionById.keys());
     logDetailPass(source.name, stats);
 
     return rawList

@@ -19,6 +19,7 @@ import {
   writeErrorBudget,
   shouldFailShard,
   isFullRunForExpiry,
+  countDetailBodies,
 } from './ingest';
 import { comparableJobColumns, diffJobFields, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { findExistingJobs } from './utils/canonicalJobWrite';
@@ -496,6 +497,21 @@ async function main() {
         summary: { writeErrorBudgetExceeded: true },
       }) === false,
     { persistentStats, persistentVerdict });
+
+  // ---- 11. A body that was paid for and dropped is its own number -------------------------------
+  // The detail pass fetches one body per posting for some adapters, and the body only exists on the row it was
+  // written with. A row that is a duplicate, whose update fails, or that the run cap cuts keeps the request but
+  // not the body, and the next visit pays again. Counted as "fetched" alone, that repeat cost is invisible.
+  const bodyCounts = countDetailBodies(['a', 'b', 'c', 'd'], new Set(['a', 'c']));
+  check('a fetched body that landed is counted as landed, not as dropped',
+    bodyCounts.fetched === 4 && bodyCounts.landed === 2 && bodyCounts.dropped === 2, bodyCounts);
+  check('every fetched body accounted for: landed plus dropped equals fetched',
+    bodyCounts.landed + bodyCounts.dropped === bodyCounts.fetched, bodyCounts);
+  const nothingWritten = countDetailBodies(['a', 'b'], new Set<string>());
+  check('a run that wrote none of them reports all of them dropped rather than zero',
+    nothingWritten.dropped === 2 && nothingWritten.landed === 0, nothingWritten);
+  check('no detail bodies means no accounting to report', 
+    JSON.stringify(countDetailBodies([], new Set())) === JSON.stringify({ fetched: 0, landed: 0, dropped: 0 }));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

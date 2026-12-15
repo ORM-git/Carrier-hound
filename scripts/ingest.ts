@@ -1342,6 +1342,10 @@ export async function preloadKnownJobs(
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
 async function fetchRawJobsRaced(adapter: { fetchJobs: (s: SourceConfig, c: FetchContext) => Promise<NormalizedJob[]> }, source: SourceConfig, fetchCtx: FetchContext): Promise<NormalizedJob[]> {
   const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);
+  // Bodies this fetch paid a request for. The set below records which of them landed, so the run can report the
+  // difference instead of counting a dropped body as "fetched" and saying nothing more.
+  const detailFetchedIds = fetchCtx?.report?.detailFetchedIds ?? [];
+  if (detailFetchedIds.length > 0) stats.writtenSourceJobIds = new Set<string>();
   return rawJobs;
 }
 
@@ -1490,6 +1494,21 @@ export function rowsInSourceForBudget(
  */
 export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed' | 'writeErrorBudgetExceeded'>): boolean {
   return summary.writeErrorBudgetExceeded === true;
+}
+
+/**
+ * What happened to the posting bodies this fetch paid a request for.
+ *
+ * A body that cost a detail GET and did not land - the row was a duplicate, the update failed, or the run cut the
+ * board - is fetched again on the next visit. Counting it as "fetched" and stopping there is how a repeat cost stays
+ * invisible: the number a reader needs is the one that was paid for and thrown away.
+ */
+export function countDetailBodies(
+  fetchedIds: readonly string[],
+  written: ReadonlySet<string>
+): { fetched: number; landed: number; dropped: number } {
+  const landed = fetchedIds.filter((id) => written.has(id)).length;
+  return { fetched: fetchedIds.length, landed, dropped: fetchedIds.length - landed };
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
@@ -1709,6 +1728,7 @@ export async function updateExistingJobs(
 
         if (!updErr) {
           stats.updated++;
+          if (original?.source_job_id) stats.writtenSourceJobIds?.add(original.source_job_id);
           if (hasJobDescriptionsTable && original?.description) {
             descRows.push({
               job_id: id,
@@ -2839,6 +2859,7 @@ async function main() {
 
                 if (!insErr && insertedRows) {
                   stats.inserted += insertedRows.length;
+                  for (const r of insertedRows) if (r.source_job_id) stats.writtenSourceJobIds?.add(r.source_job_id);
                   if (hasJobDescriptionsTable) {
                     const descBatch = insertedRows
                       .map((r) => {
@@ -2910,6 +2931,15 @@ async function main() {
             }
           }
           console.log(`   ✅ Synced ${stats.inserted + stats.updated} jobs (${stats.inserted} new, ${stats.updated} updated, ${stats.unchanged || 0} unchanged - heartbeat only).`);
+          if (detailFetchedIds.length > 0) {
+            // A body that cost a request and did not land is refetched on the next visit. It is its own number
+            // because "fetched" hides it: the request was paid, the row is not there, and nothing else in the run
+            // log would ever mention it.
+            const bodies = countDetailBodies(detailFetchedIds, stats.writtenSourceJobIds ?? new Set<string>());
+            console.log(
+              `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s), ${bodies.landed} landed, ${bodies.dropped} dropped (refetched next visit).`
+            );
+          }
 
           // Board success tracking & Job Disappearance Detection for ATS boards are queued here and
           // written in batches by flushIngestBookkeeping. The decisions are unchanged; only the
