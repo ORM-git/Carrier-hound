@@ -67,9 +67,11 @@ export class WorkableAdapter implements SourceAdapter {
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
         const description = cleanAndTruncateDescription(j.description, 4000);
-        // published_on / created_at are what the live widget endpoint actually returns; without them every
-        // Workable row stored posted_at null and sorted to the bottom of the feed (found 11 Dec 2026 on 64 boards).
-        const postedAt = normalizeDate(j.publishedOn || j.published || j.published_on || j.created_at);
+        // created_at is the requisition's creation date and is what the freshness gate trusts: measured over 48
+        // hours on 15 Dec 2026, published_on moved on 2 of 5,596 postings to the day of observation while
+        // created_at stayed months old, so published_on is bumped by an edit or a republish and cannot order
+        // the feed. The other fields stay as fallbacks for payloads that carry no created_at at all.
+        const postedAt = normalizeDate(j.created_at || j.publishedOn || j.published || j.published_on);
         const category = source.category || detectCategory(title, [j.department || '']);
         const category_source = source.category ? 'source' : 'rules';
         const seniority = detectSeniority(title);
