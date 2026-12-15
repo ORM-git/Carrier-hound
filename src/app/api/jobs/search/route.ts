@@ -100,7 +100,18 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number } } = {}) {
+  // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
+  // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
+  const dbTiming = opts.timing ?? { dbMs: 0 };
+  const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
+    const stop = startTiming();
+    try {
+      return (await pending) as Awaited<T>;
+    } finally {
+      dbTiming.dbMs += stop();
+    }
+  };
   const tStart = Date.now();
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
   try {
@@ -308,7 +319,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       // still masks both, so nothing paid is displayed.
       const readsScoreInputs = isPro || Boolean(displayAnswers?.resumeProfile);
       if (rawJobRow && readsScoreInputs) {
-        const descMap = await loadJobDescriptionsMap(supabaseAdmin, [(rawJobRow as any).id]);
+        const descMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, [(rawJobRow as any).id]));
         (rawJobRow as any).description = resolveDescription((rawJobRow as any).description, descMap.get((rawJobRow as any).id));
       }
 
@@ -966,7 +977,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       ? await readFeedPage({ token: sessionToken, binding: binding!, secret: sessionKey!, pageSize, now: Date.now() })
       : null;
     if (sessionRead?.ok) {
-      const { data: sData, error: sErr } = await buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids);
+      const { data: sData, error: sErr } = await withDbTiming(buildSearchQuery(null, null, 0, sessionRead.ids.length).in("id", sessionRead.ids));
       if (!sErr) {
         let survivors: any[] = orderSurvivors(sessionRead.ids, (sData || []) as any[]);
         // A frozen page must honour the current exclusions too, or a session page shows a row the reader excluded.
@@ -1046,11 +1057,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
+        let queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit));
+          queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
         }
         if (
           isFirst &&
@@ -1060,7 +1071,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
         ) {
           log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit));
+          queryResult = await withDbTiming(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit)));
         }
 
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
@@ -1080,7 +1091,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
             }
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
-            queryResult = await budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after));
+            queryResult = await withDbTiming(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
             if (!queryResult.error) { windowDaysApplied = days; break; }
             if (!isStatementTimeout(queryResult.error)) break;
           }
@@ -1176,10 +1187,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
         if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
-        const idResult = await buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter);
+        const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await buildSearchQuery(null, null, 0, ids.length).in("id", ids);
+        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length).in("id", ids));
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
@@ -1598,14 +1609,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     if (sessionKey && binding && sessionServed === null && page === 1 && !cursorParam && hasNextPage && rows.length === pageSize) {
       try {
         const memberCols = `id, company_id, verified, posted_at, location, remote, remote_scope, remote_eligibility, country_code${hasServiceKey ? ", country" : ""}${needsSkillsForExclusion ? ", skills" : ""}`;
-        const { data: mData, error: mErr } = await buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols);
+        const { data: mData, error: mErr } = await withDbTiming(buildSearchQuery(null, null, 0, MAX_MEMBERS + 1, memberCols));
         if (!mErr && Array.isArray(mData)) {
           const raw = ((mData as any[]).slice(0, MAX_MEMBERS))
             .filter((r) => !needsSkillsForExclusion || !excludesSkill(r));
           const eligible = isEligibilityFilterActive ? raw.filter((r) => isJobEligible(r, normalizedUserCountries.codes, { filterEnabled: true })) : raw;
           const ranked = rankByCompany(eligible as any[]);
           const page1Ids = ranked.slice(0, pageSize).map((r: any) => String(r.id));
-          const { data: p1Data, error: p1Err } = await buildSearchQuery(null, null, 0, pageSize).in("id", page1Ids);
+          const { data: p1Data, error: p1Err } = await withDbTiming(buildSearchQuery(null, null, 0, pageSize).in("id", page1Ids));
           if (!p1Err && Array.isArray(p1Data)) {
             const byId = new Map((p1Data as any[]).map((r: any) => [String(r.id), r]));
             const served = page1Ids.map((id) => byId.get(id)).filter(Boolean) as any[];
@@ -1695,7 +1706,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // branch: a non-Pro payload masks description to "", so the read would be cost without benefit. Free search keeps
     // exactly today's speed.
     if (isPro && Array.isArray(rows) && rows.length > 0) {
-      const pageDescMap = await loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id));
+      const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
       for (const r of rows as any[]) {
         r.description = resolveDescription(r.description, pageDescMap.get(r.id));
       }
@@ -1914,12 +1925,18 @@ export async function GET(req: Request) {
   //
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
   // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
+  const stopApp = startTiming();
   const stopFlagRead = startTiming();
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
   const flagMs = stopFlagRead();
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
+  // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
+  // accumulated where each list query is awaited. A slow search then reads as one side or the other.
+  const timing = { dbMs: 0 };
   const res = await withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing }))
   );
+  appendServerTiming(res, "db", timing.dbMs);
+  appendServerTiming(res, "app", stopApp());
   return appendServerTiming(res, "flags", flagMs);
 }
