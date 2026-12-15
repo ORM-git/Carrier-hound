@@ -117,6 +117,40 @@ export function buildRunCoverage(input: RunCoverageInput): IngestRunCoverage {
   };
 }
 
+/**
+ * The coverage the previous fire wrote, so this fire can continue its cycle instead of starting a new one.
+ *
+ * Owner, 14 Dec: the shard-8 fire and the shard-9 fire that followed each reported `shards_remaining: 11`, because the
+ * cycle id is `<run_id>-1` - every fire looked like the first of a brand new cycle. The rotation was right; the counter
+ * could not see across fires. One row read at start and at finish is cheaper than a counter nobody can trust.
+ *
+ * Owner, 15 Dec: that first fix still read the newest row by `started_at`, and at finish the newest row is the fire's
+ * OWN start row - the one it wrote with `in_flight: true` before it did any work. Its `covered_shards` already holds
+ * this fire's shard, so `continuesCycle` was false on every fire and each one minted a fresh cycle id with "11
+ * remaining". The two fires after that merge show it in production: 696060fc (21:08Z, cycle 49393052399-1, covered
+ * [11]) and 1a0ee361 (00:08Z, cycle 49426091074-1, covered [0]). `beforeStartedAt` is this run's own start, and the
+ * read takes rows strictly earlier than it: a fire sees its predecessor and never itself.
+ */
+export async function readPreviousRunCoverage(
+  supabase: any,
+  beforeStartedAt: string | null | undefined
+): Promise<IngestRunCoverage | null> {
+  if (!supabase) return null;
+  try {
+    let query = supabase
+      .from('ingest_runs')
+      .select('per_source_counts')
+      .order('started_at', { ascending: false })
+      .limit(1);
+    if (beforeStartedAt) query = query.lt('started_at', beforeStartedAt);
+    const { data } = await query.maybeSingle();
+    const coverage = data?.per_source_counts?.coverage;
+    return coverage && typeof coverage === 'object' ? coverage : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The largest gap between completed ingest cycles inside the window, plus the gap still open from the newest one
  * to now. A stale-success check asks "how old is the last success right now", which is sampled once a day: a 23-hour
  * gap that opens at 05:00 and closes at 04:00 the next morning reads healthy at 04:30, because by then the last
