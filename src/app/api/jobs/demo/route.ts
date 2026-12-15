@@ -81,6 +81,9 @@ const DEMO_COLUMNS = [
   "max_experience_years",
   "apply_url",
   "logo_url",
+  // The hosted company mark, which is where nearly every real logo actually lives. Selected here so a card can draw
+  // it; the open/locked decision below is what decides whether it leaves the server.
+  "companies(logo_url, domain)",
 ].join(", ");
 
 /**
@@ -92,6 +95,7 @@ const DEMO_COLUMNS = [
  * curious reader to find in the network response.
  */
 function toDemoCard(row: any) {
+  const companyLogo = companyLogoOf(row);
   return {
     id: row.id,
     title: row.title ?? "",
@@ -117,9 +121,28 @@ function toDemoCard(row: any) {
     top_keywords: row.top_keywords ?? [],
     applyUrl: row.apply_url ?? "",
     applyDestination: classifyApplyDestination(row.apply_url),
-    logo: row.logo_url ?? null,
+    // Owner, 15 Dec: a letter tile on a recognisable employer is what he called scammy. The hosted mark lives on the
+    // company (companies.logo_url), and jobs.logo_url is null on almost every row - 17,306 of 687,426 active jobs
+    // carry one, while 435,224 carry a company mark - so a card built from the job column alone drew tiles for
+    // employers whose mark we already hold. The job column stays the fallback, exactly as the card's own chain has it.
+    logo: row.logo_url ?? companyLogo,
+    logoUrl: row.logo_url ?? companyLogo,
+    companyLogoUrl: companyLogo,
+    companyDomain: companyDomainOf(row),
     comp_masked: false,
   };
+}
+
+/** The hosted mark on the company row, or null. Only a string counts; an embedded join that failed is undefined. */
+function companyLogoOf(row: any): string | null {
+  const logo = row?.companies?.logo_url;
+  return typeof logo === "string" && logo.trim() ? logo.trim() : null;
+}
+
+/** The company's own domain, or null. Same shape and the same caution as the logo. */
+function companyDomainOf(row: any): string | null {
+  const domain = row?.companies?.domain;
+  return typeof domain === "string" && domain.trim() ? domain.trim() : null;
 }
 
 /**
@@ -191,8 +214,19 @@ export async function GET(request: Request) {
   const openCards = typeof session.openCards === "number" ? session.openCards : wanted.length;
   const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
     const open = singleRow || isDemoWindowOpen(index, openCards);
+    const card: any = withLockedFields(toDemoCard(byId.get(id)), true, open);
+    // Owner, 15 Dec: the mark is delivered only to the rows the demo already authorizes to show identity. A masked
+    // row carries no logo and no domain, including for a company whose mark we do host, so there is nothing in the
+    // response to read behind the card. This does not touch which rows are open, the window, or the mask timing:
+    // `open` above is the only thing that decides, exactly as it did before.
+    if (!open) {
+      card.logo = null;
+      card.logoUrl = null;
+      card.companyLogoUrl = null;
+      card.companyDomain = null;
+    }
     return {
-      ...withLockedFields(toDemoCard(byId.get(id)), true, open),
+      ...card,
       score: scoreOf(byId.get(id)),
     };
   });

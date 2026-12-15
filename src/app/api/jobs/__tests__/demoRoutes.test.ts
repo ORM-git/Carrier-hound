@@ -307,6 +307,38 @@ describe("POST /api/jobs/demo/session", () => {
     expect(body.ids).toEqual([withLogo(4).id, withLogo(5).id, withoutLogo(2).id, withoutLogo(3).id, faviconOnly(1).id]);
   });
 
+  it("picks a row by the company's hosted mark when the job row carries none", async () => {
+    // Owner, 15 Dec: the mark we host is on the company row, not the job row - 17,306 of 687,426 active jobs carry
+    // jobs.logo_url, while 435,224 carry companies.logo_url. Ranking on the job column alone picked rows with no mark
+    // at all while the employer's own mark sat one join away, which is why the live demo drew letter tiles.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-company-mark", user_metadata: {} };
+    const HOSTED = "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/acme/mark.png";
+    const withCompanyMark = (n: number) => ({
+      ...jobRow(`55555555-5555-5555-5555-00000000000${n}`),
+      logo_url: null,
+      companies: { logo_url: HOSTED, domain: "acme.example" },
+    });
+    const withoutAnyMark = (n: number) => ({
+      ...jobRow(`66666666-6666-6666-6666-00000000000${n}`),
+      logo_url: null,
+      companies: null,
+    });
+    db.jobRows = [withoutAnyMark(1), withoutAnyMark(2), withCompanyMark(3), withCompanyMark(4)];
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // The company mark outranks an empty slot, and the rows with nothing still fill the ten after them.
+    expect(body.ids).toEqual([withCompanyMark(3).id, withCompanyMark(4).id, withoutAnyMark(1).id, withoutAnyMark(2).id]);
+  });
+
   it("ignores the ids the page sends, so a three-row page cannot produce a three-row demo", async () => {
     // Measured live on 15 Dec: the page minted a token naming the three rows its filtered feed held, and the tour ran
     // over three unscored cards. The ten are the route's own choice; a client list is a hint nobody reads any more.
@@ -352,6 +384,38 @@ describe("POST /api/jobs/demo/session", () => {
 describe("GET /api/jobs/demo", () => {
   beforeEach(() => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+  });
+
+  it("opens the card with the company's hosted mark, and a masked row carries none of it", async () => {
+    // Owner, 15 Dec: the tour's open cards must show the real mark, and the rows beyond the window must carry nothing
+    // in the response - including for a company whose mark we do host. The window itself is untouched: the same seven
+    // open, the same three masked.
+    const { body } = await mintSignedInSession();
+    const HOSTED = "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/acme/mark.png";
+    db.jobRows = IDS.map((id) => ({
+      ...jobRow(id),
+      logo_url: null,
+      companies: { logo_url: HOSTED, domain: "acme.example" },
+    })).reverse();
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    const payload = await res.json();
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
+      false, false, false, false, false, false, false, true, true, true,
+    ]);
+    // Open rows: the company mark reaches the card, through both fields the card reads.
+    expect(payload.jobs[0].companyLogoUrl).toBe(HOSTED);
+    expect(payload.jobs[0].logoUrl).toBe(HOSTED);
+    expect(payload.jobs[0].companyDomain).toBe("acme.example");
+    expect(payload.jobs[6].companyLogoUrl).toBe(HOSTED);
+    // Masked rows: same company, same hosted mark, and not one logo field leaves the server.
+    for (const row of payload.jobs.slice(7)) {
+      expect(row.comp_masked).toBe(true);
+      expect(row.companyLogoUrl).toBeNull();
+      expect(row.logoUrl).toBeNull();
+      expect(row.logo).toBeNull();
+      expect(row.companyDomain).toBeNull();
+    }
   });
 
   it("serves the ten rows the token names, in the token's order, unmasked", async () => {
@@ -469,6 +533,9 @@ describe("the score the demo shows", () => {
         "applyDestination", "applyUrl", "category", "company", "companyId", "company_id", "comp_masked", "country",
         "date", "firstSeenAt", "id", "is_remote", "location", "logo", "postedAt", "remote", "remoteEligibility",
         "remoteScope", "role_category", "salary", "score", "title", "top_keywords", "type",
+        // The hosted company mark and its domain, added 15 Dec so an open demo card can draw the employer's real mark
+        // instead of a letter tile. A masked card carries all three as null.
+        "companyLogoUrl", "companyDomain", "logoUrl",
       ].sort()
     );
     expect(JSON.stringify(body)).not.toMatch(/sample|resumeProfile|jobTitles/i);

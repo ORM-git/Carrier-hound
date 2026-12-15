@@ -181,12 +181,21 @@ function demoLogoRank(url: unknown): 0 | 1 | 2 {
 function isRealRow(row: any): boolean {
   const company = typeof row?.company === "string" ? row.company.trim() : "";
   const location = typeof row?.location === "string" ? row.location.trim() : "";
-  const logo = typeof row?.logo_url === "string" ? row.logo_url.trim() : "";
+  // The hosted mark is on the company row far more often than on the job row (435,224 of 687,426 active jobs carry
+  // a company mark, 17,306 carry a job-level one), so the requirement reads the company mark first and keeps the job
+  // column as the fallback it has always been.
+  const logo = hostedCompanyLogo(row) ?? (typeof row?.logo_url === "string" ? row.logo_url.trim() : "");
   const category = typeof row?.category === "string" ? row.category.trim() : "";
   if (demoLogoRank(logo) !== 2) return false;
   if (company.length < 2 || PLACEHOLDER_COMPANIES.has(company.toLowerCase())) return false;
   if (location.length < 2 || PLACEHOLDER_COMPANIES.has(location.toLowerCase())) return false;
   return category.length > 0;
+}
+
+/** The company's hosted mark as a plain string, or null. Only the column the card can actually draw. */
+function hostedCompanyLogo(row: any): string | null {
+  const logo = row?.companies?.logo_url;
+  return typeof logo === "string" && logo.trim() ? logo.trim() : null;
 }
 
 /**
@@ -200,7 +209,7 @@ async function pickTen(
   supabaseAdmin: any,
   category: string | null
 ): Promise<{ ids: string[]; scanned: number; qualified: number; error?: string }> {
-  const columns = "id, logo_url, company, location, salary_min, salary_max, salary_text, category";
+  const columns = "id, logo_url, company, location, salary_min, salary_max, salary_text, category, companies(logo_url, domain)";
   const read = async (requireDetails: boolean) => {
     let query = supabaseAdmin
       .from("jobs")
@@ -256,7 +265,7 @@ async function pickTen(
   // logo is worth less than an empty slot, so it comes after every real one rather than instead of one.
   const hasSalary = (row: any) => Boolean(row.salary_min ?? row.salary_max ?? row.salary_text);
   const ordered = rows
-    .map((row, index) => ({ row, index, rank: demoLogoRank(row?.logo_url) }))
+    .map((row, index) => ({ row, index, rank: demoLogoRank(hostedCompanyLogo(row) ?? row?.logo_url) }))
     .sort((a, b) => b.rank - a.rank || Number(hasSalary(b.row)) - Number(hasSalary(a.row)) || a.index - b.index)
     .slice(0, DEMO_SESSION_MAX_IDS)
     .map((entry) => entry.row);
