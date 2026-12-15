@@ -546,10 +546,11 @@ describe("chip term map", () => {
   ['react-native', 'ios engineer', 'Senior iOS Engineer'],
   ['react-native', 'android developer', 'Android Developer - AI Finance Agent'],
   ['react-native', 'android engineer', 'Sr. Mobile Android Engineer'],
-  ['operations', 'operations', 'People & Talent Operations Lead'],
-  ['operations', 'operation', 'Staff / Senior Staff Engineer, BOSS Operation Platform'],
-  ['operations', 'operational', 'Consultant – Operational Risk Management'],
-  ['operations', 'ops', 'M1 - IT Security Lead - Ops'],
+  // #2142 replaced the bare qualifier words here with the occupations. The four titles that used to sit on those
+  // lines are the case FOR the change, not against it - each is a real row the chip was claiming - so they moved to
+  // the GUARDS list below instead of being deleted. The occupations that carry the chip now:
+  ['operations', 'operations manager', 'Operations Manager'],
+  ['operations', 'ops manager', 'Ops & Finance Ops Manager'],
   ['operations', 'business operations', 'Business Operations Coordinator'],
   ['operations', 'revenue operations', 'Revenue Operations Manager  - Systems & Automation (m/f/d)'],
   ['operations', 'process improvement', 'Process Improvement Intern [Summer 2027]'],
@@ -569,7 +570,9 @@ describe("chip term map", () => {
   ['customer-support', 'contact center', 'Contact Center Specialist'],
   ['customer-support', 'client support', 'Client Support Associate'],
   ['legal', 'legal', 'Legal Assistant'],
-  ['legal', 'compliance', 'Staff Manager, Global Trade Compliance'],
+  // #2142: bare "compliance" reached 2,778 rows, 1,096 of them stored in another real category ("Compliance Testing
+  // Engineer" is an engineer). The chip decides on the compliance occupations now.
+  ['legal', 'compliance officer', 'Chief Compliance Officer'],
   ['legal', 'regulatory', 'Senior Regulatory Response Manager'],
   ['legal', 'paralegal', 'Paralegal III'],
   ['legal', 'counsel', 'Assistant Counsel to the Speaker of the Illinois House of Representatives'],
@@ -919,6 +922,22 @@ describe("chip term map", () => {
    */
   const GUARDS: Array<[string, string]> = [
     ["operations", "Lead Platform Engineer (DevOps- Contract)"],
+    // #2142, the titles that argued for dropping the bare words: each contains the qualifier and none of them is an
+    // operations job. "Talent Operations" and "Sales Operations" are the shapes that made bare "operations" 7,179 of
+    // the chip's 8,100 disagreements.
+    ["operations", "Staff / Senior Staff Engineer, BOSS Operation Platform"],
+    ["operations", "Consultant – Operational Risk Management"],
+    ["operations", "M1 - IT Security Lead - Ops"],
+    ["legal", "Staff Manager, Global Trade Compliance"],
+    // The 238-row follow-up the #2142 body records as "not in this change", measured on the live board on 15 Dec: 366
+    // active rows say operation or operational and are reached by no operations occupation. 309 of them are stored as
+    // 'other' and the largest families are operational RISK (risk and audit roles), operational resilience and
+    // operational governance, which are not operations jobs. The phrases that would recover them are the trap:
+    // "operational risk" reaches 49 of the 366 and 48 of its 49 matches sit outside operations, "operations engineer"
+    // reaches 675 rows of which 668 are engineering. So the words stay out, and these two rows pin that a future
+    // "restore the reach" change has to argue with them rather than around them.
+    ["operations", "Operational Risk Officer"],
+    ["operations", "Operations Engineer"],
     ["product", "Spacecraft Production Supervisor (2nd Shift)"],
     ["security", "Security Guard"],
     ["cyber-security", "Security Guard"],
@@ -927,6 +946,18 @@ describe("chip term map", () => {
     ["ai", "Field Service Representative (Eglin Air Force Base)"],
     ["ai", "Center Operations Manager (Port Said)"],
   ];
+
+  /**
+   * The residual #2142 named and did not fix: "Sales Operations Manager" still contains the occupation "operations
+   * manager", so a department title can still reach the chip through a phrase. Pinned as a match on purpose - the
+   * assertion records today's behaviour and should be flipped to `false` by whatever lands a negative lookbehind for
+   * department words, so that change has to face this row.
+   */
+  it("known over-reach: a department title still reaches operations through 'operations lead'", () => {
+    const spec = categoryFilterSpec("operations", true);
+    expect(spec).not.toBeNull();
+    expect(matchesCategorySpec({ category: "__no_stored_row_has_this__", title: "People & Talent Operations Lead" }, spec!)).toBe(true);
+  });
 
   it.each(GUARDS)("guard: chip %s does not claim %s", (slug, title) => {
     const spec = categoryFilterSpec(slug, true);
