@@ -48,6 +48,20 @@ export interface PostOnboardingDemoInput {
 }
 
 /**
+ * The pool a tour mints from is fixed the moment the tour starts.
+ *
+ * Measured on live (15 Dec, build 8bc9ea38d64e, a brand-new account): the demo session was minted twice, 1990ms and
+ * then 2726ms, the second starting 3ms after the feed's third page landed. The page recomputes the reader's top forty
+ * from `liveJobs`, the demo hook keys its session on those ids, and a later feed page that changes the top forty
+ * therefore asks for a new session - a second mint, and a second set of ten rows, for a tour whose ten are already on
+ * screen. The tour lasts fifteen minutes and is one showing, so the pool is a snapshot, not a live query: the first
+ * non-empty pool wins and every later answer is ignored until the tour ends.
+ */
+export function keepDemoPool(current: readonly string[], next: readonly string[]): readonly string[] {
+  return current.length > 0 ? current : next;
+}
+
+/**
  * The whole rule, in one place, with no clock and no storage in it so it can be tested directly.
  *
  * Unknown completion time means NO demo: an account whose completion we cannot date is exactly the long-standing

@@ -6,6 +6,7 @@ import {
   resolvePostDemoGate,
   resolvePostDemoOwner,
   isPostOnboardingDemoDismissed,
+  keepDemoPool,
   markPostOnboardingDemoSeen,
   postOnboardingDemoKey,
   shouldRunPostOnboardingDemo,
@@ -116,5 +117,22 @@ describe("who owns the first tour once the demo has already played", () => {
 
   it("leaves the welcome to a reader the demo never applied to", () => {
     expect(postDemoOwnsFirstTour({ run: false, alreadySeen: false })).toBe(false);
+  });
+});
+
+describe("keepDemoPool", () => {
+  it("takes the first non-empty pool", () => {
+    expect(keepDemoPool([], ["a", "b"])).toEqual(["a", "b"]);
+  });
+
+  it("keeps the pool it already has when a later feed page changes the top forty", () => {
+    // Measured on live, 15 Dec: the second mint started 3ms after the feed's third page landed, because the pool was
+    // recomputed from the feed and the session is keyed on it. The tour's ten are already on screen by then.
+    expect(keepDemoPool(["a", "b", "c"], ["z", "a", "b"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("does not freeze an empty pool: the first page that answers still becomes the pool", () => {
+    expect(keepDemoPool([], [])).toEqual([]);
+    expect(keepDemoPool([], ["a"])).toEqual(["a"]);
   });
 });
