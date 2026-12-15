@@ -13,7 +13,9 @@ describe("devops: a loose word needs a technical signal beside it", () => {
     // sales, marketing, finance: the word was the only reason these were devops
     ["Cloud Sales Executive", "sales"],
     ["Platform Marketing Lead", "marketing"],
-    ["Head of Salesforce and Client Engagement Platforms", "sales"],
+    // 15 Dec: 'sales' inside "Salesforce" used to answer this one; the product name is not a sales role and the
+    // title names no other discipline, so it is 'other' now.
+    ["Head of Salesforce and Client Engagement Platforms", "other"],
     ["Cloud Bookkeeping Manager", "finance"],
     // legal and civil infrastructure: 'infrastructure' means roads, water and power here, not servers
     ["Director, Legal Counsel - Critical Infrastructure", "legal"],
