@@ -14,7 +14,7 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
   // A jobs read that answers late, so the route's own "is the strict pool slow" arithmetic can be exercised.
-  slowJobsQueryNo: 0, slowMs: 0,
+  slowJobsQueryNo: 0, slowMs: 0, failJobsFrom: 0,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -26,6 +26,10 @@ vi.mock("@supabase/supabase-js", () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
+        // Every read from here on fails. Owner, 17 Dec: a case about "the read that fills this page did not answer" should
+        // not encode WHICH read that is - the rung read gained a retry, which shifted the count, and the case then passed
+        // without exercising what it named.
+        if (state.failJobsFrom > 0 && state.jobQueries >= state.failJobsFrom) return { data: null, error: { message: "injected read failure" } };
         // A query that never settles: the shape a statement timeout or a stalled connection takes here.
         if (state.hangJobsQueryNo === state.jobQueries) return new Promise(() => {}) as any;
       }
@@ -91,11 +95,13 @@ vi.mock("@supabase/supabase-js", () => {
 // Owner, 14 Dec: the read that decides whether the list goes on has to be makeable-not-answer in a test, at the read
 // boundary rather than by counting queries. ladderTailRead is that seam for the page-number tail; the cursor page's
 // terminal read now goes through it too, so both can be made to fail the same way.
-const ladderTail = vi.hoisted(() => ({ fail: false, calls: 0 }));
+const ladderTail = vi.hoisted(() => ({ fail: false, failOnce: false, calls: 0 }));
 vi.mock("@/lib/jobs/ladderTailRead", () => ({
   readLadderTail: async (run: () => Promise<any>) => {
     ladderTail.calls += 1;
     if (ladderTail.fail) throw new Error("injected: the terminal read did not answer");
+    // Fail exactly one attempt: what a retry has to survive.
+    if (ladderTail.failOnce) { ladderTail.failOnce = false; throw new Error("injected: the first attempt did not answer"); }
     return await run();
   },
 }));
@@ -163,6 +169,7 @@ beforeEach(() => {
   state.hangJobsQueryNo = 0;
   state.slowJobsQueryNo = 0;
   state.slowMs = 0;
+  state.failJobsFrom = 0;
   delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
@@ -664,7 +671,7 @@ describe("owner 14 Dec: a terminal read that could not run is not the end of the
     state.tables.jobs = [...strictRows, ...other];
     state.tables.jobs_public = state.tables.jobs;
   });
-  afterEach(() => { ladderTail.fail = false; });
+  afterEach(() => { ladderTail.fail = false; ladderTail.failOnce = false; });
 
   it("keeps the rows in hand, stays open, and anchors below the last row served", async () => {
     const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
@@ -768,7 +775,7 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
 // This coverage moved here from route.test.ts, whose Supabase stand-in does not apply a keyset, so a cursor page there
 // cannot show whether the walk advanced.
 describe("a rung read that does not answer", () => {
-  it("says the page is degraded, keeps hasNextPage true when the read did not answer, and echoes no cursor", async () => {
+  it("says which read did not answer, and hands back the position it was given so the press can be a retry", async () => {
     // Owner, 14 Dec: the chain must not shorten because a read was slow - but owner, 15 Dec, a page that served nothing
     // is the end of the list, not a cursor the client cannot tell from a new one. The rung read is what decides whether
     // the list goes on now that the all-filters-dropped fill is gone, so its failure is tested here: the body says the
@@ -793,18 +800,54 @@ describe("a rung read that does not answer", () => {
     } finally {
       ladderTail.fail = false;
     }
-    // Nothing in hand and the read did not answer: the page says so, and it still does not hand back a cursor that
-    // would be the one it was given (which a client cannot tell from a new one). What changed on the owner's word,
-    // 15 Dec: it no longer claims the list ended - a read that did not answer is not evidence of the end. The client
-    // keeps its own cursor and its press asks again; the fresh request below proves the rows are still there.
+    // Nothing in hand and the read did not answer. The 15 Dec answer was "no cursor", which left the reader with a
+    // promise of more and no way to ask for it; owner, 17 Dec, via main, settled it the other way: the position this
+    // request was given is handed back, so the press is a RETRY. It is not the echo the 15 Dec note rejects - that was
+    // about echoing after serving rows, where "same position" cannot be told from "next page"; here nothing was served.
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
-    expect(failed.nextCursor).toBeUndefined();
+    expect(failed.degradedRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
+    const handedBack = parseFeedTailCursor(failed.nextCursor)!;
+    const given = parseFeedTailCursor(cursor)!;
+    expect(handedBack.rung).toBe("category");
+    expect({ at: handedBack.at, id: handedBack.id }).toEqual({ at: given.at, id: given.id });
+    // And that position is usable: the same cursor, once the read answers, serves the rung.
+    const withHandedBack = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(failed.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(withHandedBack.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
     // The rows are still there for the next load: a fresh request from the first cursor serves the rung.
     const again = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(again.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
     for (const j of again.jobs) expect(j.tierProvenance.relaxations).toEqual(["category"]);
+  });
+});
+
+// Owner, 17 Dec, via main: the rung read is the read that decides whether the reader's list goes on, and it had no
+// retry while the strict continuation read has had one since 15 Dec. One failed attempt must not cost the page.
+describe("a rung read that fails once is retried", () => {
+  it("serves the rung's rows on the second attempt and does not mark the page", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = [job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(0), created_at: at(0) })];
+    const design = [UID(3), UID(4)].map((id, i) => job(id, { title: "Designer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(10 + i), created_at: at(10 + i) }));
+    state.tables.jobs = [...strict, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+    const url = "http://localhost/api/jobs/recommended?pageSize=50&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    const cursor = first.nextCursor as string;
+    expect(parseFeedTailCursor(cursor)?.rung).toBe("category");
+
+    ladderTail.failOnce = true;
+    let second: any;
+    try {
+      second = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    } finally {
+      ladderTail.failOnce = false;
+    }
+    // The first attempt did not answer; the retry did, so the page is the rung's rows and nothing claims to be degraded.
+    expect(second.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
+    expect(second.degraded).toBeUndefined();
+    expect(second.degradedRead).toBeUndefined();
   });
 });
 
@@ -914,7 +957,8 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     // Keeper, 15 Dec, live: pages 2-7 fine, then 0 rows + degraded "tail-unavailable" + hasNextPage false after 4.9s.
     // The marker was already there; the lie was the empty page forcing hasNextPage false on a read that did not answer.
     const cursor = await emptyContinuation();
-    state.failJobsQueryNo = 3; // 1: pool, 2: strict continuation, 3: the tail read that fills the page
+    // 1: pool, 2: strict continuation, and from 3 on every read fails - the read that would have filled this page.
+    state.failJobsFrom = 3;
     const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
     const body = await res.json();
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
@@ -935,7 +979,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.degraded).toBeUndefined();
   });
 
-  it("a cursor page whose tail read was reached and failed keeps hasNextPage true, marked, with no cursor echoed", async () => {
+  it("a cursor page whose filling read was reached and failed keeps hasNextPage true, marked, and hands its position back", async () => {
     // Keeper, 15 Dec: the earlier fixture emptied the corpus, so the strict continuation short-circuited and the tail
     // read was never consulted - the case passed without exercising what it named. Here the corpus has rows, the
     // request carries a cursor, and the seam proves the tail read was actually reached before it failed.
@@ -962,8 +1006,14 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(ladderTail.calls).toBeGreaterThan(0);
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
+    expect(failed.degradedRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
-    expect(failed.nextCursor).toBeUndefined();
+    // Owner, 17 Dec: a page that served nothing hands its own position back, so the promise hasNextPage makes can be
+    // acted on. It is the same rung at the same anchor, which is a retry and not a repeat - nothing was served.
+    const given = parseFeedTailCursor(cursor)!;
+    const back = parseFeedTailCursor(failed.nextCursor)!;
+    expect(back.rung).toBe(given.rung ?? "category");
+    expect({ at: back.at, id: back.id }).toEqual({ at: given.at, id: given.id });
   });
 
 

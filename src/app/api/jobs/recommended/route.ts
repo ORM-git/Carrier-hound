@@ -1308,6 +1308,12 @@ async function getHandler(
     // page, the response deadline and the fallback reserve intact (owner, 13 Dec: a widened row is a bonus, never a
     // reason to lose the rows already in hand).
     const TIER_QUERY_CAP_MS = Math.min(2500, Math.max(600, Math.floor(TIER_BUDGET_MS / 2)));
+    // The floor a rung read is never given less than (owner, 17 Dec, via main). It used to be 400ms, which bought a
+    // guaranteed failure: a rung read is `category NOT IN (...) AND posted_at < <deep anchor> ORDER BY posted_at DESC`,
+    // its cost is set by how rare the complement is under the ordering, and at 5,400 rows deep the live walk's rung read
+    // could not answer inside the tier deadline - so the 400ms floor fired, the page served nothing, and the reader got
+    // "Couldn't load more jobs" 5,500 rows in. The floor scales with the request budget like every other stage's.
+    const RUNG_READ_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
@@ -2097,13 +2103,20 @@ async function getHandler(
               : feedCursor
                 ? { at: feedCursor.at, id: String(feedCursor.id) }
                 : null;
-          const rungOutcome = await readTerminalRead(() => withQueryBudget(
+          const readRung = (budgetMs: number) => readTerminalRead(() => withQueryBudget(
             buildPoolQuery(tierAnswersFor(rung), false, false,
               rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
               { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
               { excludeStrict: spec.excludeStrict, limit: pageSize + 1 }),
-            Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
+            budgetMs,
           ));
+          let rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())));
+          // One retry on the reserved budget, the same treatment the strict continuation read got on 15 Dec: this read is
+          // what decides whether the reader's list goes on, and a page of nothing is worse than a longer request. The
+          // retry gets a DIFFERENT budget from the first attempt, so it can succeed where that one could not.
+          if (rungOutcome.kind !== "ok" || rungOutcome.result?.error) {
+            rungOutcome = await readRung(Math.max(RUNG_READ_FLOOR_MS, FALLBACK_RESERVE_MS));
+          }
           if (rungOutcome.kind !== "ok" || rungOutcome.result?.error) {
             rungReadFailed = true;
             // A rung that could not be read is not a rung that is empty: keep the walk where it is and let the page end
@@ -2802,7 +2815,14 @@ async function getHandler(
       jobs: formattedJobs,
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
-      ...(tailFailed || cursorTerminalFailed || rungReadFailed ? { degraded: "tail-unavailable" } : {}),
+      ...(tailFailed || cursorTerminalFailed || rungReadFailed
+        ? {
+            // The string stays (a client may key on it); one marker for three reads is why a failed RUNG read read as
+            // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
+            degraded: "tail-unavailable",
+            degradedRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+          }
+        : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
       totalCount: feedNoCount ? null : totalCount,
       // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
@@ -2883,6 +2903,26 @@ async function getHandler(
               // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
               const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
               const last = lastServedHere;
+              // Owner, 17 Dec, via main: a rung read that did not answer served nothing, so there is no row to anchor a
+              // cursor on - but the position the next request needs is the one THIS request was given, and handing it
+              // back is a retry, not the echo the 15 Dec note rejects. That objection was to echoing after SERVING rows,
+              // where the client cannot tell "same position" from "next page"; here nothing was served, and the answer
+              // already promises hasNextPage true, which without a cursor is a promise the caller cannot act on.
+              if (!last && rungReadFailed && rungWalkNext && feedCursor) {
+                return {
+                  nextCursor: await signFeedTailCursor(
+                    {
+                      at: feedCursor.at,
+                      id: String(feedCursor.id),
+                      rung: rungWalkNext,
+                      // The anchor belongs to the rung it was minted for: the walk may have stepped past dry rungs before
+                      // the one that failed, and a rung that has not been entered starts at its top.
+                      rungAnchor: rungWalkNext === cursorRung ? cursorRungAnchor : null,
+                    },
+                    cursorSecret,
+                  ),
+                };
+              }
               if (!last) return {};
               // Owner, 16 Dec, via main: a page served by a rung advances the RUNG's own anchor, not the reader's. A
               // relaxed batch can be newer than the last strict row, so judging it by the strict rule would call a
