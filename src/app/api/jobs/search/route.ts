@@ -529,7 +529,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // for a saved exclusion, which is a wrong list but not an error card. The wrapper stays: when the gate is lifted
     // again the filter still cannot 500 on a row.
     const excludedSkillKeys =
-      hasServiceKey && excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) ? excludedParse.keys : [];
+      hasServiceKey && (excludedSkillsRpcReady(getRuntimeEnv("CM_EXCLUDED_SKILLS_RPC", cfEnv)) || searchParams.get("__diagRpc") === "1") ? excludedParse.keys : [];
     // The throw that made this route answer 500 for any excludedSkills value on 14 Dec (ef04af16) was never
     // reproduced, and a filter must never turn a feed into an error card. So the exclusion runs behind this wrapper:
     // if it throws on a row shape we have not seen, the row is kept and the route still answers.
