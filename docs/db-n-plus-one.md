@@ -26,6 +26,8 @@ flagged cron follow-up below.
 | `src/lib/companies/logoQueue.ts` | `for (let i = 0; i < unique.length; i += BATCH)` | Bounded batching, not per-record: the loop walks the id list in slices of 500 and makes ONE `enqueue_company_logos` RPC per slice (a set-based call), so N ids cost ceil(N/500) round trips. Callers pass one ingest run's company ids; fail-open and stops on the first error. |
 
 | `src/app/api/admin/mfa/recover/route.ts` | `for (const f of factors)` | Bounded: a verified admin's own TOTP factors (normally one, two while a stale factor is being replaced). Each delete is a Supabase Auth admin call, not a table read, and they are sequential on purpose so a partial failure leaves a known number removed rather than a race. |
+| `src/app/api/jobs/recommended/route.ts` | `for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)` | Bounded batching, not per-record: the lean scoring-inputs path fetches description text for the rows on ONE page that carry no stored scoring inputs, in slices of 100 (the id list becomes the query string), so N rows cost ceil(N/100) round trips. Fail-closed: a chunk that errors stops the loop and the request is answered the non-lean way. |
+
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
 pattern: src/lib/account/deleteHandler.ts | for (const sub of subs)
@@ -38,6 +40,7 @@ pattern: src/lib/account/exportHandler.ts | for (const table of ACCOUNT_EXPORT_E
 pattern: src/lib/events/failedEvents.ts | for (const event of events)
 pattern: src/lib/billing/pendingMandate.ts | for (const invoice of paid)
 pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i += BATCH)
+pattern: src/app/api/jobs/recommended/route.ts | for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
 pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
 ```

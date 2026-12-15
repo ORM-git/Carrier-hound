@@ -1590,6 +1590,7 @@ async function getHandler(
         const { data: textRows, error } = await supabaseAdmin
           .from(targetTable)
           .select("id, description")
+          .or(VISIBLE_SOURCE_FILTER)
           .in("id", chunk);
         if (error) {
           // A chunk that cannot be read is not a chunk that can be scored. Record the failure and stop: the rows whose
