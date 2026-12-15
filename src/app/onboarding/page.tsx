@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
+import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { checkAccountOnboardingCompleted, markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
@@ -187,17 +187,14 @@ function OnboardingPageInner() {
     setCountryCode(c.code);
   };
 
-  // Finish and save answers to user profile
-  const handleFinishOnboarding = async () => {
-    if (!userId || isSaving) return;
-    // The funnel's paid path cannot finish without a resume: a feed with no resume has no scores to show.
-    if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) {
-      setProcessingError("Add your resume to finish - your match scores and job feed are built from it.");
-      return;
-    }
-    setIsSaving(true);
-    setProcessingError(null);
+  // The preference save is the only thing /jobs waits for: its feed is built from these rows, so the save has to
+  // land before the page renders, or the reader gets a list for the wrong profile. It used to be fired on the Finish
+  // click, which put its whole round trip between the click and the navigation - 2.08s on the 15 Dec measurement at
+  // 390 wide, with the reader watching a dead button. It now starts as soon as the step has everything it needs, and
+  // Finish reuses the same promise, so an ordinary finish navigates with nothing in between.
+  const prefSaveRef = useRef<{ signature: string; promise: Promise<void> } | null>(null);
 
+  const buildPreferencePayload = () => {
     // Keep the saved any/hybrid/remote/onsite value unless the user actually flipped the toggle.
     const finalRemotePref: UserPreferences["remotePreference"] =
       !remoteTouched && existingPrefs?.remotePreference
@@ -205,17 +202,15 @@ function OnboardingPageInner() {
         : openToRemote
           ? "remote"
           : "onsite";
+    return { roles, employmentTypes, country, countryCode, workAuth, remotePreference: finalRemotePref };
+  };
 
-    const payload = {
-      roles,
-      employmentTypes,
-      country,
-      countryCode,
-      workAuth,
-      remotePreference: finalRemotePref,
-    };
+  const savePreferencesOnce = (): Promise<void> => {
+    const payload = buildPreferencePayload();
+    const signature = JSON.stringify(payload);
+    if (prefSaveRef.current?.signature === signature) return prefSaveRef.current.promise;
 
-    try {
+    const promise = (async () => {
       // Validated preferences returned by /api/onboarding (exactly what the DB now holds).
       let serverPreferences: UserPreferences | null = null;
 
@@ -270,7 +265,7 @@ function OnboardingPageInner() {
           country,
           countryCode: countryCode || undefined,
           workAuth,
-          remotePreference: finalRemotePref,
+          remotePreference: payload.remotePreference,
           salaryCurrency: existingPrefs?.salaryCurrency || undefined,
           // Keep the stored digest choice; never opt anyone in (digest UI and sending stay off).
           dailyDigestOptIn: existingPrefs?.dailyDigestOptIn ?? false,
@@ -278,10 +273,44 @@ function OnboardingPageInner() {
           updatedAt: new Date().toISOString(),
         };
 
-        await saveUserPreferences(userPrefs, userId);
+        await saveUserPreferences(userPrefs, userId as string);
         const supabase = createClient();
-        await markAccountOnboardingCompleted(supabase, userId).catch(() => {});
+        await markAccountOnboardingCompleted(supabase, userId as string).catch(() => {});
       }
+    })();
+
+    prefSaveRef.current = { signature, promise };
+    // A background save that fails is not an unhandled rejection: Finish awaits this same promise and reports it.
+    // Dropping the memo on failure also keeps the retry honest - the next attempt really fires a request.
+    promise.catch(() => {
+      if (prefSaveRef.current?.promise === promise) prefSaveRef.current = null;
+    });
+    return promise;
+  };
+
+  // Start the save as soon as step 2 has what it needs: the step-1 answers, and - when this funnel requires one - a
+  // resume on file, because the server marks onboarding complete on this call and a reader who abandons step 2
+  // without a resume must not be marked done. Changing an answer starts a fresh save.
+  useEffect(() => {
+    if (currentStep !== 2 || !userId) return;
+    if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) return;
+    savePreferencesOnce().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentStep, userId, resumeRequired, savedResumeName, savedResumeFile, savedResumeParse, roles, employmentTypes, country, countryCode, workAuth, openToRemote, remoteTouched]);
+
+  // Finish: reuse the save that is already in flight or settled, then navigate with nothing in between.
+  const handleFinishOnboarding = async () => {
+    if (!userId || isSaving) return;
+    // The funnel's paid path cannot finish without a resume: a feed with no resume has no scores to show.
+    if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) {
+      setProcessingError("Add your resume to finish - your match scores and job feed are built from it.");
+      return;
+    }
+    setIsSaving(true);
+    setProcessingError(null);
+
+    try {
+      await savePreferencesOnce();
 
       // First-run only: publish account-scoped first-Jobs marker on successful accepted save!
       if (!isEditMode) {
@@ -296,10 +325,8 @@ function OnboardingPageInner() {
           : "Preferences saved! Showing recommended jobs for your profile."
       );
 
-      // Post-submit navigation to /jobs (or safe explicit returnTo)
-      setTimeout(() => {
-        router.push(next);
-      }, 400);
+      // Straight to the feed. The 400ms delay that used to sit here was a reader watching a dead button.
+      router.push(next);
     } catch (err: any) {
       setProcessingError(err?.message || "Failed to save your preferences. Please try again.");
       toast.error(err?.message || "Failed to save preferences.");
