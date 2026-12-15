@@ -1,0 +1,3 @@
+SELECT schemaname, relname,
+ (xpath('/row/c/text()', query_to_xml(format('select count(*) as c from %I.%I', schemaname, relname), false, true, '')))[1]::text::bigint AS exact_rows
+FROM pg_stat_user_tables ORDER BY exact_rows DESC;
