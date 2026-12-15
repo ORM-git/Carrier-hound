@@ -1292,7 +1292,14 @@ async function getHandler(
     // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
     // when one cheap recent-slice query would have filled the page.
     const FALLBACK_RESERVE_MS = Math.min(2500, Math.floor(TOTAL_QUERY_BUDGET_MS / 3));
-    const FALLBACK_WINDOW_DAYS = 14;
+    // The degraded fallback's posted_at ladder, narrowest last. Every rung carries the full strict filter set; only
+    // the window moves, so a degraded page can never show a row that contradicts the chips. Narrowing the window is a
+    // real plan change rather than a clause the planner ignores: the pool orders by posted_at DESC and
+    // idx_jobs_active_posted_at_desc indexes exactly that (posted_at DESC WHERE is_active), so a rung is an index
+    // range scan that stops as soon as it has its rows. Measured on the same table and filters: country=US +
+    // jobType=full-time went 8163ms with no floor to 1696ms at a 3-day floor, and level=intern,entry + full-time
+    // 16533ms to 1685ms. A day holds roughly 50 and 40 rows for those two combinations.
+    const ADAPTIVE_FALLBACK_WINDOW_DAYS = [7, 2, 1] as const;
     const TIER_BUDGET_MS = TOTAL_QUERY_BUDGET_MS - FALLBACK_RESERVE_MS;
     // One rung's own ceiling. A wave of three can then cost at most this much, so a hanging rung leaves the strict
     // page, the response deadline and the fallback reserve intact (owner, 13 Dec: a widened row is a bonus, never a
@@ -1573,31 +1580,44 @@ async function getHandler(
     const strictMs = Date.now() - strictStart;
     serverTiming.push(`strict;dur=${strictMs}`);
     if (poolOutcome.kind === "timeout") {
-      // Every budgeted pool query timed out. Before answering 200-with-nothing, spend the reserved slice on one
-      // windowed query: same filters, posted_at floor, so the plan walks a bounded recent range. A page of recent
+      // Every budgeted pool query timed out. Before answering 200-with-nothing, spend the reserved slice on the window
+      // ladder below: same filters, a posted_at floor, so the plan walks a bounded recent range. A page of recent
       // matching jobs with an honest flag beats an empty list.
-      const postedAfter = new Date(Date.now() - FALLBACK_WINDOW_DAYS * 86_400_000).toISOString();
-      log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
-      const windowedStart = Date.now();
-      const fallbackOutcome = await withQueryBudget(
-        buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent),
-        undefined,
-        queryDeadline
-      );
-      serverTiming.push(`windowed;dur=${Date.now() - windowedStart}`);
+      //
+      // Each rung asks for pageSize + 1 rows, not the whole pool. The old single rung asked for
+      // RECOMMENDED_POOL_SIZE (1000) rows and then scored every one of them on the edge worker: the scoring pass, not
+      // the query, was the expensive half of a degraded request. The extra row is the hasNextPage probe.
+      let fallbackOutcome: { kind: "ok"; result: any } | { kind: "timeout" } = { kind: "timeout" };
+      for (const days of ADAPTIVE_FALLBACK_WINDOW_DAYS) {
+        const postedAfter = new Date(Date.now() - days * 86_400_000).toISOString();
+        log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: days });
+        const windowedStart = Date.now();
+        const outcome = await withQueryBudget(
+          buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent, false, { limit: pageSize + 1 }),
+          undefined,
+          queryDeadline
+        );
+        serverTiming.push(`window${days}d;dur=${Date.now() - windowedStart}`);
+        const rows = outcome.kind === "ok" && !outcome.result?.error && Array.isArray(outcome.result?.data) ? outcome.result.data : null;
+        if (outcome.kind === "ok" && rows && rows.length > 0) {
+          fallbackOutcome = outcome;
+          fallbackWindowDays = days;
+          break;
+        }
+        if (outcome.kind === "timeout") break; // no budget left; the cheap read below gets its own slice
+      }
       const fallbackRows = fallbackOutcome.kind === "ok" ? fallbackOutcome.result?.data : null;
       if (fallbackOutcome.kind === "ok" && !fallbackOutcome.result?.error && Array.isArray(fallbackRows) && fallbackRows.length > 0) {
         poolOutcome = fallbackOutcome;
         poolDegraded = true;
         degradedReason = "pool-timeout";
-        fallbackWindowDays = FALLBACK_WINDOW_DAYS;
       } else {
         // Owner, 11 Dec: this branch used to answer 200 with jobs: [] and the page rendered "Couldn't load jobs"
         // over zero cards (measured 9.78s and 10.04s for hr, 8.84s for logistics, while /api/jobs/search answered
         // in the same seconds). An empty page is not an honest answer to a slow query, so spend one small budget on
         // the cheapest read this route has: the category's own rows, newest first. Serving other categories here
         // would be a silent lie about what the user picked, so a category with no cheap rows is the 503 below.
-        log.warn("Recommended pool and windowed pool both exceeded the budget; serving the cheap recent read", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: FALLBACK_WINDOW_DAYS });
+        log.warn("Recommended pool and windowed pool both exceeded the budget; serving the cheap recent read", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: ADAPTIVE_FALLBACK_WINDOW_DAYS[ADAPTIVE_FALLBACK_WINDOW_DAYS.length - 1] });
         poolDegraded = true;
         const cheapStart = Date.now();
         // Indexed probe first. The full eligibility predicate is an OR whose branches cannot all be served by an index,
