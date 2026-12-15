@@ -273,8 +273,14 @@ function SettingsPageInner() {
     if (!window.confirm("Are you sure you want to permanently delete your resume facts? This cannot be undone.")) {
       return;
     }
-    await deleteCandidateProfile();
-    toast.info("Resume facts permanently deleted.");
+    // Say only what happened: the delete reports its own failures now instead of swallowing them.
+    try {
+      await deleteCandidateProfile();
+    } catch (err: any) {
+      toast.error(err?.message || "Your resume could not be deleted. Please try again.");
+      return;
+    }
+    toast.info("Resume deleted.");
   };
 
   const handleDeleteAccount = async () => {
@@ -312,8 +318,13 @@ function SettingsPageInner() {
         return;
       }
 
-      // Success: clean local state and sign out
-      await deleteCandidateProfile();
+      // Success: clean local state and sign out. The account and its rows are already gone by now, so a cleanup
+      // failure here is not a failed deletion - it must not turn a successful account delete into an error toast.
+      try {
+        await deleteCandidateProfile();
+      } catch (cleanupError) {
+        console.warn("Local resume cleanup after account deletion failed", cleanupError);
+      }
       await signOutUser();
       router.push("/");
       toast.info("Account and all personal data permanently deleted.");

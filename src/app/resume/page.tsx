@@ -192,13 +192,21 @@ export default function ResumePage() {
     ) {
       return;
     }
-    await deleteCandidateProfile();
+    // The message says only what happened, and only after it happened. The old one claimed the resume facts were
+    // deleted and the scores reset whether or not the delete had removed anything.
+    try {
+      await deleteCandidateProfile();
+    } catch (err: any) {
+      setIsMenuOpen(false);
+      toast.error(err?.message || "Your resume could not be deleted. Please try again.");
+      return;
+    }
     setCandidate(null);
     if (typeof window !== "undefined") {
       localStorage.removeItem("careermonke_resume_title");
     }
     setIsMenuOpen(false);
-    toast.info("Resume facts deleted. Personalized match scores reset.");
+    toast.info("Resume deleted. Your match scores will build again from your next resume.");
   };
 
   const handleOpenRename = () => {
