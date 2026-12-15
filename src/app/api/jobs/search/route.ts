@@ -26,6 +26,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
+import { appendServerTiming, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
@@ -1910,9 +1911,15 @@ const isStatementTimeout = (e: any) =>
 
 export async function GET(req: Request) {
   // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
-  if (await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED")) return platformPausedResponse("PLATFORM_JOBS_API_PAUSED");
+  //
+  // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
+  // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
+  const stopFlagRead = startTiming();
+  const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
+  const flagMs = stopFlagRead();
+  if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req))
   );
-  return res;
+  return appendServerTiming(res, "flags", flagMs);
 }

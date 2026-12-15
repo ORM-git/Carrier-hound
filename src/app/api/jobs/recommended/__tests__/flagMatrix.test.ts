@@ -203,11 +203,13 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
       }
     }
   });
-  it("M3 zero cache reads/writes in every state except T0C1P1 (cache off, pool version unset, or tiers on)", () => {
+  it("M3 zero ranking-cache reads/writes in every state except T0C1P1 (cache off, pool version unset, or tiers on)", () => {
     for (const r of each((f) => !(f.C && f.P && !f.T))) {
-      expect(r.redis, r.label).toEqual([]);
-      // Not even an attempt: no adapter is constructed (a missing pool version must gate, not fail inside the key builder).
-      expect(r.redisInits, `${r.label} adapter constructions`).toBe(0);
+      // Ranking keys only. These states used to assert no Redis call and no adapter construction at all; the route
+      // now also reads the platform kill switch through the same adapter, under its own key
+      // (cm:flags:overrides:v1), which is a separate contract. What must hold is that the RANKING cache does
+      // nothing here - a ranking key in this list still fails the test.
+      expect(r.redis.filter((c) => c.includes("cc:v1:ranking:")), r.label).toEqual([]);
     }
   });
   it("M4 cache only (T0C1P1): every body equals all-OFF, repeat requests hit with one by-id query, guests never cached", () => {

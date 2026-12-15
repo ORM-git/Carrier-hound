@@ -17,6 +17,7 @@
  */
 import { createClient } from "@supabase/supabase-js";
 import { isFlagEnabled } from "@/lib/flags/flags";
+import { getRedis } from "@/lib/cache/redis";
 
 export interface RuntimeFlagDefinition {
   flag: string;
@@ -46,9 +47,13 @@ export const FLAG_OVERRIDES_READ_TIMEOUT_MS = 800;
 export const FLAG_OVERRIDES_REASON_MAX = 300;
 
 let cache: { at: number; value: Map<string, boolean> } | null = null;
+/** One read at a time per isolate: concurrent cold requests join it instead of each issuing the query. */
+let inflight: Promise<Map<string, boolean>> | null = null;
 
 export function _resetFlagOverridesCache(): void {
   cache = null;
+  inflight = null;
+  sharedClient = undefined;
 }
 
 export function isRuntimeFlag(flag: string): boolean {
@@ -72,27 +77,112 @@ export function cleanReason(raw: unknown): string | undefined {
 }
 
 /**
- * The client used when a call site does not pass one. Tests inject their own (VITEST keeps this offline).
- * No service key means no client, which reads as "no override".
+ * The client used when a call site does not pass one. Built once per isolate and reused: this used to construct a
+ * supabase-js client on every call, which is setup work on the hot path of every job request (15 Dec).
+ * Tests inject their own client; VITEST keeps the default path offline. No service key reads as "no override".
  */
+let sharedClient: any;
 function defaultClient(): any {
+  if (sharedClient !== undefined) return sharedClient;
   try {
-    if (process.env.VITEST) return null;
+    if (process.env.VITEST) {
+      sharedClient = null;
+      return null;
+    }
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) return null;
-    return createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+    if (!url || !key) {
+      sharedClient = null;
+      return null;
+    }
+    sharedClient = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  } catch {
+    sharedClient = null;
+  }
+  return sharedClient;
+}
+
+/**
+ * The flag rows, cached for the whole deployment rather than for one isolate.
+ *
+ * Without a shared copy, the first request in every new isolate paid a full round trip to the database before it
+ * could answer: measured 15 Dec at 345ms in the browser and 0.9-1.7s from an independent client, on a route whose
+ * own handler reported 5-7ms. The shared copy is the managed Redis this codebase already runs for the pool cache and
+ * the rate limits, under a key of its own.
+ *
+ * Why not the Cache API (caches.default): that is one namespace shared with the public payload cache, and the only
+ * thing separating a flag blob from a request payload would be the shape of a key. A key on the site's host is a URL
+ * a real request can ask for, so a cached flag blob could one day be answered to that request; a key off the zone is
+ * not one the Cache API reliably stores. A separate store with an explicit key has neither problem, and a test that
+ * measured "the first entry in the cache" is what made the collision visible.
+ *
+ * The 30s TTL is the ceiling the per-isolate cache already had, so a kill switch still takes effect inside the same
+ * window it always did. A miss, a malformed entry, a disabled adapter or any error falls through to the database
+ * read: this is a shortcut, never an assumption, and it can never report "not paused" for rows nobody read.
+ */
+export const FLAG_OVERRIDES_REDIS_KEY = "cm:flags:overrides:v1";
+const FLAG_OVERRIDES_REDIS_TTL_S = 30;
+
+async function readOverridesFromSharedCache(): Promise<Map<string, boolean> | null> {
+  try {
+    const raw = await getRedis().get(FLAG_OVERRIDES_REDIS_KEY);
+    if (!raw) return null;
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows)) return null;
+    const value = new Map<string, boolean>();
+    for (const row of rows) {
+      const flag = String(row?.flag ?? "");
+      const on = validateOverride(flag, row?.enabled);
+      if (on !== undefined) value.set(flag, on);
+    }
+    return value;
   } catch {
     return null;
   }
 }
 
-/** Reads the override rows. Never throws; any failure yields an empty map (environment values apply). Cached 30s. */
+function writeOverridesToSharedCache(value: Map<string, boolean>): void {
+  try {
+    const body = JSON.stringify(Array.from(value, ([flag, enabled]) => ({ flag, enabled })));
+    void getRedis().set(FLAG_OVERRIDES_REDIS_KEY, body, { exSeconds: FLAG_OVERRIDES_REDIS_TTL_S }).catch(() => {});
+  } catch {
+    /* A cache that refuses the write costs the next isolate one database read, which is today's behaviour. */
+  }
+}
+
+/**
+ * Reads the override rows. Never throws; any failure yields an empty map (environment values apply). Cached 30s.
+ *
+ * A caller that passes its own client (the tests, the admin surface) reads the database directly, exactly as
+ * before. A caller that does not goes through the shared cache first, then the database with the shared client, and
+ * concurrent callers in one isolate share a single read.
+ */
 export async function loadFlagOverrides(client?: any, now: number = Date.now()): Promise<Map<string, boolean>> {
   if (cache && now - cache.at < FLAG_OVERRIDES_CACHE_MS && now >= cache.at) return cache.value;
+  if (client !== undefined) return readOverridesFromDb(client, now);
+  if (!inflight) {
+    inflight = readOverridesShared(now).finally(() => {
+      inflight = null;
+    });
+  }
+  return inflight;
+}
+
+/** The shared cache, then the database, then the cache fill. Only reached on a miss. */
+async function readOverridesShared(now: number): Promise<Map<string, boolean>> {
+  const local = await readOverridesFromSharedCache();
+  if (local) {
+    cache = { at: now, value: local };
+    return local;
+  }
+  return readOverridesFromDb(defaultClient(), now);
+}
+
+/** Reads the override rows from the database. Never throws; any failure yields an empty map. */
+async function readOverridesFromDb(client: any, now: number): Promise<Map<string, boolean>> {
   const value = new Map<string, boolean>();
   try {
-    const db = client === undefined ? defaultClient() : client;
+    const db = client;
     if (db && typeof db.from === "function") {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const res: any = await Promise.race([
@@ -111,6 +201,8 @@ export async function loadFlagOverrides(client?: any, now: number = Date.now()):
     value.clear();
   }
   cache = { at: now, value };
+  // Whoever read the database fills the shared copy, so the next cold isolate in any colo does not repeat it.
+  writeOverridesToSharedCache(value);
   return value;
 }
 

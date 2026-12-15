@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The kill switch on a cold isolate, and the cost of reading it.
+ *
+ * The flag read now runs inside the route's own clock and is still awaited before anything is served: paused must
+ * answer 503 before the handler runs, on the first request in a fresh isolate, and unpaused must still carry the
+ * `flags` mark so the read can never hide from Server-Timing again (15 Dec: it cost 345ms to 1.7s invisibly).
+ */
+const runtimeFlagOn = vi.fn();
+vi.mock("@/lib/flags/flagOverrides", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/flags/flagOverrides")>();
+  return { ...actual, runtimeFlagOn: (...args: any[]) => runtimeFlagOn(...args) };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: {} }) }));
+// The handler behind the gate is not what this test is about, and it needs a live database: stand it in.
+const handlerRan = vi.fn();
+vi.mock("@/lib/monitoring/tracing", () => ({
+  withRouteSpan: async (_route: string, _req: Request, _fn: () => Promise<Response>) => {
+    handlerRan();
+    return new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json", "server-timing": "pool;dur=7" },
+    });
+  },
+}));
+
+const { GET: recommendedGET } = await import("@/app/api/jobs/recommended/route");
+const { GET: searchGET } = await import("@/app/api/jobs/search/route");
+
+const req = (url: string) => new Request(`http://localhost${url}`);
+
+beforeEach(() => {
+  runtimeFlagOn.mockReset();
+  handlerRan.mockReset();
+});
+
+describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
+  it("the feed answers 503 before its handler runs, and says so in Server-Timing", async () => {
+    runtimeFlagOn.mockResolvedValue(true);
+    const res = await recommendedGET(req("/api/jobs/recommended?page=1&pageSize=25"));
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe("platform_paused");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("server-timing")).toMatch(/flags;dur=\d+/);
+    expect(handlerRan).not.toHaveBeenCalled();
+    expect(runtimeFlagOn).toHaveBeenCalledWith("PLATFORM_JOBS_API_PAUSED");
+  });
+
+  it("search answers 503 before its handler runs, the same way", async () => {
+    runtimeFlagOn.mockResolvedValue(true);
+    const res = await searchGET(req("/api/jobs/search?q=engineer"));
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).error.code).toBe("platform_paused");
+    expect(res.headers.get("server-timing")).toMatch(/flags;dur=\d+/);
+    expect(handlerRan).not.toHaveBeenCalled();
+  });
+
+  it("an unpaused platform serves, and the flag read is timed on the real answer", async () => {
+    runtimeFlagOn.mockResolvedValue(false);
+    const res = await recommendedGET(req("/api/jobs/recommended?page=1&pageSize=25"));
+    expect(res.status).toBe(200);
+    expect(handlerRan).toHaveBeenCalledTimes(1);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing).toMatch(/^pool;dur=7/); // the handler's own marks are kept
+    expect(timing).toMatch(/flags;dur=\d+/); // and the pre-handler read is now visible
+  });
+
+  it("an unpaused search keeps its handler's response and timing", async () => {
+    runtimeFlagOn.mockResolvedValue(false);
+    const res = await searchGET(req("/api/jobs/search?q=engineer"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("server-timing")).toMatch(/flags;dur=\d+/);
+  });
+});

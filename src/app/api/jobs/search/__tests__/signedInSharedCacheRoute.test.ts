@@ -12,6 +12,11 @@ const db = vi.hoisted(() => ({
   redis: new Map<string, string>(),
   gets: 0,
   sets: 0,
+  // This route's own rows cache, counted separately: the route now also reads the platform kill switch through the
+  // same adapter under its own key (cm:flags:overrides:v1), which is a separate contract and not what "the cache made
+  // no call" is about.
+  rowsGets: 0,
+  rowsSets: 0,
   fail: false,
 }));
 
@@ -64,8 +69,8 @@ vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlock
 vi.mock("@/lib/cache/redis", async (orig) => ({
   ...(await orig<typeof import("@/lib/cache/redis")>()),
   getRedis: () => ({
-    async get(k: string) { db.gets++; if (db.fail) throw new Error("down"); return db.redis.get(k) ?? null; },
-    async set(k: string, v: string) { db.sets++; if (db.fail) throw new Error("down"); db.redis.set(k, v); return true; },
+    async get(k: string) { db.gets++; if (k.includes("sv-search-rows-v1")) db.rowsGets++; if (db.fail) throw new Error("down"); return db.redis.get(k) ?? null; },
+    async set(k: string, v: string) { db.sets++; if (k.includes("sv-search-rows-v1")) db.rowsSets++; if (db.fail) throw new Error("down"); db.redis.set(k, v); return true; },
     async del() { return true; }, async incr() { return 1; }, isEnabled: () => true,
   }),
 }));
@@ -128,7 +133,7 @@ beforeEach(() => {
       { user_id: "pro-1", storage_path: "resumes/pro-1.pdf" },
     ],
   };
-  Object.assign(db, { jobReads: 0, gets: 0, sets: 0, fail: false });
+  Object.assign(db, { jobReads: 0, gets: 0, sets: 0, rowsGets: 0, rowsSets: 0, fail: false });
   db.redis.clear();
 });
 afterEach(() => vi.resetModules());
@@ -156,7 +161,9 @@ describe("Task 10: flag", () => {
       expect((await call(TOKENS.free1)).text).toBe(base.free.text);
       expect((await call(TOKENS.pro)).text).toBe(base.pro.text);
     }
-    expect([db.gets, db.sets]).toEqual([0, 0]);
+    // Rows-cache calls only: the flag read is a different key and a different contract, and a rows key here still
+    // fails this assertion.
+    expect([db.rowsGets, db.rowsSets]).toEqual([0, 0]);
   });
 });
 
@@ -237,6 +244,8 @@ describe("Task 10: bypass and failure", () => {
   it("no RANKING_POOL_VERSION: no cache call", async () => {
     process.env[SIGNED_IN_CACHE_FLAG] = "true";
     await call(TOKENS.free1);
-    expect([db.gets, db.sets]).toEqual([0, 0]);
+    // Rows-cache calls only: the flag read is a different key and a different contract, and a rows key here still
+    // fails this assertion.
+    expect([db.rowsGets, db.rowsSets]).toEqual([0, 0]);
   });
 });
