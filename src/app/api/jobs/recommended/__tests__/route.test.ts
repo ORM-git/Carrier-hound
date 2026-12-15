@@ -1187,6 +1187,30 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     expect(timing).toMatch(/score;dur=\d+/);
   });
 
+  // Owner, 16 Dec: the pre-pool span was one number for four things, and it is the largest fixed cost in a signed-in
+  // load (427-548ms on every sample, hit or miss). The split has to be in the header, or the next step - removing the
+  // second verification of the same token - has nothing to be measured against.
+  it("the pre-pool span is split into the token verification and the reads it gates, and only for a resolved reader", async () => {
+    const signedIn = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+    expect(signedIn.status).toBe(200);
+    const timing = signedIn.headers.get("Server-Timing") || "";
+    for (const mark of ["prepoolauth", "prepoolreads", "prepoolent", "prepoolprefs"]) {
+      expect(timing).toMatch(new RegExp(`${mark};dur=\\d+`));
+    }
+    const dur = (name: string) => Number((timing.match(new RegExp(`${name};dur=(\\d+)`)) || [])[1] ?? NaN);
+    // The parts sit inside the whole they split, so they cannot add up to more than it.
+    expect(dur("prepoolauth") + dur("prepoolreads")).toBeLessThanOrEqual(dur("prepool"));
+    // Durations, never a fact about the reader: the header carries numbers only.
+    expect(timing).not.toMatch(/tok-|@|user_metadata/);
+
+    // A request with no session resolves no reader, so it gets the coarse total alone - no phase names at all, which is
+    // the same resolved-reader gate every other phase answers to, not a looser one written to match the header.
+    const guest = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
+    const guestTiming = guest.headers.get("Server-Timing") || "";
+    expect(guestTiming).toMatch(/^total;dur=\d+$/);
+    expect(guestTiming).not.toContain("prepool");
+  });
+
   it("handler outlives its deadline: the deadline answer is a cheap page of masked cards, not an empty list", async () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The strict pool hangs (60s), so the handler is still waiting when the deadline fires; the cheap read is the
