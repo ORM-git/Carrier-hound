@@ -1669,9 +1669,13 @@ async function getHandler(
     // short. A short read is the only evidence the reader's own filters are genuinely finished.
     // Every filter gives way in the terminal state, except the salary floor: a stated floor is not something the feed
     // gets to overrule. One definition, used by the page-number terminal block and by the cursor terminal read below.
+    // The terminal tail drops only what the owner called relaxable. The category and the job type he asked for stay:
+    // he has said twice that the engineering list keeps showing until it is genuinely exhausted, and the 13 Dec
+    // screenshot was him catching off-category rows inside a Design search. Dropping them here made the deepest page
+    // the one place an off-category row could still appear - where he is least likely to look.
     const TERMINAL_FILTERS = {
       ...strictFilters,
-      category: "", remoteOnly: false, countryCode: "", location: "", jobType: "", level: "", experience: "",
+      remoteOnly: false, countryCode: "", location: "", level: "", experience: "",
       workModel: "", date: "",
     };
     let strictContinuationRows: any[] = [];
@@ -2006,7 +2010,11 @@ async function getHandler(
       // Every filter gives way here EXCEPT the salary floor: a terminal page is still the reader's feed, and a stated
       // floor is not something the feed gets to overrule. Only `belowFloor=1` (which has already cleared it above) can.
       const terminalFilters = TERMINAL_FILTERS;
-      const oldest = cappedJobs.reduce((acc: any, j: any) => {
+      // A cursor page has a POSITION already: the row the reader last served. Anchoring the tail there is what stops a
+      // deep page re-deriving its boundary from the top of the set - which is the read that ran out of budget at 142
+      // cards (keeper, 15 Dec: page 7, 200, ~4.7s, 0 rows, degraded tail-unavailable). Without a cursor the anchor is
+      // the composed pool's oldest row, as before.
+      const oldest = feedCursor ? { id: feedCursor.id, posted_at: feedCursor.at } : cappedJobs.reduce((acc: any, j: any) => {
         if (!acc) return j;
         const at = (j as any).posted_at as string | null;
         const accAt = (acc as any).posted_at as string | null;
