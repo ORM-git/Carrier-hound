@@ -1797,9 +1797,14 @@ function JobsPageInner() {
           hasNextPageRef.current = Boolean(res.hasNextPage);
           // The server's own isPro is authoritative for what it sent us. While the client's billing answer
           // is still unknown, adopt it for rendering so a Pro user is not drawn as Free (and a Free user is
-          // never drawn as Pro, since the server masks their rows anyway). A definitive answer is never
-          // overridden here.
-          if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
+          // never drawn as Pro, since the server masks their rows anyway).
+          // A server answer of true is the one thing a definitive client answer does not override: the server masks
+          // what it sends, so a reader it calls paid is paid, and a client-side read that resolved Free (a
+          // subscriptions read that came back with no row) must not mask a payload the server already opened
+          // (owner, 15 Dec, on his own Pro feed). The reverse never happens: a server false leaves a definitive
+          // client answer in place.
+          if (res.isPro === true) setIsPro(true);
+          else if (!isProDefinitive && typeof res.isPro === "boolean") setIsPro(res.isPro);
           setEntitlementUnknown(Boolean((res as { entitlementUnknown?: boolean }).entitlementUnknown));
           // Owner bar, 13 Dec: no error page anywhere in the path, and no plausible claim made from no evidence.
           // A failed first load used to fall through to "No positions currently found" unless the error string

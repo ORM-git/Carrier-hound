@@ -2,6 +2,7 @@
 
 import { applyDestinationLabel, UNVERIFIED_APPLY_LABEL } from "@/lib/jobs/applyDestination";
 import React from "react";
+import Link from "next/link";
 import { ArrowRight, Briefcase, Clock, Coins, DollarSign, Euro, Eye, EyeOff, Heart, IndianRupee, Laptop, Lock, MapPin, PoundSterling, TrendingUp } from "lucide-react";
 import CompanyLogo from "@/components/CompanyLogo";
 import { JobCardMenu } from "@/components/jobs/JobCardMenu";
@@ -156,9 +157,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const hidePlanSlots = planUnknown === true;
   // A demo-unlocked card shows the company, its logo, the place and the pay whatever the plan is. A comp_masked row
   // stays masked: the server withheld those values, so there is nothing honest to print even in a demo.
-  const identityVisible = isPro || demoUnlocked === true;
-  const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro)) && job.comp_masked !== true;
-  const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro)) && job.comp_masked !== true;
+  // The server's own answer for this row outranks the plan as this page last read it (owner, 15 Dec: his own Pro feed
+  // showed a locked tile and a blurred employer). comp_masked === false is the server saying it treated this reader as
+  // paid for this row, or opened the row for them; comp_masked === true is the server saying it withheld the values.
+  // A client-side plan read that resolved Free must not hide a row the server already opened. The masked-row test on
+  // each slot still runs after this one, so nothing here can unmask a row the server masked.
+  const serverOpenedRow = job.comp_masked === false;
+  const identityVisible = isPro || demoUnlocked === true || serverOpenedRow;
+  const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
+  const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
   const arrivalAt = cmArrivalAt(job);
   // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
@@ -422,7 +429,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                                 {showResumePrompt && (
                                   <p data-testid="card-resume-prompt" className="mt-2 text-[12px] leading-5 text-[#475569]">
-                                    Upload your resume to get the score.
+                                    <Link href="/resume">Upload your resume to get the score.</Link>
                                   </p>
                                 )}
 
@@ -765,7 +772,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                               {showResumePrompt && (
                                 <p data-testid="card-resume-prompt-mobile" className="mt-2 text-[12px] leading-5 text-[#475569]">
-                                  Upload your resume to get the score.
+                                  <Link href="/resume">Upload your resume to get the score.</Link>
                                 </p>
                               )}
 

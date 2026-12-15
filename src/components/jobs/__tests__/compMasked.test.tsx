@@ -40,3 +40,24 @@ it('detail: a server-masked row stays locked even for a Pro client', () => {
   expect(screen.getAllByLabelText('Salary locked').length).toBeGreaterThan(0);
   expect(screen.queryByText('Austin, TX')).toBeNull();
 });
+
+// Owner, 15 Dec, on his own Pro feed: a paid payload was drawn masked because the client's plan read had resolved
+// Free. The server masks what it sends, so comp_masked === false is the server saying it opened this row. These two
+// pin the direction in both senses, so a later edit cannot invert it with everything else green:
+//   - a server-opened row is never re-locked by a client-side Free answer;
+//   - an ABSENT comp_masked is not a server-opened row, so today's locked behaviour is unchanged.
+it('card: a server-opened row (comp_masked false) is not re-masked by a client-side Free answer', () => {
+  card({ ...base, comp_masked: false, salary: '$120k', location: 'Austin, TX', company: 'Novaspace' }, false);
+  expect(screen.queryByLabelText('Location locked')).toBeNull();
+  expect(screen.queryByLabelText('Salary locked')).toBeNull();
+  expect(screen.getAllByText('Austin, TX').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('$120k').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Novaspace').length).toBeGreaterThan(0);
+});
+
+it('card: an absent comp_masked is not a server-opened row, so a Free client still sees the lock', () => {
+  card({ ...base, salary: '$120k', location: 'Austin, TX' }, false);
+  expect(screen.getAllByLabelText('Location locked').length).toBeGreaterThan(0);
+  expect(screen.getAllByLabelText('Salary locked').length).toBeGreaterThan(0);
+  expect(screen.queryByText('Austin, TX')).toBeNull();
+});

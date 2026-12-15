@@ -39,7 +39,9 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     // Owner, 14 Dec (guest demo funnel): Pro is no longer the only way out of the lock - the demo flag is the other,
     // so the card derives the lock once and both logos take that decision. Still one derivation, still every call
     // site, and a constant still fails.
-    expect(card).toMatch(/const identityVisible = isPro \|\| demoUnlocked === true;/);
+    // The derivation gained a third legitimate unlock in the card-entitlement pass: a row the server already opened
+    // for this reader. Still one derivation, still both logos taking it, and a constant still fails.
+    expect(card).toMatch(/const identityVisible = isPro \|\| demoUnlocked === true \|\| serverOpenedRow;/);
     expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!identityVisible\}/g)).toHaveLength(2);
     // Every logo and the menu still take the lock from the entitlement decision, never a constant: planLocked is
     // that decision, minus the window where the plan is unread (a lock that unlocks is its own wrong claim).
