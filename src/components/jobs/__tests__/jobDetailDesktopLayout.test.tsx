@@ -33,11 +33,19 @@ describe("desktop detail layout (CM data)", () => {
   });
 
   it("the strip shows an Early applicant chip only when the data says so", () => {
-    show(job());
+    // The chip requires an arrival (first_seen_at). A feed date is not evidence of when someone applied: the adapters
+    // re-date posted_at on every re-crawl, so a row that arrived days ago can carry a posted_at minutes old, and the
+    // badge claimed an early applicant on 346 of 350 guest feed rows that way while only 69 had arrived inside six
+    // hours (measured 11 Dec 2026). So the chip reads the arrival clock and nothing else: a fresh arrival shows it, a
+    // stale arrival does not, and a fresh feed date with no arrival does not either.
+    show(job({ firstSeenAt: hoursAgo(2) }));
     const strip = screen.getByRole("region", { name: "Job header" });
     expect(within(strip).queryByText("Early applicant")).toBeTruthy();
     cleanup();
-    show(job({ postedAt: hoursAgo(24 * 20), date: hoursAgo(24 * 20) }));
+    show(job({ firstSeenAt: hoursAgo(24 * 20), postedAt: hoursAgo(24 * 20), date: hoursAgo(24 * 20) }));
+    expect(within(screen.getByRole("region", { name: "Job header" })).queryByText("Early applicant")).toBeNull();
+    cleanup();
+    show(job({ firstSeenAt: null, postedAt: hoursAgo(1), date: hoursAgo(1) }));
     expect(within(screen.getByRole("region", { name: "Job header" })).queryByText("Early applicant")).toBeNull();
   });
 
