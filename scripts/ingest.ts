@@ -2066,6 +2066,13 @@ async function main() {
   if (sourceFilter) console.log(`Filter: Single Source [${sourceFilter}]`);
   console.log(`Time: ${new Date().toISOString()}\n`);
 
+  // Where the reader of this log is looking when deciding whether a run is stuck. A shard has been measured at 60 to
+  // 100 minutes, so a run inside that band is working, not hung; the deadline guard cuts cleanly at
+  // RUN_DEADLINE_MINUTES and writes a resume cursor, so a run that really is too long stops itself. Two runs were
+  // cancelled by mistake on 12-13 Dec for looking stuck at 56 and 70 minutes, both inside the band, and both lost
+  // their cursor because a cancel bypasses the guard.
+  console.log(`Duration: a shard takes 60-100 minutes; this run's guard cuts cleanly at ${RUN_DEADLINE_MINUTES} minutes with a resume cursor. Inside that band it is working, not stuck.\n`);
+
   const supabase = getSupabaseClient();
   if (supabase && !isDryRun) {
     await detectSchemaCapabilities(supabase);
