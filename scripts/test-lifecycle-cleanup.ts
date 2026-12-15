@@ -178,12 +178,9 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
     reason: "Bounded 4s Promise.race tracker applications fetch guard",
   },
   // Transient imperative UX feedback / post-submit redirect / post-unmount focus-restore timeouts
-  {
-    file: "src/app/onboarding/page.tsx",
-    kind: "timeout",
-    snippetMatch: "router.push(next)",
-    reason: "One-shot 400ms post-submit redirect feedback after save completes",
-  },
+  // The onboarding finish used to carry a one-shot 400ms setTimeout before `router.push(next)`, excused here as
+  // redirect feedback. The finish rework removed the timer (the click now navigates with nothing in front of it), so
+  // the entry is gone with the code it excused rather than left to look like coverage.
   {
     file: "src/components/jobs/JobDetailView.tsx",
     kind: "timeout",
