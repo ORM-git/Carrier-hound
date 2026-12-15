@@ -54,6 +54,7 @@ vi.mock("@/lib/ai/serviceHandler", () => ({
 vi.mock("@/lib/auth/onboarding", () => ({
   markAccountOnboardingCompleted: vi.fn(async () => {}),
 }));
+import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 
 vi.mock("@cloudflare/next-on-pages", () => ({
   getRequestContext: vi.fn(() => undefined),
@@ -76,6 +77,40 @@ describe("POST /api/onboarding", () => {
     mockDb.user_preferences.clear();
     vi.clearAllMocks();
     mockSupabaseAdmin.from.mockImplementation(defaultFromImplementation);
+  });
+
+  it("saves the answers without marking the account onboarded when the body says complete: false", async () => {
+    const res = await POST(
+      makeReq(
+        {
+          roles: ["Software Engineer"],
+          employmentTypes: ["full-time"],
+          country: "India",
+          workAuth: "Authorized to work (No sponsorship required)",
+          complete: false,
+        },
+        "valid-user-token"
+      )
+    );
+    expect(res.status).toBe(200);
+    // The early save is what /jobs waits for; the reader has not finished, so the demo gate must stay closed.
+    expect(markAccountOnboardingCompleted).not.toHaveBeenCalled();
+  });
+
+  it("marks the account onboarded when the body does not opt out", async () => {
+    const res = await POST(
+      makeReq(
+        {
+          roles: ["Software Engineer"],
+          employmentTypes: ["full-time"],
+          country: "India",
+          workAuth: "Authorized to work (No sponsorship required)",
+        },
+        "valid-user-token"
+      )
+    );
+    expect(res.status).toBe(200);
+    expect(markAccountOnboardingCompleted).toHaveBeenCalledTimes(1);
   });
 
   it("returns 401 with private no-store header when Authorization header is missing", async () => {
