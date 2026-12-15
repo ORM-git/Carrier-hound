@@ -837,7 +837,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
       if (hasServiceKey) {
         const minVal = parseInt(filterBar.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          const minUsdYearly = salaryMinToUsdYearly(minVal, searchParams.get("salaryMinCurrency"));
+          const minUsdYearly = salaryMinToUsdYearly(minVal, (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")));
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
@@ -1392,7 +1392,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
     // Reader-requested widening past the floor: those rows carry the same provenance a rung's rows carry, so the card
     // says "Salary" instead of presenting a below-floor job as a strict match.
     if (belowFloor) {
-      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")));
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
       for (const r of rows as any[]) {
         if (salaryBelowFloor(r, floorUsdYearly)) marked.set(String(r.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
@@ -1653,7 +1653,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean } = {}) {
           page,
           pageSize,
           salaryMin: searchParams.get("salaryMin") ?? searchParams.get("salary_min"),
-          salaryMinCurrency: searchParams.get("salaryMinCurrency"),
+          salaryMinCurrency: (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")),
           company: searchParams.get("company"),
           sourceType: searchParams.get("sourceType") ?? searchParams.get("source_type"),
           sort: searchParams.get("sortBy"),
