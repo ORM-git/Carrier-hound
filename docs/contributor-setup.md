@@ -62,6 +62,25 @@ report is what has to meet them. Read the workflow file for the exact steps.
    keep every entry that is already there; `scripts/test-suite-runner-integrity.ts` guards the file.
 3. Run the script with `npx tsx`, then the full suite.
 
+### Assert the invariant, not the count of calls that implement it
+
+A test that pins how many database reads a request makes, or how many rows a page returns, is a test of today's
+implementation. The next legitimate change to the query shape turns it red in a file whose subject is something else,
+and the obvious fix - updating the number - looks like weakening the test, so nobody is sure afterwards whether the
+change was safe. Three cases in one morning (13 Dec):
+
+- a degraded-fallback test asserted exactly two jobs reads; removing one continuation guard made it three, and the
+  count was standing in for "the first read is the fallback's own query", which is assertable directly;
+- six cache tests asked for a ten- or twenty-five-row page and served one row, so a rule that refuses to store a short
+  page read as a cache regression rather than as the fixtures being short;
+- a call-site test read a route's source and matched the exact formatting of its response object, so a refactor of that
+  object failed a test about something else.
+
+Assert what must be true instead: the first read carries the reader's saved role, country and relevance term; a page
+that claims more has a cursor; a body the cache stored is one the route would serve again. Where a count genuinely is
+the subject - a cache that must not be read twice - make the number deterministic in the test (answer one row for a
+one-row page, hang a named read) rather than a hope about load.
+
 ## 5. Database changes
 
 - Add a new file under `supabase/migrations/`; never edit a merged migration.
