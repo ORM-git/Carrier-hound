@@ -101,10 +101,14 @@ describe("seniorityExperience (checklist #16)", () => {
     expect(r.years.min).toBe(7);
     expect(r.years.max).toBeNull();
     expect(r.conflicts.some((c) => c.field === "years")).toBe(true);
+    // The invariant, asserted unconditionally: an assertion inside a condition that is false in the very case being
+    // tested reads as coverage without being any. These are the columns the job write actually carries.
     const cols = seniorityExperienceIngestColumns({ description });
-    if (cols.experience_years_min !== null && cols.experience_years_max !== null) {
-      expect(cols.experience_years_min).toBeLessThanOrEqual(cols.experience_years_max);
-    }
+    expect(cols.experience_years_min).toBe(7);
+    expect(cols.experience_years_max).toBeNull();
+    expect(
+      cols.experience_years_max === null || (cols.experience_years_min ?? 0) <= cols.experience_years_max,
+    ).toBe(true);
   });
 
   it("ignores a years figure above the junk ceiling", () => {
