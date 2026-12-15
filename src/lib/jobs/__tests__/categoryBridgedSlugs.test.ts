@@ -70,8 +70,31 @@ describe("mobile-dev is answered from the rows that exist", () => {
     ["operations", "Store Manager - Mobile, AL"],
     ["marketing", "Mobile Marketing Manager"],
     ["engineering", "Backend Engineer"],
+    // and it is a qualifier on a clinical, trades, field-service or product role before it is a platform. Measured
+    // live on 13 Dec: six of the 25 rows the chip served were these, because the old filter matched the bare word.
+    ["healthcare", "Mobile Phlebotomist - PRN"],
+    ["healthcare", "Mobile Nurse Practitioner/Physician Assistant"],
+    ["healthcare", "CASAC-T Counselor/Case Manager - Mobile Medication Unit"],
+    ["construction-trades", "Mobile Semi-Trailer Technician/Service Mechanic"],
+    ["construction-trades", "Field Service Technician - Mobile"],
+    ["product", "Sr Product Manager I - Fusus Mobile"],
+    // "mobile app" alone was still a qualifier: a product manager and a designer of a mobile app are not mobile devs
+    ["product", "Sr. Product Manager, Mobile App"],
+    ["design", "Product Designer - Mobile App"],
   ])("%s / %s must not belong", (category, title) => {
     expect(matchesCategorySpec({ category, title }, spec)).toBe(false);
+  });
+
+  it.each([
+    ["engineering", "Mobile App Developer"],
+    ["engineering", "Mobile Application Engineer"],
+    ["engineering", "Mobile App Engineer"],
+    // The plural forms are here because they are the one way this term list could take reach away rather than noise
+    // away: both matched the bare "mobile app" the list no longer carries, and a whole-word match does not reach them.
+    ["engineering", "Mobile Apps Developer"],
+    ["engineering", "Mobile Applications Engineer"],
+  ])("%s / %s belongs, because the role phrase is in the title", (category, title) => {
+    expect(matchesCategorySpec({ category, title }, spec)).toBe(true);
   });
 });
 

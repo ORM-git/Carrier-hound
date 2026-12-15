@@ -161,10 +161,21 @@ const PILL_CATEGORY_VALUES: Record<string, string[]> = {
  *
  * These two are answered instead from the rows that really exist, by whole-word title terms and nothing else. The
  * terms are deliberately specific: no bare "security" (that is every guard and every building) and no bare "mobile"
- * (that is "Mobile, AL" and "Mobile Home Sales"). Measured over all 681,276 active rows with these exact terms and
- * this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529 other), mobile-dev 799 (775 engineering,
- * 24 other), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or
- * Security Technician.
+ * (that is "Mobile, AL", "Mobile Home Sales", a Mobile Phlebotomist, a Mobile Semi-Trailer Technician and a nurse on a
+ * mobile medication unit). "mobile app" on its own was still a qualifier rather than a role - it matched "Sr. Product
+ * Manager, Mobile App" and "Product Designer - Mobile App" - so the mobile terms are role phrases only: mobile
+ * developer / engineer, app developer / engineer, application developer / engineer, plus the plural "apps" and
+ * "applications" forms - the match is whole-word, and those titles used to reach through the bare "mobile app" term.
+ * Measured over all 681,276 active rows with this exact matcher: cyber-security 4,680 rows (4,151 stored devops, 529
+ * other), mobile-dev 970 (807 engineering, 113 ai, 15 devops, 13 other, 12 marketing, 4 hr, 2 each sales, design and
+ * data), and zero physical-security rows - no Security Guard, Security Officer, Armed Security Floater or Security
+ * Technician.
+ *
+ * The count is a snapshot of 681,276 active rows taken on 13 Dec; a live recount will differ as ingest adds rows. The
+ * 113 ai and 12 marketing rows are titles that match a role phrase while stored in another category - an AI engineer
+ * whose title says mobile engineer - which is the matcher working as written, not a misroute. The earlier 799 was the
+ * nine-term list counted only in engineering + other, the same restricted basis as the cyber-security figure; the file
+ * never said which basis it was using, which is what made the two numbers look like a contradiction.
  *
  * This is a bridge, not a taxonomy: whether security and mobile become real selectable categories is the owner's
  * decision, and when he makes it these lists are what the ingest rules get.
@@ -176,8 +187,12 @@ const BRIDGED_SLUG_TERMS: Record<string, string[]> = {
     "security operations", "threat", "vulnerability", "red team", "blue team",
   ],
   "mobile-dev": [
-    "mobile developer", "mobile engineer", "mobile app", "ios developer", "ios engineer",
-    "android developer", "android engineer", "react native", "flutter",
+    "mobile developer", "mobile engineer", "mobile app developer", "mobile app engineer",
+    "mobile application developer", "mobile application engineer",
+    // The plural forms, because the term match is whole-word and the bare "mobile app" this list no longer carries used
+    // to reach them: without these, "Mobile Apps Developer" and "Mobile Applications Engineer" drop out of the chip.
+    "mobile apps developer", "mobile apps engineer", "mobile applications developer", "mobile applications engineer",
+    "ios developer", "ios engineer", "android developer", "android engineer", "react native", "flutter",
   ],
 };
 
