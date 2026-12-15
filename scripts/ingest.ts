@@ -11,6 +11,7 @@ import {
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
+import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -2787,6 +2788,21 @@ async function main() {
                 }
 
               // 1. Batch Insert ALL new items at once
+              if (toInsert.length > 0) {
+                // Drop the rows another identity already owns before the insert, in one lookup. Without this a
+                // single jobs_apply_url_unique conflict sends the whole batch to the row-by-row fallback below,
+                // which costs a round trip per row to discover what one query answers for the batch.
+                const ownedApplyUrls = await findOwnedApplyUrls(supabase, toInsert.map((r: any) => r.apply_url));
+                if (ownedApplyUrls.size > 0) {
+                  const kept = toInsert.filter((r: any) => !r.apply_url || !ownedApplyUrls.has(r.apply_url));
+                  const dropped = toInsert.length - kept.length;
+                  if (dropped > 0) {
+                    stats.duplicateSkipped = (stats.duplicateSkipped || 0) + dropped;
+                    console.log(`   \u21b7 [Duplicate Skipped] ${source.name}: ${dropped} of ${toInsert.length} row(s) already owned by another job (one lookup)`);
+                    toInsert.splice(0, toInsert.length, ...kept);
+                  }
+                }
+              }
               if (toInsert.length > 0) {
                 const { data: insertedRows, error: insErr } = await supabase
                   .from('jobs')
