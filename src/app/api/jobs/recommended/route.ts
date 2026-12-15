@@ -2329,6 +2329,12 @@ async function getHandler(
      * Cost, accounted for rather than hidden: one primary-key read, issued only when there IS an open row (signed-in
      * Free, demo recorded, page 1) - a request with no open row issues none, so the narrow Free path is unchanged.
      * It runs behind its own deadline and fails soft: a miss or a timeout leaves the card exactly as it is today.
+     *
+     * One correction, measured rather than assumed (independent review, 15 Dec): this read is NOT skipped when little
+     * time remains. withQueryBudget does skip below the floor, but this call passes cappedBy(now + FLOOR + budget), and
+     * cappedBy returns the uncapped deadline when the response ceiling is already inside the floor. In that case the
+     * read is still issued with its small budget and can finish up to that budget past the ceiling, after the deadline
+     * wrapper has already answered the reader. The effect is a wasted read, never a late page and never a 503.
      */
     let openRowLogoUrl: string | null = null;
     if (openRowId) {
@@ -2336,7 +2342,9 @@ async function getHandler(
       // budget; the cap is what actually bounds the wait, and it is the small number above.
       const logoDeadline = cappedBy(Date.now() + CONTINUATION_QUERY_FLOOR_MS + OPEN_ROW_LOGO_BUDGET_MS);
       const logoOutcome = await withQueryBudget(
-        supabaseAdmin.from("jobs").select("id, companies(logo_url)").eq("id", openRowId).maybeSingle(),
+        // Same visible-source rule as every other read of this table: the row already came from the filtered pool,
+        // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too.
+        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("id", openRowId).maybeSingle(),
         OPEN_ROW_LOGO_BUDGET_MS,
         logoDeadline,
       );
@@ -2448,6 +2456,9 @@ async function getHandler(
         comp_masked: false,
         companyDomain: row.companies?.domain || null,
         // The row's own company mark, read above for this one row only. Nothing else on the page is hydrated.
+        // Safe to drop the old `row.companies?.logo_url` fallback only because this branch runs for the one open Free
+        // row and nobody else: every other reader takes the Pro branch or the masked branch, so a later change to the
+        // gate that let another reader in here would have to bring its own mark with it.
         companyLogoUrl: openRowLogoUrl,
         logoUrl: openRowLogoUrl ?? row.logo_url ?? null,
         logo_url: openRowLogoUrl ?? row.logo_url ?? null,
