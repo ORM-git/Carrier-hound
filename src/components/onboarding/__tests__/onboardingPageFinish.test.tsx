@@ -9,7 +9,7 @@ import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { hasFirstJobsMarker } from "../onboardingMarkers";
 
 const USER_ID = "fixture-user-onboarding";
-const router = { replace: vi.fn(), push: vi.fn() };
+const router = { replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() };
 let search = new URLSearchParams();
 let completed = false;
 const track = vi.fn();
@@ -63,6 +63,7 @@ beforeEach(() => {
   sessionStorage.clear();
   router.push.mockReset();
   router.replace.mockReset();
+  router.prefetch.mockReset();
   track.mockReset();
   vi.mocked(markAccountOnboardingCompleted).mockClear();
   vi.mocked(saveUserPreferences).mockClear();
@@ -73,11 +74,21 @@ afterEach(() => {
 });
 
 describe("Onboarding page finish", () => {
+  it("warms the route it will land on, and does not navigate there by itself", async () => {
+    const fetchMock = vi.fn(async () => saveOk());
+    vi.stubGlobal("fetch", fetchMock);
+    render(<OnboardingPage />);
+    await waitFor(() => expect(router.prefetch).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
   it("first run: accepted save publishes the marker, tracks completion and goes to /jobs", async () => {
     const fetchMock = vi.fn(async () => saveOk());
     vi.stubGlobal("fetch", fetchMock);
     fireEvent.click(await reachFinish());
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    // The warm-up is present and is not a navigation: the finish path still writes its two records and lands on /jobs.
+    expect(router.prefetch).toHaveBeenCalledWith("/jobs");
     expect(hasFirstJobsMarker(USER_ID)).toBe(true);
     expect(track).toHaveBeenCalledWith("onboarding_completed", { path: "/onboarding" });
   });
