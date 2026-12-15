@@ -276,6 +276,20 @@ describe("a zero-row answer is never stored and never served", () => {
     }
   });
 
+  // The shapes above all carry explicit filters, and an explicit filter is what turns the underfill rule on
+  // (continuationPoolActive reduces to explicitFilters && matchedCount < pageSize), so the rule - not the write guard -
+  // is what refused to store them. Drop the filters and the rule never runs: a healthy empty answer for a reader with
+  // no filters reaches the write with underfillFilled false, which is the case the guard exists for.
+  it("an empty pool with no explicit filter is still not stored", async () => {
+    state.tables.jobs = [];
+    state.tables.jobs_public = [];
+    state.redisCalls = [];
+    const empty = await call("pageSize=3");
+    expect(empty.status).toBe(200);
+    expect(empty.body.jobs).toEqual([]);
+    expect(rankedSets()).toEqual([]);
+  });
+
   it("an empty entry already under the request's key is a miss, so the request serves its rows", async () => {
     const first = await call("pageSize=3");
     expect(first.body.jobs.length).toBeGreaterThan(0);
