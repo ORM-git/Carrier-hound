@@ -165,24 +165,3 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
-/** "A", "A and B", "A, B and C" - a list that ends where it should. */
-function joinLabels(labels: string[]): string {
-  if (labels.length <= 1) return labels[0] ?? "";
-  return `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-}
-
-/** The sentence a card or a list header shows for one row's relaxations. */
-export function relaxedReason(relaxations: readonly string[] | null | undefined): string | null {
-  // A row from a degraded read says that, in the same pill: the list was widened by a slow query, not by a filter the
-  // reader set, and the sentence has to be true about which of the two happened.
-  if (relaxations?.includes(DEGRADED_RELAXATION)) {
-    return "Shown because search was slow, so this list is wider than your filters";
-  }
-  const labels = rungLabels(relaxations);
-  if (labels.length === 0) return null;
-  // The one widening the reader chose rather than one we made for them, and it says exactly that.
-  if (relaxations!.length === 1 && relaxations![0] === SALARY_FLOOR_RELAXATION) {
-    return "Shown because you asked to see jobs below your salary floor";
-  }
-  return `Shown because your ${joinLabels(labels)} ${labels.length > 1 ? "filters were" : "filter was"} relaxed`;
-}
