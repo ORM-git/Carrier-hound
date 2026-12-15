@@ -3,6 +3,7 @@
 // Mocked Supabase only (same evaluation approach as route.test.ts); never a real database.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -106,6 +107,32 @@ const call = async (qs = "", token: string | null = "tok-free") => {
   return { status: res.status, body: await res.json() };
 };
 const ids = (body: any) => body.jobs.map((j: any) => j.id);
+// The cursor parser validates the row id, so a walk fixture needs real uuid ids or the cursor comes back unreadable and
+// every request after the first is page one again (which is exactly how a repeat looks in a test).
+const UID = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+// Owner, 15 Dec: the ladder steps one rung per batch, so a test about the ladder is a test about a walk. Each entry is
+// one request: the rows it served, the rung its cursor hands on, and what it promised.
+const walkBatches = async (qs = "", opts: { pageSize?: number; max?: number; token?: string } = {}) => {
+  const pageSize = opts.pageSize ?? 50;
+  const token = opts.token ?? "tok-free";
+  const out: Array<{ ids: string[]; relaxations: any[]; rung: string | null; hasNextPage: boolean }> = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < (opts.max ?? 8); i++) {
+    const url = `http://localhost/api/jobs/recommended?pageSize=${pageSize}&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const res = await GET(new Request(url, { headers: { Authorization: `Bearer ${token}` } }));
+    const body = await res.json();
+    out.push({
+      ids: body.jobs.map((j: any) => j.id),
+      relaxations: body.jobs.map((j: any) => j.tierProvenance?.relaxations ?? []),
+      rung: body.nextCursor ? (parseFeedTailCursor(body.nextCursor)?.rung ?? null) : null,
+      hasNextPage: Boolean(body.hasNextPage),
+    });
+    if (!body.nextCursor) break;
+    cursor = body.nextCursor;
+  }
+  return out;
+};
+
 
 beforeAll(async () => {
   Object.assign(process.env, {
@@ -204,38 +231,43 @@ describe("a slow strict pool still continues", () => {
 describe("flag on", () => {
   beforeEach(() => { process.env.TIER_CONTINUATION_ENABLED = "true"; });
 
-  it("continues past the exhausted strict pool without widening the category, one filter at a time, with provenance", async () => {
-    const { status, body } = await call();
+  it("the strict page is strict, and the cursor is what carries the ladder past the exhausted pool", async () => {
+    // Owner, 15 Dec, via main: one relaxed rung per batch, and the rung lives in the cursor. Page one is the
+    // strict pool and nothing else - no rung query runs to fill it - and the cursor it hands back names the rung the
+    // next request walks. The cascade this replaces put job type, category and country on one page.
+    const qs = "&category=engineering&jobType=full-time&country_code=IN";
+    const strictRow = job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(base).toISOString(), created_at: new Date(base).toISOString() });
+    const partRow = job(UID(2), { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time", posted_at: new Date(base - 60_000).toISOString(), created_at: new Date(base - 60_000).toISOString() });
+    state.tables.jobs = [strictRow, partRow];
+    state.tables.jobs_public = state.tables.jobs;
+    const { status, body } = await call(qs);
     expect(status).toBe(200);
-    // One strict pool read, then the strict continuation that proves those filters are finished (owner 14 Dec:
-    // the pool is a cap, not an ending), then +other_countries (worldwide remote only: the on-site US rows stay
-    // out), then the terminal continuation that keeps the list going instead of ending (owner 13 Dec). No +role read
-    // here: this request sets no category filter, and a rung never relaxes something the reader did not ask for.
-    expect(state.jobQueries).toBe(4);
-    const prov = body.jobs.map((j: any) => [j.id, j.tierProvenance.tier, j.tierProvenance.relaxations]);
-    expect(prov.slice(0, 2).map((p: any) => p[1])).toEqual([0, 0]);
-    expect(ids(body)).not.toContain("t2-in-sales");
-    // Owner 9 Dec: the other-countries tier is worldwide/open remote only - an on-site US row never widens in.
-    expect(ids(body)).not.toContain("t1-us-frontend");
-    expect(ids(body)).not.toContain("t2-us-sales");
+    expect(ids(body)).toEqual([UID(1)]);
+    expect(body.jobs[0].tierProvenance).toEqual({ tier: 0, relaxations: [] });
+    expect(body.relaxed).toBeUndefined();
+    expect(parseFeedTailCursor(body.nextCursor)?.rung).toBe("job_type");
     expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows carry the claim
+    // And the batch after it serves the job-type rows, marked, and nothing from a later rung.
+    const walk = await walkBatches(qs);
+    expect(walk[1].ids).toEqual([UID(2)]);
+    expect(walk[1].relaxations).toEqual([["job_type"]]);
   });
 
   it("explicit filter-bar country relaxes only at the last tier: other countries, worldwide remote only (owner 9 Dec)", async () => {
-    const WW = job("t7-ww-frontend", { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US" });
-    const ONSITE = job("t7-onsite-frontend", { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB" });
-    state.tables.jobs = [...state.tables.jobs, WW, ONSITE];
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const home = job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(0), created_at: at(0) });
+    const WW = job(UID(2), { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US", posted_at: at(1), created_at: at(1) });
+    const ONSITE = job(UID(3), { title: "Frontend Developer", location: "London, UK", country_code: "GB", country: "GB", posted_at: at(2), created_at: at(2) });
+    state.tables.jobs = [home, WW, ONSITE];
     state.tables.jobs_public = state.tables.jobs;
-    const { body } = await call("&country_code=IN");
-    // Country still opens last, and only to worldwide/open-remote rows. t2-in-sales does not arrive because this
-    // request sets no category filter, so there is no role rung to step - not because the category cannot open.
-    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual(
-      expect.arrayContaining([["t7-ww-frontend", ["other_countries"]]]),
-    );
-    expect(ids(body)).not.toContain("t2-in-sales");
-    expect(ids(body)).not.toContain("t7-onsite-frontend");
-    expect(ids(body)).not.toContain("t1-us-frontend");
-    expect(ids(body)).not.toContain("t2-us-sales");
+    // Country is the only rung this reader has, so the walk reaches it in its own batch and only then.
+    const walk = await walkBatches("&country_code=IN");
+    expect(walk[0].ids).toEqual([UID(1)]);
+    expect(walk[0].rung).toBe("other_countries");
+    expect(walk[1].ids).toEqual([UID(2)]);
+    expect(walk[1].relaxations).toEqual([["other_countries"]]);
+    // Worldwide/open remote only: an on-site row never widens in, at any rung (row 71 T7).
+    expect(walk.flatMap((b) => b.ids)).not.toContain(UID(3));
   });
 
   it("paging spans tiers with no duplicates or gaps", async () => {
@@ -274,71 +306,56 @@ describe("flag on", () => {
 describe("settled 14 Dec: the category opens last but one, and only after everything softer", () => {
   it("category + job type: the job type opens first, then the category, and the off-category row arrives last", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
-    const strict = job("o0-full", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
-    const partTime = job("o1-part", { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
-    const sales = job("o2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(0), created_at: at(0) });
+    const partTime = job(UID(2), { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time", posted_at: at(1), created_at: at(1) });
+    const sales = job(UID(3), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", posted_at: at(2), created_at: at(2) });
     state.tables.jobs = [strict, partTime, sales];
     state.tables.jobs_public = state.tables.jobs;
-    const { body } = await call("&category=engineering&jobType=full-time&country_code=IN");
-    // The screenshot defect was the category being the FIRST rung on 11 Dec, so Sales arrived at row seven. Settled
-    // 14 Dec: the category is a rung again, but second to last. The job type gives way first, the category only after
-    // it, and the off-category row arrives at that rung carrying both relaxations - so it can never appear as if it
-    // were a match for the category the reader picked.
-    expect(body.jobs.map((j: any) => [j.id, j.tierProvenance.relaxations])).toEqual([
-      ["o0-full", []],
-      ["o1-part", ["job_type"]],
-      // The tier contract's key for a category relaxation is `role`, and each tier's rows name their own rung.
-      ["o2-sales", ["role"]],
-    ]);
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role"], labels: ["Job type", "Category"] });
+    // Settled 14 Dec: the category is a rung, but second to last. Owner, 15 Dec: one rung per batch, so the order is
+    // read from the walk - the job type gives way first, the category only after it, and the off-category row arrives
+    // in its own batch carrying the relaxation, never as if it were a match for the category the reader picked.
+    const walk = await walkBatches("&category=engineering&jobType=full-time&country_code=IN");
+    expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)], [UID(3)]]);
+    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["role"]]]);
+    expect(walk.map((b) => b.rung)).toEqual(["job_type", "role", null]);
   });
 
   it("a category chip with nothing softer keeps its own rows first, then widens once, labelled", async () => {
     // This reader has a category chip and nothing else, so the category is the only rung. Its own rows come first and
-    // the off-category row arrives only after they run out, at its own rung, carrying the relaxation. That is the
+    // the off-category row arrives only after they run out, in its own batch, carrying the relaxation. That is the
     // difference from 11 Dec, when the category was the first rung and engineering jobs answered a Design search from
     // row seven: the order is now last, and the row says why it is there.
     process.env.TIER_CONTINUATION_ENABLED = "true";
-    const strict = job("g0-eng", { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN" });
-    const offCategory = job("g1-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN" });
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(0), created_at: at(0) });
+    const offCategory = job(UID(2), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", posted_at: at(1), created_at: at(1) });
     state.tables.jobs = [strict, offCategory];
     state.tables.jobs_public = state.tables.jobs;
-    const { status, body } = await call("&category=engineering", "tok-user-no-answers");
-    expect(status).toBe(200);
-    expect(ids(body)).toEqual(["g0-eng", "g1-sales"]);
-    expect(body.jobs.map((j: any) => j.tierProvenance)).toEqual([
-      { tier: 0, relaxations: [] },
-      { tier: 1, relaxations: ["role"] },
-    ]);
-    expect(body.relaxed).toEqual({ rungs: ["role"], labels: ["Category"] });
+    const walk = await walkBatches("&category=engineering", { token: "tok-user-no-answers" });
+    expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)]]);
+    expect(walk[0].relaxations).toEqual([[]]);
+    expect(walk[1].relaxations).toEqual([["role"]]);
+    expect(walk[0].rung).toBe("role");
+    expect(walk[1].rung).toBeNull();
   });
 
   it("his own set's shape - marketing + IN + full-time: one batch per rung, named, and country only after category", async () => {
     // The filter set from the owner's own screenshot (Marketing & Growth, India, full-time), rebuilt from fixtures so
-    // the batch order is visible without the database. Each row is the first of its batch and carries the rung that
-    // let it in: strict first, then job type, then category, then country. If the country ever came before the
-    // category, this order changes and the test fails.
+    // the batch order is visible without the database. One rung a batch: strict, job type, category, country. If the
+    // country ever came before the category, this order changes and the test fails.
     process.env.TIER_CONTINUATION_ENABLED = "true";
-    const strict = job("h0-strict", { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "full-time" });
-    const otherType = job("h1-part", { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time" });
-    const offCategory = job("h2-sales", { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", job_type: "full-time" });
-    const outOfCountry = job("h3-ww", { title: "Growth Marketer", category: "marketing", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US", job_type: "full-time" });
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = job(UID(1), { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "full-time", posted_at: at(0), created_at: at(0) });
+    const otherType = job(UID(2), { title: "Growth Marketer", category: "marketing", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time", posted_at: at(1), created_at: at(1) });
+    const offCategory = job(UID(3), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", job_type: "full-time", posted_at: at(2), created_at: at(2) });
+    const outOfCountry = job(UID(4), { title: "Growth Marketer", category: "marketing", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US", job_type: "full-time", posted_at: at(3), created_at: at(3) });
     state.tables.jobs = [strict, otherType, offCategory, outOfCountry];
     state.tables.jobs_public = state.tables.jobs;
-    const { status, body } = await call("&category=marketing&country_code=IN&jobType=full-time");
-    expect(status).toBe(200);
-    // The rows are served in score order, not in batch order (owner, 13 Dec: every row shows its number and the page
-    // is ordered by it), so the batch a row came from is read from its tier, and the batch ORDER is read from the
-    // plan. That is the property that matters: the country's tier number is higher than the category's, so the
-    // country could not have given way before the category did.
-    const tierOf = (id: string) => body.jobs.find((j: any) => j.id === id).tierProvenance;
-    expect(tierOf("h0-strict")).toEqual({ tier: 0, relaxations: [] });
-    expect(tierOf("h1-part")).toEqual({ tier: 1, relaxations: ["job_type"] });
-    expect(tierOf("h2-sales")).toEqual({ tier: 2, relaxations: ["role"] });
-    expect(tierOf("h3-ww")).toEqual({ tier: 3, relaxations: ["other_countries"] });
-    expect(tierOf("h2-sales").tier).toBeLessThan(tierOf("h3-ww").tier);
-    // The declared order, which is the batch order: job type, then the category, then the country.
-    expect(body.relaxed).toEqual({ rungs: ["job_type", "role", "other_countries"], labels: ["Job type", "Category", "Country"] });
+    const walk = await walkBatches("&category=marketing&country_code=IN&jobType=full-time");
+    expect(walk.map((b) => b.ids)).toEqual([[UID(1)], [UID(2)], [UID(3)], [UID(4)]]);
+    expect(walk.map((b) => b.relaxations)).toEqual([[[]], [["job_type"]], [["role"]], [["other_countries"]]]);
+    expect(walk.map((b) => b.rung)).toEqual(["job_type", "role", "other_countries", null]);
   });
 
   it("ladder off: the same request is the strict page only, and no row claims a relaxation", async () => {
@@ -462,7 +479,11 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
   // Owner 14 Dec, his words: "Wo niche nhi jaa rha he". Measured signed in on marketing + IN + full-time: page 1 served
   // 25, page 2 served 22 and answered hasNextPage false with no cursor, while the same position on the offset path
   // served a full 25 and kept going. A short cursor page was being read as the end of the feed.
-  it("a short cursor page carries on in the terminal state instead of ending the feed", async () => {
+  it("a short cursor page ends short and hands the ladder on instead of filling itself", async () => {
+    // Owner 14 Dec: "Wo niche nhi jaa rha he". Measured signed in on marketing + IN + full-time: page 2 served 22 and
+    // answered hasNextPage false with no cursor. Owner, 15 Dec: a page that underfills ends short and the rung it hands
+    // on rides in its cursor - it does not borrow the next rung to fill itself, and it does not fall through to the
+    // all-filters-dropped terminal read.
     const strict = Array.from({ length: 35 }, (_, i) =>
       job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
     );
@@ -480,21 +501,25 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
 
     const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
     const secondBody = await second.json();
-    // The strict filters have 10 rows left below the anchor; the page continues past them rather than ending at ten.
-    expect(secondBody.jobs.length).toBe(25);
+    // Ten strict rows left below the anchor: the page is those ten, short, and the cursor says the category rung is next.
+    expect(secondBody.jobs).toHaveLength(10);
     expect(secondBody.hasNextPage).toBe(true);
-    expect(secondBody.nextCursor).toBeTruthy();
-    // The rows past the strict ones are marked with what gave way, never served as strict matches - and the settled
-    // ladder is the only vocabulary used: work model is never named, because it stopped being a rung (owner, 13 Dec).
-    const relaxedHeader = second.headers.get("x-cm-relaxed") || "";
-    expect(relaxedHeader).toBeTruthy();
-    expect(relaxedHeader).not.toContain("work_model");
+    expect(parseFeedTailCursor(secondBody.nextCursor)?.rung).toBe("role");
+    for (const j of secondBody.jobs) expect(j.tierProvenance.relaxations).toEqual([]);
     // And nothing already served comes back.
     const served = new Set(firstBody.jobs.map((j: any) => j.id));
     expect(secondBody.jobs.some((j: any) => served.has(j.id))).toBe(false);
+
+    // The batch after it is the category rung and nothing else, and it is the last rung, so it ends.
+    const third = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(secondBody.nextCursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
+    const thirdBody = await third.json();
+    expect(thirdBody.jobs).toHaveLength(20);
+    for (const j of thirdBody.jobs) expect(j.tierProvenance.relaxations).toEqual(["role"]);
+    expect(thirdBody.nextCursor).toBeFalsy();
+    expect(thirdBody.hasNextPage).toBe(false);
   });
 
-  it("a genuinely exhausted set still reports the end", async () => {
+  it("a genuinely exhausted set reports the end, and it does not promise a rung that has nothing", async () => {
     const small = Array.from({ length: 30 }, (_, i) =>
       job(`00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }),
     );
@@ -505,7 +530,9 @@ describe("owner 14 Dec: the client's cursor is the anchor, not the page number",
     const cursor = firstBody.nextCursor as string;
     const second = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=2&cursor=${encodeURIComponent(cursor)}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
     const secondBody = await second.json();
-    // Five rows left, nothing behind them: the feed ends honestly rather than promising a page that does not exist.
+    // Five rows left and the category rung behind them is empty. The page is those five, short, and it ends: it does not
+    // hand on a rung that has nothing, because the page after it would be an empty page in the middle of a feed - which
+    // a reader cannot tell from a broken list (owner, 15 Dec, measured as a dead sentinel on a clean build).
     expect(secondBody.jobs).toHaveLength(5);
     expect(secondBody.hasNextPage).toBe(false);
     expect(secondBody.nextCursor).toBeFalsy();
@@ -555,22 +582,26 @@ describe("owner 14 Dec: the terminal state is read by the cursor too, so the lis
     state.tables.jobs_public = state.tables.jobs;
   });
 
-  it("a cursor at the end of the strict rows continues into the terminal state, marked, and does not repeat", async () => {
-    const lastStrict = encodeURIComponent(`t1|${rowAt(29)}|${uuid(29)}`);
-    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=9&cursor=${lastStrict}&category=engineering`, { headers: { Authorization: "Bearer tok-free" } }));
-    const body = await res.json();
-    expect(res.status).toBe(200);
-    // Rows from the other category, which the ladder had to widen to, and nothing the reader already had.
-    expect(body.jobs.length).toBeGreaterThan(0);
-    expect(body.jobs.map((j: any) => j.id)).toEqual(otherCategory.slice(0, body.jobs.length).map((j) => j.id));
-    for (const j of body.jobs) {
+  it("a cursor at the end of the strict rows hands the ladder on instead of ending the list", async () => {
+    // Owner, 15 Dec: the cursor carries the rung, and a hand-built cursor is no longer a cursor at all - an unsigned one
+    // reads as "no cursor" (there is a test for that), so this walks with the cursors the route actually mints.
+    const url = "http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(first.jobs).toHaveLength(25);
+    const second = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(first.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    // The strict rows left below the anchor, a short page, and the category rung handed on in the cursor.
+    expect(second.jobs).toHaveLength(5);
+    expect(parseFeedTailCursor(second.nextCursor)?.rung).toBe("role");
+    const third = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(second.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(third.jobs.length).toBeGreaterThan(0);
+    for (const j of third.jobs) {
       expect(j.tierProvenance.relaxations).toContain("role");
       expect(j.tierProvenance.tier).toBeGreaterThan(0);
     }
-    expect(body.relaxed?.rungs).toContain("role");
-    // A fresh anchor, so the next request walks forward instead of re-reading this window.
-    expect(body.nextCursor).toBeTruthy();
-    expect(body.nextCursor).not.toBe(decodeURIComponent(lastStrict));
+    expect(third.relaxed?.rungs).toContain("role");
+    // Nothing already served comes back.
+    const seen = new Set([...first.jobs, ...second.jobs].map((j: any) => j.id));
+    expect(third.jobs.some((j: any) => seen.has(j.id))).toBe(false);
   });
 });
 
@@ -640,5 +671,155 @@ describe("owner 14 Dec: a terminal read that could not run is not the end of the
     expect(secondBody.nextCursor).not.toBe(cursor);
     const served = new Set(firstBody.jobs.map((j: any) => j.id));
     expect(secondBody.jobs.some((j: any) => served.has(j.id))).toBe(false);
+  });
+});
+
+// Owner, 15 Dec, via main, the rule that replaces the cascade: one relaxed rung per batch, in order, never skipping,
+// and a page that underfills ends short rather than borrowing the next rung. The rung lives server-side and only in the
+// cursor: no cursor means the strict first rung, and there is no client-echoed rung (a rung the client could send
+// back would serve rows outside the reader's filters to anyone who can edit a query string). A short page is normal on
+// this feed, so length is never what steps the ladder - the rung in the cursor is.
+describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", () => {
+  const rowAt = (i: number) => new Date(base - i * 60_000).toISOString();
+  const uuid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+  const walk = async (qs: string, cursor?: string | null) => {
+    const url = `http://localhost/api/jobs/recommended?pageSize=2&page=1${qs}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+    const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
+    return { res, body: await res.json() };
+  };
+  const rungsOnPage = (body: any) => Array.from(new Set(body.jobs.flatMap((j: any) => j.tierProvenance?.relaxations ?? [])));
+
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const strict = [job(uuid(0), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: rowAt(0), created_at: rowAt(0) })];
+    const otherType = [1, 2, 3].map((i) => job(uuid(i), { title: "Frontend Developer", location: "Pune, India", country_code: "IN", country: "IN", job_type: "part-time", posted_at: rowAt(i), created_at: rowAt(i) }));
+    const offCategory = [4, 5, 6].map((i) => job(uuid(i), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", posted_at: rowAt(i), created_at: rowAt(i) }));
+    // The other-countries rung is worldwide-open remote only (row 71 T7), so its rows have to be that shape.
+    const outOfCountry = [7, 8].map((i) => job(uuid(i), { title: "Frontend Developer", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide", country_code: "US", country: "US", posted_at: rowAt(i), created_at: rowAt(i) }));
+    state.tables.jobs = [...strict, ...otherType, ...offCategory, ...outOfCountry];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+
+  it("walks strict, job type, category, country - one rung a batch, in order, and never mixes two", async () => {
+    const qs = "&category=engineering&jobType=full-time&country_code=IN";
+    const seen: string[] = [];
+    const batches: Array<{ rung: string | null; served: string[]; rungs: string[]; short: boolean }> = [];
+    let cursor: string | null = null;
+    for (let i = 0; i < 8; i++) {
+      const { body } = await walk(qs, cursor);
+      seen.push(...body.jobs.map((j: any) => j.id));
+      const parsed = body.nextCursor ? parseFeedTailCursor(body.nextCursor) : null;
+      batches.push({ rung: parsed?.rung ?? null, served: body.jobs.map((j: any) => j.id), rungs: rungsOnPage(body), short: body.jobs.length < 2 });
+      if (!body.nextCursor) break;
+      cursor = body.nextCursor;
+    }
+    // Every batch serves rows from at most ONE rung, and the order is the settled ladder's: job type, category, country.
+    for (const b of batches) expect(b.rungs.length).toBeLessThanOrEqual(1);
+    const order = batches.flatMap((b) => b.rungs);
+    expect(order).toEqual(["job_type", "job_type", "role", "role", "other_countries"]);
+    // Nothing served twice across the whole walk.
+    expect(new Set(seen).size).toBe(seen.length);
+    // The strict batch is strict, and it hands the ladder on rather than borrowing the job-type row into itself.
+    expect(batches[0].served).toEqual([uuid(0)]);
+    expect(batches[0].rungs).toEqual([]);
+    expect(batches[0].rung).toBe("job_type");
+    // A page that underfills ends short: the batch that ran out of job-type rows served one row and still promised the
+    // category rung, instead of filling the page with an off-category row.
+    const shortBatch = batches.find((b) => b.short && b.rungs[0] === "job_type")!;
+    expect(shortBatch.served).toHaveLength(1);
+    expect(shortBatch.rung).toBe("role");
+    // The last rung either fills or ends: here it ends, with no cursor and no promise.
+    const last = batches[batches.length - 1];
+    expect(last.rungs).toEqual(["other_countries"]);
+    expect(last.rung).toBeNull();
+  });
+
+  it("the rung is in the cursor and nowhere else: a cold request with no cursor starts strict, whatever rung it names", async () => {
+    const qs = "&category=engineering&jobType=full-time&country_code=IN";
+    const first = await walk(qs, null);
+    const firstRung = parseFeedTailCursor(first.body.nextCursor)?.rung;
+    expect(firstRung).toBe("job_type");
+    // A rung sent as a query parameter is not a rung: the cursor is the only carrier.
+    const forged = await walk(`${qs}&rung=role`, null);
+    expect(rungsOnPage(forged.body)).toEqual([]);
+    expect(forged.body.jobs.map((j: any) => j.id)).toEqual([uuid(0)]);
+  });
+});
+
+// Owner, 14 Dec: the chain must not shorten because a read was slow. The rung read is what decides whether the list goes
+// on now that the all-filters-dropped fill is gone (owner, 15 Dec: one rung per batch), so its failure keeps the walk
+// where it is - a cursor carrying the rung it could not read - instead of ending the feed on a read that ran out.
+// This coverage moved here from route.test.ts, whose Supabase stand-in does not apply a keyset, so a cursor page there
+// cannot show whether the walk advanced.
+describe("a rung read that does not answer", () => {
+  it("says the page is degraded, and a page with nothing in hand ends the list rather than asking again", async () => {
+    // Owner, 14 Dec: the chain must not shorten because a read was slow - but owner, 15 Dec, a page that served nothing
+    // is the end of the list, not a cursor the client cannot tell from a new one. The rung read is what decides whether
+    // the list goes on now that the all-filters-dropped fill is gone, so its failure is tested here: the body says the
+    // page is degraded, and the answer is the end rather than a re-serve. Coverage moved from route.test.ts, whose
+    // Supabase stand-in does not apply a keyset, so a cursor page there could not show what happened at all.
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    const strict = [UID(1), UID(2)].map((id, i) => job(id, { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(i), created_at: at(i) }));
+    const design = [UID(3), UID(4)].map((id, i) => job(id, { title: "Designer", category: "design", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(10 + i), created_at: at(10 + i) }));
+    state.tables.jobs = [...strict, ...design];
+    state.tables.jobs_public = state.tables.jobs;
+    const url = "http://localhost/api/jobs/recommended?pageSize=50&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1), UID(2)]);
+    const cursor = first.nextCursor as string;
+    expect(parseFeedTailCursor(cursor)?.rung).toBe("role");
+
+    ladderTail.fail = true;
+    let failed: any;
+    try {
+      failed = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    } finally {
+      ladderTail.fail = false;
+    }
+    // Nothing in hand and the read did not answer: the page says so, and it does not hand back a cursor that would be
+    // the one it was given (which a client cannot tell from a new one) - it ends.
+    expect(failed.jobs).toHaveLength(0);
+    expect(failed.degraded).toBe("tail-unavailable");
+    expect(failed.nextCursor).toBeUndefined();
+    expect(failed.hasNextPage).toBe(false);
+    // The rows are still there for the next load: a fresh request from the first cursor serves the rung.
+    const again = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(again.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
+    for (const j of again.jobs) expect(j.tierProvenance.relaxations).toEqual(["role"]);
+  });
+});
+
+// Owner, 15 Dec, via main, after the keeper forged one by hand: a reader can take a server-minted strict cursor, edit its
+// last field, and be served rows from a rung they never walked. The jobs are public so nothing leaks, but the ladder
+// exists to control how far the feed widens and how fast, and an editable cursor controls nothing. The rung has to be
+// signed, and a cursor that fails verification has to be treated exactly like no cursor at all.
+describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
+  it("a hand-edited rung falls back to strict, and says nothing about why", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const at = (i: number) => new Date(base - i * 60_000).toISOString();
+    // One strict row against a page of two, so the honest page is short and its cursor carries the rung it hands on.
+    const strictRows = [job(UID(1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: at(0), created_at: at(0) })];
+    const offCategory = job(UID(3), { title: "Account Executive", category: "sales", location: "Mumbai, India", country_code: "IN", country: "IN", posted_at: at(10), created_at: at(10) });
+    state.tables.jobs = [...strictRows, offCategory];
+    state.tables.jobs_public = state.tables.jobs;
+    const url = "http://localhost/api/jobs/recommended?pageSize=2&page=1&category=engineering";
+    const first = await (await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }))).json();
+    expect(first.jobs.map((j: any) => j.id)).toEqual([UID(1)]);
+    const honest = parseFeedTailCursor(first.nextCursor)!;
+    expect(honest.rung).toBe("role");
+
+    // A strict cursor, minted by the server, with the rung field bolted on by hand.
+    const forged = encodeFeedTailCursor({ at: honest.at, id: honest.id }) + "|role";
+    const res = await GET(new Request(`${url}&cursor=${encodeURIComponent(forged)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    // Treated as no cursor: the strict batch, and the off-category row is nowhere near it.
+    expect(body.jobs.map((j: any) => j.id)).not.toContain(UID(3));
+    expect(body.relaxed).toBeUndefined();
+    for (const j of body.jobs) expect(j.tierProvenance.relaxations).toEqual([]);
+    // And the response says nothing that would tell a prober which part failed.
+    expect(body.error).toBeUndefined();
+    expect(body.degraded).toBeUndefined();
   });
 });

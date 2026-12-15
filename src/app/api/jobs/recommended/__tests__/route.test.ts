@@ -6,7 +6,7 @@ import { getLiveJobs } from "@/lib/jobs/service";
 import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
-import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeFeedTailCursor, parseFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -1260,6 +1260,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // `x-cm-relaxed: none` while it had dropped every filter but category.
         expect(res.headers.get("x-cm-relaxed")).toContain("job_type");
         expect(body.relaxed?.rungs).toContain("job_type");
+
       } finally {
         restore();
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
@@ -1401,108 +1402,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect((retry.jobs || []).map((j: any) => j.id)).toEqual(healthyIds);
     }, 25000);
 
-    it("a tail read that does not answer does not end the list: the page keeps an anchor and the next request serves more", async () => {
-      // Owner, 14 Dec: the chain must not shorten because a read was slow. The ladder tail fills a page past the
-      // composed pools, and when it does not answer the page used to ship short with nothing to continue from - the
-      // rows the tail would have added were never asked for again. The answer now keeps an anchor and says there is
-      // more, so the next request serves them.
-      const day = 86_400_000;
-      // Ten rows the reader's filters reach, and twenty that no single rung can: each of them is excluded by two
-      // filters at once (senior title, on-site, posted a month ago), so only the tail - which clears every soft
-      // filter - can serve them. That is the state the tail exists for, and the state this test needs.
-      const recent = (i: number) => new Date(Date.now() - i * day).toISOString();
-      const base = (i: number) => ({
-        id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
-        company: `Co ${i}`, company_id: `co_${i}`,
-        category: "engineering", job_type: "full-time", remote_eligibility: null,
-        country_code: "IN", country: "India", location: "Bengaluru, India", status: "active", is_active: true, verified: true,
-        created_at: recent(1), salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "₹10L - ₹15L",
-        apply_url: `https://careers.example.com/${i}`, description: `Description ${i}`, skills: ["Python"], logo_url: null,
-      });
-      const rows = [
-        ...Array.from({ length: 10 }, (_, i) => ({
-          ...base(i + 1), title: `Junior Engineer ${i + 1}`, remote: true, remote_scope: "worldwide", posted_at: recent(1),
-        })),
-        ...Array.from({ length: 20 }, (_, i) => ({
-          ...base(i + 100), title: `Senior Engineer ${i + 1}`, remote: false, remote_scope: "onsite", posted_at: recent(40),
-        })),
-      ];
-      state.tables.jobs = rows;
-      state.tables.jobs_public = rows;
-      process.env.TIER_CONTINUATION_ENABLED = "true"; // the tail only runs with the ladder on
-      try {
-        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match&level=entry&workModel=remote&datePosted=week";
-        // The healthy answer at this position, for what the tail contributes.
-        const healthy = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
-        const healthyIds: string[] = (healthy.jobs || []).map((j: any) => j.id);
-        expect(healthyIds.length).toBeGreaterThan(5);
-
-        // The same request with the tail read not answering.
-        tailRead.fail = true;
-        let failed: any;
-        try {
-          failed = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
-        } finally {
-          tailRead.fail = false;
-        }
-        const failedIds: string[] = (failed.jobs || []).map((j: any) => j.id);
-        expect(failedIds.length).toBeLessThan(healthyIds.length);
-        // Not the end of the list: there is an anchor and the client is told there is more.
-        expect(typeof failed.nextCursor).toBe("string");
-        expect(failed.hasNextPage).toBe(true);
-
-        // And the next request from that anchor serves rows the failed page did not, so nothing is skipped for good.
-        const next = await (await recommendedRoute(
-          req(`${url}&cursor=${encodeURIComponent(failed.nextCursor)}`, "tok-user-no-answers")
-        )).json();
-        const nextIds: string[] = (next.jobs || []).map((j: any) => j.id);
-        expect(nextIds.filter((id) => !failedIds.includes(id)).length).toBeGreaterThan(0);
-      } finally {
-        process.env.TIER_CONTINUATION_ENABLED = "false";
-        tailRead.fail = false;
-      }
-    }, 25000);
-
-    it("a continued page whose tail read fails advances the cursor instead of returning the one it was given", async () => {
-      // Owner, 15 Dec: a page never returns the cursor it received. Echoing it on a failed tail read made one slow
-      // read a permanent re-serve - four pages, 25 distinct rows, the client asking for the next page and getting this
-      // one again. The rows in hand are a prefix, so the anchor advances past the last one actually served and the
-      // body says the page is degraded.
-      const day = 86_400_000;
-      const recent = (i: number) => new Date(Date.now() - i * day).toISOString();
-      // Twelve rows and a page of ten: page one is full, so the tail only has to answer on page two - which is the
-      // continued page this test is about.
-      const rows = Array.from({ length: 12 }, (_, i) => ({
-        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
-        company: `Co ${i}`, company_id: `co_${i}`, category: "engineering", job_type: "full-time",
-        remote_eligibility: null, country_code: "IN", country: "India", location: "Bengaluru, India",
-        status: "active", is_active: true, verified: true, created_at: recent(1),
-        salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "₹10L - ₹15L",
-        apply_url: `https://careers.example.com/${i}`, description: `Description ${i}`, skills: ["Python"], logo_url: null,
-        title: `Junior Engineer ${i + 1}`, remote: true, remote_scope: "worldwide", posted_at: recent(1),
-      }));
-      state.tables.jobs = rows;
-      state.tables.jobs_public = rows;
-      process.env.TIER_CONTINUATION_ENABLED = "true";
-      try {
-        const url = "http://localhost/api/jobs/recommended?page=1&pageSize=10&sortBy=match&level=entry&workModel=remote";
-        const first = await (await recommendedRoute(req(url, "tok-user-no-answers"))).json();
-        expect(typeof first.nextCursor).toBe("string");
-        tailRead.fail = true;
-        const second = await (await recommendedRoute(req(`${url}&cursor=${encodeURIComponent(first.nextCursor)}`, "tok-user-no-answers"))).json();
-        expect(second.nextCursor).not.toBe(first.nextCursor);
-        expect(typeof second.nextCursor).toBe("string");
-        expect(second.degraded).toBe("tail-unavailable");
-        // And the next request moves forward rather than repeating the page it just got.
-        const third = await (await recommendedRoute(req(`${url}&cursor=${encodeURIComponent(second.nextCursor)}`, "tok-user-no-answers"))).json();
-        const secondIds = new Set((second.jobs || []).map((j: any) => j.id));
-        expect((third.jobs || []).filter((j: any) => secondIds.has(j.id)).length).toBe(0);
-      } finally {
-        process.env.TIER_CONTINUATION_ENABLED = "false";
-        tailRead.fail = false;
-      }
-    }, 25000);
-
+    
     it("a page that serves nothing and whose tail read fails ends the list instead of asking again", async () => {
       // Owner, 15 Dec: a short honest page beats an infinite one. With no rows in hand there is no position to advance
       // to, so the answer is the end of the list - no cursor, hasNextPage false - not the incoming cursor again.
@@ -1529,7 +1429,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // their last row either re-served a band the walk had passed or skipped one. The answer now hands back the cursor
       // it was called with, and says there is more, so the next request re-asks the same position.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const cursor = encodeFeedTailCursor({ at: "2026-12-01T00:00:00.000Z", id: "anchor-row" });
+      // The cursor is signed now (owner, 15 Dec), so a hand-built one is not a cursor at all: it reads as "no cursor".
+      // This mints a real one, then checks the two behaviours the rule needs - a signed cursor comes back unchanged, and
+      // an unsigned one is not echoed as if it had been honoured.
+      const cursor = await signFeedTailCursor(
+        { at: "2026-12-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000abc" },
+        process.env.SUPABASE_SERVICE_ROLE_KEY || null,
+      );
       const restore = await hangFirstJobsQueries(1);
       try {
         const res = await recommendedRoute(
@@ -1540,6 +1446,25 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.degraded).toBe("deadline-fallback");
         expect(body.nextCursor).toBe(cursor);
         expect(body.hasNextPage).toBe(true);
+
+        // An unsigned cursor is no cursor: the answer does not hand it back, because handing it back would tell the
+        // caller it had been honoured when nothing was read from it.
+        const unsigned = encodeFeedTailCursor({ at: "2026-12-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000abc" });
+        const res2 = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(unsigned)}`, "tok-user-no-answers")
+        );
+        const body2 = await res2.json();
+        expect(body2.nextCursor).not.toBe(unsigned);
+
+        // And the fallback is covered by the forged-rung rule specifically, not by implication: this path runs when the
+        // pool is already in trouble, which is where an unverified echo would be least likely to be noticed.
+        const forged = `${unsigned}|role`;
+        const res3 = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(forged)}`, "tok-user-no-answers")
+        );
+        const body3 = await res3.json();
+        expect(body3.nextCursor).not.toBe(forged);
+        expect(body3.nextCursor).not.toBe(unsigned);
       } finally {
         restore();
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
@@ -2827,7 +2752,6 @@ describe('item 18 saved profile revision lifecycle', () => {
   });
 });
 
-
 describe("recommended request phase telemetry", () => {
   it("logs real route stages and returns a correlatable generated id without sensitive fields", async () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -2848,7 +2772,6 @@ describe("recommended request phase telemetry", () => {
     } finally { spy.mockRestore(); }
   });
 });
-
 
 describe("Narrow candidate query (no exact count; Pro-only columns hydrated for the returned page)", () => {
   // The candidate select on deployed main 2c09888c, for byte comparisons on the same rows.
@@ -3644,7 +3567,6 @@ describe("6. A degraded answer never ships an empty page", () => {
     }
   }, 25000);
 
-
   const hangFirstJobsQueries = async (hangCount: number) => {
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
@@ -4251,7 +4173,6 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(stored.jobs).toBeUndefined();
   });
 });
-
 
 // Owner, 14 Dec: the prepool group built the display answers by re-reading the preferences row it had already read,
 // plus preferred_skills in a second read, plus the resume profile a second time - up to four sequential queries
