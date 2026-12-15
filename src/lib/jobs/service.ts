@@ -438,6 +438,12 @@ import { SESSION_HEADER, rememberSearchSession, sessionTokenFor } from "@/lib/pa
 const log = createLogger({ context: { module: "jobs/service" } });
 export { capJobsPerCompany };
 
+/**
+ * How long the first page-1 search attempt may have taken and still be worth retrying. Owner, 11 Dec: the page must
+ * not get slower, so a 503 that already burned more than this is answered degraded instead of retried.
+ */
+const SEARCH_503_RETRY_BUDGET_MS = 3000;
+
 const DEGRADED_JOBS_RESULT: GetJobsResult = {
   jobs: [],
   // A degraded answer did not count anything, so it reports no total rather than a false zero.
@@ -1019,6 +1025,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       const searchUrl = `${baseUrl}/api/jobs/search?${params.toString()}`;
       const requestSearch = () =>
         fetch(searchUrl, { headers: sessionToken ? { ...headers, [SESSION_HEADER]: sessionToken } : headers, signal: options.signal });
+      const searchAttemptStartedAt = Date.now();
       let res = await requestSearch();
       let json: any = null;
       let bodyUnreadable = false;
@@ -1070,7 +1077,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // becomes (a gateway 5xx, a dropped connection) - and it used to be final here while every other non-ok
       // status got the public-preview fallback below. One bounded re-request first: a single blip must not turn
       // into "Couldn't load jobs", and the second answer, whatever it is, then follows the ordinary path.
-      if (res.status === 503) {
+      // The retry stops being free when the first attempt was already slow. A 503 that took longer than
+      // SEARCH_503_RETRY_BUDGET_MS is a genuinely loaded server, and re-requesting it would double the worst-case wait
+      // for the reader who has already waited longest. Owner, 11 Dec: no 503s and no slower page.
+      if (res.status === 503 && Date.now() - searchAttemptStartedAt <= SEARCH_503_RETRY_BUDGET_MS) {
         res = await requestSearch();
         if (res.ok) {
           try {
