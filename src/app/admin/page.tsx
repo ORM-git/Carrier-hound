@@ -20,10 +20,13 @@ export default function AdminDashboardPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [stats, setStats] = useState<AnalyticsStats | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // null stats means both "not loaded yet" and "the read failed"; the render path must tell them apart.
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
 
   const fetchStats = async (days: 7 | 30) => {
     setLoading(true);
     setError(null);
+    setStatus("loading");
     try {
       let token: string | undefined;
       try {
@@ -44,10 +47,13 @@ export default function AdminDashboardPage() {
       const data = await res.json();
       if (data.ok && data.stats) {
         setStats(data.stats);
+        setStatus("ready");
       } else {
         throw new Error(data.error || "Invalid response structure");
       }
     } catch (err: any) {
+      setStats(null);
+      setStatus("error");
       setError(err?.message || "Error loading analytics stats");
     } finally {
       setLoading(false);
@@ -129,7 +135,7 @@ export default function AdminDashboardPage() {
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-slate-900">
-              {loading ? "..." : (stats?.totalViews ?? 0).toLocaleString()}
+              {status === "loading" ? "..." : status === "error" ? "Unavailable" : (stats?.totalViews ?? 0).toLocaleString()}
             </span>
             <span className="text-xs text-slate-400">past {rangeDays}d</span>
           </div>
@@ -147,7 +153,7 @@ export default function AdminDashboardPage() {
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-slate-900">
-              {loading ? "..." : (stats?.uniqueVisitors ?? 0).toLocaleString()}
+              {status === "loading" ? "..." : status === "error" ? "Unavailable" : (stats?.uniqueVisitors ?? 0).toLocaleString()}
             </span>
             <span className="text-xs text-slate-400">past {rangeDays}d</span>
           </div>
@@ -165,7 +171,7 @@ export default function AdminDashboardPage() {
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-slate-900">
-              {loading ? "..." : (stats?.totalUsers ?? 0).toLocaleString()}
+              {status === "loading" ? "..." : status === "error" ? "Unavailable" : (stats?.totalUsers ?? 0).toLocaleString()}
             </span>
             <span className="text-xs text-slate-400">registered</span>
           </div>
@@ -183,7 +189,7 @@ export default function AdminDashboardPage() {
           </div>
           <div className="mt-3 flex items-baseline gap-2">
             <span className="text-3xl font-extrabold text-slate-900">
-              {loading ? "..." : (stats?.totalProUsers ?? 0).toLocaleString()}
+              {status === "loading" ? "..." : status === "error" ? "Unavailable" : (stats?.totalProUsers ?? 0).toLocaleString()}
             </span>
             <span className="text-xs text-slate-400">active</span>
           </div>
@@ -288,6 +294,10 @@ export default function AdminDashboardPage() {
           <div className="p-5 flex-1 overflow-y-auto max-h-[420px] divide-y divide-slate-100">
             {loading ? (
               <div className="py-8 text-center text-slate-400 text-sm">Loading daily views...</div>
+            ) : status === "error" ? (
+              <div className="py-8 text-center text-slate-400 text-sm">
+                Unavailable. The stats request failed.
+              </div>
             ) : !stats?.dailyViews || stats.dailyViews.length === 0 ? (
               <div className="py-8 text-center text-slate-400 text-sm">No activity recorded.</div>
             ) : (
@@ -352,6 +362,12 @@ export default function AdminDashboardPage() {
                 <tr>
                   <td colSpan={5} className="px-5 py-8 text-center text-slate-400 text-sm">
                     Loading users...
+                  </td>
+                </tr>
+              ) : status === "error" ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-slate-400 text-sm">
+                    Unavailable. The stats request failed.
                   </td>
                 </tr>
               ) : !stats?.recentSignups || stats.recentSignups.length === 0 ? (
