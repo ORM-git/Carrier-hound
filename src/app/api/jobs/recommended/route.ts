@@ -112,6 +112,13 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
  */
 const CHEAP_READ_MS = 2000;
+// How many rows the deadline answer serves when it can score them. description is the expensive column and this read
+// has 2000ms, so the trade is fewer, correctly scored cards rather than a long page of "Not scored yet" (owner, 15 Dec):
+// a reader with ten scored cards understands the product, a reader with twenty-five unscored ones thinks it is broken.
+const DEGRADED_SCORED_ROWS = 10;
+// How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
+// their profile, not between two page loads.
+const ANSWERS_CACHE_TTL_SECONDS = 60;
 /**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
@@ -149,7 +156,7 @@ async function getHandler(
   deadlineMs: number,
   // Owner, 14 Dec: the deadline answer has to know what this request already resolved about the reader. Filled in as
   // soon as the entitlement read returns, so a deadline that fires later cannot report a paying reader as Free.
-  resolved: { isPro: boolean | null } = { isPro: null },
+  resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null },
   // Owner, 14 Dec: set the moment this request's answer has already gone out (the deadline produced a fallback page).
   // A handler that lost that race keeps running - the deadline cannot cancel it - and it must not then write the
   // caches a healthy reader will be served from, or keep doing the work that follows.
@@ -283,6 +290,8 @@ async function getHandler(
         if (user) {
           isSignedIn = true;
           signedInUserId = user.id;
+          // The deadline answer needs the reader's identity to find the answers it cached (owner, 15 Dec).
+          resolved.userId = user.id;
           // Independent per-user reads run together (owner report 6 Dec: personalized feed TTFB
           // 16.9s vs 0.65-1.09s plain). Entitlement, the display-score profile, the onboarding
           // preferences and the flag-gated resume profile used to be 3-5 sequential round trips
@@ -345,6 +354,14 @@ async function getHandler(
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           resolved.isPro = entitlement ? Boolean(entitlement.isPro) : null;
           displayAnswers = loadedDisplayAnswers;
+          // Owner, 15 Dec: the deadline path must be able to score a page without paying for a read, so the answers this
+          // request resolved are published to it two ways - in memory for a deadline that fires later in THIS request,
+          // and in a one-minute cache for the next request, whose own reads may be the thing that ran out of time. A
+          // reader's answers change when they edit their profile, not between two page loads.
+          resolved.answers = loadedDisplayAnswers;
+          if (loadedDisplayAnswers && !abandoned.value) {
+            await writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS);
+          }
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
@@ -2558,7 +2575,7 @@ async function cheapDegradedResponse(
   elapsedMs: number,
   budgetMs: number,
   cfEnv?: Record<string, any>,
-  resolvedIsPro: boolean | null = null,
+  resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null },
 ): Promise<Response> {
   // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
   // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
@@ -2596,16 +2613,28 @@ async function cheapDegradedResponse(
     // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
     // reader whose entitlement is still unknown keeps the masked shape and says the plan is unknown.
-    const proShape = resolvedIsPro === true && hasServiceKey;
-    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills";
+    const proShape = resolved?.isPro === true && hasServiceKey;
+    // description and the salary columns are here because a page from this path must be able to carry a real score
+    // (owner, 15 Dec): a card that says "Not scored yet" is the state a reader reads as broken. description is the
+    // expensive column, which is why the row count below is cut when this path has answers to score with.
+    const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
     const cols = proShape
       ? proCols
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills";
+      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
     // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
     // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
     // excluded and the deadline answer served rows with no relation to it. The exclusion is applied to the rows in hand,
     // the same predicate the pool uses, so the response never carries a row it should have dropped.
+    // The answers this request already resolved, or the copy the last successful load left in the cache. Without them
+    // this path serves the page it always did - short and unscored - rather than a number from inputs scoring never saw.
+    const scoreAnswers = resolved?.answers ?? (resolved?.userId
+      ? await readEdgePayload<any>(edgeCacheKey(req.url, `feedanswers:v1:${resolved.userId}`))
+      : null);
+    // The one reference instant for this answer, the same rule the handler follows: every score and revision below is
+    // computed at it, never at a fresh Date.now() per row.
+    const scoredAt = Date.now();
+    const rowLimit = scoreAnswers ? Math.min(pageSize, DEGRADED_SCORED_ROWS) : pageSize;
     const excludedParse = parseExcludedSkillParams(params);
     const excludedSkillKeys = hasServiceKey && excludedParse.ok ? excludedParse.keys : [];
     const slug = (params.get("category") || "").toLowerCase().trim();
@@ -2649,7 +2678,7 @@ async function cheapDegradedResponse(
       if (locationParam) q = applyLocationPoolFilter(q, locationParam);
       if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
       if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
-      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(pageSize + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
+      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -2677,7 +2706,7 @@ async function cheapDegradedResponse(
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
     const reason = "deadline-fallback";
-    const jobs = rows.slice(0, pageSize).map((row: any) => proShape ? {
+    const jobs = rows.slice(0, rowLimit).map((row: any) => proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
       company: row.company || "Verified Employer",
@@ -2702,7 +2731,7 @@ async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: row.logo_url ?? null,
       logo_url: row.logo_url ?? null,
-      matchScore: null,
+      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
@@ -2728,7 +2757,7 @@ async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: null,
       logo_url: null,
-      matchScore: null,
+      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
     });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
     // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
@@ -2787,7 +2816,7 @@ export async function GET(req: Request) {
         const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
-        const resolved: { isPro: boolean | null } = { isPro: null };
+        const resolved: { isPro: boolean | null; userId?: string | null; answers?: any } = { isPro: null };
         const abandoned: { value: boolean } = { value: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
           async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned) }),
@@ -2799,7 +2828,7 @@ export async function GET(req: Request) {
           },
         ).then((outcome) => outcome.kind === "handler"
           ? outcome.res
-          : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved.isPro));
+          : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved));
     });
   });
 }

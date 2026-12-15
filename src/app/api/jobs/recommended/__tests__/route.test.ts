@@ -3968,6 +3968,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
   const USER_ID = "u_poolcache_pro";
   let store: Map<string, Response>;
   let puts: string[];
+  // Scoped to the pool entry. A signed-in request now legitimately writes a second entry - the per-reader answers the
+  // deadline path scores from - so "this request wrote nothing anywhere" stopped being true, and it was never what
+  // these tests are about. What they are about is the POOL cache: no degraded answer is stored there, a hit changes no
+  // row, and an empty pool writes no entry.
+  const poolPuts = () => puts.filter((u) => u.includes("feedpool"));
 
   beforeEach(() => {
     store = new Map();
@@ -4011,7 +4016,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(first.status).toBe(200);
     // Through a thrown message rather than toBe(1) so that a failure names every write that landed: under shard order a
     // second put has appeared here, and the URL it carries is the only thing that says which request wrote it.
-    if (puts.length !== 1) throw new Error(`expected exactly 1 pool cache write, got ${puts.length}: ${JSON.stringify(puts)}`);
+    if (poolPuts().length !== 1) throw new Error(`expected exactly 1 pool cache write, got ${poolPuts().length}: ${JSON.stringify(poolPuts())}`);
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
 
     const readsOnMiss = state.queries.length;
@@ -4045,7 +4050,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const first = await recommendedRoute(req(url, TOKEN));
     const firstBody = await first.json();
     expect(first.status).toBe(200);
-    if (puts.length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${puts.length} writes: ${JSON.stringify(puts)}`);
+    if (poolPuts().length !== 1) throw new Error(`expected the exclusion request to fill the pool cache, got ${poolPuts().length} writes: ${JSON.stringify(poolPuts())}`);
     expect(first.headers.get("Server-Timing")).toContain("poolcache");
     for (const job of firstBody.jobs) expect(excludedIds.has(job.id)).toBe(false);
 
@@ -4117,9 +4122,9 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       const body = await res.json();
       expect(body.degraded).toBe("deadline-fallback");
-      expect(puts.length).toBe(0);
+      expect(poolPuts().length).toBe(0);
       await new Promise((r) => setTimeout(r, 2000));
-      expect(puts.length).toBe(0);
+      expect(poolPuts().length).toBe(0);
     } finally {
       delete (globalThis as any).__mockSupabaseClient;
       delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
@@ -4135,7 +4140,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     try {
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
-      expect(puts.length).toBe(0);
+      expect(poolPuts().length).toBe(0);
     } finally {
       state.tables.jobs = jobs;
       state.tables.jobs_public = jobs;
@@ -4151,7 +4156,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     try {
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
-      expect(puts.length).toBe(0);
+      expect(poolPuts().length).toBe(0);
     } finally {
       state.failWhen = null;
     }
@@ -4185,12 +4190,33 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     try {
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
       await res.json();
-      expect(puts.length).toBe(0);
+      expect(poolPuts().length).toBe(0);
     } finally {
       delete (globalThis as any).__mockSupabaseClient;
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
-  }, 30000);});
+  }, 30000);
+
+  it("the answers cache is written only when the request had answers, and never holds a page", async () => {
+    // No answers on record: nothing to cache, so the deadline path has nothing to read and no entry appears.
+    state.tables.user_preferences = state.tables.user_preferences.filter((r: any) => r.user_id !== USER_ID);
+    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    expect(puts.filter((u) => u.includes("feedanswers"))).toHaveLength(0);
+
+    // With answers: the entry carries the answers and nothing else - the explicit form of the invariant. The answers
+    // cache may never hold a served page, so a degraded ANSWER cannot reach a later request through it.
+    state.tables.user_preferences = [...state.tables.user_preferences, {
+      user_id: USER_ID, roles: ["Frontend Developer"], experience_level: "senior", remote_preference: "remote",
+      locations: ["Worldwide / Remote"], employment_types: ["full-time"], categories: [], onboarding_completed: true,
+    }];
+    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const answerPuts = puts.filter((u) => u.includes("feedanswers"));
+    expect(answerPuts.length).toBeGreaterThan(0);
+    const stored = JSON.parse(await (await store.get(answerPuts[0])!).text());
+    expect(Array.isArray(stored)).toBe(false);
+    expect(stored.jobs).toBeUndefined();
+  });
+});
 
 
 // Owner, 14 Dec: the prepool group built the display answers by re-reading the preferences row it had already read,
