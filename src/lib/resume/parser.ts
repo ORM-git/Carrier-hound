@@ -293,7 +293,7 @@ const ROLE_WORDS = /\b(?:tutor|teacher|assistant|analyst|engineer|manager|coordi
  * A segment that looks like an organisation: "Acme Corp", "Aakash Institute", "Apollo Hospital".
  * Used to tell a degree line from a line that only mentions a degree.
  */
-const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
+const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|gmbh|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
 
 function hasOrganisationSegment(line: string): boolean {
   const segments = line.split(/[,|\u2022\u00b7;]+/).map((s) => s.trim()).filter(Boolean);
@@ -438,7 +438,17 @@ export function splitPositionLine(raw: string): PositionFields {
 
   const segments = cleaned.split(FIELD_SEPARATOR).map(stripTrailingOpeners).filter(Boolean);
   if (segments.length === 0) return { role: "", company: "", confident: false };
-  if (segments.length === 1) return { role: segments[0], company: "", confident: false };
+  if (segments.length === 1) {
+    // One value on the line: which field it belongs in is decided by evidence, in this order, and the position stays
+    // flagged whichever way it lands (owner, 12 Dec). A company marker wins over a role word, because "Analyst
+    // Solutions Ltd" is an employer that happens to name a role; a role word with no marker is the title; anything
+    // else is an employer. Without this the only text went to Role, so "Acme Payments, 2021 - present" showed a
+    // company name in the Role field - the same shape as the swap this parser was fixed for.
+    const only = segments[0];
+    if (ORGANISATION_RE.test(only)) return { role: "", company: only, confident: false };
+    if (hasRoleWord(only)) return { role: only, company: "", confident: false };
+    return { role: "", company: only, confident: false };
+  }
 
   const roleIndexes = segments.map((segment, index) => (hasRoleWord(segment) ? index : -1)).filter((index) => index >= 0);
   const orgIndexes = segments.map((segment, index) => (ORGANISATION_RE.test(segment) ? index : -1)).filter((index) => index >= 0);
