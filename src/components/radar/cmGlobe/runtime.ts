@@ -531,7 +531,15 @@ const onShshareClick = () => {
   else toast('Copying is blocked here. The city link ends in #' + c.slug);
 };
 on($('#shShare'), 'click', onShshareClick);
-const onDocumentqueryselClick = e => { const b = e.target.closest('button'); if (!b) return; tab = b.dataset.t; document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b))); renderJobs(false); };
+const onDocumentqueryselClick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tab = b.dataset.t;
+  // The sort tabs are this globe's second filter control. They went unwired while the role chips reported, which is
+  // why /radar showed clicks in autocapture and no filter_changed: six of seven measured presses were these tabs.
+  trackFilterChanged('/radar', `tab:${tab}`);
+  document.querySelectorAll('.tabs button').forEach(x => x.setAttribute('aria-selected', String(x === b)));
+  renderJobs(false);
+};
 const tabsEl = document.querySelector('.tabs');
 if (tabsEl) on(tabsEl, 'click', onDocumentqueryselClick);
 let y0 = null, dy = 0; const head = $('#shHead');
