@@ -1,5 +1,6 @@
 import { SourceAdapter } from './types';
 import { isSourceSelfCompany } from '../utils/sourceSelfName';
+import { isPlaceholderEmployerName } from '../../src/lib/companies/unnamedEmployer';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -101,6 +102,10 @@ export class ArbeitnowAdapter implements SourceAdapter {
     });
     return unique
       .filter((j) => !isSourceSelfCompany(cleanText(j.company_name), source))
+      // A placeholder employer ("Emp 1", "Test", "DO NOT USE") identifies nothing, so the row has no employer
+      // to belong to. A stealth employer is different: it is deliberately unnamed and its job stays
+      // (isUnnamedEmployerName marks the company; isPlaceholderEmployerName is the garbage subset).
+      .filter((j) => !isPlaceholderEmployerName(cleanText(j.company_name)))
       .map((j): NormalizedJob => {
         const title = cleanText(j.title);
         const company = cleanText(j.company_name);

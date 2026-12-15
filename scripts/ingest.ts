@@ -394,6 +394,12 @@ export function orderSliceByVisitAge<T extends { id: string }>(
  * Wall-clock ceiling for the source loop, in minutes. The job timeout is 120 minutes and the run still has to write
  * what it fetched, record coverage and clean up, so the default leaves 20 minutes for that. The deadline never
  * interrupts a source that has started: it only stops the next one from starting.
+ *
+ * THIS IS THE ONLY RUN DEADLINE. 6,000 s (100 minutes) is when the run stops starting sources. It is NOT
+ * NEVER_VISITED_BUDGET_SECONDS (1,800 s, below), which is a sub-budget inside it: the cap on how much of the 6,000 s
+ * the never-visited block may spend, so one fire cannot burn its whole run on boards nobody has ever fetched. The two
+ * numbers were confused on 15 Dec and half a day went into reconciling "1,800 against 6,000" when there was nothing
+ * to reconcile: 823 sources attempted in 6,000 s is 7.3 s a board, and 1,800 was never a per-visit budget.
  */
 const RUN_DEADLINE_MINUTES = (() => {
   const raw = Number.parseInt(process.env.INGEST_RUN_DEADLINE_MINUTES ?? '', 10);
@@ -2155,6 +2161,11 @@ async function main() {
 
   // Shard partitioning: balanced modulo partition across total shards
   if (TOTAL_SHARDS && TOTAL_SHARDS > 1 && SHARD_INDEX !== null && SHARD_INDEX >= 0 && SHARD_INDEX < TOTAL_SHARDS) {
+    // POSITIONAL SHARDING, and that has a consequence worth knowing before the config grows: a board's shard is its
+    // index in the loaded list modulo the shard count, so inserting one board shifts every later board's index by one
+    // and moves it into a different shard. That is churn, not starvation - every shard is still visited once per
+    // rotation - but a large config insert reshuffles the rotation for everything after it and makes the next two
+    // days' coverage unreadable. Add boards in waves, and see scripts/config/README.md.
     sources = sources.filter((_, idx) => idx % TOTAL_SHARDS === SHARD_INDEX);
   }
 
