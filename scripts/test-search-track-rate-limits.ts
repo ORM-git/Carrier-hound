@@ -116,7 +116,6 @@ async function main() {
     _resetRateLimitClient,
     checkSharedRateLimit,
     SEARCH_RATE_LIMIT,
-    SEARCH_RATE_LIMIT,
     FEED_RATE_LIMIT,
     TRACK_RATE_LIMIT,
     TRACK_CLIENT_RATE_LIMIT,

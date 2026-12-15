@@ -13,6 +13,11 @@ vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: u
 vi.mock("@/lib/admin/analytics", () => ({ recordPageView: async (row: any) => { h.pageViews.push(row); } }));
 vi.mock("@/lib/api/sharedRateLimit", () => ({
   TRACK_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  // The route reads the client bucket and the per-address ceiling now (see trackBucketKey). Both are mocked wide open
+  // here: these tests are about the batch shape, not the limiter, and one of them counts the limiter's calls.
+  TRACK_CLIENT_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  TRACK_IP_CEILING_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
+  TRACK_UNIDENTIFIED_RATE_LIMIT: { maxRequests: 1000, windowSeconds: 60 },
   trackRateLimitStore: {},
   checkSharedRateLimit: async () => { h.rateLimitCalls++; return { allowed: true }; },
 }));
