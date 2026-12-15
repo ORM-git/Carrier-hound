@@ -34,13 +34,6 @@ function fakeCorpus(total: number) {
     return { data: rows.slice(from, to + 1), error: null };
   };
 
-  const ordered = (range: (from: number, to: number) => Promise<any>, limit: () => Promise<any>) => ({
-    order: (column: string, opts?: { ascending?: boolean }) => {
-      orders.push([column, opts?.ascending !== false]);
-      return { range, limit };
-    },
-  });
-
   const supabase: any = {
     from: () => ({
       select: () => ({
@@ -147,7 +140,7 @@ describe("the live expiry pass", () => {
 });
 
 describe("drainPages", () => {
-  const corpus = (total: number) => async (from: number, to: number) => ({
+  const corpus = (total: number) => async (from: number) => ({
     data: Array.from({ length: Math.max(0, Math.min(1000, total - from)) }, (_, i) => ({ id: from + i })),
     error: null,
   });

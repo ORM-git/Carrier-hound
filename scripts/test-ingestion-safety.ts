@@ -317,10 +317,10 @@ async function runTests() {
   let deleteCalled = false;
 
   const mockSupabase: any = {
-    from: (table: string) => ({
+    from: () => ({
       select: () => ({
         eq: () => ({
-          or: (filterStr: string) => {
+          or: () => {
             // Both paths page now, and the read names its order first: .range over an unordered result is not a
             // page boundary. The mock carries the order step so the chain under test is the production chain.
             const pageable = {
