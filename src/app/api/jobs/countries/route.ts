@@ -4,6 +4,7 @@ import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { readRadarCacheRow } from "@/lib/cache/radarAggregateRow";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
 import { countriesFromAggregate, type CountryOptionWithCount } from "@/lib/jobs/countryCatalog";
+import { serverTimingHeaders, startTiming } from "@/lib/observability/serverTiming";
 
 /**
  * The country list the location filter offers: what the DATA holds, not a hand-kept shortlist (owner, 14 Dec).
@@ -21,6 +22,12 @@ import { countriesFromAggregate, type CountryOptionWithCount } from "@/lib/jobs/
 export const runtime = "edge";
 
 export async function GET() {
+  // `app` is the whole handler and `db` is the cache read inside it, so a Resource Timing entry on the page can be
+  // read against the server's own split instead of guessed at (15 Dec).
+  const total = startTiming();
+  const dbTimer = startTiming();
+  const headers = (dbMs: number) =>
+    serverTimingHeaders({ app: total(), db: dbMs }, { "Cache-Control": "public, max-age=300" });
   const fallback: CountryOptionWithCount[] = SUPPORTED_COUNTRIES
     .filter((c) => c.code)
     .map((c) => ({ code: c.code, name: c.name, count: null }));
@@ -28,13 +35,14 @@ export async function GET() {
     const cfEnv = getRequestContext().env as any;
     const supabase = getSupabaseAdminClient(cfEnv, false) as any;
     const row = await readRadarCacheRow(supabase);
+    const dbMs = dbTimer();
     const list = countriesFromAggregate(row?.payload?.countries);
-    if (list.length === 0) return NextResponse.json({ countries: fallback, source: "static" }, { headers: { "Cache-Control": "public, max-age=300" } });
+    if (list.length === 0) return NextResponse.json({ countries: fallback, source: "static" }, { headers: headers(dbMs) });
     return NextResponse.json(
       { countries: list, source: "aggregate", computedAt: row?.computedAt ?? null },
-      { headers: { "Cache-Control": "public, max-age=300" } },
+      { headers: headers(dbMs) },
     );
   } catch {
-    return NextResponse.json({ countries: fallback, source: "static" }, { headers: { "Cache-Control": "public, max-age=300" } });
+    return NextResponse.json({ countries: fallback, source: "static" }, { headers: headers(dbTimer()) });
   }
 }

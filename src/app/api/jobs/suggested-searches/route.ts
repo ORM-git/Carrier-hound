@@ -4,6 +4,7 @@ import { checkRequiredEnv } from "@/lib/api/envCheck";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit } from "@/lib/api/sharedRateLimit";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { serverTimingHeaders, startTiming } from "@/lib/observability/serverTiming";
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { JOB_FUNCTION_VALUES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
@@ -183,6 +184,8 @@ async function categoryHasJobs(client: any, category: string): Promise<boolean> 
 }
 
 async function getHandler(req: Request) {
+  // `app` is the whole handler and `db` the Supabase section inside it: the category sample plus any probes (15 Dec).
+  const total = startTiming();
   const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
 
   const clientIp = getClientIpFromRequest(req);
@@ -195,7 +198,13 @@ async function getHandler(req: Request) {
   if (!ipLimit.allowed) {
     return NextResponse.json(
       { error: "Rate limit exceeded. Please try again shortly.", retryAfter: ipLimit.retryAfter },
-      { status: 429, headers: { "Retry-After": String(ipLimit.retryAfter), "Cache-Control": "no-store" } }
+      {
+        status: 429,
+        headers: serverTimingHeaders(
+          { app: total() },
+          { "Retry-After": String(ipLimit.retryAfter), "Cache-Control": "no-store" },
+        ),
+      }
     );
   }
 
@@ -215,6 +224,8 @@ async function getHandler(req: Request) {
     }
   }
 
+  const dbTimer = startTiming();
+  const dbHeaders = (base: Record<string, string>) => serverTimingHeaders({ app: total(), db: dbTimer() }, base);
   let client: ReturnType<typeof getSupabasePublicReader>;
   try {
     client = getSupabasePublicReader();
@@ -222,7 +233,7 @@ async function getHandler(req: Request) {
     log.warn("env missing", { error: e instanceof Error ? e.message : String(e) });
     return NextResponse.json(
       { error: "Suggestions unavailable." },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: dbHeaders({ "Cache-Control": "no-store" }) }
     );
   }
 
@@ -231,7 +242,7 @@ async function getHandler(req: Request) {
     log.warn("live category sample failed");
     return NextResponse.json(
       { error: "Suggestions unavailable." },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
+      { status: 503, headers: dbHeaders({ "Cache-Control": "no-store" }) }
     );
   }
 
@@ -256,7 +267,7 @@ async function getHandler(req: Request) {
 
   return NextResponse.json(
     { suggestions },
-    { headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" } }
+    { headers: dbHeaders({ "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" }) }
   );
 }
 
