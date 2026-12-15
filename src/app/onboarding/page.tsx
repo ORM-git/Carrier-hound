@@ -187,6 +187,31 @@ function OnboardingPageInner() {
     setCountryCode(c.code);
   };
 
+  // Owner, 15 Dec, from a live abandoned signup: Step 1's answers only reached the database on Finish, so a reader
+  // who pressed Next, uploaded a resume and closed the tab came back to an empty Target Roles field and a feed with
+  // nothing to gate on. Next now saves them with partial: true. Best effort - a failure here must never block the
+  // step, and the server never treats this save as finishing onboarding.
+  const saveStep1Partial = async () => {
+    if (!authToken || roles.length === 0 || employmentTypes.length === 0) return;
+    try {
+      await fetch("/api/onboarding", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({
+          roles,
+          employmentTypes,
+          country,
+          countryCode,
+          workAuth,
+          remotePreference: openToRemote ? "remote" : "onsite",
+          partial: true,
+        }),
+      });
+    } catch {
+      // Best effort only: Finish still writes every field, so this is never a user-visible error.
+    }
+  };
+
   // Finish and save answers to user profile
   const handleFinishOnboarding = async () => {
     if (!userId || isSaving) return;
@@ -364,6 +389,7 @@ function OnboardingPageInner() {
             onLogout={handleLogout}
             onNext={() => {
               setProcessingError(null);
+              void saveStep1Partial();
               setCurrentStep(2);
             }}
           />

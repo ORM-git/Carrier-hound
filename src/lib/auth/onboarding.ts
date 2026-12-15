@@ -201,7 +201,12 @@ export async function checkAccountOnboardingCompleted(
       !uploadRes?.error,
       profileRes?.error ? null : profileRes?.data
     );
-    if (presence.hasUpload) return true;
+    // Owner, 15 Dec: ask whether the resume was actually read, not merely whether a file is on record. Measured live:
+    // 11 of the 47 stored profiles were failed parses, and those readers were waved past onboarding into a feed that
+    // cannot score them. `usable` is the flag the type already draws this line with - parsed, and belonging to the
+    // file that is currently on record - so a failed parse keeps hasUpload (the review screen still names the file)
+    // and stops counting as work done here.
+    if (presence.usable) return true;
   } catch (err) {
     log.warn("Error querying the onboarding resume for onboarding check", { error: err });
   }
