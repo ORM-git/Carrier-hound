@@ -1472,6 +1472,17 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
   // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
   const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
+  // 15 Dec: the security half of devops only matched the English word 'security', so a threat-intelligence analyst, a
+  // GRC consultant or an "Ingénieur Sécurité" fell through to 'other' once the loose words were tightened. These terms
+  // name the discipline on their own, and the non-English forms are the same discipline: two of the three rows the
+  // 200-row re-measure lost were French, and the corpus carries Sicherheit, segurança, seguridad, sicurezza,
+  // beveiliging and güvenlik titles.
+  const devopsSecuritySignal =
+    /\b(security|cyber|cybersecurity|infosec|soc|siem|penetration|pentest|threat intel(?:ligence)?|vulnerab\w*|grc|iam|zero trust)\b/i.test(
+      combined
+    ) || /s[ée]curit[ée]|sicherheit|seguran[çc]a|seguridad|sicurezza|beveiliging|g[üu]venlik/i.test(combined);
+  // A physical guard is not an information-security role, however the title is worded.
+  const devopsPhysicalSecurityTitle = /security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly);
   // 15 Dec: a loose word beside a generic role word was still enough for a sales or clinical title. "Cloud Sales
   // Specialist" is devops today because 'cloud' sits in its own title and 'specialist' counts as the role word. When
   // the title names a discipline that is not IT, the loose path stays shut and the branch for that discipline claims
@@ -1484,7 +1495,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     devopsStrongSignal ||
     (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle && !devopsOtherDiscipline) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
-    (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
+    (devopsSecuritySignal && !devopsPhysicalSecurityTitle)
   ) {
     return 'devops';
   }

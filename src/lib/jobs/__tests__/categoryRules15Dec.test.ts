@@ -123,3 +123,26 @@ describe("15 Dec: the devops over-correction", () => {
     expect(detectCategory("Senior Platform Engineer")).toBe("devops");
   });
 });
+
+describe("15 Dec, follow-up: security is a discipline, not the English word 'security'", () => {
+  it.each([
+    // the three rows the 200-row re-measure lost to 'other', plus the class behind them
+    ["Senior Regional Threat Intelligence Analyst", "devops"],
+    ["Consultant/e Cybersécurité GRC - Défense & Sécurité", "devops"],
+    ["Ingénieur(e) Sécurité WAF/ WEB - Cybersécurité", "devops"],
+    ["Vulnerability Remediation SME", "devops"],
+    ["GRC Analyst", "devops"],
+    ["IAM Engineer", "devops"],
+    ["Sicherheitsingenieur (m/w/d)", "devops"],
+    ["Analista de Segurança da Informação", "devops"],
+    ["Analista de Seguridad Informática", "devops"],
+  ])("%s -> %s", (title, expected) => {
+    expect(detectCategory(title)).toBe(expected);
+  });
+
+  it("keeps a physical guard out of devops", () => {
+    expect(detectCategory("Security Officer - SCR Operator")).not.toBe("devops");
+    expect(detectCategory("Security Guard")).not.toBe("devops");
+    expect(detectCategory("Loss Prevention Associate")).not.toBe("devops");
+  });
+});
