@@ -295,6 +295,19 @@ const ROLE_WORDS = /\b(?:tutor|teacher|assistant|analyst|engineer|manager|coordi
  */
 const ORGANISATION_RE = /\b(?:ltd|limited|pvt|private|inc|llc|llp|corp|corporation|company|gmbh|group|institute|university|college|school|academy|hospital|labs?|laborator(?:y|ies)|services|technologies|solutions|systems|industries|bank|clinic|cent(?:re|er)|consulting|consultancy|foundation|trust|society|council|board|authority|enterprises|associates|press|media|studio|works|motors|pharma|infotech|software)\b/i;
 
+/**
+ * A company or a role reads as a name, not a sentence. A PDF that ends a position line with an opening
+ * bracket ("Zephyr Analytics (") leaves the line above the dates, and the line below it is a bullet - so
+ * the neighbour read can hand back prose. A terminal period with no role or organisation word, or a length
+ * no position line plausibly reaches, is prose; an empty field that the review screen flags is honest, a
+ * sentence in the company field looks like data and is not.
+ */
+function looksLikeProseName(line: string): boolean {
+  if (line.split(/\s+/).filter(Boolean).length > 8) return true;
+  if (/[.!?]$/.test(line) && !hasRoleWord(line) && !ORGANISATION_RE.test(line)) return true;
+  return false;
+}
+
 function hasOrganisationSegment(line: string): boolean {
   const segments = line.split(/[,|\u2022\u00b7;]+/).map((s) => s.trim()).filter(Boolean);
   // The first segment is the role or the degree itself; an organisation is named in a later segment.
@@ -471,6 +484,49 @@ export function splitPositionLine(raw: string): PositionFields {
 /** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
 const SECTION_HEADING_ONLY = /^(summary|profile|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
 
+/**
+ * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
+ * its partner, the leading comma. "Zephyr Analytics (" becomes "Zephyr Analytics"; ", - ." becomes "".
+ */
+function cleanSegment(seg: string): string {
+  return seg
+    .replace(/[\s,;|\u2022\u00b7\u2013\u2014-]+$/g, "")
+    .replace(/^[\s,;|\u2022\u00b7\u2013\u2014-]+/g, "")
+    .replace(/[\s(\[{]+$/g, "")
+    .replace(/^[\s)\]}]+/g, "")
+    .replace(/[\s,;|]+[)\]}]+$/g, "")
+    .trim();
+}
+
+/**
+ * Phone shapes, most specific first. The old pattern only knew the North-American 3-3-4 grouping, so an
+ * Indian resume ("+91 98765 43210") produced no phone at all and the contact block showed nothing.
+ */
+const PHONE_PATTERNS: RegExp[] = [
+  // Country code + Indian 5+5: "+91 98765 43210". No trailing optional group: an optional group after the
+  // subscriber number swallowed the next field ("+91 98765 43210 2020" became the whole string as a phone).
+  /(?<!\d)\+\d{1,3}[\s.-]?\d{5}[\s.-]?\d{5}(?!\d)/,
+  // Country code + North-American 3-3-4: "+1 555 123 4567".
+  /(?<!\d)\+\d{1,3}[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
+  // Country code + other groupings: "+91 80 2345 6789".
+  /(?<!\d)\+\d{1,3}[\s.-]?\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}(?!\d)/,
+  // 5+5 grouping with a separator. Without a country code the first digit must be 6-9: an Indian mobile
+  // does, an order number ("12345 67890") does not.
+  /(?<!\d)[6-9]\d{4}[\s.-]\d{5}(?!\d)/,
+  // A bare ten-digit Indian mobile, same 6-9 rule, never inside a longer digit run.
+  /(?<!\d)[6-9]\d{9}(?!\d)/,
+  // North-American 3-3-4 grouping.
+  /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
+];
+
+export function extractPhone(text: string): string {
+  for (const pattern of PHONE_PATTERNS) {
+    const match = text.match(pattern);
+    if (match) return match[0].trim();
+  }
+  return "";
+}
+
 export function parseResumeText(inputRawText: string): ParsedResumeResult {
   const rawText = stripHtmlAndExecutableMarkup(inputRawText || "");
   if (!rawText || rawText.trim().length < 15) {
@@ -520,13 +576,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     });
   }
 
-  // Owner, 15 Dec: a document with "+91 98765 43210" came back with an empty phone, because the pattern only knew the
-  // US 3-3-4 shape. Both shapes are read now, and both require a separator between groups so a digit run inside prose
-  // or a date range cannot be mistaken for a number.
-  const phoneMatch = rawText.match(
-    /(?:\+?\d{1,3}[-.\s]?)?(?:\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}|\d{5}[-.\s]\d{5})/
-  );
-  const phone = phoneMatch ? phoneMatch[0] : "";
+  const phone = extractPhone(rawText);
   if (phone) {
     facts.push({
       id: "fact-phone",
@@ -546,13 +596,19 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       location = locMatch[1].trim();
       break;
     }
-    const geoMatch = line.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
-    if (geoMatch && !line.includes("@") && !line.includes("http") && line.length < 60) {
-      location = geoMatch[0].trim();
+    // A contact line usually carries the email and the phone next to the city ("ravi@x.com | +91 ... | Pune,
+    // Maharashtra"), so the address is stripped out of the line rather than the whole line being skipped.
+    const addressable = line
+      .replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, " ")
+      .replace(/https?:\/\/\S+/gi, " ")
+      .replace(/\+?\d[\d\s().-]{6,}/g, " ");
+    const geoMatch = addressable.match(/\b([A-Z][a-zA-Z\s.-]+,\s*(?:[A-Z]{2}|[A-Z][a-zA-Z\s]+))\b/);
+    if (geoMatch && addressable.length < 60) {
+      location = cleanSegment(geoMatch[0]);
       break;
     }
-    if (/\b(remote|worldwide)\b/i.test(line) && line.length < 40 && !line.includes("@")) {
-      location = line.trim();
+    if (/\b(remote|worldwide)\b/i.test(addressable) && addressable.trim().length < 40) {
+      location = addressable.trim();
       break;
     }
   }
@@ -576,10 +632,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    // Owner, 15 Dec: a document whose second line was the heading "Summary" came back with "Summary" in the Target
-    // Headline field. A heading names a section, not a job, so it is never taken as one - and neither is a blank line,
-    // which used to end the search early.
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim())) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line)) {
       headline = line.trim();
       break;
     }
@@ -671,6 +724,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         if (!trimmed || trimmed.length > 70) return "";
         if (headingSection(trimmed) || isDegreeLine(trimmed) || dateRangeRegex.test(trimmed)) return "";
         if (/^[•\-*]/.test(trimmed)) return "";
+        if (looksLikeProseName(trimmed)) return "";
         return trimmed;
       };
       for (const index of [i - 1, i + 1]) {
@@ -678,8 +732,16 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         const text = neighbour(index);
         if (!text) continue;
         if (!roleCandidate) {
+          // A name-like neighbour with no role word is the employer, not the title. Putting a company in the
+          // role field is the same mistake as putting a sentence in the company field, and leaving the role
+          // empty keeps the row flagged instead of presenting a swap that looks correct.
+          if (!hasRoleWord(text)) {
+            companyCandidate = text;
+            splitConfident = false;
+            continue;
+          }
           roleCandidate = text;
-          splitConfident = hasRoleWord(text);
+          splitConfident = true;
           continue;
         }
         if (!companyCandidate) {
@@ -691,8 +753,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
             companyCandidate = text;
           }
           splitConfident = true;
-        }
-      }
+        }      }
 
       const bullets: string[] = [];
       let j = i + 1;
@@ -722,8 +783,7 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
         needsReview: isUnclear || degreeAmbiguous || !splitConfident,
         ...(!isUnclear && !degreeAmbiguous && !splitConfident
           ? { reviewNote: "Company and role were read from one line without a clear marker - check which is which." }
-          : {}),
-      };
+          : {}),      };
 
       experience.push(expItem);
       const confidence = isUnclear || degreeAmbiguous ? "needs_review" : "high";
