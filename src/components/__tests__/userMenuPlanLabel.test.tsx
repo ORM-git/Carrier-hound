@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-// Sibling 5 of issue row 39. UserMenu labelled the account "FREE PLAN" from getProAccessStatus()
-// without carrying isDefinitive, so a paying user on a slow or failed read saw their account menu say
-// FREE PLAN. Only a definitive answer may label the account.
+// The account menu used to label the account "FREE PLAN" from its own getProAccessStatus() call, and before
+// that from a bare isPro boolean. Both made it a second entitlement source next to the page it sits in, which
+// is how a Pro chip ended up on a Free account (owner report, 15 Dec). It now takes the page's answer as a
+// prop and never reads a plan itself, and an answer it does not have states no plan at all.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const billing = vi.hoisted(() => ({ getProAccessStatus: vi.fn() }));
-vi.mock("@/lib/billing/subscription", () => billing);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, replace: () => {} }) }));
 vi.mock("@/lib/auth/session", () => ({ signOutUser: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({
@@ -22,8 +21,8 @@ vi.mock("@/lib/supabase/client", () => ({
 
 import UserMenu from "@/components/UserMenu";
 
-async function openMenu() {
-  render(<UserMenu />);
+async function openMenu(props: { isPro?: boolean } = {}) {
+  render(<UserMenu {...props} />);
   const trigger = await waitFor(() => screen.getByRole("button", { name: "User account menu" }));
   fireEvent.click(trigger);
   await waitFor(() => expect(screen.getByText("Signed in as")).toBeTruthy());
@@ -31,29 +30,22 @@ async function openMenu() {
 
 afterEach(() => cleanup());
 
-describe("the account menu states a plan only when it is definitive", () => {
-  it("a non-definitive answer shows no plan label", async () => {
-    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: false, status: "unknown" });
+describe("the account menu states the plan it is given, and nothing when it is not given one", () => {
+  it("no answer shows no plan label", async () => {
     await openMenu();
     expect(screen.queryByText("FREE PLAN")).toBeNull();
     expect(screen.queryByText("PRO ACTIVE")).toBeNull();
   });
 
-  it("a rejected read shows no plan label", async () => {
-    billing.getProAccessStatus.mockRejectedValue(new Error("network"));
-    await openMenu();
-    expect(screen.queryByText("FREE PLAN")).toBeNull();
-  });
-
-  it("a definitive Free answer still says FREE PLAN", async () => {
-    billing.getProAccessStatus.mockResolvedValue({ isPro: false, isDefinitive: true, status: "none" });
-    await openMenu();
+  it("a Free answer says FREE PLAN", async () => {
+    await openMenu({ isPro: false });
     expect(screen.getByText("FREE PLAN")).toBeTruthy();
+    expect(screen.queryByText("PRO ACTIVE")).toBeNull();
   });
 
-  it("a definitive Pro answer still says PRO ACTIVE", async () => {
-    billing.getProAccessStatus.mockResolvedValue({ isPro: true, isDefinitive: true, status: "active" });
-    await openMenu();
+  it("a Pro answer says PRO ACTIVE", async () => {
+    await openMenu({ isPro: true });
     expect(screen.getByText("PRO ACTIVE")).toBeTruthy();
+    expect(screen.queryByText("FREE PLAN")).toBeNull();
   });
 });

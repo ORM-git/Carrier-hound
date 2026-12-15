@@ -109,10 +109,18 @@ export default function CmGlobe({ user = null, isPro, onSignOut }: CmGlobeProps)
                   href="/pricing"
                   prefetch={false}
                   className="pro"
-                  aria-label="Plans and pricing"
+                  // The pill is the reader's plan, not a label for the page. It shipped as a hardcoded "Pro", so a
+                  // Free reader was told they were Pro on the one page that carries this header while /jobs and
+                  // /pricing said Free in the same session (owner report, 15 Dec). It takes the plan from the same
+                  // isPro the drawer's pill uses, which is the page's single entitlement answer, and it says
+                  // nothing about a plan when there is no answer yet rather than defaulting to Pro.
+                  aria-label={
+                    isPro === true ? "Your plan: Pro. Plans and pricing" : isPro === false ? "Your plan: Free. Plans and pricing" : "Plans and pricing"
+                  }
                   data-testid="radar-header-pricing"
+                  data-plan={isPro === true ? "pro" : isPro === false ? "free" : "unknown"}
                 >
-                  Pro
+                  {isPro === true ? "Pro" : isPro === false ? "Free" : "Plans"}
                 </Link>
                 <AccountMenu
                   user={user}

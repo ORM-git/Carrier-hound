@@ -13,6 +13,7 @@ import {
 } from "@/data/radarCities";
 import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 import { createClient } from "@/lib/supabase/client";
+import type { User } from "@supabase/supabase-js";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import PaywallModal from "@/components/PaywallModal";
 import CompanyLogo from "@/components/CompanyLogo";
@@ -41,7 +42,6 @@ import {
 } from "lucide-react";
 import MatchScoreBadge from "@/components/matcher/MatchScoreBadge";
 import { quickTrackJob } from "@/lib/tracker/storage";
-import { getProAccessStatus } from "@/lib/billing/subscription";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { toast } from "react-toastify";
 import * as THREE from "three";
@@ -229,7 +229,14 @@ function landMaskFromImage(image: CanvasImageSource): (lat: number, lng: number)
   };
 }
 
-export default function JobRadarGlobe() {
+export default function JobRadarGlobe({
+  isPro,
+  user = null,
+}: {
+  /** The page's entitlement answer. Unknown (undefined) is not Pro - see `pro` below. */
+  isPro?: boolean;
+  user?: User | null;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -309,13 +316,13 @@ export default function JobRadarGlobe() {
   const [internshipFilter, setInternshipFilter] = useState<boolean>(false);
   const [verifiedOnly, setVerifiedOnly] = useState<boolean>(false);
 
-  // Free vs Pro Gating State
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [isPro, setIsPro] = useState<boolean>(false);
-  // Unknown is not Free. A read that failed or came back non-definitive must not lock a paying user's
-  // Radar behind the Free View chip and the blurred fields, so it renders the Pro shape instead.
-  const applyProStatus = (res: { isPro: boolean; isDefinitive?: boolean }) =>
-    setIsPro(res.isDefinitive === false ? true : res.isPro);
+  // Free vs Pro gating. The page owns the entitlement read (src/app/radar/page.tsx: getProAccessStatus ->
+  // access === "pro") and passes the answer down, so this globe never reads the plan itself and one page has
+  // one answer. Unknown is not Pro: a read that failed or came back non-definitive is never treated as Pro,
+  // because that hands a Free reader every masked field - match score, posted date, salary, location and the
+  // apply link. The page shows its retry screen instead of the globe while the answer is unknown, so in
+  // practice this receives a definite true or false; undefined stays locked.
+  const pro = isPro === true;
   const [isPaywallOpen, setIsPaywallOpen] = useState<boolean>(false);
 
   // Selection & UI State
@@ -347,28 +354,6 @@ export default function JobRadarGlobe() {
 
   const telemetryRef = useRef<RadarTelemetryPayload | null>(null);
   telemetryRef.current = telemetry;
-
-  // 1. Check user auth & pro status on mount
-  useEffect(() => {
-    const supabase = createClient();
-    supabase.auth.getUser().then(({ data }: any) => {
-      if (data?.user) {
-        setCurrentUser(data.user);
-      }
-    });
-
-    getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
-
-    const handleSubUpdate = () => {
-      getProAccessStatus().then(applyProStatus).catch(() => setIsPro(true));
-    };
-    window.addEventListener("careermonke_pro_updated", handleSubUpdate);
-    window.addEventListener("careermonke_auth_updated", handleSubUpdate);
-    return () => {
-      window.removeEventListener("careermonke_pro_updated", handleSubUpdate);
-      window.removeEventListener("careermonke_auth_updated", handleSubUpdate);
-    };
-  }, []);
 
   // 2. Fetch live telemetry from /api/radar on mount (abortable on unmount)
   const lastTelemetryAtRef = useRef<number>(0);
@@ -559,7 +544,7 @@ export default function JobRadarGlobe() {
   // Bind every continuation to the current drawer scope, including entitlement.
   // Update during render so a response cannot commit between render and effect cleanup.
   const drawerScope = JSON.stringify([selectedCity?.id, countryFilter, categoryFilter,
-    remoteFilter, internshipFilter, verifiedOnly, isPro]);
+    remoteFilter, internshipFilter, verifiedOnly, pro]);
   const drawerScopeRef = useRef(drawerScope);
   drawerScopeRef.current = drawerScope;
   const drawerRequestRef = useRef<{ generation: number; controller: AbortController | null }>({
@@ -635,7 +620,7 @@ export default function JobRadarGlobe() {
         }));
 
         // For verified Pro members, unlock full details from server
-        if (isPro && cards.length > 0) {
+        if (pro && cards.length > 0) {
           try {
             const {
               data: { session },
@@ -716,7 +701,7 @@ export default function JobRadarGlobe() {
         if (isCurrent()) setJobsLoading(false);
       }
     },
-    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly, isPro, drawerFilterCount]
+    [countryFilter, categoryFilter, remoteFilter, internshipFilter, verifiedOnly, pro, drawerFilterCount]
   );
 
   // Clear old/unlocked rows before paint and invalidate all old continuations.
@@ -750,7 +735,7 @@ export default function JobRadarGlobe() {
   const handleLockedClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!currentUser) {
+    if (!user) {
       const currentPath =
         typeof window !== "undefined"
           ? window.location.pathname + window.location.search
@@ -2255,7 +2240,7 @@ export default function JobRadarGlobe() {
                     ? "GLOBAL TELEMETRY • UNRESTRICTED"
                     : `RADAR LOCKED • ${selectedCity.countryCode.toUpperCase()}`}
                 </span>
-                {!isPro && (
+                {!pro && (
                   <span className="px-2 py-0.5 rounded-full bg-[#2563EB]/20 border border-[#2563EB]/40 text-[#60A5FA] text-[10px] font-bold flex items-center gap-1">
                     <Lock className="w-2.5 h-2.5" /> Free View
                   </span>
@@ -2403,7 +2388,7 @@ export default function JobRadarGlobe() {
                             <h4 className="text-sm font-extrabold text-white group-hover:text-cyan-300 transition-colors leading-snug break-words">
                               {job.title}
                             </h4>
-                            {isPro && (
+                            {pro && (
                               <MatchScoreBadge
                                 job={{
                                   id: job.id,
@@ -2429,7 +2414,7 @@ export default function JobRadarGlobe() {
                       </div>
 
                       {/* Posted Date: Pro vs Free Gated */}
-                      {isPro ? (
+                      {pro ? (
                         <span className="text-[11px] font-mono text-cyan-400/80 whitespace-nowrap flex items-center gap-1">
                           <Clock className="w-3 h-3 text-cyan-400" />
                           {formatJobDate(job.postedAt || job.discoveredAt)}
@@ -2450,7 +2435,7 @@ export default function JobRadarGlobe() {
                     {/* Metadata & Salary: Pro vs Free Gated */}
                     <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                       {/* Salary */}
-                      {isPro ? (
+                      {pro ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold font-mono">
                           <DollarSign className="w-3 h-3 text-emerald-400" />
                           {job.salaryText || "Not disclosed"}
@@ -2470,7 +2455,7 @@ export default function JobRadarGlobe() {
                       )}
 
                       {/* Location */}
-                      {isPro ? (
+                      {pro ? (
                         <span className="px-2 py-0.5 rounded-md bg-slate-800/80 border border-slate-700/60 text-[10px] font-medium text-slate-300">
                           {job.location}
                         </span>
@@ -2523,7 +2508,7 @@ export default function JobRadarGlobe() {
                         </button>
 
                         {/* Apply Button: Pro vs Free Gated */}
-                        {isPro ? (
+                        {pro ? (
                           <a
                             href={sanitizeExternalUrl(job.applyUrl) || "#"}
                             target="_blank"
@@ -2718,8 +2703,7 @@ export default function JobRadarGlobe() {
       <PaywallModal
         open={isPaywallOpen}
         onOpenChange={setIsPaywallOpen}
-        user={currentUser}
-        onSuccess={() => setIsPro(true)}
+        user={user}
       />
     </div>
   );

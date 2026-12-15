@@ -6,13 +6,9 @@ const h = vi.hoisted(() => ({
   rendererSizes: [] as Array<[number, number]>, resizeCallbacks: [] as Array<() => void>,
   resizeDisconnect: vi.fn(), observedContainer: null as HTMLElement | null,
   publicResult: null as null | (() => Promise<any>),
-  resolve: null as null | ((value: { isPro: boolean }) => void),
   query: vi.fn(), unlock: vi.fn(), params: new URLSearchParams(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => h.params }));
-vi.mock("@/lib/billing/subscription", () => ({
-  getProAccessStatus: () => new Promise(resolve => { h.resolve = resolve; }),
-}));
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({
   auth: { getUser: async () => ({ data: { user: { id: "fixture" } } }),
     getSession: async () => ({ data: { session: { access_token: "fixture-only" } } }) },
@@ -47,7 +43,7 @@ const city = { id: "bangalore", name: "Bangalore", countryCode: "IN", region: "a
 beforeEach(() => {
   h.rendererSizes = []; h.resizeCallbacks = []; h.observedContainer = null; h.resizeDisconnect.mockReset();
   vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { h.resizeCallbacks.push(cb); } observe(el: HTMLElement) { h.observedContainer = el; } disconnect() { h.resizeDisconnect(); } });
-  h.publicResult = null; h.resolve = null; h.params = new URLSearchParams(); h.query.mockReset(); h.unlock.mockReset();
+  h.publicResult = null; h.params = new URLSearchParams(); h.query.mockReset(); h.unlock.mockReset();
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
@@ -67,43 +63,47 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-async function selectCity() {
-  render(<Radar />);
+// The plan is a prop now: the page owns the entitlement read and re-passes its answer when it changes
+// (src/app/radar/page.tsx re-checks on careermonke_pro_updated). These tests deliver a plan change the same
+// way, by rerendering, instead of resolving a billing promise inside the globe.
+let view: ReturnType<typeof render> | null = null;
+async function setPlan(isPro: boolean | undefined) {
+  await act(async () => { view!.rerender(<Radar isPro={isPro} />); });
+}
+async function selectCity(props: { isPro?: boolean } = {}) {
+  view = render(<Radar {...props} />);
   fireEvent.click(screen.getByRole("button", { name: /List$/ }));
   fireEvent.click(await screen.findByRole("button", { name: /Bangalore.*IN/ }));
   await waitFor(() => expect(h.query).toHaveBeenCalledTimes(1));
 }
 describe("Radar selected-city entitlement refresh", () => {
-  it("refetches an already selected city when async Pro status settles, without changing a filter", async () => {
-    await selectCity();
+  it("refetches an already selected city when the plan turns Pro, without changing a filter", async () => {
+    await selectCity({ isPro: false });
     expect(h.unlock).not.toHaveBeenCalled();
-    await act(async () => h.resolve!({ isPro: true }));
+    await setPlan(true);
     await waitFor(() => expect(h.unlock).toHaveBeenCalledTimes(1));
     expect(h.query).toHaveBeenCalledTimes(2);
     expect(await screen.findByRole("link", { name: /Direct Apply/ })).toHaveAttribute("href", "https://example.invalid/apply");
   });
-  it("uses settled Pro status for the first city selection", async () => {
-    render(<Radar />);
-    await act(async () => h.resolve!({ isPro: true }));
+  it("uses an already-Pro answer for the first city selection", async () => {
+    view = render(<Radar isPro={true} />);
     fireEvent.click(screen.getByRole("button", { name: /List$/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Bangalore.*IN/ }));
     await waitFor(() => expect(h.unlock).toHaveBeenCalledTimes(1));
     expect(h.query).toHaveBeenCalledTimes(1);
   });
-  it("refetches masked public cards when status changes back to Free", async () => {
-    await selectCity();
-    await act(async () => h.resolve!({ isPro: true }));
+  it("refetches masked public cards when the plan changes back to Free", async () => {
+    await selectCity({ isPro: false });
+    await setPlan(true);
     await screen.findByRole("link", { name: /Direct Apply/ });
-    await act(async () => window.dispatchEvent(new Event("careermonke_pro_updated")));
-    await act(async () => h.resolve!({ isPro: false }));
+    await setPlan(false);
     await waitFor(() => expect(h.query).toHaveBeenCalledTimes(3));
     expect(h.unlock).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("link", { name: /Direct Apply/ })).toBeNull();
     expect(screen.queryByText("Unlocked fixture")).toBeNull();
   });
-  it("does not unlock or repeat the public query when async status confirms Free", async () => {
-    await selectCity();
-    await act(async () => h.resolve!({ isPro: false }));
+  it("does not unlock or repeat the public query when the answer is Free", async () => {
+    await selectCity({ isPro: false });
     expect(h.query).toHaveBeenCalledTimes(1);
     expect(h.unlock).not.toHaveBeenCalled();
     expect(screen.queryByRole("link", { name: /Direct Apply/ })).toBeNull();
@@ -113,9 +113,8 @@ describe("Radar selected-city entitlement refresh", () => {
 it("independent: late Pro unlock cannot repopulate full company after downgrade",async()=>{
  await selectCity();let release!:(v:any)=>void;const realFetch=globalThis.fetch;
  vi.stubGlobal("fetch",vi.fn((u:any,...args:any[])=>u==="/api/jobs/pro"?new Promise(r=>{h.unlock();release=r}):(realFetch as any)(u,...args)));
- await act(async()=>h.resolve!({isPro:true}));await waitFor(()=>expect(h.unlock).toHaveBeenCalledTimes(1));
- await act(async()=>window.dispatchEvent(new Event("careermonke_pro_updated")));
- await act(async()=>h.resolve!({isPro:false}));await waitFor(()=>expect(h.query).toHaveBeenCalledTimes(3));
+ await setPlan(true);await waitFor(()=>expect(h.unlock).toHaveBeenCalledTimes(1));
+ await setPlan(false);await waitFor(()=>expect(h.query).toHaveBeenCalledTimes(3));
  await act(async()=>release({ok:true,json:async()=>({jobs:[{id:"fixture-job",company:"Late unlocked company",salary_text:"Private salary",apply_url:"https://example.invalid/private"}]})}));
  expect(screen.queryByText("Late unlocked company")).toBeNull();
  expect(document.body.textContent).not.toContain("Private salary");
@@ -143,12 +142,11 @@ it("discards a pending public query on drawer close", async () => {
 });
 
 it("clears unlocked rows immediately while a downgrade public reload is pending", async () => {
-  await selectCity();
-  await act(async () => h.resolve!({ isPro: true }));
+  await selectCity({ isPro: false });
+  await setPlan(true);
   await screen.findByText("Unlocked fixture");
   h.publicResult = () => new Promise(() => {});
-  await act(async () => window.dispatchEvent(new Event("careermonke_pro_updated")));
-  await act(async () => h.resolve!({ isPro: false }));
+  await setPlan(false);
   expect(screen.queryByText("Unlocked fixture")).toBeNull();
   expect(screen.queryByRole("link", { name: /Direct Apply/ })).toBeNull();
 });
@@ -173,7 +171,7 @@ it("aborts the unlock transport on close and ignores a late response anyway", as
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn((url: any, init: any) => url === "/api/jobs/pro"
     ? new Promise(resolve => { signal = init.signal; h.unlock(); release = resolve; }) : realFetch(url, init)));
-  await act(async () => h.resolve!({ isPro: true }));
+  await setPlan(true);
   await waitFor(() => expect(h.unlock).toHaveBeenCalledTimes(1));
   fireEvent.click(screen.getByRole("button", { name: /Close.*drawer/i }));
   expect(signal.aborted).toBe(true);
@@ -187,10 +185,9 @@ it("ignores old unlock JSON resolved after downgrade", async () => {
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (url: any, init: any) => url === "/api/jobs/pro"
     ? { ok: true, json: () => new Promise(resolve => { release = resolve; }) } : realFetch(url, init)));
-  await act(async () => h.resolve!({ isPro: true }));
+  await setPlan(true);
   await waitFor(() => expect(release).toBeTypeOf("function"));
-  await act(async () => window.dispatchEvent(new Event("careermonke_pro_updated")));
-  await act(async () => h.resolve!({ isPro: false }));
+  await setPlan(false);
   await act(async () => release({ jobs: [{ id: "fixture-job", company: "Late private JSON" }] }));
   expect(screen.queryByText("Late private JSON")).toBeNull();
 });
