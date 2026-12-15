@@ -62,7 +62,7 @@ import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
-import { encodeFeedTailCursor, parseFeedTailCursor, cursorAdvances, signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
@@ -642,38 +642,11 @@ async function getHandler(
     };
 
     // Which relaxation names to put on a terminal row: the filters this request actually set, in ladder vocabulary.
-    const relaxedRungsFor = (filters: typeof strictFilters): Relaxation[] => [
-      // Read from the same plan the ladder steps, in the same order (Main, 14 Dec: one order in the code, not two).
-      // This used to be its own hand-written list, which could name a terminal row in an order the stepping never
-      // took - and did: it put the category before the country while the plan had them the other way round.
-      ...planRungs({
-        date: Boolean(filters.date),
-        job_type: Boolean(filters.jobType && filters.jobType.trim() && filters.jobType.trim().toLowerCase() !== "all"),
-        seniority: Boolean(
-          (filters.level && filters.level.trim() && filters.level.trim().toLowerCase() !== "all")
-          || (filters.experience && !["all", "all experience"].includes(filters.experience.trim().toLowerCase())),
-        ),
-        place: Boolean(filters.location && filters.location.trim() && filters.location.trim().toLowerCase() !== "all"),
-        category: Boolean(filters.category && filters.category.trim() && filters.category.trim().toLowerCase() !== "all"),
-        other_countries: Boolean(filters.countryCode && filters.countryCode.trim() && filters.countryCode.trim().toLowerCase() !== "all"),
-      }).map((rung) => RUNG_RELAXATION[rung]),
-      // The one filter the terminal state clears that is not a rung: a relaxed work model answers a "Remote" chip with
-      // on-site rows, so it never steps, but the tail does clear it and the row has to say so.
-      ...(filters.workModel || filters.remoteOnly ? (["work_model"] as Relaxation[]) : []),
-    ];
     // The terminal read drops the reader's SAVED country and places as well as every request filter (the cursor
     // terminal reads clear `locations`/`country`/`countryCode` before they read). Those are filters too, so rows that
     // came back because they gave way have to say so. Without this the app's own request shape - which carries no
     // filter params at all, only a cursor - served terminal rows from outside the reader's country with
     // `x-cm-relaxed: none`, i.e. silently widened, which is the one thing the marking exists to prevent.
-    const terminalRungsFor = (filters: typeof strictFilters, savedAnswers: any): Relaxation[] => {
-      const rungs = relaxedRungsFor(filters);
-      const savedCountry = Boolean(
-        savedAnswers?.country || savedAnswers?.countryCode || (savedAnswers?.locations?.length ?? 0) > 0,
-      );
-      if (savedCountry && !rungs.includes("other_countries")) rungs.push("other_countries");
-      return rungs;
-    };
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request

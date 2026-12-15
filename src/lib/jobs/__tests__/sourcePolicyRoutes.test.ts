@@ -139,7 +139,10 @@ describe("/api/jobs/recommended", () => {
     // keyset before any rung relaxes, so this read carries the same strict filters and the same source filter),
     // the ladder's terminal continuation, and Pro hydration. The count moved; the point of this test did not - every
     // one of them carries the source filter, which the assertion below still holds them to.
-    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs", "jobs"]);
+    // Three reads now: the ladder's terminal continuation is retired with the terminal fill (owner, 15 Dec: one rung
+    // per batch, and a short page ends short). Candidates + the strict continuation past the pool + Pro hydration.
+    // The count moved again; the point of this test did not - every one of them carries the source filter.
+    expect(reads.map((q) => q.table)).toEqual(["jobs", "jobs", "jobs"]);
     expect(reads.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
 }
@@ -151,7 +154,9 @@ describe("/api/jobs/recommended", () => {
     expect(ids(body)).toEqual([GH, NUL, ARB]);
     // Same two extra reads as the signed-in branch above: the strict continuation past the pool, then the terminal
     // continuation, for the same reasons.
-    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public", "jobs_public", "jobs_public"]);
+    // Two reads: candidates and the strict continuation past the pool. The terminal continuation is retired with the
+    // terminal fill, for the same reason as the signed-in branch above.
+    expect(jobReads().map((q) => q.table)).toEqual(["jobs_public", "jobs_public"]);
     expect(jobReads()[0].ors).toContain(VISIBLE_SOURCE_FILTER);
     expect(jobReads().every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });
