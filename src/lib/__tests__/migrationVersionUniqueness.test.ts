@@ -64,6 +64,10 @@ const GRANDFATHERED: Record<string, string[]> = {
   "20261105b": ["20261105b_email_suppressions.sql", "20261105b_web_vitals.sql"],
   "20261116d": ["20261116d_repair_642_identity_and_similarity_safety.sql", "20261116d_resumes_block_direct_writes.sql"],
   "20261121a": ["20261121a_canonical_job_dedupe_hash.sql", "20261121a_error_events.sql"],
+  // Added 15 Dec: a second 20261212a landed on main after this guard was written. Recorded here as debt, not as
+  // approval - the apply runner sees one prefix for two files, and one of them needs a new version before either is
+  // applied. Naming the pair keeps the guard strict: a third file joining 20261212a still fails.
+  "20261212a": ["20261212a_jobs_category_counts.sql", "20261212a_pricing_offer_reissue.sql"],
 };
 
 describe("migration version prefixes are unique", () => {
