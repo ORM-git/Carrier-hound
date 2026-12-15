@@ -10,10 +10,14 @@ const run = async (body: unknown) => {
 
 describe("recommended path: degraded 200", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
-  it("degraded + empty list is the retry state (isDegraded true, error degraded)", async () => {
+  it("degraded + empty list is the degraded state, named, and not an error (owner, 15 Dec, via main)", async () => {
+    // A slow pool is not an outage: the page shows the state, keeps the rows it has and the cursor it holds. It used to
+    // be handed a bare "degraded" error, which the page painted as "couldn't load more".
     const r = await run({ jobs: [], totalCount: 0, degraded: "pool-timeout" });
     expect(r.isDegraded).toBe(true);
-    expect(r.error).toBe("degraded");
+    expect(r.degradedReason).toBe("pool-timeout");
+    expect(r.error).toBeUndefined();
+    expect(r.jobs).toHaveLength(0);
   });
   // Reversed on the owner's word, 11 Dec (QA live): a 200 that carries rows renders its rows, degraded or not.
   // The block is for zero rows. Previously a short degraded page counted as the retry state and painted the
@@ -67,27 +71,31 @@ describe("recommended path: one retry for a degraded answer that cannot fill a p
     return fn;
   };
 
-  it("a pool-timeout 200 with no rows is retried once, and the second answer renders", async () => {
+  it("a pool-timeout 200 with no rows is not retried: it is a state, and one request is enough", async () => {
+    // Reversed on the owner's word, 15 Dec, via main: the press must not be spent on a second request that a slow pool
+    // cannot make succeed either. The reader keeps their rows, the cursor and the way forward; the answer names the state.
     const fetchMock = queue([
       { jobs: [], totalCount: 0, degraded: "pool-timeout" },
       { jobs: Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" })), totalCount: 400 },
     ]);
     const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(r.jobs).toHaveLength(25);
-    expect(r.isDegraded).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(r.jobs).toHaveLength(0);
+    expect(r.isDegraded).toBe(true);
+    expect(r.degradedReason).toBe("pool-timeout");
     expect(r.error).toBeUndefined();
   });
 
-  it("two degraded empty answers make exactly two requests and stay the retry state", async () => {
+  it("a degraded empty answer costs exactly one request, and never becomes the anonymous error", async () => {
     const fetchMock = queue([
       { jobs: [], totalCount: 0, degraded: "pool-timeout" },
       { jobs: [], totalCount: 0, degraded: "pool-timeout" },
     ]);
     const r = await getLiveJobs({ baseUrl: "http://t", sortBy: "match" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(r.isDegraded).toBe(true);
-    expect(r.error).toBe("degraded");
+    expect(r.degradedReason).toBe("pool-timeout");
+    expect(r.error).toBeUndefined();
     expect(r.jobs).toHaveLength(0);
   });
 
