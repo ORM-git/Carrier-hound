@@ -47,7 +47,6 @@ import {
   loadCompanyRegistry,
   runBoardIngestion,
   getSupabaseClient,
-  generateRollbackSql,
   ClosedJobRecord,
 } from './board-ingest';
 import { isAtsJob, runJobCleanup } from './cleanup';
@@ -79,8 +78,8 @@ export function createMockSupabase(
     _insertCalls: insertCalls,
     _updateCalls: updateCalls,
     _deleteCalls: deleteCalls,
-    from: (table: string) => {
-      let selectedFields: string | null = null;
+    from: (_table: string) => {
+      let _selectedFields: string | null = null;
       let filterIn: { field: string; values: any[] } | null = null;
       let filterEq: { field: string; value: any } | null = null;
       let filterOr: string | null = null;
@@ -113,7 +112,7 @@ export function createMockSupabase(
 
       const queryBuilder: any = {
         select: (fields: string) => {
-          selectedFields = fields;
+          _selectedFields = fields;
           return queryBuilder;
         },
         in: (field: string, values: any[]) => {
@@ -221,7 +220,7 @@ export function createMockSupabase(
           isDelete = true;
           return queryBuilder;
         },
-        then: (resolve: any, reject: any) => {
+        then: (resolve: any, _reject: any) => {
           let res = [...dbJobs];
           if (filterIn) {
             res = res.filter((j) => filterIn!.values.includes(j[filterIn!.field]));
