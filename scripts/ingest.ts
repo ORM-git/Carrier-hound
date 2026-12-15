@@ -57,6 +57,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
+import { deriveScoringInputs } from '../src/lib/jobs/scoringInputs';
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
@@ -669,6 +670,7 @@ let hasRemoteTimezoneColumn = false; // 20261206q (row 19 timezone), NOT APPLIED
 let hasJobLocationsTable = false; // 20261206k (row 20), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasEligibleCountriesColumn = false; // 20261001 (checklist #19); probed so a DB without it still writes everything else
 let hasDateProvenanceColumn = false; // 20261206i (checklist #38), NOT APPLIED until the owner applies it
+let hasScoringInputsColumn = false; // 20261216a, NOT APPLIED until the owner applies it
 let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only when SUPPLEMENTAL_JOB_FIELDS_ENABLED is on
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasApplicantCountColumns = false; // 20261206o (row 86), applied in prod 6 Dec; probed so older DBs still write everything else
@@ -774,6 +776,9 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     hasEligibleCountriesColumn = !eligErr;
     const { error: dateProvErr } = await supabase.from('jobs').select('posted_at_tz_provenance').limit(1);
     hasDateProvenanceColumn = !dateProvErr;
+    // 20261216a: derived match-score inputs (skills + stated years, one value). Absent until the owner applies it.
+    const { error: scoringInputsErr } = await supabase.from('jobs').select('scoring_inputs').limit(1);
+    hasScoringInputsColumn = !scoringInputsErr;
     const { error: appCntErr } = await supabase.from('jobs').select('applicant_count, applicant_count_source, applicant_count_at').limit(1);
     hasApplicantCountColumns = !appCntErr;
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
@@ -2748,6 +2753,20 @@ async function main() {
                 // title and description against SKILLS_TAXONOMY (src/lib/ingest/rowSkills.ts). The text is
                 // the same in-memory string that is offloaded to job_descriptions below, so no table read.
                 skills: rowSkillsForIngest(j),
+                // The score's own inputs, derived from the same in-memory row and written as ONE value: the skills a
+                // posting evidences and the years it states. They are derived together because shipping one without the
+                // other moved the score on 3.4-17.4% of 900 sampled rows (16 Dec), upward for seniors and downward for
+                // graduates. The column is jsonb so a half-write is not representable.
+                ...(hasScoringInputsColumn
+                  ? {
+                      scoring_inputs: deriveScoringInputs({
+                        title: j.title,
+                        description: j.description || '',
+                        skills: rowSkillsForIngest(j),
+                        category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
+                      }),
+                    }
+                  : {}),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
                 last_seen_at: new Date().toISOString(),
