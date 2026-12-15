@@ -70,14 +70,20 @@ describe("the build identity is published in exactly one place", () => {
   it("only the build config and version route use the build identity variables", () => {
     const root = process.cwd();
     const ignoredDirectories = new Set([".git", ".next", "node_modules", "__tests__"]);
-    // The config defines the build values; the version route is their only reader, with one exception the owner
-    // made on 15 Dec: the server Sentry capture stamps the commit onto each event as its release, so an error
-    // report names the deploy it came from. That is not a second published answer to "which build is this" - it
-    // never reaches page markup - and without it a report cannot be tied to a deploy at all.
+    // The rule protects a single PUBLISHER of the build identity: next.config inlines it once and the version route
+    // serves it. It is not a rule about consumers, and the list below is the consumers the owner has approved.
+    // - sentryClient.ts (15 Dec) stamps the commit onto each server event as its release, so an error report names the
+    //   deploy it came from. It never reaches page markup.
+    // - ServiceWorkerRegistrar.tsx (15 Dec) reads the inlined id to name the worker's cache per deploy. Without it the
+    //   cache had one constant name for every deploy, so a reader - and every live check - could keep running the
+    //   previous build's shell. That is why it is a consumer and not a publisher: it answers nothing about which build
+    //   this is, it only makes the cache that build's own.
+    // A third consumer is a decision, not an addition: if it appears, this comment is the question it has to answer.
     const allowedFiles = new Set([
       "next.config.mjs",
       join("src", "app", "api", "version", "route.ts"),
       join("src", "lib", "monitoring", "sentryClient.ts"),
+      join("src", "components", "pwa", "ServiceWorkerRegistrar.tsx"),
     ]);
     const offenders: string[] = [];
     const walk = (dir: string) => {
