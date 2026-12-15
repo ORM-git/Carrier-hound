@@ -44,12 +44,24 @@ function jsonResponse(payload: unknown, ok = true, status = 200) {
 }
 
 function installFetch(onboardingCompletedAt: string | null) {
-  globalThis.fetch = (async (input: any) => {
+  globalThis.fetch = (async (input: any, init?: any) => {
     const url = typeof input === "string" ? input : String(input?.url ?? input);
     if (url.startsWith("/api/account/status")) {
       return jsonResponse({ onboardingCompleted: Boolean(onboardingCompletedAt), onboardingCompletedAt });
     }
     if (url.startsWith("/api/jobs/categories")) return jsonResponse({ categories: [] });
+    // The demo's rows come from the demo routes (15 Dec): the tour used to draw them straight out of the feed, so this
+    // stub could answer 404 for everything it did not care about. It cannot any more - a 404 on the mint is the real
+    // "funnel is dark" answer, so the page correctly dropped the tour and this file went red. Answering the two routes
+    // the way the server does is the fix; the assertion that an eligible reader gets the demo was right all along.
+    if (url.startsWith("/api/jobs/demo/session")) {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const ids = Array.isArray(body?.ids) && body.ids.length ? body.ids : SCORED.map((job) => job.id);
+      return jsonResponse({ token: "one-tour-token", ids });
+    }
+    if (url.startsWith("/api/jobs/demo")) {
+      return jsonResponse({ jobs: SCORED.map((job) => ({ ...job, score: 99, comp_masked: false })) });
+    }
     return jsonResponse({}, false, 404);
   }) as typeof fetch;
 }
