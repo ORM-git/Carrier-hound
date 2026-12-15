@@ -735,7 +735,7 @@ export default function JobRadarGlobe({
   const handleLockedClick = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!currentUser) {
+    if (!user) {
       const currentPath =
         typeof window !== "undefined"
           ? window.location.pathname + window.location.search
