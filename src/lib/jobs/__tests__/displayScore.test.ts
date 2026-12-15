@@ -140,11 +140,20 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     expect(sharedDisplayBreakdown(row as any, noResume)).toBeNull();
   });
 
-  it("strips description, skills and salary for non-paid viewers (same parts as if those fields were absent)", async () => {
+  it("strips description, skills and salary for non-paid viewers, and says the part was hidden rather than unstated", async () => {
     const a = await loadDisplayScoreAnswers(db(prefs), "user");
     const now = Date.now();
     const rich = { ...row, description: "senior graphql kubernetes dashboards", skills: ["GraphQL", "Kubernetes"], salary_min: 100000, salary_max: 200000, salary_text: "$100k - $200k", currency: "USD" };
     const stripped = { ...rich, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-    expect(sharedDisplayBreakdown(rich as any, a, false, now)).toEqual(sharedDisplayBreakdown(stripped as any, a, true, now));
+    const free = sharedDisplayBreakdown(rich as any, a, false, now)!;
+    const absent = sharedDisplayBreakdown(stripped as any, a, true, now)!;
+    // The numbers still match a row that never carried those fields: the Free lane scores exactly what it can see.
+    const { unstated: freeSide, ...freeParts } = free;
+    const { unstated: absentSide, ...absentParts } = absent;
+    expect(freeParts).toEqual(absentParts);
+    // The reason does not match, and must not (owner, 15 Dec): the posting may well list skills, the plan is what hid them.
+    // Telling a Free reader "posting doesn't list this" about a posting that does is a false statement about the job.
+    expect(freeSide?.skills).toBe("plan");
+    expect(absentSide?.skills).toBe("job");
   });
 });

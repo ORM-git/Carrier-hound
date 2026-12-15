@@ -88,7 +88,7 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, incl
   if (!answers) return null;
   if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  return scoreJobRecommendation(input, answers, now).score;
+  return scoreJobRecommendation(input, answers, now, { paidInputsStripped: !includePaidInputs }).score;
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
@@ -110,7 +110,7 @@ export interface MatchBreakdown {
    * stated, so an old client reading a new response sees exactly what it saw before. The tile says "not stated by your
    * resume" or "not stated by this job" from this, never from a guess about the row.
    */
-  unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", "job" | "resume">>;
+  unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", "job" | "resume" | "plan">>;
 }
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
@@ -126,7 +126,7 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   // add-a-resume state the card and detail already have.
   if (!hasResumeSignals(answers.resumeProfile)) return null;
   const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now).breakdown;
+  const b = scoreJobRecommendation(input, answers, now, { paidInputsStripped: !includePaidInputs }).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
     skills: b.stated.skills ? pct(b.skillsScore, BREAKDOWN_MAX.skills) : null,

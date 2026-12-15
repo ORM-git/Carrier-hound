@@ -468,9 +468,11 @@ export function computeFitDiagnostics(
 
   let skillScore = 0;
   if (jobEvidencedSkills.length >= 3) {
-    // Rich job posting with explicit requirements list
+    // Rich job posting with explicit requirements list. Owner, 15 Dec: not rounded. Two postings that match 7 of 10
+    // and 8 of 10 skills are different answers, and rounding them to the same integer was one of the reasons a whole
+    // feed read the same percentage.
     const skillRatio = matchedSkills.length / jobEvidencedSkills.length;
-    skillScore = Math.round(skillRatio * 50);
+    skillScore = skillRatio * 50;
   } else if (jobEvidencedSkills.length > 0) {
     // 1-2 tagged skills (common in scraped jobs that only have ['ai'] or ['sql'])
     const listedRatioScore = Math.round((matchedSkills.length / jobEvidencedSkills.length) * 20);
@@ -522,10 +524,10 @@ export function computeFitDiagnostics(
     }
   }
 
-  if (titleMatches >= 2) titleScore = 25;
-  else if (titleMatches >= 1) titleScore = 18;
-  else if (titleMatches >= 0.5) titleScore = 10;
-  else titleScore = 0; // STRICT: 0 points if no title match
+  // Owner, 15 Dec: continuous, not four buckets. Two tokens matched out of two is a full 25 and one of two is half,
+  // instead of 25 / 18 / 10 / 0. The old buckets made every posting whose title shared two words with the resume land
+  // on exactly 25, which is how fifty different jobs printed one number.
+  titleScore = 25 * Math.min(1, Math.max(0, titleMatches / 2));
 
   // Seniority Alignment Adjustments
   const candSeniority = detectCandidateSeniority(candidate);
@@ -755,7 +757,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * of the 600 newest rows list no skills, and every one of them produced a stated zero. The number a row gets changes,
  * so a cached row scored under 8 cannot be reused under 9.
  */
-export const MATCH_SCORE_VERSION = 9;
+export const MATCH_SCORE_VERSION = 10;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -892,7 +894,18 @@ export function remapMatchScore(raw: number): number {
   // to print 0 rather than the curve's floor. It now prints the zero floor, and only the exact zero moves: the curve
   // above it, and every anchor on it (78 -> 95, 100 -> 99), is unchanged.
   if (r <= 0) return ZERO_MATCH_DISPLAY;
-  const v = r <= 78 ? 50 + (r * 45) / 78 : 95 + ((r - 78) * 4) / 22;
+  // Owner, 15 Dec: one straight band, anchored where a row that matches NOTHING lands rather than at zero.
+  //
+  // Location, recency and salary are worth 30 raw points between them under the current weights, and every fresh,
+  // salaried, in-country row collects all 30 whether or not it matches the reader at all. A band that ran from raw 0
+  // to raw 100 carried those 30 points a third of the way up the scale, so a nothing-match read 74.5. Anchoring the
+  // band at that floor puts nothing-match at 50, a half match mid-scale, and keeps 99 for a perfect one.
+  const anchor = Math.min(
+    99,
+    (RECOMMENDED_RANKING_WEIGHTS.locationRemoteFit + RECOMMENDED_RANKING_WEIGHTS.recency + RECOMMENDED_RANKING_WEIGHTS.salaryListed) * 100
+  );
+  const span = Math.max(1, MATCH_SCORE_CEIL - anchor);
+  const v = MATCH_SCORE_FLOOR + ((r - anchor) * (MATCH_SCORE_CEIL - MATCH_SCORE_FLOOR)) / span;
   return Math.round(Math.max(MATCH_SCORE_FLOOR, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 
@@ -974,13 +987,13 @@ export function getDiagnosticsSummary(diagnostics: FitDiagnosticsResult): string
 /** One constants object for every ranking weight; must sum to 1. */
 export const RECOMMENDED_RANKING_WEIGHTS = {
   /** Title/skills + experience-level fit, from the existing computeFitDiagnostics score. */
-  fitScore: 0.45,
+  fitScore: 0.7,
   /** Preferred country match, or worldwide-remote eligibility. */
-  locationRemoteFit: 0.2,
+  locationRemoteFit: 0.12,
   /** How recently the job was posted/discovered. */
-  recency: 0.2,
+  recency: 0.1,
   /** Whether the listing states a salary at all (not its amount). */
-  salaryListed: 0.15,
+  salaryListed: 0.08,
 } as const;
 
 const RECENCY_HALF_LIFE_HOURS = 72; // score halves roughly every 3 days
@@ -1185,9 +1198,18 @@ function computeRankingFactors(
  * not a calibrated probability of a good recommendation. Thresholds sit on reachable weight sums:
  * medium = at least the resume-fit weight (0.45); high = fit + location + salary (0.8).
  */
+/**
+ * Bands on the COUNT of inputs that carry real evidence, not on their weights.
+ *
+ * Owner, 15 Dec: coverage answers "how much evidence did we have", while the weights answer "how much does each
+ * input matter to the match". Deriving confidence from the weights made the two the same number, and once fit
+ * became 0.70 of the weight a row with only its fit present would have read high confidence on a quarter of the
+ * evidence - backwards. Four inputs exist (fit, location, recency, salary), so the ratio is quarters: 4/4 and 3/4
+ * are high (one missing salary does not, on its own, make a row less trustworthy), 2/4 is medium, 1/4 or none is low.
+ */
 export const RANKING_INPUT_CONFIDENCE_BANDS = {
-  high: 0.8,
-  medium: 0.45,
+  high: 0.75,
+  medium: 0.5,
   low: 0,
 } as const;
 
@@ -1195,7 +1217,7 @@ export type RankingInputConfidence = keyof typeof RANKING_INPUT_CONFIDENCE_BANDS
 
 export interface RankingInputCoverageReport {
   factors: Record<RankingFactorName, RankingFactorReport>;
-  /** Weight share of factors that used real data (salary counted by its 0/100 state), 0-1, 4 dp. */
+  /** Share of the four inputs that used real data (salary counted by its 0/100 state), 0-1, 4 dp. */
   coverageRatio: number;
   inputConfidence: RankingInputConfidence;
 }
@@ -1213,15 +1235,10 @@ export function computeRankingInputCoverage(
   now: number = Date.now()
 ): RankingInputCoverageReport {
   const factors = computeRankingFactors(job, candidate, preferences, now);
-  let covered = 0;
-  let total = 0;
-  for (const name of Object.keys(RECOMMENDED_RANKING_WEIGHTS) as RankingFactorName[]) {
-    const weight = RECOMMENDED_RANKING_WEIGHTS[name];
-    total += weight;
-    if (factors[name].status === "used-real-data") covered += weight;
-  }
-  // Rounded so reachable weight sums (e.g. 0.45 + 0.2 + 0.15) land exactly on band thresholds.
-  const coverageRatio = Math.round((covered / total) * 10000) / 10000;
+  // Counted, not weighted (owner, 15 Dec): every input that carries real evidence counts once, whatever its weight.
+  const names = Object.keys(RECOMMENDED_RANKING_WEIGHTS) as RankingFactorName[];
+  const present = names.filter((name) => factors[name].status === "used-real-data").length;
+  const coverageRatio = Math.round((present / names.length) * 10000) / 10000;
   const inputConfidence: RankingInputConfidence =
     coverageRatio >= RANKING_INPUT_CONFIDENCE_BANDS.high
       ? "high"
