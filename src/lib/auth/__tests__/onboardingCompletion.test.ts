@@ -11,10 +11,13 @@ const writes = (db: ReturnType<typeof createFakeSupabase>) =>
   db.calls.filter((c) => !c.startsWith("select:"));
 
 describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () => {
-  it("upload pointer only (parse not saved yet) -> completed", async () => {
+  // Changed by instruction (owner, 15 Dec), not for convenience: the gate now asks whether the resume was read
+  // (usable), not whether a file is on record (hasUpload). A pointer with no parse row is a file nothing could score,
+  // so the reader is sent back through onboarding to replace it rather than into a feed with no resume behind it.
+  it("upload pointer with no parse row yet -> not completed, so the reader is asked again", async () => {
     const db = createFakeSupabase();
     db.insert("onboarding_resume_uploads", { user_id: "u-res-1", storage_path: "u-res-1/onboarding/1.pdf" });
-    expect(await checkAccountOnboardingCompleted(db.client, "u-res-1")).toBe(true);
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-1")).toBe(false);
     expect(writes(db)).toEqual([]);
   });
 
@@ -29,7 +32,10 @@ describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () 
     expect(await checkAccountOnboardingCompleted(db.client, "u-res-2")).toBe(true);
   });
 
-  it("a failed parse is still a file on record -> completed", async () => {
+  // Changed by instruction (owner, 15 Dec), not for convenience: this assertion used to pin the opposite, and it was
+  // green because of the defect it described. A failed parse was counting as work done and waving the reader past
+  // onboarding into a feed that cannot score them - measured live at 11 of 47 stored profiles.
+  it("a failed parse is a file on record but not work done -> not completed", async () => {
     const db = createFakeSupabase();
     db.insert("onboarding_resume_profiles", {
       user_id: "u-res-3",
@@ -37,7 +43,7 @@ describe("a resume uploaded at onboarding Step 2 counts as onboarding work", () 
       failure_reason: "scanned_pdf",
       source_storage_path: "u-res-3/onboarding/3.pdf",
     });
-    expect(await checkAccountOnboardingCompleted(db.client, "u-res-3")).toBe(true);
+    expect(await checkAccountOnboardingCompleted(db.client, "u-res-3")).toBe(false);
   });
 
   it("environments without the onboarding tables keep the old answer", async () => {
