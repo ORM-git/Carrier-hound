@@ -39,12 +39,31 @@ export function serverTimingHeaders(
 }
 
 /**
- * Appends one mark to a response that was built elsewhere, for cost paid before the handler's own clock started.
+ * The request header the middleware writes its own elapsed time into. It lives here so the middleware and the routes
+ * that publish it agree on one name, and so neither has to import the other.
+ */
+export const MIDDLEWARE_TIMING_HEADER = "x-cm-mw-ms";
+
+/**
+ * The middleware's own elapsed time for this request, or null when the header is absent or not a number.
+ * Middleware is the only layer on this path with no mark of its own: it runs before `flags` starts.
+ */
+export function middlewareTimingFrom(headers: { get(name: string): string | null }): number | null {
+  const raw = headers.get(MIDDLEWARE_TIMING_HEADER);
+  if (!raw) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Appends one mark to a response that was built elsewhere, for cost paid before or after the handler's own clock.
+ * `desc` is for a mark whose name alone could be misread, and is quoted per the Server-Timing grammar.
  * A response whose headers are immutable keeps whatever timing it already carried; this never throws.
  */
-export function appendServerTiming(response: Response, name: string, ms: number): Response {
+export function appendServerTiming(response: Response, name: string, ms: number, desc?: string): Response {
   try {
-    const mark = `${name.replace(/[^A-Za-z0-9_-]/g, "")};dur=${Math.round(Math.max(0, ms))}`;
+    const description = desc ? `;desc="${desc.replace(/[^A-Za-z0-9 _.-]/g, "")}"` : "";
+    const mark = `${name.replace(/[^A-Za-z0-9_-]/g, "")};dur=${Math.round(Math.max(0, ms))}${description}`;
     const existing = response.headers.get("Server-Timing");
     response.headers.set("Server-Timing", existing ? `${existing}, ${mark}` : mark);
   } catch {

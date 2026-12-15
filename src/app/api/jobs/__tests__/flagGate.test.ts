@@ -66,6 +66,28 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     expect(timing).toMatch(/flags;dur=\d+/); // and the pre-handler read is now visible
   });
 
+  it("publishes the middleware's own time and the serialisation point", async () => {
+    runtimeFlagOn.mockResolvedValue(false);
+    const withMiddleware = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+      headers: { "x-cm-mw-ms": "17" },
+    });
+    const res = await recommendedGET(withMiddleware);
+    const timing = res.headers.get("server-timing") || "";
+    // Pre-handler work, named so it cannot be read as route work.
+    expect(timing).toMatch(/middleware;dur=17;desc="pre-handler"/);
+    // The point the handler returned a response whose body already exists.
+    expect(timing).toMatch(/serialized;dur=\d+/);
+    expect(timing).toMatch(/app;dur=\d+/);
+    // Order matters for reading: the route's own marks come first, then what surrounds them.
+    expect(timing.indexOf("serialized")).toBeLessThan(timing.indexOf("app"));
+  });
+
+  it("says nothing about middleware when the header is absent", async () => {
+    runtimeFlagOn.mockResolvedValue(false);
+    const res = await recommendedGET(req("/api/jobs/recommended?page=1&pageSize=25"));
+    expect(res.headers.get("server-timing") || "").not.toContain("middleware;dur");
+  });
+
   it("an unpaused search keeps its handler's response and timing", async () => {
     runtimeFlagOn.mockResolvedValue(false);
     const res = await searchGET(req("/api/jobs/search?q=engineer"));

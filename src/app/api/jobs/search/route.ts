@@ -26,7 +26,7 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
-import { appendServerTiming, startTiming } from "@/lib/observability/serverTiming";
+import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
@@ -1933,10 +1933,17 @@ export async function GET(req: Request) {
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
   const timing = { dbMs: 0 };
+  // And the point the handler returns a response whose body already exists, so route work can be told apart from what
+  // happens to the response afterwards (15 Dec).
+  const stopSerialized = startTiming();
   const res = await withRouteSpan("/api/jobs/search", req, () =>
     measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing }))
   );
   appendServerTiming(res, "db", timing.dbMs);
+  // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
+  appendServerTiming(res, "serialized", stopSerialized());
+  const middlewareMs = middlewareTimingFrom(req.headers);
+  if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());
   return appendServerTiming(res, "flags", flagMs);
 }

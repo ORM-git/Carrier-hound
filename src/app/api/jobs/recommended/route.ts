@@ -33,7 +33,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
-import { appendServerTiming, startTiming } from "@/lib/observability/serverTiming";
+import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -2956,10 +2956,12 @@ export async function GET(req: Request) {
   // 15 Dec the read ran before any clock existed: it cost 345ms in the browser and 0.9-1.7s from an independent
   // client, on a route whose own handler reported 5-7ms, and no Server-Timing entry could show it. The read is still
   // awaited before anything is served, so a paused platform cannot answer from a cold isolate.
+  const stopApp = startTiming();
   const stopFlagRead = startTiming();
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
   const flagMs = stopFlagRead();
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
+  const stopSerialized = startTiming();
   const response = await withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -2989,5 +2991,11 @@ export async function GET(req: Request) {
           : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved));
     });
   });
+  // `serialized` is the point the handler returned a response whose body already exists, so route work can be told
+  // apart from what happens to the response afterwards (15 Dec).
+  appendServerTiming(response, "serialized", stopSerialized());
+  const middlewareMs = middlewareTimingFrom(req.headers);
+  if (middlewareMs !== null) appendServerTiming(response, "middleware", middlewareMs, "pre-handler");
+  appendServerTiming(response, "app", stopApp());
   return appendServerTiming(response, "flags", flagMs);
 }

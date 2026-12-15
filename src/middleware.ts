@@ -8,6 +8,7 @@ import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 import { DEMO_ROUTE, demoRetiredTarget, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
+import { MIDDLEWARE_TIMING_HEADER, startTiming } from "@/lib/observability/serverTiming";
 
 const log = createLogger({ context: { module: "middleware" } });
 
@@ -840,7 +841,12 @@ export function resolveRequestId(request: NextRequest): string {
 
 export async function middleware(request: NextRequest) {
   const requestId = resolveRequestId(request);
+  // The one layer on this path with no mark of its own: everything here happens before the route handler starts, so
+  // its cost is invisible in the route's Server-Timing. Measured here and handed to the route as a request header,
+  // which the route publishes as `middleware;dur=..;desc="pre-handler"`.
+  const stopMiddleware = startTiming();
   let response = await middlewareImpl(request);
+  const middlewareMs = stopMiddleware();
 
   // Propagate x-request-id to downstream route handlers using Next's supported
   // NextResponse.next({ request: { headers } }) mechanism without constructing
@@ -872,6 +878,7 @@ export async function middleware(request: NextRequest) {
     }
 
     scopedHeaders.set(REQUEST_ID_HEADER, requestId);
+    scopedHeaders.set(MIDDLEWARE_TIMING_HEADER, String(middlewareMs));
 
     const responseHeaders = new Headers(response.headers);
     for (const key of Array.from(responseHeaders.keys())) {
