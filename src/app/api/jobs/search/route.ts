@@ -1876,6 +1876,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.
         matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        // The parts behind that number travel with the row, from the same module the pro list reads, so a card opened
+        // from the feed and the same job fetched by id cannot say different things. Guests get neither the number nor
+        // the parts; a signed-in Free reader's parts are built from the non-paid inputs their score already used.
+        matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
