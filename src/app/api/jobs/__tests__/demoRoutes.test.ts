@@ -67,7 +67,9 @@ const jobRow = (id: string) => ({
   role_category: "software",
   top_keywords: ["typescript"],
   apply_url: "https://boards.example.com/jobs/1",
-  logo_url: "https://cdn.example.com/logo.png",
+  // A hosted logo, not merely a URL: the mint only counts a logo we host (see isHostedLogoUrl). The resolver's Google
+  // favicon fallback is a real URL and a blocked image, and it is what put a letter tile on every demo card live.
+  logo_url: "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/monke/logo.png",
 });
 
 beforeEach(async () => {
@@ -210,9 +212,15 @@ describe("POST /api/jobs/demo/session", () => {
     // one rather than taking a slot away from one - it is the last resort, not padding in the middle.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     db.signedInUser = { id: "user-1", user_metadata: {} };
-    const withLogo = (n: number) => ({ ...jobRow(`22222222-2222-2222-2222-00000000000${n}`), logo_url: "https://cdn.example.test/logo.png" });
+    const withLogo = (n: number) => ({ ...jobRow(`22222222-2222-2222-2222-00000000000${n}`), logo_url: "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/acme/logo.png" });
     const withoutLogo = (n: number) => ({ ...jobRow(`33333333-3333-3333-3333-00000000000${n}`), logo_url: null });
-    db.jobRows = [withoutLogo(1), withoutLogo(2), withLogo(3), withLogo(4)];
+    // The resolver's Google favicon fallback is not a logo: the CSP's img-src does not allow google.com, so the card
+    // renders a letter tile from it. Live on 15 Dec, every demo card did exactly that.
+    const faviconOnly = (n: number) => ({
+      ...jobRow(`44444444-4444-4444-4444-00000000000${n}`),
+      logo_url: "https://www.google.com/s2/favicons?domain=anthropic.com&sz=128",
+    });
+    db.jobRows = [faviconOnly(1), withoutLogo(2), withoutLogo(3), withLogo(4), withLogo(5)];
     const { POST } = await import("../demo/session/route");
     const res = await POST(
       new Request("https://careermonke.test/api/jobs/demo/session", {
@@ -223,7 +231,9 @@ describe("POST /api/jobs/demo/session", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.ids).toEqual([withLogo(3).id, withLogo(4).id, withoutLogo(1).id, withoutLogo(2).id]);
+    // Hosted logos first, then the rows with no logo at all, then the favicon-only rows: a blocked image ranks below an
+    // empty slot because the empty slot at least does not promise a mark it cannot show.
+    expect(body.ids).toEqual([withLogo(4).id, withLogo(5).id, withoutLogo(2).id, withoutLogo(3).id, faviconOnly(1).id]);
   });
 
   it("ignores the ids the page sends, so a three-row page cannot produce a three-row demo", async () => {
@@ -231,7 +241,7 @@ describe("POST /api/jobs/demo/session", () => {
     // over three unscored cards. The ten are the route's own choice; a client list is a hint nobody reads any more.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     db.signedInUser = { id: "user-1", user_metadata: {} };
-    db.jobRows = IDS.map((id) => ({ ...jobRow(id), logo_url: "https://cdn.example.test/logo.png" }));
+    db.jobRows = IDS.map((id) => jobRow(id));
     const { POST } = await import("../demo/session/route");
     const res = await POST(
       new Request("https://careermonke.test/api/jobs/demo/session", {
@@ -284,6 +294,37 @@ describe("GET /api/jobs/demo", () => {
     expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS);
     expect(payload.jobs[0].comp_masked).toBe(false);
     expect(payload.jobs[0].salary).toContain("140");
+    expect(payload.jobs[0].location).toBe("Toronto, ON");
+  });
+
+  it("opens the first seven rows and masks the three beyond the window", async () => {
+    // Owner, 15 Dec: the tour shows the top six or seven cards fully open - company, logo, place and pay - and the three
+    // beyond the window keep the masking every other surface applies. The masking is the payload's job: a masked row
+    // carries no place and no pay, so there is nothing in the response to read behind the card.
+    const { body } = await mintSession();
+    db.jobRows = IDS.map(jobRow).reverse();
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
+    const payload = await res.json();
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
+      false, false, false, false, false, false, false, true, true, true,
+    ]);
+    expect(payload.jobs[6].location).toBe("Toronto, ON");
+    expect(payload.jobs[6].salary).toContain("140");
+    expect(payload.jobs[7].location).toBe("");
+    expect(payload.jobs[7].salary).toBe("");
+    expect(payload.jobs[9].location).toBe("");
+    expect(payload.jobs[9].salary).toBe("");
+  });
+
+  it("opens the row it is asked for, even beyond the window, because that read is the post-pricing return", async () => {
+    const { body } = await mintSession();
+    db.jobRows = [jobRow(IDS[8])];
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[8]}`));
+    const payload = await res.json();
+    expect(payload.jobs).toHaveLength(1);
+    expect(payload.jobs[0].comp_masked).toBe(false);
     expect(payload.jobs[0].location).toBe("Toronto, ON");
   });
 

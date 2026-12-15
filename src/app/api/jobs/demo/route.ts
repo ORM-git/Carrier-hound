@@ -12,6 +12,8 @@ import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { createLogger } from "@/lib/observability/logger";
 import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { withLockedFields } from "@/lib/jobs/lockedFields";
+import { isDemoWindowOpen } from "@/lib/demo/demoWindow";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -82,8 +84,12 @@ const DEMO_COLUMNS = [
 ].join(", ");
 
 /**
- * One row, in the shape the card reads. `comp_masked` is false on purpose: this is the whole point of the demo, and
- * the only route in the product that serves an unmasked row to a guest without a plan.
+ * One row, in the shape the card reads.
+ *
+ * Owner, 15 Dec: the tour shows the top seven cards fully open - company, logo, place and pay - and the three beyond
+ * the window keep the masking every other surface applies. `withLockedFields` is that masking, reused rather than
+ * copied: it empties the place and the pay and sets `comp_masked: true`, so a masked row carries no real value for a
+ * curious reader to find in the network response.
  */
 function toDemoCard(row: any) {
   return {
@@ -179,10 +185,16 @@ export async function GET(request: Request) {
       return null;
     }
   };
-  const jobs = wanted.filter((id) => byId.has(id)).map((id) => ({
-    ...toDemoCard(byId.get(id)),
-    score: scoreOf(byId.get(id)),
-  }));
+  // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
+  // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
+  const singleRow = Boolean(wantedId);
+  const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
+    const open = singleRow || isDemoWindowOpen(index);
+    return {
+      ...withLockedFields(toDemoCard(byId.get(id)), true, open),
+      score: scoreOf(byId.get(id)),
+    };
+  });
   if (jobs.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }
