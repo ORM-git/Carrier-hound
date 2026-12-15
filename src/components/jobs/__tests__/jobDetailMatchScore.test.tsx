@@ -158,11 +158,13 @@ describe("honest states: never a percentage", () => {
   };
 
   it("a total its own parts do not explain keeps the number and says what it is based on", () => {
-    // Owner, 13 Dec: the ring stays, the five empty bars go. A reader sees the number and one line naming the basis
-    // instead of five zeros that read as an invented score.
+    // Owner, 15 Dec: the parts stay on screen even when they explain nothing, because a reader who sees no tiles
+    // learns less than one who sees four zeros with the reason under them. The basis sentence still carries the why.
     show({ job: { ...job, matchScore: 95, scoreRevision: "v.p.abc", matchBreakdown: { skills: 0, experience: 0, seniority: 0, industry: 0, recency: 0 } } });
     expect(screen.getByTestId("desktop-match-score").textContent).toContain("95");
-    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    const parts = screen.getByTestId("desktop-pref-subscores");
+    for (const label of ["Skills", "Experience", "Seniority", "Industry"]) expect(parts.textContent).toContain(label);
+    expect(parts.textContent).toContain("0%");
     expect(screen.getByTestId("desktop-score-basis").textContent).toContain("resume and skills");
     // Same row, same words: the phone prints the same basis sentence, not a different story from the fit sub-scores.
     expect(screen.getByTestId("mobile-score-basis").textContent).toContain("resume and skills");
@@ -335,7 +337,7 @@ describe("masking", () => {
     });
     const section = screen.getByTestId("mobile-pref-score");
     expect(screen.queryByTestId("mobile-match-score")).toBeNull();
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
 
@@ -345,7 +347,7 @@ describe("masking", () => {
       job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { skills: 100, experience: 50, seniority: 67, industry: 80, recency: 40 } },
     });
     const section = screen.getByTestId("mobile-match-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "••% Experience Level", "••% Skill", "••% Role Match"]);
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.queryByTestId("mobile-match-resume-nudge")).toBeNull();
   });
@@ -353,7 +355,7 @@ describe("masking", () => {
   it("Free without a resume and no preference breakdown (no saved answers): the masked four-tile row and the nudge, nothing invented", () => {
     show({ isPro: false, candidate: null, job: { ...job, matchScore: 62, scoreRevision: "v.f.abc" } });
     const section = screen.getByTestId("mobile-match-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "••% Experience Level", "••% Skill", "••% Role Match"]);
     expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
     expect(screen.getByTestId("mobile-match-resume-nudge")).toBeTruthy();
   });
@@ -369,7 +371,7 @@ describe("masking", () => {
     expect(screen.queryByTestId("desktop-match-resume-nudge")).toBeNull();
     // The browser breakdown still needs the rich confirmed fields, which this door does not produce.
     const section = screen.getByTestId("mobile-pref-score");
-    expect(tileTexts(section)).toEqual(["62% Good match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
+    expect(tileTexts(section)).toEqual(["62% Fair match", "100% Skills", "50% Experience", "67% Seniority", "80% Industry"]);
   });
 
   it("a resume on record that could not be used keeps the nudge, worded as confirm rather than add", () => {
@@ -393,7 +395,8 @@ describe("masking", () => {
     });
     const desktop = screen.getByTestId("desktop-match-score");
     expect(desktop.textContent).toContain("62%");
-    expect(desktop.textContent).toContain("Good match");
+    // Label cutoffs re-derived for MATCH_SCORE_VERSION 13: 62 now reads fair (good starts at 64).
+    expect(desktop.textContent).toContain("Fair match");
     // Four parts, in order, whatever their size (owner, 14 Dec). Recency is not a part of the number at all: it
     // only breaks ties in the feed's order.
     for (const label of ["Skills", "Experience", "Seniority", "Industry"]) {

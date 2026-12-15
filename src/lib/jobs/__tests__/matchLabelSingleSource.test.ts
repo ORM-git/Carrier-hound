@@ -52,6 +52,7 @@ describe("the band table is the only copy", () => {
   it("the table itself carries exactly the two cutoffs", () => {
     const text = readFileSync(join(ROOT, TABLE), "utf8");
     const cuts = [...text.matchAll(/score\s*>=\s*(\d+)\)\s*return\s+"(strong|good)"/g)].map((m) => [Number(m[1]), m[2]]);
-    expect(cuts).toEqual([[80, "strong"], [60, "good"]]);
+    // Re-derived for MATCH_SCORE_VERSION 13 (owner, 15 Dec): 74 / 64, same percentile method as the grade table.
+    expect(cuts).toEqual([[74, "strong"], [64, "good"]]);
   });
 });

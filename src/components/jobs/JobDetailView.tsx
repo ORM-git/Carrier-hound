@@ -527,6 +527,14 @@ export default function JobDetailView({
   // Free alike: the zeros are the same measurement whoever is reading. The total keeps its 9 Dec floor, and the masked
   // tile row is untouched, because its values are null rather than zero and Free is meant to see the placeholders.
   const prefPartsHaveEvidence = prefParts ? barsHaveEvidence(prefParts.map((p) => p.value)) : true;
+  // How much each part counts, from the same payload that carries the parts, so the two cannot disagree (owner, 15 Dec).
+  const weightsLine = (() => {
+    const w = job.matchBreakdown?.weights;
+    if (!w) return "";
+    const parts: [string, number][] = [["skills", w.skills ?? NaN], ["experience", w.experience ?? NaN], ["seniority", w.seniority ?? NaN], ["industry", w.industry ?? NaN]];
+    if (parts.some(([, v]) => !Number.isFinite(v))) return "";
+    return `Each part is a percentage of its own maximum, not a slice of the total: ${parts[0][0]} counts ${parts[0][1]}%, ${parts[1][0]} ${parts[1][1]}%, ${parts[2][0]} ${parts[2][1]}% and ${parts[3][0]} ${parts[3][1]}%. A part the posting does not state is not counted against you.`;
+  })();
   const showResumeNudge = scoreState === "ready" && !resumeFeedsScore;
 
   // One threshold table for every surface (owner report 9 Dec: 95 used to read "Great match" here
@@ -1189,13 +1197,31 @@ export default function JobDetailView({
                         three quarters of its explanation, and the part they most needed to understand was the missing
                         one. A part the job does not state keeps its row and says so in words. */}
                     {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} valueText={(part as any).valueText} note={(part as any).note} />)}
+                    {weightsLine && (
+                      // Owner, 15 Dec: the tiles are each a percentage of their own maximum and the number is a weighted
+                      // mix on top, so the four can never add up to it. Stating what each part counts is the honest
+                      // version - it explains the panel, it does not invite arithmetic that would fail.
+                      <p data-testid="pref-weights-line" className="pt-1 text-[11px] leading-snug text-[#64748B]">{weightsLine}</p>
+                    )}
                   </div>
                   ) : (
-                    // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
-                    // invented number, so instead of the bars the panel says what the score is actually based on.
-                    <p data-testid="desktop-score-basis" className="rounded-[14px] bg-white px-3.5 py-3 text-[12px] text-[#475569] leading-snug">
-                      {scoreBasisLine(matchScore)}
-                    </p>
+                    // Owner, 15 Dec: the floor card showed a sentence and no parts at all, so a reader could not see
+                    // which parts did not count or why. The four parts stay on screen at their real values - a stated
+                    // zero, or a dash naming the side that stayed silent - with the basis sentence under them.
+                    <>
+                      <div data-testid="desktop-pref-subscores" className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
+                        {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked={isUnlocked} unknownLabel={(part as any).unknownLabel} valueText={(part as any).valueText} note={(part as any).note} />)}
+                    {weightsLine && (
+                      // Owner, 15 Dec: the tiles are each a percentage of their own maximum and the number is a weighted
+                      // mix on top, so the four can never add up to it. Stating what each part counts is the honest
+                      // version - it explains the panel, it does not invite arithmetic that would fail.
+                      <p data-testid="pref-weights-line" className="pt-1 text-[11px] leading-snug text-[#64748B]">{weightsLine}</p>
+                    )}
+                      </div>
+                      <p data-testid="desktop-score-basis" className="mt-2 rounded-[14px] bg-white px-3.5 py-3 text-[12px] text-[#475569] leading-snug">
+                        {scoreBasisLine(matchScore)}
+                      </p>
+                    </>
                   )
                 ) : (
                   <div className="rounded-[14px] bg-white px-3.5 py-3 space-y-2.5 text-[13px]">
@@ -1255,6 +1281,14 @@ export default function JobDetailView({
           ) : prefParts ? (
             // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop
             // does, rather than a second, different story built from the fit sub-scores (owner, 13 Dec).
+            <>
+            <PrefMatchScore
+              testId="mobile-pref-score"
+              className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
+              matchLabel={matchLabel}
+              overall={matchScore}
+              parts={prefParts}
+            />
             <section data-testid="mobile-score-basis" className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0] space-y-1.5">
               <div className="flex items-baseline gap-1 text-[#0F172A]">
                 <span className="font-black text-[26px] tabular-nums">{matchScore}</span>
@@ -1263,6 +1297,7 @@ export default function JobDetailView({
               </div>
               <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>
             </section>
+            </>
           ) : (
           <MatchScoreTiles
             testId="mobile-match-score"

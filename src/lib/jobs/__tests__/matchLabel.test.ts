@@ -8,11 +8,13 @@ describe("matchTier", () => {
     expect(MATCH_TIER_SENTENCE_LABEL.strong).toBe("Strong match");
   });
 
-  it("boundaries: 80 strong, 79 good, 60 good, 59 fair", () => {
-    expect(matchTier(80)).toBe("strong");
-    expect(matchTier(79)).toBe("good");
-    expect(matchTier(60)).toBe("good");
-    expect(matchTier(59)).toBe("fair");
+  // Re-derived for MATCH_SCORE_VERSION 13 (owner, 15 Dec): the cutoffs moved to 74 / 64 by the same percentile method
+  // as the grade table, so the card mix on the corpus is unchanged (strong 3, good 5, fair 44).
+  it("boundaries: 74 strong, 73 good, 64 good, 63 fair", () => {
+    expect(matchTier(74)).toBe("strong");
+    expect(matchTier(73)).toBe("good");
+    expect(matchTier(64)).toBe("good");
+    expect(matchTier(63)).toBe("fair");
     expect(matchTier(0)).toBe("fair");
   });
 
@@ -23,7 +25,7 @@ describe("matchTier", () => {
     expect(matchTier(95)).toBe("strong");
     expect(matchTier(81)).toBe("strong");
     expect(matchTier(70)).toBe("good");
-    expect(matchTier(60)).toBe("good");
+    expect(matchTier(64)).toBe("good");
     expect(matchTier(50)).toBe("fair");
   });
 

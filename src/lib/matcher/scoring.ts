@@ -716,9 +716,15 @@ export function computeFitDiagnostics(
 export const calculateConsistentJobMatchScore = computeFitDiagnostics;
 
 export function gradeForScore(score: number): FitDiagnosticsResult["scoreGrade"] {
-  if (score >= 75) return "high";
-  if (score >= 55) return "good";
-  if (score >= 35) return "moderate";
+  // Re-derived for MATCH_SCORE_VERSION 13 (owner, 15 Dec, via main): the band change moved the score distribution, and
+  // the old cutoffs would have dropped rows a whole label for no reason a reader could see. Each cutoff sits at the same
+  // percentile of the new corpus as the old cutoff sat of the old one (52 rows, measured old vs new): 75 -> 65,
+  // 55 -> 35, 35 -> 30. Label mix before: high 6 / good 2 / moderate 3 / low 41. After: high 7 / good 3 / moderate 4 /
+  // low 38. The middle bands are coarse because the fixture is zero-heavy; the top label is the one that matters and it
+  // holds its population.
+  if (score >= 65) return "high";
+  if (score >= 35) return "good";
+  if (score >= 30) return "moderate";
   return "low";
 }
 
@@ -771,7 +777,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * scoring. Only the number changes: the breakdown a Free read returns keeps its hidden tiles, and no skills list is
  * shown. The number a row gets changes for a Free viewer, so a cached row scored under 11 cannot be reused under 12.
  */
-export const MATCH_SCORE_VERSION = 12;
+export const MATCH_SCORE_VERSION = 13;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

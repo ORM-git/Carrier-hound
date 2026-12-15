@@ -13,7 +13,9 @@ const TOL = DRIFT_TOLERANCES;
 describe("row 75: distribution maths and the pass/fail rule", () => {
   it("count per label, mean and percentiles", () => {
     const d = distribution([10, 40, 60, 80, 90]);
-    expect(d).toEqual({ n: 5, mean: 56, p10: 10, p50: 60, p90: 90, labels: { high: 2, good: 1, moderate: 1, low: 1 } });
+    // Cutoffs re-derived for MATCH_SCORE_VERSION 13 (65 / 35 / 30), so 60 and 40 both land in good and nothing lands in
+    // moderate on this sample.
+    expect(d).toEqual({ n: 5, mean: 56, p10: 10, p50: 60, p90: 90, labels: { high: 2, good: 2, moderate: 0, low: 1 } });
   });
   it("identical distributions PASS; a mean shift beyond tolerance FAILs with the numbers", () => {
     const base = distribution([10, 40, 60, 80, 90]);
@@ -22,8 +24,9 @@ describe("row 75: distribution maths and the pass/fail rule", () => {
     expect(fails[0]).toBe("mean 56 -> 60");
   });
   it("a label share move beyond tolerance FAILs even when mean and p50 hold", () => {
-    const base = distribution([...Array(50).fill(74), ...Array(50).fill(76)]);
-    const cur = distribution([...Array(40).fill(74), ...Array(60).fill(76)]);
+    // 64 and 66 straddle the 13-version high cutoff (65); the old pair straddled 75.
+    const base = distribution([...Array(50).fill(64), ...Array(50).fill(66)]);
+    const cur = distribution([...Array(40).fill(64), ...Array(60).fill(66)]);
     expect(compare(base, cur, TOL)).toEqual(["high share 50.0% -> 60.0%", "good share 50.0% -> 40.0%"]);
   });
   it("an empty sample never passes", () => {

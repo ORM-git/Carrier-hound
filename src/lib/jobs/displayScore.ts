@@ -1,4 +1,4 @@
-import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
+import { SCORE_PART_WEIGHTS, hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -116,6 +116,12 @@ export interface MatchBreakdown {
    * resume" or "not stated by this job" from this, never from a guess about the row.
    */
   unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", "job" | "resume" | "plan">>;
+  /**
+   * How much each part counts, as whole percentages of the number (owner, 15 Dec). The tiles are each a percentage of
+   * their own maximum and the number is a weighted mix on top, so the four can never add up to it - this is what the
+   * panel states plainly under them instead of leaving a reader to try. Optional so an old client is unaffected.
+   */
+  weights?: Partial<Record<"skills" | "experience" | "seniority" | "industry", number>>;
 }
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
@@ -134,6 +140,12 @@ export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | nu
   const b = scoreJobRecommendation(input, answers, now, { paidInputsStripped: !includePaidInputs }).breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
   return {
+    weights: {
+      skills: Math.round(SCORE_PART_WEIGHTS.skills * 100),
+      experience: Math.round(SCORE_PART_WEIGHTS.experience * 100),
+      seniority: Math.round(SCORE_PART_WEIGHTS.seniority * 100),
+      industry: Math.round(SCORE_PART_WEIGHTS.industry * 100),
+    },
     skills: b.stated.skills ? pct(b.skillsScore, BREAKDOWN_MAX.skills) : null,
     experience: b.stated.experience ? pct(b.experienceScore, BREAKDOWN_MAX.experience) : null,
     seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,

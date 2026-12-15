@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// Owner report, 10 Dec: 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The 50 is the 9 Dec
-// floor and stays; the five zeros were a fit that found nothing and must not be drawn under it, for Pro and Free
-// alike. The masked tile row for locked viewers is a different block and is left alone.
+// Owner, 15 Dec (via main): a card that matched nothing used to show the number and a sentence with no parts at all, so a
+// reader could not see which parts did not count. The four parts now stay on screen at their real values with the reason
+// under them - four zeros and why is more use than a sentence alone. The masked tile row for locked viewers is a
+// different block and is left alone.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -47,9 +48,12 @@ const detail = (job: LiveJob, isPro: boolean, cand: CandidateProfile = candidate
 afterEach(cleanup);
 
 describe("an empty breakdown is not drawn", () => {
-  it("Pro: no five-zero bars under the floored total", () => {
+  it("Pro: the four parts are drawn at their real zeros, with the basis line under them", () => {
     render(detail(zeroJob, true));
-    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
+    const parts = screen.getByTestId("desktop-pref-subscores");
+    for (const label of ["Skills", "Experience", "Seniority", "Industry"]) expect(parts.textContent).toContain(label);
+    expect(parts.textContent).toContain("0%");
+    expect(screen.getByTestId("desktop-score-basis")).not.toBeNull();
   });
 
   it("Free with a real .f. score and an unconfirmed resume: the same, because the zeros are the same measurement", () => {
@@ -59,8 +63,8 @@ describe("an empty breakdown is not drawn", () => {
     // ring and the basis line for this row instead of a "Match Score" heading (13 Dec), so assert the panel, not a title.
     expect(screen.queryByTestId("desktop-match-score")).not.toBeNull();
     expect(screen.queryByTestId("mobile-score-basis")).not.toBeNull();
-    expect(screen.queryByTestId("desktop-pref-subscores")).toBeNull();
-    expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
+    expect(screen.queryByTestId("desktop-pref-subscores")).not.toBeNull();
+    expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
   });
 
   it("a breakdown with real parts still renders, desktop and mobile", () => {
@@ -76,9 +80,9 @@ describe("an empty breakdown is not drawn", () => {
     expect(screen.queryAllByText("Location").length).toBe(0);
   });
 
-  it("the mobile tile row is suppressed for Pro too", () => {
+  it("the mobile tile row is drawn for Pro too, with the same zeros", () => {
     render(detail(zeroJob, true));
-    expect(screen.queryByTestId("mobile-pref-score")).toBeNull();
+    expect(screen.queryByTestId("mobile-pref-score")).not.toBeNull();
   });
 
   it("the mobile tile row still renders for Free with real parts", () => {
