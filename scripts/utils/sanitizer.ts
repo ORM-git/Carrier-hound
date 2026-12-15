@@ -1446,7 +1446,11 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('devops') ||
     /\bsre\b/i.test(combined) ||
     combined.includes('site reliability') ||
-    /\bnetwork engineer\b/i.test(combined);
+    /\bnetwork engineer\b/i.test(combined) ||
+    // 15 Dec: the 14 Dec tightening took the plain IT titles with it. "Systems Administrator" names no loose word, so
+    // it fell through every branch to 'other', and 396 systems-administrator/sysadmin titles sit in that bucket. The
+    // role word is the signal here, the same way 'network engineer' is: administering systems is the job itself.
+    /\b(systems?|system) administrator\b|\bsysadmin\b/i.test(titleOnly);
   const devopsLooseWord = combined.includes('infrastructure') || combined.includes('cloud') || combined.includes('platform');
   // A department tag can confirm a devops role; it cannot create one out of a title that names no IT object. Every ATS
   // adapter feeds the source's department into `tags` (lever passes team+department, workable/ashby/bamboohr pass
@@ -1468,9 +1472,17 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // A product, program or project title stays a delivery role: "Technical Product Manager, Platform" matched on
   // 'platform' plus the word 'technical', and it is a product role. The exclusion moves 60 more rows to `product`.
   const devopsDeliveryTitle = /\b(product|program|programme|project) (manager|owner|lead|management)\b/i.test(titleOnly);
+  // 15 Dec: a loose word beside a generic role word was still enough for a sales or clinical title. "Cloud Sales
+  // Specialist" is devops today because 'cloud' sits in its own title and 'specialist' counts as the role word. When
+  // the title names a discipline that is not IT, the loose path stays shut and the branch for that discipline claims
+  // the row instead.
+  const devopsOtherDiscipline =
+    /\b(sales|account executive|business development|marketing|recruit(?:er|ing|ment)|therapist|nurse|physician|accountant|bookkeep\w*|teacher|attorney|counsel)\b/i.test(
+      titleOnly
+    );
   if (
     devopsStrongSignal ||
-    (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle) ||
+    (devopsLooseWord && devopsLooseCorroborated && !devopsDeliveryTitle && !devopsOtherDiscipline) ||
     // 'security' means cyber/infosec here; guards/officers/patrol are not devops.
     (combined.includes('security') && !/security (guards?|officers?|patrol|services)|guards?|security guard|loss prevention/i.test(titleOnly))
   ) {
@@ -1494,9 +1506,14 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   if (engineeringDesignTitle && /\b(design|designer|designs|drafting|draftsman|\bcad\b|\bbim\b)\b/i.test(titleOnly)) {
     return 'engineering';
   }
+  // 15 Dec: 'ui' and a bare 'design' outranked the engineering branch further down, so "UI Engineer", "UI Developer"
+  // and "Design Engineer" were design roles - 187 active design rows carry a UI engineer or developer title. A title
+  // that names an engineering role is an engineering role; the discipline-design family (civil, structural, hardware)
+  // already leaves for engineering in the rule above.
+  const designEngineeringRole = /\b(engineer|engineering|developer|programmer)\b/i.test(titleOnly);
   if (
-    combined.includes('design') ||
-    /\b(ui|ux)\b/i.test(combined) ||
+    (combined.includes('design') && !designEngineeringRole) ||
+    (/\b(ui|ux)\b/i.test(combined) && !designEngineeringRole) ||
     combined.includes('product design') ||
     combined.includes('graphic design') ||
     // Visual-storytelling roles are design (owner example: Hearst news
@@ -1533,24 +1550,41 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // marketing because its department is "Strategy and Marketing - 003" while its function is Engineering, and
   // Marrina's Frontend Engineer because the department label is MARKETING. 818 active marketing rows carry
   // engineer/developer in the title; 223 of them have no marketing word in the title at all, which is this case.
-  const marketingScope = hasTechnicalWord ? titleOnly : combined;
+  // 15 Dec: the department tag no longer decides a marketing row. Measured before this change: 6,108 active marketing
+  // rows carry no marketing word in their title at all, and they sit in exactly the adapters that pass a department
+  // label (ashby 1,471, smartrecruiters 1,202, workable 1,007, lever 787, bamboohr 577). A hand-check of 40 of them
+  // found about half genuinely marketing (Demand Generation, KOL, Affiliate, Media) and half other disciplines
+  // (Physical Therapist, Warehouse Worker, Paralegal, Zamboni Driver, Finance Officer, Sales). So the tag is not a
+  // vote: the title decides. What was missing was vocabulary - "demand generation" and "campaign" were never terms in
+  // this list, and "Sr. Demand Generation Manager" fell through to 'other'.
+  const marketingStrongWord =
+    titleOnly.includes('marketing') ||
+    titleOnly.includes('growth') ||
+    titleOnly.includes('content') ||
+    titleOnly.includes('seo') ||
+    /\binfluencer\b/i.test(titleOnly) ||
+    (/\bsocial\b/i.test(titleOnly) && !/social work/i.test(titleOnly)) ||
+    /\bbrand\b/i.test(titleOnly) ||
+    titleOnly.includes('public relations') ||
+    titleOnly.includes('demand gen');
+  // A channel or a medium is not a discipline: "Communications Engineer", "Media Technician" and "Campaign Engineer"
+  // are technical roles, so these words count only when the title names no technical role.
+  // 'technician' and 'technical' are deliberately not technical words for the guard above (an HVAC technician is a
+  // trade, not a software role), so they are excluded here by name: "Media Technician" is a hands-on job, not a
+  // marketing one.
+  const marketingMediumWord =
+    !hasTechnicalWord &&
+    !/\b(technician|technologist|technical|scientist)\b/i.test(titleOnly) &&
+    (titleOnly.includes('communications') || /\b(media|campaign|programmatic|affiliate|kol|sem|press)\b/i.test(titleOnly));
   // "Community" and "culture" name a community or a medium, not a discipline, so they classify a job only when they
   // ARE the role: a Community Manager is marketing, "Software Engineers - Join our Engineering Talent Community" is
   // not, and neither is a Community Engineer. Owner, 14 Dec - the Forterro row is the second case.
+  // 15 Dec: 'officer', 'coordinator', 'associate' and 'intern' are role words of other disciplines - a Community
+  // Services Officer is public safety, a People & Culture Coordinator is hr - so they no longer qualify here.
   const isCommunityRole =
-    /\b(community|culture)\b/i.test(marketingScope) &&
-    /\b(manager|management|lead|leader|head|director|specialist|coordinator|executive|strategist|officer|associate|intern)\b/i.test(marketingScope);
-  if (
-    marketingScope.includes('marketing') ||
-    marketingScope.includes('growth') ||
-    marketingScope.includes('content') ||
-    marketingScope.includes('seo') ||
-    /\binfluencer\b/i.test(marketingScope) ||
-    (/\bsocial\b/i.test(marketingScope) && !/social work/i.test(titleOnly)) ||
-    /\bbrand\b/i.test(marketingScope) ||
-    marketingScope.includes('public relations') ||
-    isCommunityRole
-  ) {
+    /\b(community|culture)\b/i.test(titleOnly) &&
+    /\b(manager|management|lead|leader|head|director|specialist|strategist|executive)\b/i.test(titleOnly);
+  if (marketingStrongWord || marketingMediumWord || isCommunityRole) {
     return 'marketing';
   }
   // 13 Dec: "data center" is a building, not a discipline. Measured on jobs_public before this rule: 1,132 active
@@ -1589,7 +1623,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     combined.includes('qa') ||
     combined.includes('quality assurance') ||
     combined.includes('test engineer') ||
-    (/\b(quality (?:supervisor|officer|manager|inspector|control|technician)|qc)\b/i.test(combined) &&
+    (/\b(quality (?:supervisor|officer|manager|inspector|control|technician|director|head|lead|vp)|(?:director|head|vp|lead) of quality|qc)\b/i.test(combined) &&
       !/\b(construction|welding|pipe|hvac|plumbing|ndt|roofing|civil|electrical)\b/i.test(titleOnly)) ||
     combined.includes('sdit')
   ) {
@@ -1622,14 +1656,22 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
     (/\brecruit(?:ing|ment|er)\b/i.test(combined) &&
       !/\b(patient|donor|investor|clinical|study|participant)\s+recruit/i.test(titleOnly) &&
       !/\((?:open|ongoing|active)\s+recruit/i.test(titleOnly)) ||
-    combined.includes('talent') ||
+    // 15 Dec: "Talent Community", "Talent Pool" and "Talent Network" are a sourcing funnel, not a job, so they no
+    // longer make a row hr - "Software Engineers - Join our Engineering Talent Community" became an hr job that way
+    // and is an engineering role. A real talent or recruiting role still matches below.
+    (/\btalent\b/i.test(combined) && !/\btalent (?:community|pool|network|pipeline)\b/i.test(titleOnly)) ||
     combined.includes('human resources') ||
+    combined.includes('people & culture') ||
+    combined.includes('people and culture') ||
     combined.includes('hr ')
   ) {
     return 'hr';
   }
   if (
-    combined.includes('sales') ||
+    // 15 Dec: 'sales' matched inside "Salesforce", so a Salesforce Lead Consultant was a sales role (664 active sales
+    // rows carry the product name). The word has to stand on its own; a title that is a real sales role and also
+    // names the product ("Salesforce Sales Specialist") still matches the standalone word.
+    /\bsales\b/i.test(combined) ||
     combined.includes('account executive') ||
     combined.includes('business development') ||
     (combined.includes('real estate') && !hasTechnicalWord) ||
@@ -1664,7 +1706,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // 'Server Engineer' never lands in hospitality etc.).
   if (!hasTechnicalWord) {
     if (
-      /\b(nurses?|nursing|\brn\b|\blvn\b|\bcna\b|physicians?|doctors?|surgeons?|clinical|pharmac(?:ist|y)|patient care|dent(?:ist|al)|therapists?|radiolog\w*|medical (assistant|technician|technologist)|surgical technolog\w*|caregivers?|veterinar\w+|physiotherap\w+|optometr\w+|midwive?s?|paramedics?|\bemt\b|phlebotom\w+|home health aide|lab(oratory)? technician|(mental health|behavioral|behavioural|clinical|health) counselor)\b/i.test(titleOnly)
+      /\b(nurses?|nursing|\brn\b|\blvn\b|\blpn\b|\bcna\b|physicians?|doctors?|surgeons?|clinical|pharmac(?:ist|y)|patient care|dent(?:ist|al)|therapists?|radiolog\w*|medical (assistant|technician|technologist)|surgical technolog\w*|caregivers?|veterinar\w+|physiotherap\w+|optometr\w+|midwive?s?|paramedics?|\bemt\b|phlebotom\w+|home health aide|lab(oratory)? technician|(mental health|behavioral|behavioural|clinical|health) counselor)\b/i.test(titleOnly)
     ) {
       return 'healthcare';
     }
@@ -1679,7 +1721,13 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       return 'customer-support';
     }
     if (
-      /\b(teachers?|teaching|professors?|lecturers?|instructors?|tutors?|curriculum|academic|adjunct|educators?|(school|academic|admissions?) (principal|counselor)|career counselor)\b/i.test(titleOnly)
+      /\b(teachers?|teaching|professors?|lecturers?|instructors?|tutors?|curriculum|academic|adjunct|educators?|(school|academic|admissions?) (principal|counselor)|career counselor)\b/i.test(titleOnly) ||
+      // 15 Dec: 2,485 active rows in 'other' name a coach. A school or sports coach is an education role; an agile,
+      // scrum, sales, career or wellness coach is not, so those words keep the row out of this branch.
+      (/\b(coach|coaches|coaching)\b/i.test(titleOnly) &&
+        !/\b(agile|scrum|sales|career|executive|leadership|business|financial|money|life|health|wellness|fitness|nutrition|dating|studio|gym|pilates|yoga|barre|crossfit)\b/i.test(
+          titleOnly
+        ))
     ) {
       return 'education';
     }
@@ -1696,7 +1744,7 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
       return 'construction-trades';
     }
     if (
-      ((/\b(chefs?|cooks?|sous chef|waiters?|waitress\w*|bartenders?|baristas?|housekeep\w+|front desk|host(?:ess)?\b|dishwashers?|hotel|hospitality|restaurant (manager|supervisor)|banquets?)\b/i.test(titleOnly) && !/technical host/i.test(titleOnly)) ||
+      ((/\b(chefs?|cooks?|commis|pastry|sous chef|waiters?|waitress\w*|bartenders?|baristas?|housekeep\w+|front desk|host(?:ess)?\b|dishwashers?|hotel|hospitality|restaurant (manager|supervisor)|banquets?)\b/i.test(titleOnly) && !/technical host/i.test(titleOnly)) ||
         // 'server' only as a restaurant role: explicit phrases, or bare 'server' without
         // admin-ish words (Server Administrator / Network Server Admin are not hospitality).
         /\b(food|cocktail|banquet|restaurant) server\b/i.test(titleOnly) ||

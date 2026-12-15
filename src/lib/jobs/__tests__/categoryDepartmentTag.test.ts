@@ -29,9 +29,10 @@ describe("a department label against a technical title", () => {
   it("does not put Forterro's talent-community role in marketing: 'community' is not a discipline", () => {
     const category = detectCategory("Software Engineers - Join our Engineering Talent Community", []);
     expect(category).not.toBe("marketing");
-    // It lands in hr, on the word "talent". A different and smaller wrong than marketing, pinned here so a later
-    // change to it is deliberate rather than a side effect.
-    expect(category).toBe("hr");
+    // 15 Dec: it used to land in hr, on the word "talent", which was a different and smaller wrong. "Talent
+    // Community" is a sourcing funnel rather than a job, so the hr branch no longer reads it as a discipline and the
+    // row is now engineering, which is what the title says.
+    expect(category).toBe("engineering");
   });
 
   it("does not treat a community engineer as a marketing role", () => {
@@ -49,8 +50,12 @@ describe("a department label against a technical title", () => {
     expect(detectCategory("SEO Specialist", [])).toBe("marketing");
   });
 
-  it("still lets a department tag decide when the title is silent", () => {
-    // No technical word in the title, so the department is the only evidence there is.
-    expect(detectCategory("Programme Associate", ["Marketing"])).toBe("marketing");
+  it("no longer lets a department tag decide a silent title", () => {
+    // 15 Dec, reversed on the measurement: a department tag used to be enough when the title said nothing, and that
+    // is how 6,108 active marketing rows ended up with no marketing word in their title (Physical Therapist,
+    // Warehouse Worker, Paralegal, Zamboni Driver, Finance Officer). The tag is not a vote any more; a title that
+    // names no discipline lands in 'other', which is the honest bucket for it. The trade is deliberate: precision
+    // over recall, until the description can be read at ingest.
+    expect(detectCategory("Programme Associate", ["Marketing"])).toBe("other");
   });
 });
