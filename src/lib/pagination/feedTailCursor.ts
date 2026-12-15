@@ -29,3 +29,19 @@ export function parseFeedTailCursor(raw?: string | null): FeedTailCursor | null 
   if (!FEED_TAIL_ID.test(parts[2])) return null;
   return { at, id: parts[2] };
 }
+
+/**
+ * Does a page that was given `from` and hands back `to` actually move forward?
+ *
+ * A keyset walk goes strictly downward: older posted_at first, and within one timestamp a smaller id. A cursor that is
+ * not strictly below the one the request arrived with is the same window again, and handing it back is how a feed
+ * repeats itself forever (owner, 15 Dec, measured live on an exhausted filter set: pages two to four served 0 new rows
+ * while hasNextPage stayed true and the cursors alternated). A null `at` is the null-posted segment, which walks by id.
+ */
+export function cursorAdvances(from: FeedTailCursor, to: FeedTailCursor): boolean {
+  if (to.at === null) return from.at !== null || String(to.id) < String(from.id);
+  if (from.at === null) return false;
+  if (to.at < from.at) return true;
+  if (to.at > from.at) return false;
+  return String(to.id) < String(from.id);
+}
