@@ -2881,8 +2881,12 @@ async function cheapDegradedResponse(
     // handed back unsigned would read as "no cursor" on the next request and restart the feed at page one.
     const cursorSecret = feedCursorSecret(cfEnv);
     const lastServed = jobs.length ? rows[Math.min(rows.length, jobs.length) - 1] : null;
+    // An unverifiable cursor is treated as no cursor everywhere else in the route, so it is treated as no cursor here
+    // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
+    // one arrived, is a promise made without evidence (owner, 15 Dec).
+    const incomingCursorVerified = incomingCursor ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) : false;
     const anchor = incomingCursor
-      ? { nextCursor: (await readFeedTailCursor(incomingCursor, cursorSecret)) ? incomingCursor : undefined }
+      ? { nextCursor: incomingCursorVerified ? incomingCursor : undefined }
       : lastServed
         ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
         : {};
@@ -2894,7 +2898,9 @@ async function cheapDegradedResponse(
       totalCount: null,
       degraded: reason,
       ...relaxedBody,
-      hasNextPage: incomingCursor ? true : Boolean(jobs.length),
+      // True only when the cursor verified, or when there is no cursor and this page carries rows. A request that
+      // arrived with an unverifiable cursor is a request with no cursor.
+      hasNextPage: incomingCursorVerified ? true : Boolean(jobs.length),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
