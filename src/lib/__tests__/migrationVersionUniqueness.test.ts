@@ -64,9 +64,12 @@ const GRANDFATHERED: Record<string, string[]> = {
   "20261105b": ["20261105b_email_suppressions.sql", "20261105b_web_vitals.sql"],
   "20261116d": ["20261116d_repair_642_identity_and_similarity_safety.sql", "20261116d_resumes_block_direct_writes.sql"],
   "20261121a": ["20261121a_canonical_job_dedupe_hash.sql", "20261121a_error_events.sql"],
-  // Added 15 Dec: a second 20261212a landed on main after this guard was written. Recorded here as debt, not as
-  // approval - the apply runner sees one prefix for two files, and one of them needs a new version before either is
-  // applied. Naming the pair keeps the guard strict: a third file joining 20261212a still fails.
+  // Added 15 Dec: a second 20261212a landed on main after this guard was written. Both files under this prefix are
+  // already applied in production - src/lib/billing/offers.ts names 20261212a as the migration behind live reissue
+  // behaviour, and 20261212c's header says 20261212a is applied - so the duplicate version is recorded debt, not a
+  // blocker before anything is applied, and the rename that would tidy it is cosmetic hygiene for a calm moment
+  // rather than a decision waiting on anyone. Naming the pair keeps the guard strict: a third file joining
+  // 20261212a still fails, and the next change to either file takes a new version.
   "20261212a": ["20261212a_jobs_category_counts.sql", "20261212a_pricing_offer_reissue.sql"],
 };
 
