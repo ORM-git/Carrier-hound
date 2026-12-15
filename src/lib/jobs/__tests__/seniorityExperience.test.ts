@@ -92,6 +92,25 @@ describe("seniorityExperience (checklist #16)", () => {
     expect(r.years.max).toBeNull();
   });
 
+  it("never returns a minimum above the maximum, which violates jobs_experience_years_ordered", () => {
+    // Two separate statements, neither wrong on its own: the role demands seven years, and a sub-skill says up to
+    // four. The totals would invert to (7, 4), and the write dies on the check constraint - 28 job writes on the
+    // 04:17Z fire (15 Dec) failed that way with "new row for relation jobs violates check constraint".
+    const description = "7+ years of experience required. Up to 4 years of experience with our internal tooling.";
+    const r = seniorityExperience({ description });
+    expect(r.years.min).toBe(7);
+    expect(r.years.max).toBeNull();
+    expect(r.conflicts.some((c) => c.field === "years")).toBe(true);
+    // The invariant, asserted unconditionally: an assertion inside a condition that is false in the very case being
+    // tested reads as coverage without being any. These are the columns the job write actually carries.
+    const cols = seniorityExperienceIngestColumns({ description });
+    expect(cols.experience_years_min).toBe(7);
+    expect(cols.experience_years_max).toBeNull();
+    expect(
+      cols.experience_years_max === null || (cols.experience_years_min ?? 0) <= cols.experience_years_max,
+    ).toBe(true);
+  });
+
   it("ignores a years figure above the junk ceiling", () => {
     const r = seniorityExperience({ description: "Our platform team has 30+ years of experience shipping payroll software. You need 5+ years of experience." });
     expect(r.years.min).toBe(5);
