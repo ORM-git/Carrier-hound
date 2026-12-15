@@ -687,7 +687,9 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
     const res = await GET(new Request(url, { headers: { Authorization: "Bearer tok-free" } }));
     return { res, body: await res.json() };
   };
-  const rungsOnPage = (body: any) => Array.from(new Set(body.jobs.flatMap((j: any) => j.tierProvenance?.relaxations ?? [])));
+  // Typed at the boundary: `new Set(unknown[])` is `Set<unknown>` and the batch record below declares string[].
+  const rungsOnPage = (body: any): string[] =>
+    Array.from(new Set<string>(body.jobs.flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as string[])));
 
   beforeEach(() => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
