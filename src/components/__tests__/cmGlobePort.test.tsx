@@ -36,9 +36,15 @@ const h = vi.hoisted(() => ({
   added: [] as Array<{ target: any; type: string; fn: any }>,
   removed: [] as Array<{ target: any; type: string; fn: any }>,
   fetched: [] as string[],
+  filterChanged: [] as any[][],
   drawerJobs: [
     { id: "job-1", title: "Senior Backend Engineer", company: "Verified Employer", location: "San Francisco", salaryText: null, applyUrl: null, verified: true, countryCode: "US", remoteScope: "onsite", remoteEligibility: "unrestricted", jobType: "full_time", sourceType: "ats", postedAt: "2026-12-11T00:00:00Z", discoveredAt: null, lastSeenAt: null, seniority: null },
   ],
+}));
+
+// The globe's two filter controls both report through the one shared emitter; this test needs to see the call.
+vi.mock("@/lib/analytics/filters", () => ({
+  trackFilterChanged: (...args: any[]) => h.filterChanged.push(args),
 }));
 
 vi.mock("three", async (importOriginal) => {
@@ -579,6 +585,23 @@ describe("the ported globe builds and draws real cities", () => {
     );
     expect(left.map((l) => `${l.type}:${(l.target as any)?.id || (l.target as any)?.className || "?"}`)).toEqual([]);
     expect(h.disposed).toBeGreaterThan(0);
+  }, 30000);
+
+  it("reports a filter change when a sort tab is pressed, not only when a role chip is", async () => {
+    // Measured 15 Dec: seven autocaptured presses on /radar's filter, sort and role controls produced no
+    // filter_changed, because the sort tabs' handler never called the emitter - the chips did. Six of the seven
+    // presses were these tabs.
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const { unmount, container } = render(<CmGlobe />);
+    await waitFor(() => expect(container.querySelectorAll(".pin").length).toBe(CITIES.length), { timeout: 4000 });
+
+    const tab = container.querySelector<HTMLButtonElement>('.tabs button[data-t="new"]');
+    expect(tab).toBeTruthy();
+    tab!.click();
+    await waitFor(() => expect(h.filterChanged.length).toBeGreaterThan(0), { timeout: 2000 });
+    expect(h.filterChanged.at(-1)).toEqual(["/radar", "tab:new"]);
+    expect(tab!.getAttribute("aria-selected")).toBe("true");
+    unmount();
   }, 30000);
 
   it("gives every pin the city it belongs to and keeps drawing frames", async () => {

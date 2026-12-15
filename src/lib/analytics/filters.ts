@@ -10,11 +10,13 @@
  */
 import { phCapture } from "@/lib/analytics/posthog";
 
-export function trackFilterChanged(pathname?: string): void {
+export function trackFilterChanged(pathname?: string, control?: string): void {
   try {
     const path = pathname || (typeof window !== "undefined" ? window.location.pathname : "");
     if (!path) return;
-    phCapture("filter_changed", { path });
+    // `control` names which control was used when one surface has more than one (the radar's role chips and its
+    // sort tabs). Absent everywhere else, so the event is unchanged for the surfaces that only have one.
+    phCapture("filter_changed", control ? { path, control } : { path });
   } catch {
     // fail-open: analytics never blocks a filter change
   }
