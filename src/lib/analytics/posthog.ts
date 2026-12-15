@@ -44,6 +44,19 @@ export function getPostHogHost(): string {
 }
 
 /**
+ * Which build this event came from, as a value a PostHog query can group by. Same source as /api/version:
+ * next.config.mjs inlines NEXT_PUBLIC_CM_BUILD_ID (the first 12 hex of sha256(commit)) and NEXT_PUBLIC_CM_COMMIT
+ * at build time, so this needs no request and no dependency. Falls back to the commit when a build carries no id,
+ * and to "unknown" when it carries neither (local dev, preview without the variable): a missing value degrades,
+ * it never throws.
+ */
+export function getBuildId(): string {
+  const id = (process.env.NEXT_PUBLIC_CM_BUILD_ID || "").trim();
+  if (id) return id;
+  return (process.env.NEXT_PUBLIC_CM_COMMIT || "").trim() || "unknown";
+}
+
+/**
  * True when a capture right now would actually be recorded: consent exists and a key is configured. Callers
  * that spend a once-only claim (a sign-in, a signup) check this first, so a moment that cannot be sent is not
  * consumed and a later one can still record it.
@@ -117,6 +130,13 @@ async function loadAndInit(): Promise<PostHog | null> {
       },
     };
     posthog.init(getPostHogKey(), config);
+    // Every event from this build names it (see getBuildId), so a read can place an event on a build without
+    // guessing from timestamps. Its own try/catch: a failure here must not lose the initialized client.
+    try {
+      posthog.register({ build: getBuildId() });
+    } catch {
+      // fail-open
+    }
     return posthog;
   } catch {
     return null;

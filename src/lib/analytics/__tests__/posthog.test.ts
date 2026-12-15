@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_CONSENT_KEY } from "@/components/CookieNotice";
 
-const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn() };
+const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn(), register: vi.fn() };
 vi.mock("posthog-js/dist/module.slim", () => ({ default: posthogMock }));
 vi.mock("posthog-js/dist/extension-bundles", () => ({
   AnalyticsExtensions: { autocapture: class FakeAutocapture {}, historyAutocapture: class FakeHistory {} },
@@ -239,6 +239,46 @@ describe("posthog facade", () => {
     });
     const ph = await freshFacade();
     expect(await ph.initPostHog()).toBeNull();
+    expect(await ph.initPostHog()).not.toBeNull();
+  });
+});
+
+describe("the build super property", () => {
+  const setEnv = (build?: string, commit?: string) => {
+    if (build === undefined) delete process.env.NEXT_PUBLIC_CM_BUILD_ID; else process.env.NEXT_PUBLIC_CM_BUILD_ID = build;
+    if (commit === undefined) delete process.env.NEXT_PUBLIC_CM_COMMIT; else process.env.NEXT_PUBLIC_CM_COMMIT = commit;
+  };
+  afterEach(() => setEnv(undefined, undefined));
+
+  it("getBuildId answers \"unknown\" when the build carries neither value", async () => {
+    setEnv(undefined, undefined);
+    const ph = await freshFacade();
+    expect(ph.getBuildId()).toBe("unknown");
+  });
+
+  it("getBuildId prefers the build id, and falls back to the commit", async () => {
+    setEnv("24ed7a2cc342", "de0204d3");
+    let ph = await freshFacade();
+    expect(ph.getBuildId()).toBe("24ed7a2cc342");
+    vi.resetModules();
+    setEnv(undefined, "de0204d3");
+    ph = await freshFacade();
+    expect(ph.getBuildId()).toBe("de0204d3");
+  });
+
+  it("init registers the build once, as a super property", async () => {
+    setEnv("24ed7a2cc342", undefined);
+    consent(true);
+    const ph = await freshFacade();
+    await ph.initPostHog();
+    expect(posthogMock.register).toHaveBeenCalledWith({ build: "24ed7a2cc342" });
+  });
+
+  it("a register that throws still leaves the initialized client in place", async () => {
+    setEnv("24ed7a2cc342", undefined);
+    consent(true);
+    posthogMock.register.mockImplementationOnce(() => { throw new Error("boom"); });
+    const ph = await freshFacade();
     expect(await ph.initPostHog()).not.toBeNull();
   });
 });
