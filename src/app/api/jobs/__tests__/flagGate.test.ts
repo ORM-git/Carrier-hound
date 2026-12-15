@@ -16,7 +16,7 @@ vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: {
 // The handler behind the gate is not what this test is about, and it needs a live database: stand it in.
 const handlerRan = vi.fn();
 vi.mock("@/lib/monitoring/tracing", () => ({
-  withRouteSpan: async (_route: string, _req: Request, fn: () => Promise<Response>) => {
+  withRouteSpan: async (_route: string, _req: Request, _fn: () => Promise<Response>) => {
     handlerRan();
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
