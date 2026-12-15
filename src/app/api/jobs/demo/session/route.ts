@@ -126,7 +126,8 @@ const PLACEHOLDER_COMPANIES = new Set([
 const HOSTED_LOGO_PATH = "/storage/v1/object/public/company-logos/";
 const MIRROR_LOGO_PATH = "/company-logos-static/";
 
-export function isHostedLogoUrl(url: unknown): boolean {
+/** Not exported: a Route file may only export handlers and route config, and Next.js rejects anything else. */
+function isHostedLogoUrl(url: unknown): boolean {
   if (typeof url !== "string") return false;
   const value = url.trim();
   if (value.length < 8) return false;
@@ -150,7 +151,7 @@ const CSP_ALLOWED_IMAGE_HOSTS = ["unavatar.io", "t3.gstatic.com"];
  * 0 - a URL the CSP blocks, which is the resolver's Google favicon fallback: the card tries, the browser refuses, and
  *     a letter tile is the only thing that can appear. Measured live on 15 Dec: every demo card did exactly that.
  */
-export function demoLogoRank(url: unknown): 0 | 1 | 2 {
+function demoLogoRank(url: unknown): 0 | 1 | 2 {
   if (isHostedLogoUrl(url)) return 2;
   if (typeof url !== "string" || !url.trim()) return 1;
   try {
