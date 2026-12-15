@@ -63,7 +63,10 @@ function installFetch(onboardingCompletedAt: string | null) {
       return jsonResponse({ token: "one-tour-token", ids });
     }
     if (url.startsWith("/api/jobs/demo")) {
-      return jsonResponse({ jobs: SCORED.map((job) => ({ ...job, score: 99, comp_masked: false })) });
+      // The demo route's own field names: score, and logo (the card reads matchScore and logoUrl on every other row).
+      return jsonResponse({
+        jobs: SCORED.map((job, i) => ({ ...job, score: 99, logo: `https://cdn.example.test/demo-${i + 1}.png`, comp_masked: false })),
+      });
     }
     return jsonResponse({}, false, 404);
   }) as typeof fetch;
@@ -104,6 +107,33 @@ describe("one reader, one first tour", () => {
     await new Promise((resolve) => setTimeout(resolve, PAST_THE_CEILING_MS));
     expect(tour()).toBeTruthy();
     expect(welcome()).toBeNull();
+  }, 20000);
+
+  it("shows the demo's own score on the card, so the tour keeps its score step", async () => {
+    // Measured on live 15 Dec (careermonke demo 1247): the demo read carried score 68.07 and 50 per row, readDemoRows
+    // lifted it onto matchScore, and every card still said "Not scored yet" because the page handed the card a score
+    // only on the GUEST demo path. The score anchor never appeared, so a five-step tour ran as "1 OF 4".
+    signedInReader(AFTER_CUTOFF);
+    render(<JobsPage />);
+
+    await waitFor(() => expect(tour()).toBeTruthy(), { timeout: 5000 });
+    // The card, not the function's return value: the bug was that the number reached one and not the other.
+    await waitFor(() => expect(document.body.textContent).not.toContain("Not scored yet"), { timeout: 5000 });
+    expect(document.body.textContent).toContain("99");
+    expect(tour()!.textContent).toMatch(/1 of 5/i);
+  }, 20000);
+
+  it("hands the card the demo row's hosted logo, not a letter tile", async () => {
+    // Measured on live 15 Dec (careermonke demo 1247, 1440): the demo's ten each carried a hosted logo and every card
+    // drew its initial, because the demo route names the field "logo" and the card reads "logoUrl" - the same shape of
+    // bug as the score. The card keeps reading one field; the demo row now carries it.
+    signedInReader(AFTER_CUTOFF);
+    render(<JobsPage />);
+
+    await waitFor(() => expect(tour()).toBeTruthy(), { timeout: 5000 });
+    const logos = Array.from(document.querySelectorAll('img[alt$="logo"]')) as HTMLImageElement[];
+    expect(logos.length).toBeGreaterThan(0);
+    expect(logos.some((img) => img.getAttribute("src")?.includes("cdn.example.test/demo-"))).toBe(true);
   }, 20000);
 
   it("gives a reader who is not eligible the welcome, and the demo never starts", async () => {

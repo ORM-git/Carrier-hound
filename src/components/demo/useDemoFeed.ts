@@ -123,9 +123,17 @@ export function readDemoRows(payload: unknown): LiveJob[] {
     }
     return [];
   })();
-  return (list as Array<LiveJob & { score?: number | null }>).map((row) => {
+  return (list as Array<LiveJob & { score?: number | null; logo?: string | null }>).map((row) => {
     const score = typeof row?.score === "number" && Number.isFinite(row.score) ? row.score : null;
-    return (score === null ? row : { ...row, matchScore: score }) as LiveJob;
+    // The demo route names the hosted logo "logo" (logo_url in the table); the card reads "logoUrl" on every other row.
+    // Lifting it here is the same job the score lift does, and it is why the ten rendered letter tiles while the feed
+    // showed real marks (measured on live, 15 Dec, careermonke demo 1247: the row carried a hosted logo).
+    const logo = typeof row?.logo === "string" && row.logo.trim() ? row.logo.trim() : null;
+    if (score === null && !logo) return row;
+    const next: LiveJob = { ...row };
+    if (score !== null) next.matchScore = score;
+    if (logo && !next.logoUrl) next.logoUrl = logo;
+    return next;
   });
 }
 

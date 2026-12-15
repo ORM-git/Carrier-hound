@@ -3946,8 +3946,13 @@ function JobsPageInner() {
                         // Demo (owner, 14 Dec): the demo's own number comes from the server's sample profile, so it is
                         // printed as-is - a guest would otherwise get null from every gate above. The card is told the
                         // number is an example, in the card's own framing rather than by the tour line above it.
+                        // The post-onboarding demo's rows arrive scored: the demo route sends "score" and readDemoRows
+                        // lifts it onto matchScore. The card reads matchScore, so this has to be handed on - without it
+                        // the ten arrived scored and every card still said "Not scored yet" (measured on live, 15 Dec,
+                        // careermonke demo 1247: the demo read carried 68.07 and 50, the cards showed nothing).
+                        const postDemoScore = postDemo === "tour" && typeof job.matchScore === "number" ? job.matchScore : null;
                         const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
-                        const matchScore = demoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
+                        const matchScore = demoScore ?? postDemoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
