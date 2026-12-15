@@ -10,9 +10,14 @@
  * graduate.
  *
  * Why this cannot change a score: the derivation runs on exactly the fields the feed's scorer already reads off this
- * row, with exactly the functions it already calls. A row whose description is missing or short therefore lands the
- * same "no figure stated" value the scorer computes for it today, rather than a different one. The dry run reports how
- * many rows fall in that bucket, so the size of that population is visible rather than assumed.
+ * row, with exactly the functions it already calls, and the body it reads is job_descriptions.description_text - the
+ * text the scorer is fed - never jobs.description, which is null on 95.8% of active rows and would derive an empty
+ * value for nineteen rows in twenty.
+ *
+ * A row whose body is missing or under 60 characters is LEFT NULL, never written. A stored value wins over the row's
+ * text by design, so an empty derivation written today would freeze that row at "no requirement stated" and keep
+ * winning after its body arrived. Null means "not derived yet", which is what the reader falls back on today, so the
+ * population that cannot be derived is counted in the dry run rather than stored.
  *
  * Usage:
  *   tsx scripts/backfill-scoring-inputs.ts --dry-run --limit 500
@@ -32,7 +37,6 @@ dotenv.config();
 interface Row {
   id: string;
   title: string | null;
-  description: string | null;
   skills: string[] | null;
   category: string | null;
 }
@@ -59,19 +63,21 @@ async function main() {
 
   let written = 0;
   let scanned = 0;
-  const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0 };
+  const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0, leftNull: 0 };
   let lastId = "";
 
   while (scanned < limit) {
     const pageSize = Math.min(batch, limit - scanned);
-    const { data, error } = await supabase
+    let query = supabase
       .from("jobs")
-      .select("id, title, description, skills, category")
+      .select("id, title, skills, category")
       .is("scoring_inputs", null)
       .eq("status", "active")
       .order("id", { ascending: true })
-      .gt("id", lastId)
       .limit(pageSize);
+    // The first page has no lower bound: id > '' is not a uuid and Postgres rejects it.
+    if (lastId) query = query.gt("id", lastId);
+    const { data, error } = await query;
     if (error) {
       console.error("Read failed:", error.message);
       process.exit(1);
@@ -81,20 +87,45 @@ async function main() {
     scanned += rows.length;
     lastId = rows[rows.length - 1].id;
 
-    const payload = rows.map((row) => {
-      const text = (row.description || "").trim();
+    // Bodies live in job_descriptions, never in jobs.description. Read in chunks of 100 ids: the id list travels in
+    // the query string, and 500 uuids overflow it (the request fails before Postgres sees it).
+    const bodyById = new Map<string, string>();
+    for (let i = 0; i < rows.length; i += 100) {
+      const ids = rows.slice(i, i + 100).map((r) => r.id);
+      const { data: bodyRows, error: bodyError } = await supabase
+        .from("job_descriptions")
+        .select("job_id, description_text")
+        .in("job_id", ids);
+      if (bodyError) {
+        console.error("Body read failed:", bodyError.message);
+        process.exit(1);
+      }
+      for (const b of (bodyRows || []) as { job_id: string; description_text: string | null }[]) {
+        bodyById.set(b.job_id, b.description_text ?? "");
+      }
+    }
+
+    const payload: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }[] = [];
+    for (const row of rows) {
+      const text = (bodyById.get(row.id) || "").trim();
       if (text.length === 0) buckets.noDescription += 1;
       else if (text.length < 60) buckets.shortDescription += 1;
       else buckets.fullDescription += 1;
+      if (text.length < 60) {
+        // Not derivable: leave the column null so the reader keeps falling back to the row's own text.
+        buckets.leftNull += 1;
+        continue;
+      }
       const inputs = deriveScoringInputs({
         title: row.title ?? "",
-        description: row.description ?? "",
+        description: text,
         skills: row.skills ?? [],
         category: row.category ?? "",
       });
       if (inputs.requiredYearsMin !== null) buckets.withYears += 1;
-      return { id: row.id, scoring_inputs: inputs };
-    });
+      payload.push({ id: row.id, scoring_inputs: inputs });
+    }
+    if (payload.length === 0) continue;
 
     if (dryRun) {
       written += payload.length;
@@ -119,7 +150,8 @@ async function main() {
       `\n  no description:      ${buckets.noDescription}` +
       `\n  short description:   ${buckets.shortDescription}` +
       `\n  substantive text:    ${buckets.fullDescription}` +
-      `\n  stated years found:  ${buckets.withYears}`
+      `\n  stated years found:  ${buckets.withYears}` +
+      `\n  left null (body missing or under 60 chars): ${buckets.leftNull}`
   );
 }
 
