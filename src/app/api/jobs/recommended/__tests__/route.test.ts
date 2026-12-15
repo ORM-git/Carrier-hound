@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import golden from "./fixtures/prepoolGolden.json";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } from "vitest";
 import { getLiveJobs } from "@/lib/jobs/service";
-import { extractSkillsFromJob } from "@/lib/matcher/scoring";
+import { extractSkillsFromJob, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
@@ -1733,6 +1733,40 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         for (const job of page11.jobs) expect(job.company).toBe("Verified Employer");
       } finally {
         delete testUser.user_metadata.post_onboarding_demo_at;
+      }
+    });
+
+    it("the open card is the row the browser's ranking puts first, not whatever this array left at index 0", async () => {
+      // Owner, 15 Dec: the live feed showed a masked top card with the open one third. This route opens a row after
+      // ordering its page, but the browser re-sorts the page with compareByRecommendedRanking, which keys on the number
+      // the row prints and breaks ties by id ASCENDING where pageOrder.ts breaks them descending. Two rows that score
+      // identically and were posted at the same instant therefore come out in opposite orders, which is the bug.
+      const base = state.tables.jobs[0] as any;
+      const same = { ...base, posted_at: "2026-12-01T00:00:00.000Z", created_at: "2026-12-01T00:00:00.000Z", company: "Same Co", company_id: "co_same" };
+      const aaa = { ...same, id: "job-aaa" };
+      const bbb = { ...same, id: "job-bbb" };
+      const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+      state.tables.jobs = [aaa, bbb];
+      state.tables.jobs_public = [aaa, bbb];
+      const testUser = state.users["tok-free-with-answers"] as any;
+      testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
+      try {
+        const body = await (await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
+        )).json();
+        const open = body.jobs.filter((job: any) => job.comp_masked === false);
+        expect(open).toHaveLength(1);
+        // The order the reader sees, from the same comparator the browser uses over the same page.
+        const readerFirst = [...body.jobs].sort((a: any, b: any) => compareByRecommendedRanking(a, b, null))[0];
+        expect(open[0].id).toBe(readerFirst.id);
+        // And in this fixture that is NOT index 0: this route's own tie-break leaves job-bbb first, the browser's puts
+        // job-aaa first. Before the fix the open row was job-bbb and the reader saw it second.
+        expect(body.jobs[0].id).toBe("job-bbb");
+        expect(open[0].id).toBe("job-aaa");
+      } finally {
+        delete testUser.user_metadata.post_onboarding_demo_at;
+        state.tables.jobs = before.jobs;
+        state.tables.jobs_public = before.jobs_public;
       }
     });
 

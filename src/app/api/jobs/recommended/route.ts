@@ -19,7 +19,7 @@ import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
 import { NextResponse } from "next/server";
-import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
+import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
@@ -2235,9 +2235,29 @@ async function getHandler(
      * reader who upgrades and later downgrades cannot get a second open card they have already used.
      */
     const postDemoRecorded = postOnboardingDemoAt && isSignedIn && !isPro;
-    const formattedJobs = paginatedJobs.map((row: any, rowIndex: number) => {
+    /**
+     * Which row the one open card belongs to.
+     *
+     * Owner, 15 Dec: he sent a photo of the live feed where the top card was masked and the open one sat third. This
+     * route already opened index 0 AFTER ordering its page (orderPageRows at the window, then the exact-category
+     * ordering), so index 0 was this array's top row. The browser then re-sorts the merged list with
+     * compareByRecommendedRanking (page.tsx), and that comparator keys on the number the row PRINTS rather than the raw
+     * score this page is ordered by, breaking ties by id ascending where pageOrder.ts breaks them descending. Two
+     * orders, so the open row has to be the first row of the page in the READER's order, decided with the same
+     * comparator module the browser uses so the two cannot drift apart.
+     */
+    const openRowId = postDemoRecorded && page === 1
+      ? [...paginatedJobs]
+          .filter((row: any) => row.comp_masked !== true)
+          .sort((a: any, b: any) => compareByRecommendedRanking(
+            { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
+            { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
+            null,
+          ))[0]?.id ?? null
+      : null;
+    const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
-      const openTopRow = postDemoRecorded && page === 1 && rowIndex === 0 && row.comp_masked !== true;
+      const openTopRow = openRowId !== null && row.id === openRowId;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
