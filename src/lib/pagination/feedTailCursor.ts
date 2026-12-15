@@ -28,18 +28,6 @@ const FEED_TAIL_TS = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(\.\d+)?([+-]\d{2}:
 const FEED_TAIL_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 const FEED_TAIL_RUNG = /^[a-z_]{3,24}$/;
 
-/**
- * The reserved rung token that means "past the ladder" (owner, 15 Dec, via main).
- *
- * When every rung is dry below the anchor the feed must not end: the reader's filters have all given way, and the next
- * state is the tail - the newest rows below the anchor with every filter cleared. That state needs a cursor that names
- * it, and it cannot be a rung-less cursor: a rung-less cursor means "strict batch" and would restart the walk at the top
- * of the ladder, which is the repeat this route exists to remove. So one token is reserved for it. It is deliberately
- * not a name any declared rung can have (see LADDER_RUNGS), and an unknown token is not a state: the route treats a
- * cursor it cannot place as no cursor at all rather than guessing.
- */
-export const FEED_TAIL_PAST_LADDER = "tail";
-
 export function encodeFeedTailCursor(c: FeedTailCursor): string {
   const base = [FEED_TAIL_TAG, c.at ?? "", c.id];
   // A strict batch keeps the three-part shape it has always had, so nothing that reads a cursor today has to change.
