@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/nextjs";
 import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { recordErrorEvent } from "@/lib/monitoring/errorEvents";
+import { takeServerSend } from "@/lib/monitoring/sentryClient";
 
 /**
  * Server-side convenience: reports an error thrown while handling a request,
@@ -15,15 +16,42 @@ import { recordErrorEvent } from "@/lib/monitoring/errorEvents";
  * server route handlers, where the SDK is initialised by sentry.server.config.ts
  * and sentry.edge.config.ts.
  */
+/**
+ * Hands a pending write to the runtime so it outlives the response. An edge
+ * isolate may tear down as soon as the response goes out, which is how a
+ * reported error could vanish from both error_events and Sentry. waitUntil is
+ * present on Cloudflare (next-on-pages) and absent everywhere else, so the
+ * fallback is the old fire-and-forget.
+ */
+function keepAlive(pending: Promise<unknown> | null): void {
+  if (!pending) return;
+  try {
+    // Read next-on-pages' request context off the global it parks it on, rather
+    // than importing the package: that import pulls in "server-only" and makes
+    // this module unloadable anywhere else, including the jsdom tests.
+    const store = (globalThis as Record<symbol, { ctx?: { waitUntil?: (p: Promise<unknown>) => void } } | undefined>)[
+      Symbol.for("__cloudflare-request-context__")
+    ];
+    const ctx = store?.ctx;
+    if (ctx && typeof ctx.waitUntil === "function") {
+      ctx.waitUntil(pending);
+      return;
+    }
+  } catch {
+    // Not on Cloudflare, or no request context: fall through.
+  }
+  void pending;
+}
+
 export function reportRequestErrorToSentry(request: Request, error: unknown): void {
-  // shortcut: fire-and-forget, so an edge isolate may drop the insert after the response; use waitUntil if rows go missing.
-  void recordErrorEvent(request, error);
+  keepAlive(recordErrorEvent(request, error));
   try {
     const requestId =
       request?.headers && typeof request.headers.get === "function"
         ? request.headers.get("x-request-id") ?? undefined
         : undefined;
     reportErrorToSentry(error, { requestId });
+    keepAlive(takeServerSend());
   } catch {
     // Safe no-op
   }
