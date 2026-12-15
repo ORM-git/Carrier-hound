@@ -377,6 +377,40 @@ describe("the ported globe builds and draws real cities", () => {
     expect(cta?.textContent).toContain("Explore all");
   }, 30000);
 
+  it("the header pill states the reader's plan and never claims Pro without one", async () => {
+    // The pill shipped as a hardcoded "Pro", so a Free reader was told they were Pro in the radar header while
+    // /jobs and /pricing said Free in the same session (owner report, 15 Dec).
+    const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
+    const pillOf = async (el: HTMLElement) => {
+      const pill = await waitFor(() => {
+        const found = el.querySelector('[data-testid="radar-header-pricing"]');
+        expect(found).toBeTruthy();
+        return found as HTMLAnchorElement;
+      }, { timeout: 4000 });
+      return pill;
+    };
+
+    const free = render(<CmGlobe isPro={false} />);
+    const freePill = await pillOf(free.container);
+    expect(freePill.textContent).toBe("Free");
+    expect(freePill.getAttribute("data-plan")).toBe("free");
+    expect(freePill.getAttribute("aria-label")).toContain("Free");
+    free.unmount();
+
+    const pro = render(<CmGlobe isPro={true} />);
+    const proPill = await pillOf(pro.container);
+    expect(proPill.textContent).toBe("Pro");
+    expect(proPill.getAttribute("data-plan")).toBe("pro");
+    pro.unmount();
+
+    // No plan answer yet: the pill says nothing about a plan instead of defaulting to Pro.
+    const unknown = render(<CmGlobe />);
+    const unknownPill = await pillOf(unknown.container);
+    expect(unknownPill.textContent).toBe("Plans");
+    expect(unknownPill.getAttribute("data-plan")).toBe("unknown");
+    unknown.unmount();
+  }, 30000);
+
   it("with no city open the footer CTA opens the feed, not the marketing homepage in a new tab", async () => {
     const CmGlobe = (await import("@/components/radar/cmGlobe/CmGlobe")).default;
     const { container } = render(<CmGlobe />);
