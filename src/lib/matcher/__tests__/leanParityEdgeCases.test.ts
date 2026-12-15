@@ -26,7 +26,9 @@ function bothWays(job: any) {
 
 describe("a stored evidenced-skill list scores identically to the description it came from", () => {
   it("no skills array, long description", () => {
-    const job = {
+    // Typed as any on purpose: the case is a row with NO skills key, so reading .skills is what it asserts and a
+    // fixture type that declares the key would defeat it.
+    const job: any = {
       ...base,
       title: "Senior Backend Engineer",
       description:
