@@ -48,7 +48,7 @@ import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, normalizeUserCountries, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
@@ -60,11 +60,12 @@ import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
 import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { negateClause } from "@/lib/jobs/clauseNegation";
 import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
-import { cursorAdvances } from "@/lib/pagination/feedTailCursor";
+import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
@@ -96,6 +97,57 @@ type PoolIntent = {
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+
+/**
+ * The Experience facet as ONE PostgREST tree.
+ *
+ * One definition, because a relaxed rung has to negate exactly the predicate the strict pool applies: two copies of
+ * these branches would drift and the rung would then exclude the wrong rows, which is a list that ends early or repeats.
+ * The branches and their terms are the ones the filter has always used.
+ */
+function experienceStrictTree(raw?: string | null): string | null {
+  const exp = (raw || "").trim().toLowerCase();
+  if (!exp || exp === "all" || exp === "all experience") return null;
+  if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
+    return "or(title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%)";
+  }
+  if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
+    // Senior and sr. are NOT excluded at mid (owner, 12 Dec): a mid reader still sees senior roles.
+    return `and(${["senior", "sr.", "staff", "principal", "lead", "junior", "entry"].map((t) => `title.not.ilike.%${t}%`).join(",")})`;
+  }
+  if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
+    return `and(or(${EARLY_CAREER_OR_CLAUSE}),${["senior", "sr.", "staff", "principal", "lead"].map((t) => `title.not.ilike.%${t}%`).join(",")})`;
+  }
+  if (exp.includes("5") || exp.includes("senior") || exp.includes("sr")) {
+    return "or(title.ilike.%senior%,title.ilike.%sr.%)";
+  }
+  return null;
+}
+
+/** The internships chip's clause: stored job type, then the title shapes that are internships. One definition. */
+const INTERNSHIP_OR_CLAUSE =
+  "job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%";
+/** The fresher chip's clause, same rule. */
+const FRESHER_OR_CLAUSE =
+  "title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship";
+
+/**
+ * The one dimension a relaxed rung gives way on (owner, 16 Dec, via main).
+ *
+ * A rung's rows are the rows that match the RELAXED filter AND do NOT match the STRICT one. By definition those are rows
+ * the reader's own filters never served, so a rung cannot repeat a row and no id list has to be carried in the cursor.
+ * Before this, every rung was read below the reader's cursor: once a walk is deep that anchor sits at the oldest edge of
+ * the corpus, so each remaining rung read dry and the ladder's end meant "nothing older than the reader" rather than
+ * "the ladder is exhausted" - measured live as 1,590 rows served, then hasNextPage false, with place, category and
+ * country never relaxed.
+ *
+ * "place" is NOT here on purpose: it goes through applyLocationPoolFilter, a resolver that expands one typed place into
+ * several spellings and columns, so there is no single clause to negate. That rung keeps reading from the reader's own
+ * anchor, which is the behaviour it has today and a known limitation rather than a wrong negation - a rung that behaves
+ * as before is a shorter list, while a rung with a wrong negation is a list that ends early or repeats.
+ */
+type StrictDimension = "job_type" | "category" | "seniority" | "date" | "country";
+
 
 /**
  * Extra rows a paged read fetches while a skill exclusion is active. The exclusion drops rows after the fetch, so
@@ -594,15 +646,25 @@ async function getHandler(
     // A cursor written before 16 Dec names the category rung "role"; the relaxation is now called "category". Mapping
     // it on read keeps a live walk resumable instead of sending it back to the top of the ladder.
     const cursorRung = feedCursor?.rung === "role" ? "category" : (feedCursor?.rung ?? null);
+    // Where the rung being walked stands, in its own list. Separate from `at`/`id` above on purpose: those are the
+    // reader's place in the READER'S filters, and a relaxed batch is not a step in that walk.
+    const cursorRungAnchor: RungAnchor | null = feedCursor?.rungAnchor ?? null;
     // Set when this batch walks a rung rather than the strict pool, and the rung it starts from (null = the first rung).
     let rungWalk = false;
     let rungWalkStart: Relaxation | null = null;
     // The rung the next request must walk, when this batch decided it (undefined = the page's own length decides).
     let rungWalkNext: Relaxation | null | undefined = undefined;
-    // "Does this rung have a row below this anchor?" - assigned where the ladder plan lives, asked where the cursor is
+    // The rung's own position for the next request, when this batch stayed on a rung that has more rows.
+    let rungNextAnchor: RungAnchor | null = null;
+    // "Does this rung have a row it can serve?" - assigned where the ladder plan lives, asked where the cursor is
     // minted. A short page hands on the next rung only if that rung actually has something: otherwise the reader gets an
     // empty page in the middle of the feed, which reads as a broken list rather than an end.
-    let rungProbe: ((rung: Relaxation, anchor: { at: string | null; id: string }) => Promise<boolean>) | null = null;
+    //
+    // It takes NO anchor (owner, 16 Dec, via main): the rung it asks about has not been entered yet, and a rung is
+    // entered at its own top - its rows are the ones the strict filters never served, so there is nothing above them to
+    // step past. Probing below the reader's anchor was the same mistake as reading a rung there, and it is what would
+    // still have ended the feed with rows in the corpus.
+    let rungProbe: ((rung: Relaxation) => Promise<boolean>) | null = null;
     let mintedEnd = false;
     // A cursor was handed on that carries the next rung: the promise and the cursor are one decision (owner, 15 Dec).
     let cursorCarriesRung = false;
@@ -672,7 +734,85 @@ async function getHandler(
     // came back because they gave way have to say so. Without this the app's own request shape - which carries no
     // filter params at all, only a cursor - served terminal rows from outside the reader's country with
     // `x-cm-relaxed: none`, i.e. silently widened, which is the one thing the marking exists to prevent.
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false) => {
+    // --- The strict predicate for the dimension a rung gives way on, and its complement (owner, 16 Dec, via main) -----
+    // Each builder below mirrors the strict clause this same request applies above, from the same helpers, so the
+    // complement is the complement of THIS reader's filter rather than of a filter in general.
+    const strictCategoryClause = (): string | null => {
+      const value = strictFilters.category;
+      if (!value || value === "all") return null;
+      const c = resolveCategoryParam(sanitizeSearchQuery(value)).key;
+      const spec = categoryFilterSpec(c);
+      if (spec) return spec.terms.length ? categoryFilterOrClause(spec) : `category.in.(${spec.categories.join(",")})`;
+      if (c === "internships") return INTERNSHIP_OR_CLAUSE;
+      if (c === "remote") return "remote.eq.true";
+      if (c === "fresher") return FRESHER_OR_CLAUSE;
+      if (c === "other") return "category.eq.other";
+      return categoryResolution.kind === "resolved"
+        ? `category.in.(${categoryResolution.values.join(",")})`
+        : `category.ilike.%${c}%,title.ilike.%${c}%`;
+    };
+
+    /** Level and Experience are one seniority filter, so their complement is the complement of both, AND-ed. */
+    const strictSeniorityClause = (): string | null => {
+      const levelClause = buildExperienceLevelOrClause(strictFilters.level);
+      const exceptions = levelExceptionClause(levelExceptionTerms(strictFilters.level, answers.roles || []));
+      const level = levelClause ? `or(${exceptions ? `${levelClause},${exceptions}` : levelClause})` : null;
+      const experience = experienceStrictTree(strictFilters.experience);
+      if (level && experience) return `and(${level},${experience})`;
+      return level ?? experience;
+    };
+
+    const strictDimensionClause = (dimension: StrictDimension): string | null => {
+      if (dimension === "job_type") return jobTypeOrClause(strictFilters.jobType);
+      if (dimension === "category") return strictCategoryClause();
+      if (dimension === "seniority") return strictSeniorityClause();
+      return null;
+    };
+
+    /**
+     * The country arm of the strict country predicate, as the complement the other-countries rung needs.
+     *
+     * Both spellings live in countries.ts, beside the positive clauses they negate (owner, 16 Dec, via main): this route
+     * is not allowed to spell a country clause, and the guard in countryClauseScan.test.ts is right to say so - country
+     * spelling has drifted into several shapes before, and every one of them was a filter that looked right and matched
+     * the wrong rows. The negation and its positive twin now sit in one file and cannot disagree.
+     *
+     * Deliberately NOT the complement of the whole saved-countries clause: that clause admits worldwide-remote rows
+     * through `remote.eq.true`, and the rung's own scope REQUIRES remote, so negating all of it would answer nothing at
+     * all. Leaving the country means leaving the country arm.
+     */
+    const countryExclusionClause = (): string | null => {
+      const equalityOnly = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) });
+      const raw = (strictFilters.countryCode || "").trim();
+      if (raw && raw.toLowerCase() !== "all") {
+        const clean = sanitizeSearchQuery(raw).trim();
+        return explicitCountryExclusion(normalizeEligibleCountries([clean]).codes, clean, equalityOnly);
+      }
+      return savedCountriesCountryExclusion(poolIntent.savedCountryCodes, equalityOnly);
+    };
+
+    /** ANDs the complement of one strict dimension onto a rung's read. A dimension with no complement leaves it alone. */
+    const applyStrictExclusion = (query: any, dimension: StrictDimension): any => {
+      if (dimension === "country") {
+        const exclusion = countryExclusionClause();
+        return exclusion ? query.or(exclusion) : query;
+      }
+      if (dimension === "date") {
+        // A cutoff is not a clause, so its complement is its own predicate: older than the cutoff, plus the rows with no
+        // date at all - the strict window never admits those either, so they are rows the reader has not been shown.
+        const cutoff = datePostedCutoff(strictFilters.date);
+        return cutoff ? query.or(`posted_at.lt."${cutoff}",posted_at.is.null`) : query;
+      }
+      const clause = strictDimensionClause(dimension);
+      const negated = clause ? negateClause(clause) : null;
+      if (!negated) {
+        log.warn("No complement for a strict dimension; the rung reads as it did before", { dimension });
+        return query;
+      }
+      return query.or(negated);
+    };
+
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -702,11 +842,11 @@ async function getHandler(
           ? query.or(categoryFilterOrClause(categorySpec))
           : query.in("category", categorySpec.categories);
       } else if (c === "internships") {
-        query = query.or("job_type.eq.internship,title.ilike.%internship%,title.ilike.%internships%,title.ilike.% intern %,title.ilike.intern %,title.ilike.% intern,title.ilike.%-intern%,title.ilike.%(intern)%,title.ilike.%co-op%,title.ilike.%coop%");
+        query = query.or(INTERNSHIP_OR_CLAUSE);
       } else if (c === "remote") {
         query = query.eq("remote", true);
       } else if (c === "fresher") {
-        query = query.or("title.ilike.%junior%,title.ilike.%entry%,title.ilike.%associate%,title.ilike.%internship%,title.ilike.% intern %,job_type.eq.internship");
+        query = query.or(FRESHER_OR_CLAUSE);
       } else if (c === "other") {
         // Exact category match only: a title ilike '%other%' would match 'Mother'/'Brother'.
         query = query.eq("category", "other");
@@ -805,32 +945,9 @@ async function getHandler(
       if (levelClause) query = query.or(levelClause);
     }
 
-    // 7. Experience hard filter
-    if (filters.experience && filters.experience.trim() && filters.experience.toLowerCase() !== "all" && filters.experience.toLowerCase() !== "all experience") {
-      const exp = filters.experience.trim().toLowerCase();
-      if (exp.includes("8") || exp.includes("lead") || exp.includes("staff") || exp.includes("principal")) {
-        query = query.or("title.ilike.%staff%,title.ilike.%principal%,title.ilike.%lead%");
-      } else if (exp.includes("3-5") || exp.includes("3 to 5") || exp.includes("mid")) {
-        query = query
-          .not("title", "ilike", "%senior%")
-          .not("title", "ilike", "%sr.%")
-          .not("title", "ilike", "%staff%")
-          .not("title", "ilike", "%principal%")
-          .not("title", "ilike", "%lead%")
-          .not("title", "ilike", "%junior%")
-          .not("title", "ilike", "%entry%");
-      } else if (exp.includes("1-3") || exp.includes("1 to 3") || exp.includes("entry") || exp.includes("junior") || exp.includes("intern")) {
-        query = query
-          .or(EARLY_CAREER_OR_CLAUSE)
-          .not("title", "ilike", "%senior%")
-          .not("title", "ilike", "%sr.%")
-          .not("title", "ilike", "%staff%")
-          .not("title", "ilike", "%principal%")
-          .not("title", "ilike", "%lead%");
-      } else if (exp.includes("5") || exp.includes("senior") || exp.includes("sr")) {
-        query = query.or("title.ilike.%senior%,title.ilike.%sr.%");
-      }
-    }
+    // 7. Experience hard filter. One tree (experienceStrictTree), so a relaxed rung can negate exactly this predicate.
+    const experienceTree = experienceStrictTree(filters.experience);
+    if (experienceTree) query = query.or(experienceTree);
 
     // 8. Work model hard filter
     const workModelClause = workModelOrClause(filters.workModel);
@@ -958,6 +1075,10 @@ async function getHandler(
           : `and(posted_at.is.null,id.lt.${dbCursor.id})`
       );
     }
+    // A rung's rows are the rows that match the relaxed filter and NOT the strict one (owner, 16 Dec, via main). Applied
+    // last, so it is AND-ed with every filter the rung kept - the rung relaxes exactly one dimension, and this is the
+    // other half of that one relaxation.
+    if (rung?.excludeStrict) query = applyStrictExclusion(query, rung.excludeStrict);
     return query
       .order("posted_at", { ascending: false, nullsFirst: false })
       .order("id", { ascending: false })
@@ -967,7 +1088,9 @@ async function getHandler(
           ? tail.to
           : dbPaging
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
-            : RECOMMENDED_POOL_SIZE - 1
+            : rung?.limit
+              ? Math.min(rung.limit, RECOMMENDED_POOL_SIZE) - 1
+              : RECOMMENDED_POOL_SIZE - 1
       );
     };
 
@@ -1812,21 +1935,26 @@ async function getHandler(
       // with nothing on the card saying why.
       // Salary is deliberately absent: a floor never relaxes itself (owner, 13 Dec). The only widening past it is the
       // reader's own `belowFloor=1`, applied to the strict filters above, not a tier.
-      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean }>> = {
+      // `excludeStrict` names the one dimension this rung gives way on, and it is what makes the rung a list of NEW rows:
+      // the rung reads "relaxed filter AND NOT strict filter", so it cannot re-serve a row the strict pool served and it
+      // does not need the reader's cursor as its anchor. A rung with no `excludeStrict` (place, see StrictDimension) keeps
+      // reading from the reader's own anchor - the behaviour it has today, written down as a limitation rather than
+      // guessed at with a negation that cannot be expressed.
+      const relaxTier: Partial<Record<Relaxation, { filters: Partial<typeof strictFilters>; answers?: (a: OnboardingAnswers) => OnboardingAnswers; worldwideOnly?: boolean; excludeStrict?: StrictDimension }>> = {
         // Level + Experience together are one seniority filter. This tier drops the level on purpose, and the
         // saved-role exceptions are still built from the STRICT level: that is deliberate and harmless, because a
         // tier that ignores the level has nothing for an exception to override. It would matter only if the tier
         // kept the level and dropped something else.
-        seniority: { filters: { level: "", experience: "" } },
+        seniority: { filters: { level: "", experience: "" }, excludeStrict: "seniority" },
         place: { filters: { location: "" }, answers: (a) => ({ ...a, locations: [] }) }, // same country, any place
         // The reader's own category, second to last: it gives way only after every softer filter has, and only before
         // the feed leaves the country (settled 14 Dec).
-        category: { filters: { category: "" } },
-        date: { filters: { date: "" } },
-        job_type: { filters: { jobType: "" } },
+        category: { filters: { category: "" }, excludeStrict: "category" },
+        date: { filters: { date: "" }, excludeStrict: "date" },
+        job_type: { filters: { jobType: "" }, excludeStrict: "job_type" },
         // T7 (owner 9 Dec): other countries, Free and paid alike (the Free mask applies as usual); the
         // worldwideOnly scope keeps restricted-region and on-site rows out of this tier. No label.
-        other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true },
+        other_countries: { filters: { countryCode: "", location: "" }, answers: (a) => ({ ...a, locations: [], country: null, countryCode: null }), worldwideOnly: true, excludeStrict: "country" },
       };
       const personal = isPersonalized || hasResume;
       const hasLevelFilter = Boolean(levelParam && levelParam.trim().toLowerCase() !== "all");
@@ -1858,12 +1986,15 @@ async function getHandler(
       // page hands the reader an empty page in the middle of the feed, which reads as a broken product (owner, 15 Dec,
       // via main: the probe stays, one indexed read on the rung's own filters is cheap next to that). A probe that cannot
       // answer returns true, so a failing probe hands the rung on and never fails the page it was protecting.
-      rungProbe = async (rung: Relaxation, anchor: { at: string | null; id: string }) => {
+      // Owner, 16 Dec, via main: the probe asks about a rung that has NOT been entered yet, and a rung is entered at its
+      // own top - so the probe reads from the top too. Probing below the reader's anchor was the same mistake as reading
+      // a rung there: it answers "nothing older than the reader" and the feed ends with rows still in the corpus.
+      rungProbe = async (rung: Relaxation) => {
         const probeSpec = relaxTier[rung]!;
         const probeOutcome = await readTerminalRead(() => withQueryBudget(
-          buildPoolQuery(tierAnswersFor(rung), false, false,
-            { cursor: { postedAt: anchor.at, id: anchor.id }, from: 0, to: 0, keyset: true },
-            { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly)),
+          buildPoolQuery(tierAnswersFor(rung), false, false, undefined,
+            { ...strictFilters, ...probeSpec.filters }, Boolean(probeSpec.worldwideOnly), undefined, undefined, undefined, false,
+            { excludeStrict: probeSpec.excludeStrict, limit: 1 }),
           Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
         ));
         // A probe that could not run is not proof of an empty rung: keep the chain open rather than end a feed on a read
@@ -1885,10 +2016,22 @@ async function getHandler(
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
+          // Where this rung's own walk stands. A rung that excludes its strict dimension starts at its TOP (no anchor:
+          // its rows are ones the reader's filters never served, so there is nothing above them to repeat). A rung with
+          // no complement - place - has no such guarantee, so it starts at the reader's anchor and walks down from there,
+          // which is the behaviour it has today and cannot re-serve a strict row.
+          const rungOwnAnchor: RungAnchor | null = cursorRung === rung && feedCursor?.rungAnchor
+            ? (feedCursor.rungAnchor ?? null)
+            : spec.excludeStrict
+              ? null
+              : feedCursor
+                ? { at: feedCursor.at, id: String(feedCursor.id) }
+                : null;
           const rungOutcome = await readTerminalRead(() => withQueryBudget(
             buildPoolQuery(tierAnswersFor(rung), false, false,
-              { cursor: { postedAt: feedCursor ? feedCursor.at : null, id: String(feedCursor ? feedCursor.id : "") }, from: 0, to: pageSize, keyset: true },
-              { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly)),
+              rungOwnAnchor ? { cursor: { postedAt: rungOwnAnchor.at, id: rungOwnAnchor.id }, from: 0, to: pageSize, keyset: true } : undefined,
+              { ...strictFilters, ...spec.filters }, Boolean(spec.worldwideOnly), undefined, undefined, undefined, false,
+              { excludeStrict: spec.excludeStrict, limit: pageSize + 1 }),
             Math.max(400, Math.min(TIER_QUERY_CAP_MS, tierDeadline - Date.now())),
           ));
           if (rungOutcome.kind !== "ok" || rungOutcome.result?.error) {
@@ -1915,6 +2058,10 @@ async function getHandler(
           }
         }
         if (served.length > 0 && servedRung) {
+          // The rung's own position for the next request: the last row THIS rung served. A rung that finished hands the
+          // next one on with no anchor at all (it starts at its top), which is why this is null when `more` is false.
+          const lastOfRung = served[served.length - 1];
+          rungNextAnchor = more ? { at: (lastOfRung as any).posted_at ?? null, id: String(lastOfRung.id) } : null;
           if (!tierProvenance) tierProvenance = new Map();
           for (const row of served) {
             // Every row on a rung page names the one rung that let it in. Nothing else is marked on the card (owner,
@@ -2665,14 +2812,13 @@ async function getHandler(
               // reader saw the same jobs with "load more" still offered, forever. A page that cannot advance ends the
               // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
               const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
-              if (feedCursor && lastServedHere) {
-                const advanced = cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
-                if (!advanced) {
-                  cursorStuck = true;
-                  return {};
-                }
-              }
-              const last = paginatedJobs[paginatedJobs.length - 1];
+              const last = lastServedHere;
+              if (!last) return {};
+              // Owner, 16 Dec, via main: a page served by a rung advances the RUNG's own anchor, not the reader's. A
+              // relaxed batch can be newer than the last strict row, so judging it by the strict rule would call a
+              // perfectly good batch "stuck" and end the list - the failure this change is here to remove.
+              const rungPage = Boolean(cursorRung) || rungWalk;
+              const mintedRungAnchor = rungPage ? rungNextAnchor : null;
               // Owner, 15 Dec: the rung rides in the cursor. A full page stays on the rung it is walking; a page that
               // came up short has finished that rung, so the next request starts one rung further down - and when there
               // is no rung left, there is no cursor, because the last rung either fills or ends.
@@ -2686,13 +2832,23 @@ async function getHandler(
                   : (cursorRung
                       ? ((ladderRungs[ladderRungs.indexOf(cursorRung as Relaxation) + 1] ?? null) as Relaxation | null)
                       : ((ladderRungs[0] ?? null) as Relaxation | null));
-              if (!last) return {};
+              // The advance check, after the mint decision: a strict page has to move the reader's anchor down, and a
+              // rung page has to move that rung's anchor down (or hand the walk to a different rung).
+              if (feedCursor) {
+                const advanced = rungPage
+                  ? mintedRung !== cursorRung || rungAnchorAdvances(cursorRungAnchor, mintedRungAnchor)
+                  : cursorAdvances(feedCursor, { at: (lastServedHere as any).posted_at ?? null, id: String(lastServedHere.id) });
+                if (!advanced) {
+                  cursorStuck = true;
+                  return {};
+                }
+              }
               if (!fullPage && mintedRung && rungProbe) {
-                // The page came up short, so the rung it would hand on has to prove it has a row below this anchor. A
-                // rung that does not is passed over (nothing was served from it, so no page shows two rungs), and when
-                // none of them has anything the list ends here rather than on an empty page.
-                const anchor = { at: (last as any).posted_at ?? null, id: String(last.id) };
-                while (mintedRung && !(await rungProbe(mintedRung, anchor))) {
+                // The page came up short, so the rung it would hand on has to prove it has a row AT ITS TOP: a rung is
+                // entered at its own top now, not below the reader's anchor. A rung that does not is passed over
+                // (nothing was served from it, so no page shows two rungs), and when none of them has anything the list
+                // ends here rather than on an empty page.
+                while (mintedRung && !(await rungProbe(mintedRung))) {
                   const idx = ladderRungs.indexOf(mintedRung);
                   mintedRung = idx >= 0 ? ((ladderRungs[idx + 1] ?? null) as Relaxation | null) : null;
                 }
@@ -2700,7 +2856,12 @@ async function getHandler(
               }
               if (mintedRung === null && !(fullPage && rungWalkNext === undefined)) return {};
               if (mintedRung) cursorCarriesRung = true;
-              return { nextCursor: await signFeedTailCursor({ at: last.posted_at ?? null, id: String(last.id), rung: mintedRung }, cursorSecret) };
+              // A rung page keeps the reader's own anchor: the strict walk is exactly where it was, and the rung's
+              // position rides in the rung segment instead. Every cursor this route mints is signed over all four fields,
+              // the rung's anchor included.
+              const mintedAt = rungPage && feedCursor ? feedCursor.at : last.posted_at ?? null;
+              const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
+              return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor }, cursorSecret) };
             })()),
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
