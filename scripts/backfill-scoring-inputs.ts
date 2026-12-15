@@ -61,6 +61,9 @@ async function main() {
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
 
+  // Parallel row updates: PostgREST has no bulk update with per-row values, so this is one request per row.
+  const UPDATE_CONCURRENCY = 8;
+
   let written = 0;
   let scanned = 0;
   const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0, leftNull: 0 };
@@ -132,13 +135,20 @@ async function main() {
       continue;
     }
 
-    // A keyed upsert: only the columns in the payload are updated on an existing row, so nothing else on the row moves.
-    const { error: writeError } = await supabase
-      .from("jobs")
-      .upsert(payload, { onConflict: "id" });
-    if (writeError) {
-      console.error(`Write failed at ${written} rows:`, writeError.message);
-      process.exit(1);
+    // A keyed UPDATE per row, not an upsert. PostgREST's upsert is INSERT ... ON CONFLICT DO UPDATE, and Postgres
+    // validates the proposed tuple's NOT NULL columns before resolving the conflict: jobs.company is NOT NULL, so
+    // every upsert of {id, scoring_inputs} failed with "null value in column company of relation jobs". An update
+    // touches only the column it names.
+    for (let i = 0; i < payload.length; i += UPDATE_CONCURRENCY) {
+      const slice = payload.slice(i, i + UPDATE_CONCURRENCY);
+      const results = await Promise.all(
+        slice.map((row) => supabase.from("jobs").update({ scoring_inputs: row.scoring_inputs }).eq("id", row.id))
+      );
+      const failed = results.find((r) => r.error);
+      if (failed?.error) {
+        console.error(`Write failed at ${written} rows:`, failed.error.message);
+        process.exit(1);
+      }
     }
     written += payload.length;
     process.stdout.write(`\r${dryRun ? "would write" : "wrote"} ${written} rows (scanned ${scanned})`);
