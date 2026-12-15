@@ -55,6 +55,36 @@ export function stripHtml(input: string | null | undefined): string {
 /**
  * Trims and limits text length safely.
  */
+/** SuccessFactors boards put the employer's internal grade in front of the title - "P2 Associate Manager - RiskOps",
+ *  "P4 Key Account Manager - Sales". It is a payroll band, not part of the job's name, and a reader sees it as noise.
+ *
+ *  The guard is the word AFTER the prefix, not the prefix itself: "P6 EPPM Developer" is a product code that belongs to
+ *  the title, and stripping it would rename the job. Only a grade prefix followed by a role or a seniority qualifier is
+ *  a grade prefix. The caller scopes this to SuccessFactors, because the same letters on another board can mean
+ *  something else entirely (a "P2 Mechanic" on a BambooHR board is a mechanic, not a band 2).
+ */
+const SF_GRADE_NEXT_WORDS = new Set<string>([
+  // roles
+  'manager', 'engineer', 'developer', 'analyst', 'lead', 'director', 'specialist', 'consultant', 'associate',
+  'assistant', 'deputy', 'head', 'officer', 'executive', 'architect', 'designer', 'administrator', 'coordinator',
+  'technician', 'mechanic', 'intern', 'sales',
+  // qualifiers that can stand between the grade and the role: "P4 Key Account Manager", "P5 Senior Key Account Manager"
+  'senior', 'junior', 'key', 'principal', 'staff', 'chief',
+]);
+
+export function stripSuccessFactorsGradePrefix(title: string | null | undefined, sourceType?: string | null): string {
+  const text = (title ?? '').trim();
+  if (!text) return '';
+  if (sourceType && sourceType !== 'successfactors') return text;
+  const match = /^P\d+\s+(.*)$/i.exec(text);
+  if (!match) return text;
+  const rest = match[1].trim();
+  if (!rest) return text;
+  const next = rest.split(/\s+/)[0].toLowerCase().replace(/[^a-z]/g, '');
+  if (!SF_GRADE_NEXT_WORDS.has(next)) return text;
+  return rest;
+}
+
 export function cleanText(input: string | null | undefined, maxLength?: number): string {
   if (!input) return '';
   const cleaned = input.trim();
