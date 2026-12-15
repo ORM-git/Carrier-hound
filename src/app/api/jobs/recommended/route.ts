@@ -1698,14 +1698,23 @@ async function getHandler(
         skipTierContinuation = tierBudgetLeftMs <= 0;
       }
       if (!rungWalk && window && anchorRow) {
-        const strictOutcome = await withQueryBudget(
+        const readStrictContinuation = (budgetMs: number) => withQueryBudget(
           buildPoolQuery(
             answers, false, false,
             { cursor: { postedAt: ((anchorRow as any).posted_at as string | null) ?? null, id: String(anchorRow.id) }, from: window.from, to: window.from + window.take - 1, keyset: true },
             strictFilters,
           ),
-          Math.min(1200, TIER_QUERY_CAP_MS),
+          budgetMs,
         );
+        let strictOutcome = await readStrictContinuation(Math.min(1200, TIER_QUERY_CAP_MS));
+        // A continuation read that did not answer is NOT "the reader's filters are finished" (keeper, 15 Dec, live:
+        // the same cursor answered 200 + zero rows + hasNextPage false with no x-cm-degraded, then 24 rows on the next
+        // press - a 1200ms read that landed once and timed out the other time). One retry, on the reserved fallback
+        // budget rather than the same 1200ms, so the retry can succeed where the first attempt could not; then a marked
+        // state that keeps the cursor, never an unmarked empty page.
+        if (strictOutcome.kind !== "ok" || strictOutcome.result?.error) {
+          strictOutcome = await readStrictContinuation(Math.max(1200, FALLBACK_RESERVE_MS));
+        }
         if (strictOutcome.kind === "ok" && !strictOutcome.result?.error) {
           const rawStrict: any[] = strictOutcome.result?.data || [];
           // The probe row is counted before any filtering: a probe that is a row this page already shows is still
@@ -1745,7 +1754,13 @@ async function getHandler(
             skipTierContinuation = tierBudgetLeftMs <= 0;
           }
         } else {
-          log.warn("Strict continuation query failed; the ladder decides as before");
+          // Still no answer after the retry: say so, and keep the cursor. hasNextPage stays true because we do not
+          // know the end - answering "no more rows" here is the one thing this route must never do on a guess.
+          degradedReason = "continuation-timeout";
+          strictContinuationHasNext = true;
+          log.warn("Strict continuation did not answer after a retry; marked degraded and kept the cursor", {
+            budgetMs: Math.max(1200, FALLBACK_RESERVE_MS),
+          });
         }
       }
     }
@@ -2659,6 +2674,10 @@ async function getHandler(
       // The probe above decided there is nothing left to widen to: the page that says so also says the list is over,
       // instead of promising a page that would come back empty.
       ...(mintedEnd ? { hasNextPage: false } : {}),
+      // A continuation that never answered is the one case where we KNOW we do not know: hasNextPage false would say
+      // "no more rows" to every consumer, including one that never reads the marker. So the marked answer carries true,
+      // and the cursor the client holds stays a way to ask (owner, 15 Dec).
+      ...(degradedReason === "continuation-timeout" ? { hasNextPage: true } : {}),
       // Which filters gave way to fill this page. Absent when every row is a strict match, so a filtered feed that
       // needed no widening answers exactly as it did before.
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
