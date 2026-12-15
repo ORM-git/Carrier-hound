@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildRadarPayload } from "@/lib/jobs/radarAggregate";
 
 /** A fake PostgREST client that models the jobs_public corpus as an id-ordered array. */
-function makeClient(total: number, opts: { timeoutOnCall?: number; failOnCall?: number; failWith?: any } = {}) {
+function makeClient(total: number, opts: { timeoutOnCall?: number; timeoutOnEveryCall?: boolean; failOnCall?: number; failWith?: any } = {}) {
   const ids = Array.from({ length: total }, (_, i) => `id-${String(i).padStart(6, "0")}`);
   const corpus = ids.map((id) => ({
     id,
@@ -48,7 +48,7 @@ function makeClient(total: number, opts: { timeoutOnCall?: number; failOnCall?: 
       }
       jobCall += 1;
       calls.push({ call: jobCall, after: this.after, limit: this.limitN, ranged: this.ranged, ordered: this.ordered, selectOpts: this.selectOpts });
-      if (opts.timeoutOnCall === jobCall) {
+      if (opts.timeoutOnEveryCall || opts.timeoutOnCall === jobCall) {
         return resolve({ data: null, error: { code: "57014", message: "canceling statement due to statement timeout" } });
       }
       if (opts.failOnCall === jobCall) {
@@ -101,6 +101,16 @@ describe("radar aggregate paging", () => {
     expect(calls[1].limit).toBe(500);
     expect(calls[1].after).toBeNull();
     expect(payload.header.totalActive).toBe(1200);
+  });
+
+  it("halves no further than the 100-row floor, then raises the timeout", async () => {
+    // The floor is the end of the retry ladder: below it there is nothing left to give, so the refresh must
+    // fail loudly rather than page the corpus in 100-row reads until the run is killed.
+    const { client, calls } = makeClient(0, { timeoutOnEveryCall: true });
+    await expect(buildRadarPayload(client)).rejects.toThrow(/statement timeout/);
+    expect(calls.map((c) => c.limit)).toEqual([1000, 500, 250, 125, 100]);
+    // every retry stays on the same cursor, so a halved page never skips the rows it was reading
+    expect(calls.every((c) => c.after === null)).toBe(true);
   });
 
   it("raises a non-timeout error at once instead of retrying", async () => {
