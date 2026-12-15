@@ -805,7 +805,8 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
       const now = Date.now();
       const corpus = generateTestCorpus(320);
-      // 40 rows inside the 14-day window, the rest far outside it: only the floor can explain a non-empty page.
+      // 40 rows inside the first rung of the window ladder (7 days), the rest far outside it: only the floor can
+      // explain a non-empty page.
       corpus.forEach((j: any, i: number) => {
         j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
         j.created_at = j.posted_at;
@@ -839,12 +840,125 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             };
           },
         });
+      // The range each jobs query asked for, by query number: the cap is the other half of this change, and it is
+      // only visible here - the degraded rung must ask for pageSize + 1 rows, not the whole 1000-row pool.
+      const ranges: Record<number, [number, number]> = {};
       (globalThis as any).__mockSupabaseClient = {
         ...db,
         from: (table: string) => {
           const builder = db.from(table);
+          if (table !== "jobs" && table !== "jobs_public") return builder;
+          const n = ++jobsQueries;
           // The strict pool and the plain-pool fallback hang; the windowed last resort is the third jobs query.
-          if ((table === "jobs" || table === "jobs_public") && jobsQueries++ < 2) return hang(builder);
+          if (n <= 2) return hang(builder);
+          // The mock's chained calls return the same builder, so the wrapper has to re-wrap what comes back or the
+          // .range() call lands on the inner builder and is never seen.
+          const wrap = (b: any): any =>
+            new Proxy(b, {
+              get(t, p) {
+                if (p === "range") {
+                  return (a: number, z: number) => {
+                    ranges[n] = [a, z];
+                    return wrap((t as any).range(a, z));
+                  };
+                }
+                const v = (t as any)[p];
+                if (typeof v !== "function") return v;
+                return (...args: any[]) => {
+                  const r = v.apply(t, args);
+                  return r === t ? wrap(r) : r;
+                };
+              },
+            });
+          return wrap(builder);
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+        expect(res.headers.get("x-cm-windowed")).toBe("7");
+        const body = await res.json();
+        // Same flag shape the search route emits when it serves a windowed page (#1571).
+        expect(body.degraded).toBe("pool-timeout");
+        expect(body.windowed).toBe(true);
+        expect(body.windowDays).toBe(7);
+        // The cap: the rung asked for pageSize + 1 = 26 rows (range end 25), not RECOMMENDED_POOL_SIZE. That number
+        // is the whole point - the old rung read 1000 rows and then scored all of them on the edge worker.
+        expect(ranges[3]).toEqual([0, 25]);
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
+        const oldest = Math.min(...body.jobs.map((j: any) => Date.parse(j.postedAt)));
+        expect(now - oldest).toBeLessThan(8 * 864e5);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 20000);
+
+    it("walks the window ladder: an empty rung hands over to the next narrower one, and says which answered", async () => {
+      // The ladder exists so a degraded page keeps honouring the filter bar while the window shrinks: 7 days, then 2,
+      // then 1. This case answers the 7-day rung with zero rows, so the page can only come from the 2-day rung - and
+      // the response has to say 2, not 7, or a reader (and the perf lane) would read the wrong floor off the header.
+      // A rung that STALLS is a different case: it spends the deadline, so the ladder ends there and the cheap recent
+      // read below takes over, which the next test pins.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
+      const now = Date.now();
+      const corpus = generateTestCorpus(320);
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 1 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      // A builder that answers with no rows at all, however it is chained: the empty window.
+      const empty = (): any => {
+        const b: any = new Proxy({}, {
+          get(_t, p) {
+            if (p === "then") return (res: any) => Promise.resolve({ data: [], error: null, count: 0 }).then(res);
+            return () => b;
+          },
+        });
+        return b;
+      };
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if (table !== "jobs" && table !== "jobs_public") return builder;
+          const n = ++jobsQueries;
+          // Strict pool and plain-pool fallback stall; the 7-day rung is empty; the 2-day rung answers.
+          if (n <= 2) return hang(builder);
+          if (n === 3) return empty();
           return builder;
         },
       };
@@ -854,16 +968,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         );
         expect(res.status).toBe(200);
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
-        expect(res.headers.get("x-cm-windowed")).toBe("14");
+        expect(res.headers.get("x-cm-windowed")).toBe("2");
         const body = await res.json();
-        // Same flag shape the search route emits when it serves a windowed page (#1571).
-        expect(body.degraded).toBe("pool-timeout");
         expect(body.windowed).toBe(true);
-        expect(body.windowDays).toBe(14);
+        expect(body.windowDays).toBe(2);
         expect(body.jobs.length).toBeGreaterThan(0);
-        // Every row served came from inside the window: the floor was applied, this is not the whole-table pool.
-        const oldest = Math.min(...body.jobs.map((j: any) => Date.parse(j.postedAt)));
-        expect(now - oldest).toBeLessThan(15 * 864e5);
       } finally {
         delete (globalThis as any).__mockSupabaseClient;
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
