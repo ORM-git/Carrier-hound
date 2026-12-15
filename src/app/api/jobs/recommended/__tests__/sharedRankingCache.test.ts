@@ -72,6 +72,11 @@ vi.mock("@/lib/cache/redis", () => ({
   }),
 }));
 
+// The ranked-list cache's own keys. Scoped rather than "no Redis call at all": the route reads the platform kill
+// switch through the same adapter now, under its own key (cm:flags:overrides:v1), which is a separate contract. What
+// these tests assert is that the RANKING cache makes no call with the flag off - a ranking key here still fails them.
+const rankingCalls = () => state.redisCalls.filter((c) => c.includes("cc:v1:ranking:"));
+
 const NOW = new Date("2026-12-01T09:00:00.000Z");
 const job = (id: string, title: string, country: string, daysAgo: number, o: Record<string, unknown> = {}) => ({
   id, title, company: `Co ${id}`, company_id: `co_${id}`, category: "engineering", remote: false, remote_scope: "onsite", job_type: "full-time",
@@ -142,7 +147,8 @@ describe("golden: flag-off output equals current main", () => {
     const g = JSON.parse(readFileSync(join(__dirname, "fixtures", "recommended-flag-off.golden.json"), "utf8"));
     expect(JSON.stringify(withoutPaging(out), null, 1)).toBe(JSON.stringify(withoutPaging(g), null, 1));
     for (const [name] of GOLDEN_CASES) expect(typeof (out[name] as any).hasNextPage, name).toBe("boolean");
-    expect(state.redisCalls).toEqual([]);
+    // Ranking keys only: the flag read is a different key and a different contract (see rankingCalls).
+    expect(rankingCalls()).toEqual([]);
   });
 });
 
@@ -154,14 +160,16 @@ describe("flag off and partial configuration never touch the cache", () => {
     Object.assign(process.env, env);
     const first = await call("pageSize=3");
     await call("pageSize=3");
-    expect(state.redisCalls).toEqual([]);
+    // Ranking keys only: the flag read is a different key and a different contract (see rankingCalls).
+    expect(rankingCalls()).toEqual([]);
     expect(state.jobQueries.filter((q) => q === "pool").length).toBeGreaterThanOrEqual(2);
     expect(first.status).toBe(200);
   });
   it("guests are never cached, even with the flag on", async () => {
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" });
     await call("pageSize=3", null);
-    expect(state.redisCalls).toEqual([]);
+    // Ranking keys only: the flag read is a different key and a different contract (see rankingCalls).
+    expect(rankingCalls()).toEqual([]);
   });
 });
 
