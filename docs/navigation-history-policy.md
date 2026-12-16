@@ -92,6 +92,10 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/components/JobRadarGlobe.tsx` | 358 | Syncing 4 light radar filters (`country`, `cat`, `remote`, `internship`) to URL | `window.history.replaceState(null, "", newUrl)` | `replaceState` | Compliant |
 | `src/components/JobRadarGlobe.tsx` | 372 | `handleResetAllFilters` resetting URL to `/radar` | `window.history.replaceState(null, "", "/radar")` | `replaceState` | Compliant |
 
+| `src/app/start/page.tsx` | 46 | No session on the sign-in branch -> `/login?returnTo=<the reader's own next>` | `router.replace(`/login?returnTo=${...}`)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 57 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 63 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
+
 ### 2D. Appendix: Direct `window.location.*` Navigations (Informational)
 
 | File | Line | Trigger / Context | Current Method | Policy Alignment |

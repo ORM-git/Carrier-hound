@@ -38,6 +38,10 @@ function installDemoFetch() {
   globalThis.fetch = (async (input: any) => {
     const url = typeof input === "string" ? input : String(input?.url ?? input);
     const ok = (payload: unknown) => ({ ok: true, status: 200, json: async () => payload }) as unknown as Response;
+    // The chooser reads the catalog before the tour can start, so it is part of the demo's own surface here.
+    if (url.startsWith("/api/jobs/categories")) {
+      return ok({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] });
+    }
     if (url.startsWith("/api/jobs/demo/session")) return ok({ token: "demo-token", ids: ten.map((job) => job.id) });
     if (url.startsWith("/api/jobs/demo?")) return ok({ jobs: ten });
     return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
@@ -106,6 +110,10 @@ describe("a reader without Pro never gets the job detail page", () => {
     installDemoFetch();
 
     render(<JobsPage />);
+    // Owner, 16 Dec 2026: a bare /demo opens the category chooser, so the tour is one pick away. The catalog is
+    // served by the demo fetch below.
+    fireEvent.click(await screen.findByRole("option", { name: /Engineering/i }));
+    await flush();
     const heading = await screen.findAllByText("Demo Role 1");
     expect(heading.length).toBeGreaterThan(0);
 

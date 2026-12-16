@@ -21,12 +21,21 @@ import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { safeInternalPath } from "@/lib/billing/returnTo";
 
 describe("the demo phase the URL asks for", () => {
-  it("opens on the tour, with no category chosen", () => {
-    // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". The demo has no category step, so an entry with no
-    // params is the tour.
-    expect(parseDemoQuery("")).toEqual({ category: "", phase: "tour" });
+  it("opens on the category chooser, with nothing chosen yet", () => {
+    // Owner, 16 Dec 2026: "view job then select catagory then demo" - the chooser is back, so a bare entry is the
+    // choice, not the tour. It reverses his 15 Dec "View jobs ke baad catagory mat dikhaoo".
+    expect(parseDemoQuery("")).toEqual({ category: "", phase: "category" });
+    expect(parseDemoQuery("?phase=category")).toEqual({ category: "", phase: "category" });
+    expect(parseDemoQuery("?phase=banana")).toEqual({ category: "", phase: "category" });
+  });
+
+  it("keeps the post-pricing return out of the chooser", () => {
+    // A reader coming back from payment already chose; asking again would lose the one open card the return state is.
     expect(parseDemoQuery("?phase=post_pricing")).toEqual({ category: "", phase: "post_pricing" });
-    expect(parseDemoQuery("?phase=banana")).toEqual({ category: "", phase: "tour" });
+    expect(parseDemoQuery("?category=engineering&phase=post_pricing")).toEqual({
+      category: "engineering",
+      phase: "post_pricing",
+    });
   });
 
   it("runs the tour once a category is chosen", () => {

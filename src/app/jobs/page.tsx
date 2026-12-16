@@ -124,6 +124,7 @@ import { rateLimitedNotice, useDemoFeed } from "@/components/demo/useDemoFeed";
 import {
   DEMO_FLAGS_OFF,
   DEMO_ROUTE,
+  demoCategoryHref,
   demoExitHref,
   demoFlagsFor,
   demoReturnHref,
@@ -131,6 +132,7 @@ import {
   type DemoFlags,
   type DemoPhase,
 } from "@/lib/demo/demoFunnel";
+import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import {
   consumeFirstRunMarker,
   isTourDismissed,
@@ -744,7 +746,15 @@ function JobsPageInner() {
     setDemoResolved(true);
   }, [demo]);
 
-  const demoFeed = useDemoFeed({ category: demoCategory, phase: demoPhase, enabled: demo });
+  // Owner, 16 Dec 2026: the demo opens on the category chooser again, and nothing is minted until one is picked, so
+  // the session route is not called from a screen that has nothing to show yet.
+  const demoFeed = useDemoFeed({
+    category: demoCategory,
+    phase: demoPhase,
+    // Only the two phases that have rows mint anything. The phase is null for the first render, before the URL is
+    // read, and treating that as "not the chooser" minted a session for a screen that was about to be the chooser.
+    enabled: demo && (demoPhase === "tour" || demoPhase === "post_pricing"),
+  });
 
   // --- The post-onboarding demo (owner, 15 Dec) ----------------------------------------------------------------
   // The funnel he described: view jobs, sign up, onboarding and resume, then the demo, then pricing, and if they come
@@ -3721,6 +3731,51 @@ function JobsPageInner() {
           >
             Try again
           </button>
+        </div>
+      )}
+      {demo && demoPhase === "category" && (
+        // Owner, 16 Dec 2026: "view job then select catagory then demo". The picker is the filter bar's own component,
+        // mounted here rather than rebuilt - it takes a value and a callback and loads its own catalog, so nothing
+        // about the filter bar or its paywall is duplicated. Picking one moves to the tour's URL, which is what makes
+        // the choice survive a reload and what the session route reads.
+        <div className="fixed inset-0 z-[75] flex flex-col bg-[#F8FAFC]" data-testid="demo-category-step">
+          <div className="mx-auto w-full max-w-xl px-4 pt-10">
+            <h1 className="text-xl font-bold text-[#0F172A]">Pick a category</h1>
+            <p className="mt-1 text-sm text-[#475569]">
+              Choose the kind of role you want to see. The demo opens on that category.
+            </p>
+            <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm">
+              <JobFunctionPicker
+                value={demoCategory}
+                onChange={(picked) => {
+                  const next = (picked || "").trim();
+                  if (!next) return;
+                  // The choice moves the page into the tour and rewrites the URL to the one the funnel already uses,
+                  // so a reload lands on the same tour rather than asking again.
+                  setDemoCategory(next);
+                  setDemoPhase("tour");
+                  window.history.replaceState({}, "", demoCategoryHref(next));
+                }}
+                idPrefix="demo-category"
+              />
+              {/* No dead end: the picker's list comes from the catalog read, and that read can fail. Without this, a
+                  failed read leaves the demo's entry with nothing to click - it would turn a readable demo into a
+                  blank screen. The route picks its own ten when no category is named, which is exactly what this
+                  does, so the reader still gets the tour. */}
+              <button
+                type="button"
+                data-testid="demo-category-skip"
+                onClick={() => {
+                  setDemoCategory("");
+                  setDemoPhase("tour");
+                  window.history.replaceState({}, "", DEMO_ROUTE);
+                }}
+                className="mt-3 text-[13px] font-semibold text-[#1C41BA] hover:underline"
+              >
+                Skip and open the demo
+              </button>
+            </div>
+          </div>
         </div>
       )}
       {/* <GuideHeader /> replaced by unified AppIconRail / AppTopBar shell before and after login (!user) */}

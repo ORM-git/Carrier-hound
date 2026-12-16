@@ -18,6 +18,7 @@ export const DEMO_ROUTE = "/demo";
 
 export const DEMO_CATEGORY_PARAM = "category";
 export const DEMO_PHASE_PARAM = "phase";
+export const DEMO_CATEGORY_PHASE = "category";
 export const DEMO_POST_PRICING_PHASE = "post_pricing";
 
 /**
@@ -72,14 +73,27 @@ export const DEMO_FLAGS_OFF: DemoFlags = {
  * phase the URL can name, because it is the one state a reader comes back to by URL after the sign-up round trip.
  *
  * `category` is still read from the URL: it is what the post-pricing return carries so the page knows a demo visit is
- * in progress, and an older link that names one keeps working. Nothing renders a chooser for it, and an empty value
- * is the normal case - the session route picks the ten itself.
+ * in progress, and an older link that names one keeps working. Since 16 Dec 2026 the chooser renders again - see
+ * parseDemoQuery below - so an empty value is the opening state, not the normal case.
  */
 export function parseDemoQuery(search: string): { category: string; phase: DemoPhase } {
   const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
   const category = (params.get(DEMO_CATEGORY_PARAM) || "").trim();
   const rawPhase = params.get(DEMO_PHASE_PARAM);
-  const phase: DemoPhase = rawPhase === DEMO_POST_PRICING_PHASE ? "post_pricing" : "tour";
+  // Owner, 16 Dec 2026: "view job then select catagory then demo" - the chooser is back, and it is where the demo
+  // opens. This reverses his 15 Dec "View jobs ke baad catagory mat dikhaoo", which is why the phase was never
+  // removed from the type: it is read again here rather than added.
+  //
+  // A URL that names a category is already past the choice (that is what the post-pricing return and an older link
+  // carry), so it opens the tour. A bare /demo has nothing chosen yet, so it opens the chooser.
+  const phase: DemoPhase =
+    rawPhase === DEMO_POST_PRICING_PHASE
+      ? "post_pricing"
+      : rawPhase === DEMO_CATEGORY_PHASE
+        ? "category"
+        : category
+          ? "tour"
+          : "category";
   return { category, phase };
 }
 
