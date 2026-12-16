@@ -2,7 +2,14 @@
  * The dead-target guard: an enabled target that keeps failing its fetch is a failure, not a warning.
  * Run: npx tsx scripts/test-dead-target-guard.ts
  */
-import { findDeadEnabledTargets, findNewDeadTargets, staleBaselineEntries, DEAD_TARGET_MIN_FAILURES } from "./lib/dead-targets";
+import {
+  annotationLine,
+  deadTargetAnnotations,
+  findDeadEnabledTargets,
+  findNewDeadTargets,
+  staleBaselineEntries,
+  DEAD_TARGET_MIN_FAILURES,
+} from "./lib/dead-targets";
 import {
   classifyProbe,
   classifyProbeStatus,
@@ -194,6 +201,20 @@ async function probeChecks(): Promise<void> {
   check("a polite 429 is recovered as 429", statusFromPoliteError(new Error("HTTP error 429 (Too Many Requests) for https://x")) === 429);
   check("a robots.txt refusal is not a status", statusFromPoliteError(new Error("Access disallowed by robots.txt: https://x")) === null);
   check("a timeout is not a status", statusFromPoliteError(new Error("The operation was aborted")) === null);
+
+  // The names reach the run's annotation list, one line per target: a reader without log access cannot see the log.
+  const goneTargets = [
+    { id: "greenhouse-newco", source: "greenhouse", board: "newco", failures: 3, lastFailureAt: "2026-12-16T09:00:00Z" },
+    { id: "ashby-known", source: "ashby", board: "known", failures: 2, lastFailureAt: "2026-12-16T08:00:00Z" },
+  ];
+  const annotations = deadTargetAnnotations(goneTargets, [goneTargets[0]]);
+  check("one annotation per dead target", annotations.length === 2);
+  check("a newly dead target is an error annotation", annotations[0].level === "error" && annotations[0].message.includes("greenhouse-newco"));
+  check("a baseline entry that is still gone is a warning annotation", annotations[1].level === "warning" && annotations[1].message.includes("ashby-known"));
+  check("the annotation line carries the workflow command", annotationLine(annotations[0]).startsWith("::error::[DEAD-TARGET-ALERT] newly dead enabled target: greenhouse-newco"));
+  check("a percent in a board id is escaped", annotationLine({ level: "warning", message: "100% gone" }) === "::warning::100%25 gone");
+  check("a newline in a board id cannot end the annotation", annotationLine({ level: "error", message: "a\nb" }) === "::error::a%0Ab");
+  check("nothing dead means no annotations", deadTargetAnnotations([], []).length === 0);
 
   // A baseline entry that stopped failing is stale: it would silence that board if it broke again.
   const stillFailing = [{ id: "gh-liberate", source: "greenhouse", board: "liberate", failures: 4, lastFailureAt: "2026-12-11T00:00:00Z" }];

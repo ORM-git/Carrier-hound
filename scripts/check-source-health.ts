@@ -10,7 +10,14 @@
 import { createClient } from "@supabase/supabase-js";
 import * as fs from "fs";
 import * as path from "path";
-import { findDeadEnabledTargets, findNewDeadTargets, staleBaselineEntries, type DeadTarget } from "./lib/dead-targets";
+import {
+  annotationLine,
+  deadTargetAnnotations,
+  findDeadEnabledTargets,
+  findNewDeadTargets,
+  staleBaselineEntries,
+  type DeadTarget,
+} from "./lib/dead-targets";
 import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
@@ -285,6 +292,9 @@ async function main() {
     const stale = scan.evidence ? staleBaselineEntries(knownDead, scan.candidates) : [];
     if (dead.length) {
       console.log(`[DEAD-TARGETS] ${dead.length} enabled target(s) whose board is gone, ${knownDead.length} baseline entries.`);
+      // The names, one annotation per target, so they are readable from the run object rather than only from a log
+      // a reader without log access cannot open. This changes how the reason is reported, not what fails the gate.
+      for (const annotation of deadTargetAnnotations(dead, newDead)) console.log(annotationLine(annotation));
     }
     if (stale.length) {
       // A notice, not a failure: a clean run exits 0 on main and that contract is pinned by

@@ -96,3 +96,40 @@ export function staleBaselineEntries(knownDead: string[], candidates: DeadTarget
   const failingIds = new Set(candidates.map((c) => c.id));
   return knownDead.filter((id) => !failingIds.has(String(id).trim()));
 }
+
+/**
+ * The names, as GitHub workflow annotations.
+ *
+ * 2026-12-16: the gate went red on [DEAD-TARGET-ALERT] and could not say which boards. The names went to the step log
+ * and to an alert email whose Apps Script pair is not configured, and the step log is exactly what a reader without
+ * repository log access cannot open - the run list on that surface was cached to Dec 10, so even the run could not be
+ * named. A red gate that names nothing is the state this gate exists to prevent. Annotations are part of the run
+ * object and are readable without log access, so one line per target puts the names where they can be read.
+ *
+ * Only the reporting changes: `dead` is what the probe found gone, `newDead` is the subset the gate already fails on,
+ * so a newly dead target is an error line and a baseline entry that is still gone is a warning line. The exit code is
+ * decided by the caller exactly as before.
+ */
+export type DeadTargetAnnotation = { level: "warning" | "error"; message: string };
+
+export function deadTargetAnnotations(dead: DeadTarget[], newDead: DeadTarget[]): DeadTargetAnnotation[] {
+  const fresh = new Set(newDead.map((d) => d.id));
+  return dead.map((d) => {
+    const isNew = fresh.has(d.id);
+    return {
+      level: isNew ? ("error" as const) : ("warning" as const),
+      message: `${
+        isNew ? "[DEAD-TARGET-ALERT] newly dead enabled target" : "[DEAD-TARGET-BASELINE] known dead, still enabled"
+      }: ${d.id} (${d.source}/${d.board}) - ${d.failures} failed fetches, last ${d.lastFailureAt}`,
+    };
+  });
+}
+
+/**
+ * A workflow command, escaped per GitHub's rules: the message is one line, and a board id may carry % or a newline.
+ * Anything unescaped after `::` ends the annotation early and the rest is dropped, which would lose the names again.
+ */
+export function annotationLine(a: DeadTargetAnnotation): string {
+  const message = a.message.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  return `::${a.level}::${message}`;
+}

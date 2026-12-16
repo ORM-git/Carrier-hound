@@ -295,6 +295,10 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const r = await runCli(404);
       expect(r.stderr).toContain("[DEAD-TARGET-ALERT]");
       expect(r.stderr).toContain(target!.id);
+      // The name in the annotation list, not only in the log: that list is readable without log access.
+      expect(r.stdout).toContain(
+        `::error::[DEAD-TARGET-ALERT] newly dead enabled target: ${target!.id} (greenhouse/${target!.target}) - 2 failed fetches`
+      );
       expect(r.code).toBe(1);
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
@@ -352,6 +356,8 @@ describe("scripts/check-source-health.ts exit codes", () => {
       expect(r.stdout).toContain("Source health is healthy.");
       expect(r.stdout).toContain("::notice::[DEAD-TARGET-BASELINE]");
       expect(r.stderr).not.toContain("[DEAD-TARGET-ALERT]");
+      // Nothing is gone, so nothing is annotated: a gate that always annotates would not read as a signal.
+      expect(r.stdout).not.toContain("::error::[DEAD-TARGET-ALERT]");
     },
     120_000
   );
