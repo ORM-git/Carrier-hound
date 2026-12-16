@@ -234,6 +234,33 @@ export function joinBrokenLines(lines: string[]): string[] {
 }
 
 /**
+ * The item-level twin of `joinBrokenLines`, for a skills list already stored in the database.
+ *
+ * Owner report 16 Dec, found on the live stored row: the list held "Google Cloud Plat-" and "form (GCP)." as two
+ * adjacent items - one word broken over a PDF line break, stored before the line join existed. Cleaning each item on
+ * its own drops the head (a token still hanging on its hyphen is debris) and keeps the tail, so the reader's list went
+ * from two fragments to one meaningless one, "form (GCP)". A fragment that survives as a new artefact is worse than
+ * the debris it replaced.
+ *
+ * So a trailing-hyphen item is joined to the next item before anything is stripped: "Google Cloud Plat-" plus
+ * "form (GCP)." is "Google Cloud Platform (GCP).", which is a real skill and what the document says. Only a lowercase
+ * continuation joins - a hyphen followed by a capital is a separator, not a broken word - and a fragment with nothing
+ * to join to is still dropped by `cleanSkillItem`.
+ */
+export function joinBrokenSkillItems(items: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    let item = items[i];
+    while (i + 1 < items.length && /[A-Za-z]-$/.test(item.trim()) && /^[a-z]/.test(items[i + 1].trim())) {
+      item = item.trim().slice(0, -1) + items[i + 1].trim();
+      i++;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+/**
  * The label in front of a list, which is a heading and not the first item.
  *
  * "Languages: Java, Python" inside a skills block is split on its commas, so the label used to travel into the
@@ -598,7 +625,7 @@ export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | 
     : [];
   return finalize({
     jobTitles: arr(r.jobTitles),
-    skills: arr(r.skills)
+    skills: joinBrokenSkillItems(arr(r.skills))
       .map((s) => cleanSkillItem(s))
       .filter((s): s is string => Boolean(s)),
     yearsOfExperience: years,
