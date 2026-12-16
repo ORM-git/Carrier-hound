@@ -326,7 +326,9 @@ export default function SignupPage() {
           </Link>
 
           {/* Heading: centred 24px light text, brand bold inline */}
-          <h1 id="auth-title" className="au-h">Join <b>Career Monke</b> free</h1>
+          {/* Owner, 16 Dec 2026: the heading drops the word "free" - "Join Career Monke". Copy only; nothing else on
+              this card changes. */}
+          <h1 id="auth-title" className="au-h">Join <b>Career Monke</b></h1>
 
           {/* Readable red-tinted error notification banner */}
           {error && (
