@@ -2405,6 +2405,12 @@ function JobsPageInner() {
       // The refill gate reads this ref, not the state, so the way forward has to be visible to it too.
       hasNextPageRef.current = true;
     }
+    // The control is OFFERED off the state (tailCanAsk reads hasNextPage) while the chain GATES off this ref, and the two
+    // can disagree: every page-1 fetch clears the ref at its start (line ~1879) and only sets the state when its answer
+    // lands. A press inside that window is accepted by a control that is on screen, produces no request, and leaves the
+    // reader looking at a button that did nothing - the shape measured at the 267-card stop, where the press issued no
+    // request at all. If the page is offering the reader a way forward, the gate has to honour it.
+    if (tailCanAsk) hasNextPageRef.current = true;
     autoLoadArmedRef.current = false;
     if (refillTargetRef.current <= loadedPageRef.current) refillTargetRef.current = loadedPageRef.current + PREFETCH_PAGES;
     void loadAhead();

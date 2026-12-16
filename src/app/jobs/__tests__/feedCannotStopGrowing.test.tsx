@@ -6,6 +6,7 @@ import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
+  deferred,
   fixtureJob,
   flush,
   h,
@@ -102,4 +103,117 @@ describe("a feed with more rows than one page cannot stop growing", () => {
     expect(h.calls.length).toBeGreaterThan(before);
     expect(cards()).toBeGreaterThan(25);
   });
+});
+
+// Owner, 16 Dec, captured live on build 41f6237d: the last response the client received was page 12 - HTTP 200, 25
+// rows, hasNextPage TRUE, nextCursor present, not degraded - and its rows were all already on screen, so the page
+// rendered nothing. After that, nine scroll-to-bottom gestures and a press of Load More issued no request at all, and
+// the control unmounted. The server was honest throughout: a replay of the cursor chain returned rows and hasNextPage
+// true on every page, 300 rows over twelve pages. So a page that adds nothing may pause the AUTOMATIC loading - that is
+// the anti-spin rule and it is right - but it must not take away the reader's own way to ask.
+describe("a page that renders nothing does not take the way forward with it", () => {
+  // A GUARD, and labelled one because it does not bind the fix: the press here comes after the duplicate page has
+  // been answered, and every answer writes the ref from its response, so the ref is already true when it fires. The
+  // case after it constructs the window where the ref is false and the control is still offered, and that is the one
+  // that goes red without the fix.
+  it("after a duplicate-only page, the reader's own press still asks and new rows arrive", async () => {
+    let n = 0;
+    // Every page repeats page 1 until the reader asks for themselves - the live shape: the server keeps saying there is
+    // more, hands a cursor every time, and the rows it sends are the ones already on screen.
+    let serveFresh = false;
+    h.transport = async () => {
+      n += 1;
+      const dup = { ...page(jobs(range(1, 25)), true), nextCursor: `c${n}` };
+      if (!serveFresh) return dup;
+      return { ...page(jobs(range(100 + n * 25, 124 + n * 25)), true), nextCursor: `c${n}` };
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    const firstCards = cards();
+    expect(firstCards).toBeGreaterThan(0);
+
+    // One gesture spends the duplicate page.
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    await flush(20);
+    const afterDuplicate = h.calls.length;
+    expect(afterDuplicate).toBeGreaterThanOrEqual(2);
+    // The pages added nothing: that is the state the walk was in, and the automatic path is allowed to pause on it.
+    expect(cards()).toBe(firstCards);
+
+    // The reader presses the control. This is their own ask, and it must reach the server even though the automatic
+    // path has paused on a page that rendered nothing.
+    serveFresh = true;
+    const control = screen.getByRole("button", { name: /Load More|Retry/i });
+    await act(async () => { fireEvent.click(control); });
+    await flush(20);
+    expect(h.calls.length, "the reader's press must still reach the server").toBeGreaterThan(afterDuplicate);
+    expect(cards()).toBeGreaterThan(firstCards);
+  }, 60000);
+
+  // The window the fix is about, and the one the case above does NOT reach: the control is OFFERED off the state
+  // (tailCanAsk reads hasNextPage) while the chain GATES off a ref that the page-1 attempt clears at its start
+  // (page.tsx:1904) and only writes back when its answer lands. Press inside that window and the control is on
+  // screen, enabled, idle - and, without the fix, produces no request at all. That is the live shape: the press
+  // went nowhere and the reader was left looking at a button that did nothing.
+  //
+  // This case binds the fix: remove `if (tailCanAsk) hasNextPageRef.current = true;` and it fails at the assertion
+  // after the press, because the ref is false, the cursor was cleared with it, and loadAhead's loop never runs.
+  it("a press while a page-1 attempt is in flight still asks, because the control is drawn from state and the gate reads a cleared ref", async () => {
+    h.user = { id: "fx-user", email: "fixture@example.invalid" };
+    h.prefs = { updatedAt: "2026-01-01T00:00:00.000Z" } as any;
+    const held = deferred<any>();
+    let pageOneCalls = 0;
+    h.transport = async ({ page: p, cursor }: any) => {
+      if (!cursor) {
+        pageOneCalls += 1;
+        // The first page-1 answer, then the re-attempt for the query already on screen: held open, so the press
+        // happens inside the window the fix is about.
+        if (pageOneCalls === 2) return held.promise;
+        return { ...page(jobs(range(1, 25)), true), nextCursor: "c1" };
+      }
+      return { ...page(jobs(range(100 + p * 25, 124 + p * 25)), true), nextCursor: `c${p}` };
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await waitFor(() => expect(pageOneCalls).toBe(1));
+    await flush();
+    await idle();
+    const firstCards = cards();
+    expect(firstCards).toBeGreaterThan(0);
+
+    // A late preferences version re-keys the feed: the page-1 attempt starts, clears the ref and the cursors, and
+    // keeps the rows on screen - so the control is still drawn while the gate has nothing to read.
+    const callsBeforeReattempt = h.calls.length;
+    h.prefs = { updatedAt: "2026-01-02T00:00:00.000Z" } as any;
+    await act(async () => {
+      window.dispatchEvent(new Event("careermonke_preferences_updated"));
+    });
+    await waitFor(() => expect(pageOneCalls).toBe(2));
+    await flush();
+    expect(cards(), "rows in hand are still the answer").toBe(firstCards);
+
+    const control = screen.getByRole("button", { name: /Load More|Retry/i });
+    const beforePress = h.calls.length;
+    await act(async () => { fireEvent.click(control); });
+    await flush(20);
+    expect(h.calls.length, "a press on an offered control must ask, even mid re-attempt").toBeGreaterThan(beforePress);
+    expect(cards(), "and its rows must render").toBeGreaterThan(firstCards);
+
+    // The held answer lands afterwards. It replaces the list with its own page, so the thing to assert is not the
+    // count of cards but that the feed is still a feed: the control is offered again and asking again still asks.
+    await act(async () => { held.resolve({ ...page(jobs(range(1, 25)), true), nextCursor: "c9" }); });
+    await flush(20);
+    await idle();
+    expect(h.calls.length).toBeGreaterThan(callsBeforeReattempt);
+    const controlAfter = screen.getByRole("button", { name: /Load More|Retry/i });
+    const beforeSecondPress = h.calls.length;
+    await act(async () => { fireEvent.click(controlAfter); });
+    await flush(20);
+    expect(h.calls.length, "the chain keeps asking after the re-attempt lands").toBeGreaterThan(beforeSecondPress);
+  }, 60000);
 });
