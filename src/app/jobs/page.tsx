@@ -5,7 +5,7 @@ import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import { openingsByCard } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
 import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
@@ -128,7 +128,10 @@ import {
   demoExitHref,
   demoFlagsFor,
   demoReturnHref,
+  isDemoRoute,
   parseDemoQuery,
+  resolveDemoArrival,
+  type DemoEntry,
   type DemoFlags,
   type DemoPhase,
 } from "@/lib/demo/demoFunnel";
@@ -730,16 +733,29 @@ function JobsPageInner() {
   // on its first pass - it deletes a category the page has not restored yet - so an effect that read location.search
   // afterwards saw a URL the demo's own params had already been stripped from. That is why the pricing return put the
   // guest back on step 1 (owner report, 14 Dec).
-  const demoEntryRef = useRef<{ active: boolean; category: string; phase: DemoPhase } | null>(null);
+  const demoEntryRef = useRef<DemoEntry | null>(null);
   if (demoEntryRef.current === null && typeof window !== "undefined") {
     demoEntryRef.current = {
-      active: window.location.pathname.replace(/\/+$/, "") === DEMO_ROUTE,
+      active: isDemoRoute(window.location.pathname),
       ...parseDemoQuery(window.location.search),
     };
   }
+  // Demo mode is owned by the PATHNAME, not by the one-shot capture above (resolveDemoArrival says why). A full load at
+  // /demo and a client-side arrival from /signup, /start or any in-app link have to enter demo mode the same way; the
+  // capture above only ever protects the arrival's own params from the filter-sync rewrite.
+  const demoPathname = usePathname();
+  const demoFirstCommitRef = useRef(true);
   useEffect(() => {
-    if (demoEntryRef.current?.active) setDemo(true);
-  }, []);
+    const { demo: onDemoRoute, entry } = resolveDemoArrival({
+      pathname: demoPathname ?? (typeof window !== "undefined" ? window.location.pathname : null),
+      search: typeof window !== "undefined" ? window.location.search : "",
+      firstCommit: demoFirstCommitRef.current,
+      captured: demoEntryRef.current,
+    });
+    demoFirstCommitRef.current = false;
+    if (entry) demoEntryRef.current = entry;
+    setDemo(onDemoRoute);
+  }, [demoPathname]);
 
   const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
   const [demoCategory, setDemoCategory] = useState("");
