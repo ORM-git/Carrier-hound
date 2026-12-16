@@ -35,6 +35,14 @@ check(
   "primary page canonical is the absolute /privacy-policy URL"
 );
 
+// /jobs carries the feed and the single-job detail (?id=<uuid>) on one path, and the root layout's canonical
+// ("/") would otherwise claim both for the home page.
+const jobsLayout = fs.readFileSync(path.join(ROOT, "src/app/jobs/layout.tsx"), "utf8");
+check(
+  jobsLayout.includes('canonical: "https://careermonke.com/jobs"'),
+  "/jobs declares its own canonical, so the ?id= detail URLs and the root canonical do not claim the feed"
+);
+
 const sitemap = fs.readFileSync(path.join(ROOT, "src/app/sitemap.ts"), "utf8");
 check(sitemap.includes("/privacy-policy"), "sitemap lists /privacy-policy");
 check(!sitemap.includes("`${baseUrl}/privacy`") && !sitemap.includes('"/privacy"'), "sitemap does not list the /privacy alias");
