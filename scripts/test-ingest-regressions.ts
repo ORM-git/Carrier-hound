@@ -377,6 +377,12 @@ async function runRegressionTests() {
     from(table: string) {
       if (table === 'job_descriptions') {
         return {
+          // The update path now reads the stored bodies first, so a shorter incoming text cannot replace a fuller
+          // stored one. This fixture stores no bodies, so every incoming body is still written and the assertions
+          // below see the same upserts as before.
+          select: (_cols: string) => ({
+            in: async (_key: string, _ids: string[]) => ({ data: [], error: null }),
+          }),
           upsert: async (rows: any) => {
             for (const row of Array.isArray(rows) ? rows : [rows]) descUpserts.push(row.job_id);
             return { error: null };

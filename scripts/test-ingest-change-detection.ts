@@ -55,6 +55,11 @@ function fakeClient(
     from(table: string) {
       if (table === 'job_descriptions') {
         return {
+          // The update path reads the stored bodies before writing, so a shorter incoming text cannot replace a
+          // fuller stored one. This fixture stores none, so every incoming body is written as it was before.
+          select: (_cols: string) => ({
+            in: async (_key: string, _ids: string[]) => ({ data: [], error: null }),
+          }),
           upsert: async () => {
             log.descriptionUpserts++;
             return { error: null };
