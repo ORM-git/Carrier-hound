@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SKILLS_TAXONOMY } from "../resume/parser";
 import {
   cleanSkillItem,
   extractSectionSkills,
@@ -182,5 +183,23 @@ describe("normalizeStoredProfile cleans a row written before the fix", () => {
     for (const s of normalizeStoredProfile(STORED)!.skills) {
       expect(cleanSkillItem(s)).toBe(s);
     }
+  });
+});
+
+/**
+ * The measured form of "better skills, not fewer": the cleaner runs over the 170 names the product's own skill
+ * taxonomy already recognises, and every one of them comes out unchanged - none dropped, none rewritten. That is the
+ * corpus the scorer and the card both speak, so a rule that survives it cannot be quietly deleting real skills.
+ */
+describe("the cleaner never costs a canonical skill", () => {
+  it("passes all 170 taxonomy skills through untouched", () => {
+    expect(SKILLS_TAXONOMY.length).toBeGreaterThanOrEqual(150);
+    const dropped = SKILLS_TAXONOMY.filter((s) => cleanSkillItem(s) === null);
+    const rewritten = SKILLS_TAXONOMY.filter((s) => {
+      const c = cleanSkillItem(s);
+      return c !== null && c !== s;
+    });
+    expect(dropped).toEqual([]);
+    expect(rewritten).toEqual([]);
   });
 });
