@@ -104,10 +104,12 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
   // Since 16 Dec 2026 an unfinished account pays before it is onboarded (owner: "signup ke baad payment
   // karna uske baad hi onboarding and resume"), so the destination for a reader with no plan is pricing,
   // carrying the feed. The paid path is covered in paidOnboardingGate.test.ts.
-  it("still sends a signed-in account with no onboarding work and no plan to pricing", async () => {
+  it("still sends a signed-in account with no onboarding work and no plan to the choice", async () => {
     db.mode = "empty";
     const res = await run();
-    expect(res.headers.get("location") || "").toContain("/pricing");
+    const location = res.headers.get("location") || "";
+    expect(location).toContain("/start?next=");
+    expect(decodeURIComponent(location)).toContain("next=/jobs");
   });
 
   // The failure mode worth losing sleep over: a gate that redirects a page into itself. The target of
@@ -117,7 +119,7 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     db.mode = "empty";
     const first = await run("/jobs");
     const location = first.headers.get("location") || "";
-    expect(location).toContain("/pricing");
+    expect(location).toContain("/start");
     const target = new URL(location);
     const second = await run(target.pathname + target.search);
     // The page is served, not redirected again: that is what makes the loop impossible.

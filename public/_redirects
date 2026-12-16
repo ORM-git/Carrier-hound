@@ -9,6 +9,7 @@
 /settings.html /settings 301!
 /applications.html /applications 301!
 /onboarding.html /onboarding 301!
+/start.html /start 301!
 /api/ai /.netlify/functions/ai 200!
 /api/jobs/pro /.netlify/functions/jobs-pro 200!
 /job-search /jobs 301!

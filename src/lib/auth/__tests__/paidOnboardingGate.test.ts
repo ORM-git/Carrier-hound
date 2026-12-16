@@ -116,17 +116,28 @@ const run = async (path: string) => {
 const location = (res: Response) => res.headers.get("location") || "";
 
 describe("payment before onboarding", () => {
-  it("sends an unpaid, unfinished account to pricing and carries the feed as its destination", async () => {
+  // Owner, 16 Dec 2026: the choice comes first - Sign up or View demo - because the demo now runs before payment.
+  // The destination still travels with the reader: /start receives it as its own next=, and both of its branches
+  // carry it on. This asserts the carrying, not just that /start was reached - a test that passes with the feature
+  // removed is not a test.
+  it("sends an unpaid, unfinished account to the choice, carrying the feed as its destination", async () => {
     const res = await run("/jobs");
-    expect(location(res)).toContain("/pricing?next=");
-    expect(decodeURIComponent(location(res))).toContain("/jobs");
+    expect(location(res)).toContain("/start?next=");
+    expect(decodeURIComponent(location(res))).toContain("next=/jobs");
+  });
+
+  it("carries the reader's own query, not just the path", async () => {
+    // A gated reader who was looking at one job must come back to that job, not to the bare feed.
+    const res = await run("/jobs?id=job-123");
+    expect(location(res)).toContain("/start?next=");
+    expect(decodeURIComponent(decodeURIComponent(location(res)))).toContain("next=/jobs?id=job-123");
   });
 
   it("sends an unpaid reader away from onboarding too, carrying the onboarding arrival", async () => {
     const res = await run("/onboarding?next=%2Fjobs");
-    expect(location(res)).toContain("/pricing?next=");
-    // The onboarding arrival is carried through as the pricing page's own `next`, so payment can hand
-    // the reader straight back to it. It is encoded twice by then, hence the double decode.
+    expect(location(res)).toContain("/start?next=");
+    // The onboarding arrival is carried through as /start's own `next`, so payment can hand the reader back to it.
+    // It is encoded twice by then, hence the double decode.
     expect(decodeURIComponent(decodeURIComponent(location(res)))).toContain("/onboarding?next=/jobs");
   });
 
@@ -162,7 +173,7 @@ describe("payment before onboarding", () => {
   it("cannot loop: the page it redirects to is served, not redirected again", async () => {
     const first = await run("/jobs");
     const target = new URL(location(first));
-    expect(target.pathname).toBe("/pricing");
+    expect(target.pathname).toBe("/start");
     const second = await run(target.pathname + target.search);
     expect(second.headers.get("location")).toBeNull();
     expect(second.status).toBe(200);
