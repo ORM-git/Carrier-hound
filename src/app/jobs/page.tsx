@@ -576,6 +576,13 @@ function JobsPageInner() {
   const [isDegraded, setIsDegraded] = useState<boolean>(false);
   // Query keys whose page already came back with rows but no computed score: one automatic retry each, so a
   // route that cannot score this reader never turns into a request loop.
+  //
+  // Never cleared, deliberately (16 Dec). A key that was retried once in this session is not retried again, even
+  // hours later, so a route that keeps answering unscored cannot be re-asked by this page. The cost is stated rather
+  // than hidden: a key that recovers and then degrades again gets the notice and its Try again button but no second
+  // automatic attempt. Clearing on a scored answer would trade that for the loop the guard exists to stop - one extra
+  // request per failure, indefinitely, on the account that is failing. The reader's own Retry is the way back, and a
+  // filter change is a new key with its own single attempt.
   const scoresRetriedKeysRef = useRef<Set<string>>(new Set());
   // Whether this reader has a resume row of any kind - parsed, confirmed, or an onboarding upload. It decides
   // whether a page of "not computed" rows is a recoverable miss or simply the truth, so it is kept apart from
