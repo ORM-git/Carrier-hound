@@ -53,6 +53,12 @@ type DemoPayload = {
    * for real numbers by editing a request. Absent means real, which is what every token minted before today means.
    */
   s?: "dummy" | "real";
+  /**
+   * Guest session: minted for a visitor with no account, served from the pinned sample (src/lib/demo/demoSample.ts).
+   * The read route serves stored cards for this token and never queries the corpus - which is the whole reason the
+   * sample exists, so the flag is signed rather than inferred.
+   */
+  g?: true;
 };
 
 const encoder = new TextEncoder();
@@ -109,6 +115,8 @@ export interface MintDemoSessionInput {
    * an account with no usable resume of its own gets the dummy, because a number it never earned is not its score.
    */
   scoreMode?: "dummy" | "real";
+  /** True only for the guest demo. Signed into the token; never taken from the request. */
+  guest?: boolean;
 }
 
 /**
@@ -120,7 +128,7 @@ export interface MintDemoSessionInput {
  * shape either way.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
-  const { ids, category, secret, now = Date.now(), openCards, scoreMode } = input;
+  const { ids, category, secret, now = Date.now(), openCards, scoreMode, guest } = input;
   if (!secret) throw new Error("demo session needs a signing secret");
   if (ids.length === 0) throw new Error("demo session needs at least one id");
   if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
@@ -135,6 +143,7 @@ export async function mintDemoSession(input: MintDemoSessionInput): Promise<stri
     e: now + DEMO_SESSION_TTL_SECONDS * 1000,
     ...(openCards === undefined ? {} : { w: openCards }),
     ...(scoreMode === "dummy" || scoreMode === "real" ? { s: scoreMode } : {}),
+    ...(guest === true ? { g: true as const } : {}),
   };
   const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
   return `${body}.${await sign(body, secret)}`;
@@ -151,6 +160,8 @@ export interface VerifiedDemoSession {
    * way would let a token in flight do exactly that for its remaining fifteen minutes.
    */
   scoreMode: "dummy" | "real";
+  /** True when this token was minted for a guest, so the read route serves from the sample and not the corpus. */
+  guest: boolean;
   /** Epoch milliseconds. */
   expiresAt: number;
   /** How many of the ids the tour leaves open, from the top. Undefined means every id is open (a guest session). */
@@ -210,6 +221,7 @@ export async function verifyDemoSession(
     // Absent is dummy: the only tokens without a mode are the ones minted before 16 Dec 2026, and the failure this
     // must never have is printing a number as the reader's own that no resume of theirs produced.
     scoreMode: scoreFlag === "real" ? "real" : "dummy",
+    guest: record.g === true,
     ...(openCards === undefined ? {} : { openCards: openCards as number }),
   };
 }

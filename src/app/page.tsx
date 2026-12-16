@@ -3,10 +3,12 @@
 
 // Home page: exact port of the owner's landing HTML (Dec 4 2026), scoped .cmv2.
 // Copy/layout/animations are his HTML verbatim; placeholder hrefs wire to real routes:
-// #jobs -> VIEW_JOBS_AUTH_HREF (auth-aware), #match -> /signup, #signup -> /signup,
+// #jobs -> useViewJobsHref(VIEW_JOBS_AUTH_HREF): session-aware, the demo for a guest and today's sign-up destination
+// for a reader with a session. The constant stays named here because the landing guards assert it., #match -> /signup, #signup -> /signup,
 // #contact -> /contact, footer "#" -> existing routes/socials. Founder socials -> his real Instagram/LinkedIn
 // (owner, 5 Dec 2026, new tab + noopener); founder mail -> support@careermonke.com (owner call, 12 Nov 2026).
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
+import { useViewJobsHref } from "@/lib/landing/useViewJobsHref";
 import React, { useEffect } from "react";
 import "@/styles/sora-local.css";
 import "@/styles/careermonke-landing-v2.css";
@@ -14,6 +16,7 @@ import CmJobHub from "@/components/landing/CmJobHub";
 import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
+  const viewJobsHref = useViewJobsHref(VIEW_JOBS_AUTH_HREF);
   useEffect(() => initCareerMonkeLandingV2(), []);
   useEffect(() => {
     // Owner globe (his HTML): cobe is bundled inside this static module, no npm dependency or CDN.
@@ -81,15 +84,15 @@ export default function HomePage() {
 <div className="jobs">
 <article className="card"><div className="c-top"><span className="tile"><svg className="lg" aria-hidden="true"><use href="#lg-microsoft" /></svg></span><span className="c-co"><b>Microsoft</b><span>Engineering</span></span><span className="fit" role="img" aria-label="90% match"><svg viewBox="0 0 64 36" aria-hidden="true"><path d="M 46 34.5 H 18 A 16.5 16.5 0 0 1 18 1.5 H 46 A 16.5 16.5 0 0 1 46 34.5" stroke="#E2E8F0" strokeWidth="3" fill="none"/><path d="M 46 34.5 H 18 A 16.5 16.5 0 0 1 18 1.5 H 46 A 16.5 16.5 0 0 1 46 34.5" stroke="#d8ff49" strokeWidth="3" fill="none" pathLength="100" strokeDasharray="100" strokeDashoffset="10" strokeLinecap="round"/></svg><span className="fit-num tnum">90<small>%</small></span></span></div>
 <h2 className="c-role">Software Engineer</h2><div className="c-tags"><span>Remote US</span><span>Remote</span><span>Staff / Lead</span></div>
-<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Software Engineer at Microsoft"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={VIEW_JOBS_AUTH_HREF}>Apply <span className="ar">→</span></a></div></article>
+<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Software Engineer at Microsoft"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={viewJobsHref}>Apply <span className="ar">→</span></a></div></article>
 <article className="card"><div className="c-top"><span className="tile"><svg className="lg" aria-hidden="true"><use href="#lg-docker" /></svg></span><span className="c-co"><b>Docker</b><span>Engineering</span></span><span className="fit" role="img" aria-label="95% match"><svg viewBox="0 0 64 36" aria-hidden="true"><path d="M 46 34.5 H 18 A 16.5 16.5 0 0 1 18 1.5 H 46 A 16.5 16.5 0 0 1 46 34.5" stroke="#E2E8F0" strokeWidth="3" fill="none"/><path d="M 46 34.5 H 18 A 16.5 16.5 0 0 1 18 1.5 H 46 A 16.5 16.5 0 0 1 46 34.5" stroke="#d8ff49" strokeWidth="3" fill="none" pathLength="100" strokeDasharray="100" strokeDashoffset="5" strokeLinecap="round"/></svg><span className="fit-num tnum">95<small>%</small></span></span></div>
 <h2 className="c-role">Senior Principal Forward Deployed Engineer</h2><div className="c-tags"><span>Remote</span><span>Senior</span></div>
-<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Senior Principal Forward Deployed Engineer at Docker"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={VIEW_JOBS_AUTH_HREF}>Apply <span className="ar">→</span></a></div></article>
+<div className="c-act"><button className="c-like" type="button" aria-pressed="false" aria-label="Save Senior Principal Forward Deployed Engineer at Docker"><svg className="h-o" width="18" height="18"><use href="#ic-heart-o" /></svg><svg className="h-f" width="18" height="18"><use href="#ic-heart" /></svg></button><a className="c-apply" href={viewJobsHref}>Apply <span className="ar">→</span></a></div></article>
 </div>
 </div>
 
 <div className="hero-cta">
-<a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
+<a className="btn btn-white" href={viewJobsHref}>View Jobs <span className="ar">→</span></a>
 
 </div>
 <div className="stats-wrap">
@@ -188,7 +191,7 @@ export default function HomePage() {
 <div className="srow" data-ok="1"><span className="s-tile"><svg className="lg" aria-hidden="true"><use href="#lg-planetscale" /></svg></span><span className="s-main"><span className="s-role">Backend Engineer</span><span className="s-meta">PlanetScale, posted today</span></span><span className="s-stat"><svg width="14" height="14" className="i-ok"><use href="#ic-ok" /></svg><svg width="13" height="13" className="i-no"><use href="#ic-x" /></svg><span>Checking</span></span></div>
 </div>
 
-</div></div><a className="btn btn-ghost d-cta" href={VIEW_JOBS_AUTH_HREF}>Explore jobs <span className="ar">→</span></a>
+</div></div><a className="btn btn-ghost d-cta" href={viewJobsHref}>Explore jobs <span className="ar">→</span></a>
 </article>
 </div>
 </div>
@@ -246,7 +249,7 @@ export default function HomePage() {
 <h2 className="cta-h">Free preview</h2>
 <p>No commitment. Just window shopping for your dream job. Job maxxing starts here.</p>
 <div className="cta-btns">
-<a className="btn btn-white" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a>
+<a className="btn btn-white" href={viewJobsHref}>View Jobs <span className="ar">→</span></a>
 </div>
 </div>
 </section>
@@ -255,7 +258,7 @@ export default function HomePage() {
 <footer className="foot">
 <div className="wrap">
 <div className="ft-top">
-<div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={VIEW_JOBS_AUTH_HREF}>View Jobs <span className="ar">→</span></a></div>
+<div><p className="ft-tag">Verified jobs, direct from employers</p><a className="btn btn-accent" href={viewJobsHref}>View Jobs <span className="ar">→</span></a></div>
 <div className="ft-cols">
 <div><h4>Product</h4><a href="/jobs">Live Job Search</a><a href="/pricing">Pricing &amp; Plans</a><a href="/login">Member Sign In</a><a href="/worldwide">Worldwide Directory</a><a href="mailto:support@careermonke.com">Support</a></div>
 <div><h4>Company</h4><a href="/about">About Us</a><a href="/contact">Contact Us</a><a href="/privacy-policy">Privacy Policy</a><a href="/terms-and-conditions">Terms &amp; Conditions</a><a href="/refund-policy">Refund Policy</a><a href="https://x.com/careermonke">X (Twitter)</a><a href="https://linkedin.com/company/careermonke">LinkedIn</a></div>
@@ -270,7 +273,7 @@ export default function HomePage() {
 <aside className="sb" aria-label="View jobs">
 <img src="/careermonke-logo-final.webp" alt="Career Monke logo" width={56} height={12} />
 <p><b>Career Monke</b><span>Verified jobs, direct from employers</span></p>
-<a href={VIEW_JOBS_AUTH_HREF}>View Jobs <span aria-hidden="true">→</span></a>
+<a href={viewJobsHref}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>
 
     </div>

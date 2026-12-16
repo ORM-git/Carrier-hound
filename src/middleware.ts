@@ -6,7 +6,7 @@ import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
-import { DEMO_ROUTE, demoRetiredTarget, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import { DEMO_ROUTE, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 import { MIDDLEWARE_TIMING_HEADER, startTiming } from "@/lib/observability/serverTiming";
@@ -654,15 +654,17 @@ async function middlewareImpl(request: NextRequest) {
   // and its persona, five-step tour and sample-profile scores flash before it leaves. 307 so the method survives.
   // A session goes to /jobs; a guest goes to /login?returnTo=/jobs, the same door every other guest uses, because the
   // owner's 13 Dec call stands: "login jaroori he", /jobs itself stays gated.
+  // Reversed again on 16 Dec 2026, and this is the final answer of the day: the demo is PUBLIC. His order is view job,
+  // category, demo, then signup, so a guest reaches it without an account; a session reaches it exactly as it did this
+  // afternoon. What makes that safe is not this block - it is that a guest's rows come from the pinned sample and never
+  // the corpus (src/lib/demo/demoSample.ts), the score is the placeholder, and the apply link is stripped before the
+  // sample is stored.
+  //
+  // /jobs is untouched and stays login-only (owner, 13 Dec, "login jaroori he"). The demo is the only surface a guest
+  // gets, and it carries no account data.
   if (gatePath === DEMO_ROUTE || gatePath === `${DEMO_ROUTE}/`) {
-    const { hasValidSession, signedOutNonAllowedUser, response } = await verifyAuthenticatedRequest(request);
-    // Owner, 16 Dec 2026: the demo now runs before payment and onboarding ("view job then select catagory then demo
-    // ... then signup karana"), so a signed-in visitor renders it here instead of being sent on to the feed. The rule
-    // in the note above is untouched - a guest still goes to the login door, /jobs stays gated.
-    if (hasValidSession && !signedOutNonAllowedUser) return response;
-    const redirect = NextResponse.redirect(new URL(demoRetiredTarget(false), request.url), 307);
-    for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-    return redirect;
+    const { response } = await verifyAuthenticatedRequest(request);
+    return response;
   }
 
   // 1a''''. Every other retired /jobs/<slug> link: /jobs/:id and /jobs/* were redirect sources in

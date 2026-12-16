@@ -4,17 +4,14 @@ import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { verifyDemoSession } from "@/lib/demo/demoSession";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
-import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
-import { displayCountry } from "@/lib/countries";
-import { formatJobType } from "@/lib/jobs/formatJobType";
-import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
-import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { createLogger } from "@/lib/observability/logger";
 import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { withLockedFields } from "@/lib/jobs/lockedFields";
 import { isDemoWindowOpen } from "@/lib/demo/demoWindow";
 import { demoDummyScore } from "@/lib/demo/demoScore";
+import { toDemoCard } from "@/lib/demo/demoCard";
+import { readDemoSample } from "@/lib/demo/demoSample";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -95,56 +92,10 @@ const DEMO_COLUMNS = [
  * copied: it empties the place and the pay and sets `comp_masked: true`, so a masked row carries no real value for a
  * curious reader to find in the network response.
  */
-function toDemoCard(row: any) {
-  const companyLogo = companyLogoOf(row);
-  return {
-    id: row.id,
-    title: row.title ?? "",
-    company: row.company ?? "",
-    company_id: row.company_id ?? null,
-    companyId: row.company_id ?? null,
-    location: row.location ?? "",
-    salary:
-      formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency || "USD", row.salary_period) ||
-      row.salary_text ||
-      "",
-    date: formatPostedDate(row.posted_at),
-    postedAt: row.posted_at ?? undefined,
-    firstSeenAt: row.first_seen_at ?? null,
-    remote: Boolean(row.remote ?? row.is_remote),
-    is_remote: Boolean(row.is_remote ?? row.remote),
-    remoteScope: row.remote_scope ?? undefined,
-    remoteEligibility: row.remote_eligibility ?? undefined,
-    country: displayCountry(row.country_code, row.country),
-    type: formatJobType(row.job_type) ?? "",
-    category: row.category ?? "",
-    role_category: row.role_category ?? null,
-    top_keywords: row.top_keywords ?? [],
-    applyUrl: row.apply_url ?? "",
-    applyDestination: classifyApplyDestination(row.apply_url),
-    // Owner, 15 Dec: a letter tile on a recognisable employer is what he called scammy. The hosted mark lives on the
-    // company (companies.logo_url), and jobs.logo_url is null on almost every row - 17,306 of 687,426 active jobs
-    // carry one, while 435,224 carry a company mark - so a card built from the job column alone drew tiles for
-    // employers whose mark we already hold. The job column stays the fallback, exactly as the card's own chain has it.
-    logo: row.logo_url ?? companyLogo,
-    logoUrl: row.logo_url ?? companyLogo,
-    companyLogoUrl: companyLogo,
-    companyDomain: companyDomainOf(row),
-    comp_masked: false,
-  };
-}
 
 /** The hosted mark on the company row, or null. Only a string counts; an embedded join that failed is undefined. */
-function companyLogoOf(row: any): string | null {
-  const logo = row?.companies?.logo_url;
-  return typeof logo === "string" && logo.trim() ? logo.trim() : null;
-}
 
 /** The company's own domain, or null. Same shape and the same caution as the logo. */
-function companyDomainOf(row: any): string | null {
-  const domain = row?.companies?.domain;
-  return typeof domain === "string" && domain.trim() ? domain.trim() : null;
-}
 
 /**
  * GET /api/jobs/demo?token=...            the ten rows, every card open (the tour)
@@ -156,100 +107,24 @@ function companyDomainOf(row: any): string | null {
  * Answers: 404 {error:"not_found"} while the flag is off, 401 {error:"invalid_token"} for a missing, forged or
  * expired token, 404 {error:"not_in_session"} for an id the token does not name.
  */
-export async function GET(request: Request) {
-  let cfEnv: Record<string, any> | undefined;
-  try {
-    const ctx = getRequestContext();
-    if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
-  } catch {}
-
-  if (!demoFunnelEnabled(cfEnv)) {
-    return json(NOT_FOUND, 404);
-  }
-
-  const secret = demoSigningSecret(cfEnv);
-  if (!secret) {
-    log.error("demo read: no signing secret in the environment");
-    return json({ error: "not_configured" }, 503);
-  }
-
-  const url = new URL(request.url);
-  const session = await verifyDemoSession(url.searchParams.get("token") || "", { secret });
-  if (!session) {
-    return json({ error: "invalid_token" }, 401);
-  }
-
-  const wantedId = (url.searchParams.get("id") || "").trim();
-  if (wantedId && !session.ids.includes(wantedId)) {
-    return json({ error: "not_in_session" }, 404);
-  }
-  const wanted = wantedId ? [wantedId] : session.ids;
-
-  const supabaseAdmin = getSupabaseAdminClient(cfEnv);
-  const { data, error } = await supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted);
-  if (error) {
-    log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
-    return json({ error: "query_failed" }, 500);
-  }
-
-  // The token's order is the tour's order: the first id is the row the post-pricing step leaves open.
-  const byId = new Map<string, any>(((data || []) as any[]).map((row) => [row.id, row]));
-  // Owner, 14 Dec: the demo scores each row against the fixed sample profile held server-side (src/lib/jobs/
-  // demoSampleResume.ts), through the same scorer the signed-in feed uses, so a guest sees the score the product
-  // sells. Only the number leaves this route: the answers are built here, used here and dropped.
-  const scoredAt = Date.now();
-  // Owner, 15 Dec: the ten are no longer all from one category, so each row is scored against the sample profile for
-  // its own field. A single profile over a mixed set is the thing the fixture file forbids - it would show an honest
-  // but discouraging number to every row outside that one field.
-  const scoreOf = (row: any): number | null => {
-    try {
-      const score = sharedDisplayScore(row, demoSampleAnswers(row?.category ?? session.category), true, scoredAt);
-      return typeof score === "number" && Number.isFinite(score) ? score : null;
-    } catch {
-      return null;
-    }
-  };
-  /**
-   * Owner, 16 Dec 2026 (app chat): "demo demo ka score jo hoga wo dummy rakhna".
-   *
-   * The token says which numbers this tour may carry, and the mint decided it from the account's own resume. A dummy
-   * tour never reaches the scorer at all: no sample profile is built, nothing is computed, and the row gets a constant
-   * from src/lib/demo/demoScore.ts. That is the difference between a placeholder and a real computation presented as
-   * the reader's own score, which is the thing the owner ruled out.
-   */
-  const scoreForRow = (row: any, index: number): number | null =>
-    session.scoreMode === "dummy" ? demoDummyScore(index) : scoreOf(row);
-  // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
-  // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
-  const singleRow = Boolean(wantedId);
-  const openCards = typeof session.openCards === "number" ? session.openCards : wanted.length;
-  const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
-    const open = singleRow || isDemoWindowOpen(index, openCards);
-    const card: any = withLockedFields(toDemoCard(byId.get(id)), true, open);
-    // Owner, 15 Dec: the mark is delivered only to the rows the demo already authorizes to show identity. A masked
-    // row carries no logo and no domain, including for a company whose mark we do host, so there is nothing in the
-    // response to read behind the card. This does not touch which rows are open, the window, or the mask timing:
-    // `open` above is the only thing that decides, exactly as it did before.
-    if (!open) {
-      card.logo = null;
-      card.logoUrl = null;
-      card.companyLogoUrl = null;
-      card.companyDomain = null;
-    }
-    return {
-      ...card,
-      score: scoreForRow(byId.get(id), index),
-    };
-  });
-  if (jobs.length === 0) {
-    return json({ error: "no_demo_jobs" }, 404);
-  }
-
+/**
+ * The guest's read budget, spent on the read that actually returns rows.
+ *
+ * It lives in a function because two paths return rows: a guest token served from the pinned sample, and a signed-in
+ * token served from the corpus. Both spend it; a path that returns rows without spending would make the ceiling
+ * optional.
+ */
+async function spendGuestReadBudget(
+  request: Request,
+  session: { category?: string | null }
+): Promise<NextResponse | null> {
   // Counted here, on the read that actually returns rows, so a mint the guest abandons costs nothing.
   // The guest budget is a guest guard. A signed-in reader's window is bounded by the token and by the account's own
   // one-demo record, not by an IP, and a shared office IP must not spend another reader's demo.
+  // A session with no category has no per-category bucket, and is the one shape the budget does not count: the tour
+  // only ever mints a category, so this is a caller with nothing to dedupe on rather than a way to spend nothing.
   if (!session.category) {
-    return json({ jobs });
+    return null;
   }
   const clientIp = getClientIpFromRequest(request);
   // One bucket for the whole demo when the session names no category: the guest budget is per IP, and the per-category
@@ -293,6 +168,132 @@ export async function GET(request: Request) {
       );
     }
   }
+  return null;
+}
 
+export async function GET(request: Request) {
+  let cfEnv: Record<string, any> | undefined;
+  try {
+    const ctx = getRequestContext();
+    if (ctx?.env) cfEnv = ctx.env as Record<string, any>;
+  } catch {}
+
+  if (!demoFunnelEnabled(cfEnv)) {
+    return json(NOT_FOUND, 404);
+  }
+
+  const secret = demoSigningSecret(cfEnv);
+  if (!secret) {
+    log.error("demo read: no signing secret in the environment");
+    return json({ error: "not_configured" }, 503);
+  }
+
+  const url = new URL(request.url);
+  const session = await verifyDemoSession(url.searchParams.get("token") || "", { secret });
+  if (!session) {
+    return json({ error: "invalid_token" }, 401);
+  }
+
+  const wantedId = (url.searchParams.get("id") || "").trim();
+  if (wantedId && !session.ids.includes(wantedId)) {
+    return json({ error: "not_in_session" }, 404);
+  }
+  const wanted = wantedId ? [wantedId] : session.ids;
+
+  // A guest token is served from the pinned sample, and from nothing else - and this branch sits above the corpus
+  // query on purpose, so a guest read never constructs the admin client at all. A branch placed below the query would
+  // still run it and throw the answer away, which is the shape this code had until the keeper caught it: the payload
+  // looked right and every guest read still hit the jobs table.
+  if (session.guest) {
+    const sample = await readDemoSample(cfEnv);
+    if (!sample) return json(NOT_FOUND, 404);
+    const stored = new Map(sample.rows.map((row) => [row.id, row]));
+    const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : wanted.length;
+    const guestJobs = wanted
+      .filter((id) => stored.has(id))
+      .map((id, index) => {
+        const row = stored.get(id)!;
+        const open = Boolean(wantedId) || isDemoWindowOpen(index, openCardsForGuest);
+        // One builder: the sample stores the corpus row, so the guest card is toDemoCard's output. The apply link is
+        // blanked here as well as deleted from the stored row, so a stale sample written before that deletion cannot
+        // put a URL in front of a guest.
+        const card: any = { ...toDemoCard(row.row), applyUrl: "", applyDestination: null };
+        if (!open) {
+          card.logo = null;
+          card.logoUrl = null;
+          card.companyLogoUrl = null;
+          card.companyDomain = null;
+        }
+        return { ...card, score: demoDummyScore(index) };
+      });
+    if (guestJobs.length === 0) return json(NOT_FOUND, 404);
+    const limited = await spendGuestReadBudget(request, session);
+    if (limited) return limited;
+    return json({ jobs: guestJobs });
+  }
+
+  const supabaseAdmin = getSupabaseAdminClient(cfEnv);
+  const { data, error } = await supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted);
+  if (error) {
+    log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
+    return json({ error: "query_failed" }, 500);
+  }
+
+  // The token's order is the tour's order: the first id is the row the post-pricing step leaves open.
+  const byId = new Map<string, any>(((data || []) as any[]).map((row) => [row.id, row]));
+  // Owner, 14 Dec: the demo scores each row against the fixed sample profile held server-side (src/lib/jobs/
+  // demoSampleResume.ts), through the same scorer the signed-in feed uses, so a guest sees the score the product
+  // sells. Only the number leaves this route: the answers are built here, used here and dropped.
+  const scoredAt = Date.now();
+  // Owner, 15 Dec: the ten are no longer all from one category, so each row is scored against the sample profile for
+  // its own field. A single profile over a mixed set is the thing the fixture file forbids - it would show an honest
+  // but discouraging number to every row outside that one field.
+  const scoreOf = (row: any): number | null => {
+    try {
+      const score = sharedDisplayScore(row, demoSampleAnswers(row?.category ?? session.category), true, scoredAt);
+      return typeof score === "number" && Number.isFinite(score) ? score : null;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Owner, 16 Dec 2026 (app chat): "demo demo ka score jo hoga wo dummy rakhna".
+   *
+   * The token says which numbers this tour may carry, and the mint decided it from the account's own resume. A dummy
+   * tour never reaches the scorer at all: no sample profile is built, nothing is computed, and the row gets a constant
+   * from src/lib/demo/demoScore.ts. That is the difference between a placeholder and a real computation presented as
+   * the reader's own score, which is the thing the owner ruled out.
+   */
+  const scoreForRow = (row: any, index: number): number | null =>
+    session.scoreMode === "dummy" ? demoDummyScore(index) : scoreOf(row);
+
+  // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
+  // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
+  const singleRow = Boolean(wantedId);
+  const openCards = typeof session.openCards === "number" ? session.openCards : wanted.length;
+  const jobs = wanted.filter((id) => byId.has(id)).map((id, index) => {
+    const open = singleRow || isDemoWindowOpen(index, openCards);
+    const card: any = withLockedFields(toDemoCard(byId.get(id)), true, open);
+    // Owner, 15 Dec: the mark is delivered only to the rows the demo already authorizes to show identity. A masked
+    // row carries no logo and no domain, including for a company whose mark we do host, so there is nothing in the
+    // response to read behind the card. This does not touch which rows are open, the window, or the mask timing:
+    // `open` above is the only thing that decides, exactly as it did before.
+    if (!open) {
+      card.logo = null;
+      card.logoUrl = null;
+      card.companyLogoUrl = null;
+      card.companyDomain = null;
+    }
+    return {
+      ...card,
+      score: scoreForRow(byId.get(id), index),
+    };
+  });
+  if (jobs.length === 0) {
+    return json({ error: "no_demo_jobs" }, 404);
+  }
+
+  const limited = await spendGuestReadBudget(request, session);
+  if (limited) return limited;
   return json({ jobs });
 }

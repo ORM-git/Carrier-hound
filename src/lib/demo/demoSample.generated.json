@@ -1,0 +1,895 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-16T13:47:04.540Z",
+  "rows": [
+    {
+      "id": "242c95f5-5a97-4892-8758-2c4045ee0c2b",
+      "category": "engineering",
+      "postedAt": "2026-12-16T13:26:39+00:00",
+      "row": {
+        "id": "242c95f5-5a97-4892-8758-2c4045ee0c2b",
+        "title": "Quality Engineering Manager",
+        "company": "JustMarkets",
+        "company_id": "489bedc3-0122-47f8-b494-848ab76d046f",
+        "location": "Ukraine",
+        "category": "engineering",
+        "posted_at": "2026-12-16T13:26:39+00:00",
+        "first_seen_at": "2026-12-16T13:40:38.018375+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": "UA",
+        "country": null,
+        "role_category": "SDE",
+        "top_keywords": [
+          "CI/CD"
+        ],
+        "companies": {
+          "domain": "justmarkets.tech",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/489bedc3-0122-47f8-b494-848ab76d046f/a8f6c3d236ca51e4ae292704db76ebf14e552245b4022a82c90fd3abaa33e1b4.webp"
+        }
+      }
+    },
+    {
+      "id": "4ffdedc7-d7fd-42c9-946a-a00f1937844f",
+      "category": "healthcare",
+      "postedAt": "2026-12-16T11:27:02+00:00",
+      "row": {
+        "id": "4ffdedc7-d7fd-42c9-946a-a00f1937844f",
+        "title": "Social Worker - Referral and Assessment",
+        "company": "Liquid Personnel",
+        "company_id": "c52cb162-a563-42b4-b3dd-ecb6dcf8ca00",
+        "location": "Somerset",
+        "category": "healthcare",
+        "posted_at": "2026-12-16T11:27:02+00:00",
+        "first_seen_at": "2026-12-16T11:50:31.562961+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": null,
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "liquidpersonnel.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/c52cb162-a563-42b4-b3dd-ecb6dcf8ca00/ea94b893e707d9a3542d3007bd9ba7f9db47dc7231ddb6302bebee6cc1c813a3.jpg"
+        }
+      }
+    },
+    {
+      "id": "735c8bf5-b566-4f97-be18-5a2668c52e89",
+      "category": "sales",
+      "postedAt": "2026-12-16T12:57:54+00:00",
+      "row": {
+        "id": "735c8bf5-b566-4f97-be18-5a2668c52e89",
+        "title": "Sales Specialist, Munich (m/f/d)",
+        "company": "Lucid Motors",
+        "company_id": "48e9cfc4-ca75-48af-a421-0fb1d53b2c16",
+        "location": "Munich, BY",
+        "category": "sales",
+        "posted_at": "2026-12-16T12:57:54+00:00",
+        "first_seen_at": "2026-12-16T13:34:28.084736+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": null,
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "lucidmotors.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/48e9cfc4-ca75-48af-a421-0fb1d53b2c16/9456698003ab5c0426ab17e30187a50dd0c27efd321de6c2cd032ce90a08d721.png"
+        }
+      }
+    },
+    {
+      "id": "fd0ca25d-372f-478f-9eb8-15845a9fc152",
+      "category": "marketing",
+      "postedAt": "2026-12-16T11:13:17.555+00:00",
+      "row": {
+        "id": "fd0ca25d-372f-478f-9eb8-15845a9fc152",
+        "title": "Product Marketing Lead",
+        "company": "Apify Technologies s.r.o",
+        "company_id": "6cdaceab-7783-4c64-a1da-d0a78461e409",
+        "location": "Prague",
+        "category": "marketing",
+        "posted_at": "2026-12-16T11:13:17.555+00:00",
+        "first_seen_at": "2026-12-16T12:22:44.610286+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "CZ",
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "apify.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/6cdaceab-7783-4c64-a1da-d0a78461e409/cf5aa7716eff4eeea410f5f18ff8aeca637558cc450e834d1d82929343452efe.png"
+        }
+      }
+    },
+    {
+      "id": "eecb6e3d-00c0-415c-ada9-da5f2cd0eb5d",
+      "category": "ai",
+      "postedAt": "2026-12-16T09:55:20+00:00",
+      "row": {
+        "id": "eecb6e3d-00c0-415c-ada9-da5f2cd0eb5d",
+        "title": "Sales Operations Specialist – AI & Automation (m/w/d)",
+        "company": "caronsale",
+        "company_id": "28851785-439c-4a80-bb7e-297e79b6bcc3",
+        "location": "Berlin",
+        "category": "ai",
+        "posted_at": "2026-12-16T09:55:20+00:00",
+        "first_seen_at": "2026-12-16T11:29:21.229816+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "DE",
+        "country": "Germany",
+        "role_category": "AI_ML",
+        "top_keywords": [
+          "Snowflake",
+          "SQL"
+        ],
+        "companies": {
+          "domain": "caronsale.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/4bd1c3bd-8f02-4d87-aa3b-b0900771eea8/9185fd0fd6883159fc87170409a87266cd110ab5460cf7a4d4bb69c8ec25bfd5.png"
+        }
+      }
+    },
+    {
+      "id": "4ea5ce91-ab1f-438e-af72-e06fbd8c7d0f",
+      "category": "devops",
+      "postedAt": "2026-12-16T11:54:21.492+00:00",
+      "row": {
+        "id": "4ea5ce91-ab1f-438e-af72-e06fbd8c7d0f",
+        "title": "Senior Security Engineer, Detection & Response (f/m/d)",
+        "company": "Moss",
+        "company_id": "e4f0e7df-47a2-463b-8685-20c529186ea2",
+        "location": "Berlin",
+        "category": "devops",
+        "posted_at": "2026-12-16T11:54:21.492+00:00",
+        "first_seen_at": "2026-12-16T11:55:48.363777+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "DE",
+        "country": "Germany",
+        "role_category": "CLOUD",
+        "top_keywords": [
+          "Python",
+          "GCP",
+          "LLM"
+        ],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "e5b446fd-4637-4606-b113-37827796978b",
+      "category": "operations",
+      "postedAt": "2026-12-16T11:21:27+00:00",
+      "row": {
+        "id": "e5b446fd-4637-4606-b113-37827796978b",
+        "title": "Working Student - CRM & Revenue Operations",
+        "company": "Constellr",
+        "company_id": "dbdc8628-a897-4e26-921f-42d2e0643663",
+        "location": "Munich | Hybrid",
+        "category": "operations",
+        "posted_at": "2026-12-16T11:21:27+00:00",
+        "first_seen_at": "2026-12-16T12:57:13.903752+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": "DE",
+        "country": "Germany",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "constellr.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/dbdc8628-a897-4e26-921f-42d2e0643663/b65cf6ea16f9ad53cf61e175e8414d1f7f67014e0ecbe909ae29da514a918d6a.png"
+        }
+      }
+    },
+    {
+      "id": "9c16a43b-2a7a-4369-969d-4a1a93e57283",
+      "category": "engineering",
+      "postedAt": "2026-12-16T11:20:46.038+00:00",
+      "row": {
+        "id": "9c16a43b-2a7a-4369-969d-4a1a93e57283",
+        "title": "AutoCAD / GIS Engineer (Mid-Level)",
+        "company": "ASSYSTEM",
+        "company_id": "6335a419-69db-4fb8-91df-887989a81cc7",
+        "location": "Hyderabad, TS, in",
+        "category": "engineering",
+        "posted_at": "2026-12-16T11:20:46.038+00:00",
+        "first_seen_at": "2026-12-16T12:03:56.712217+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "IN",
+        "country": "India",
+        "role_category": "SDE",
+        "top_keywords": [],
+        "companies": {
+          "domain": "assystem.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/6335a419-69db-4fb8-91df-887989a81cc7/b0dda747e9f825d072f8394a0876160c7bf91e1f4bc2c713c89248568cc1d68e.png"
+        }
+      }
+    },
+    {
+      "id": "505b89fd-dbe6-4b3c-af22-3acf95bf631b",
+      "category": "healthcare",
+      "postedAt": "2026-12-16T09:00:14+00:00",
+      "row": {
+        "id": "505b89fd-dbe6-4b3c-af22-3acf95bf631b",
+        "title": "Auxiliaire de vie H/F",
+        "company": "Joya",
+        "company_id": "425398cf-724a-4882-8d1d-7eadf89cf9d1",
+        "location": "Marseille",
+        "category": "healthcare",
+        "posted_at": "2026-12-16T09:00:14+00:00",
+        "first_seen_at": "2026-12-16T13:38:14.908567+00:00",
+        "salary_min": 12,
+        "salary_max": 12,
+        "salary_text": "€12",
+        "salary_period": null,
+        "currency": "EUR",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": "FR",
+        "country": "France",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "cf1b0bb3-a5c1-4b6b-9cad-3a2c689c2dc9",
+      "category": "sales",
+      "postedAt": "2026-12-16T12:00:33.245+00:00",
+      "row": {
+        "id": "cf1b0bb3-a5c1-4b6b-9cad-3a2c689c2dc9",
+        "title": "Enterprise Sales Associate - France",
+        "company": "Perk",
+        "company_id": "3a1c4576-027f-41e4-9b4f-0f2f2d48352b",
+        "location": "Barcelona",
+        "category": "sales",
+        "posted_at": "2026-12-16T12:00:33.245+00:00",
+        "first_seen_at": "2026-12-16T12:22:03.772248+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "ES",
+        "country": "Spain",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "perk.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/3a1c4576-027f-41e4-9b4f-0f2f2d48352b/cec0e7ae80e3c558ef26eea036e1a4d917eb7fd64d73b4c7020595a3e497a0fe.png"
+        }
+      }
+    },
+    {
+      "id": "f05d9c7a-950a-478e-ba35-bbbf51a19a06",
+      "category": "marketing",
+      "postedAt": "2026-12-16T09:55:20+00:00",
+      "row": {
+        "id": "f05d9c7a-950a-478e-ba35-bbbf51a19a06",
+        "title": "Engineering Manager, Growth Pod (New Verticals Retail)",
+        "company": "wolt",
+        "company_id": "5bff5bec-7c78-4c2e-aebd-fc97e21510a1",
+        "location": "Berlin",
+        "category": "marketing",
+        "posted_at": "2026-12-16T09:55:20+00:00",
+        "first_seen_at": "2026-12-16T11:29:14.639996+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "DE",
+        "country": "Germany",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "wolt.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/5bff5bec-7c78-4c2e-aebd-fc97e21510a1/12ed407abb3a2e900e03a5f1ec5c58dc6e43e42609b5bbbad1a1f1cf7bb5dd30.png"
+        }
+      }
+    },
+    {
+      "id": "805b712f-4a2d-4c97-bd89-a2c0be10fda1",
+      "category": "ai",
+      "postedAt": "2026-12-16T09:31:21+00:00",
+      "row": {
+        "id": "805b712f-4a2d-4c97-bd89-a2c0be10fda1",
+        "title": "Senior AI/ML Engineer (m/w/d)",
+        "company": "Recare Deutschland",
+        "company_id": "a59277a3-dbfe-41df-8e3d-c13b3b91f972",
+        "location": "Remote job",
+        "category": "ai",
+        "posted_at": "2026-12-16T09:31:21+00:00",
+        "first_seen_at": "2026-12-16T11:29:21.229816+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": true,
+        "is_remote": true,
+        "remote_scope": "remote",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": null,
+        "country": "Remote job",
+        "role_category": "AI_ML",
+        "top_keywords": [
+          "GenAI",
+          "LLM",
+          "RAG"
+        ],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "7cf979cc-70d7-4df5-97b2-7fa5e5ff0910",
+      "category": "devops",
+      "postedAt": "2026-12-16T10:49:40.526+00:00",
+      "row": {
+        "id": "7cf979cc-70d7-4df5-97b2-7fa5e5ff0910",
+        "title": "Security Engineer",
+        "company": "Akur8",
+        "company_id": "f95d64ea-f920-48b8-bc1b-f98d9fec028b",
+        "location": "Paris",
+        "category": "devops",
+        "posted_at": "2026-12-16T10:49:40.526+00:00",
+        "first_seen_at": "2026-12-16T12:22:33.134894+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "FR",
+        "country": "France",
+        "role_category": "CLOUD",
+        "top_keywords": [
+          "AWS",
+          "Azure",
+          "Machine Learning",
+          "Datadog"
+        ],
+        "companies": {
+          "domain": "akur8.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/f95d64ea-f920-48b8-bc1b-f98d9fec028b/6245c832f3325e42acb738dc52c47b38f12374a0a5164edfbfb9f206f64990fb.png"
+        }
+      }
+    },
+    {
+      "id": "3364472a-f6e2-48c8-bff2-e01ad1f911ad",
+      "category": "operations",
+      "postedAt": "2026-12-16T08:41:03+00:00",
+      "row": {
+        "id": "3364472a-f6e2-48c8-bff2-e01ad1f911ad",
+        "title": "[CFS] 공인노무사 [L5] (Employee Engagement Operation)",
+        "company": "Coupang Internal",
+        "company_id": "517e4888-e60d-458b-a9b6-a49ddfc8b9c8",
+        "location": "Seoul, South Korea",
+        "category": "operations",
+        "posted_at": "2026-12-16T08:41:03+00:00",
+        "first_seen_at": "2026-12-16T11:42:39.829833+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": "KR",
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "aboutcoupang.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/517e4888-e60d-458b-a9b6-a49ddfc8b9c8/56880e372fba00326c56fdd4f85d6445c0bd0c5d5bbf698999df81c2da108ae5.webp"
+        }
+      }
+    },
+    {
+      "id": "a6cef5e6-6c77-4fa8-80c6-61197bd59a27",
+      "category": "engineering",
+      "postedAt": "2026-12-16T11:11:31.8+00:00",
+      "row": {
+        "id": "a6cef5e6-6c77-4fa8-80c6-61197bd59a27",
+        "title": "Produktionsmitarbeiter Montage (m/w/div.) - befristet",
+        "company": "Bosch Group",
+        "company_id": "d03ca75f-0342-4fdf-bd8c-caeb42c2cd74",
+        "location": "Waiblingen, DE",
+        "category": "engineering",
+        "posted_at": "2026-12-16T11:11:31.8+00:00",
+        "first_seen_at": "2026-12-16T11:34:15.15131+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": "https://www.google.com/s2/favicons?domain=bosch.com&sz=128",
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "DE",
+        "country": "Germany",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "bosch.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/d03ca75f-0342-4fdf-bd8c-caeb42c2cd74/702f2bcd46aa08e819a9ef6dd7e6ba503ede01a0c27e702acb9314f1858e832a.png"
+        }
+      }
+    },
+    {
+      "id": "93b666b5-576f-4846-b26e-6f27977ecd8c",
+      "category": "sales",
+      "postedAt": "2026-12-16T11:57:55+00:00",
+      "row": {
+        "id": "93b666b5-576f-4846-b26e-6f27977ecd8c",
+        "title": "Junior Account Manager",
+        "company": "Automat-it",
+        "company_id": "8dc41659-8069-4320-a365-f2c890b2becc",
+        "location": "Lviv, L'vivs'ka oblast, UA",
+        "category": "sales",
+        "posted_at": "2026-12-16T11:57:55+00:00",
+        "first_seen_at": "2026-12-16T12:30:44.070249+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": "yearly",
+        "currency": "USD",
+        "logo_url": null,
+        "remote": true,
+        "is_remote": true,
+        "remote_scope": "remote",
+        "remote_eligibility": "country_restricted",
+        "job_type": "full-time",
+        "country_code": "UA",
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [
+          "AWS",
+          "GenAI"
+        ],
+        "companies": {
+          "domain": "automat-it.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/8dc41659-8069-4320-a365-f2c890b2becc/40cd69d30a375eed2c4fdd29cc80f9251f749fbed9bee9860958a4a98531e772.png"
+        }
+      }
+    },
+    {
+      "id": "8dc0ae02-6e65-43b4-9271-9f6e2f2a7fe9",
+      "category": "marketing",
+      "postedAt": "2026-12-16T09:40:12+00:00",
+      "row": {
+        "id": "8dc0ae02-6e65-43b4-9271-9f6e2f2a7fe9",
+        "title": "Growth Associate - Playable Ads strategy (End-of-study internship)",
+        "company": "Voodoo",
+        "company_id": "723e32d5-8246-4170-916a-4b76eaad46ca",
+        "location": "Paris",
+        "category": "marketing",
+        "posted_at": "2026-12-16T09:40:12+00:00",
+        "first_seen_at": "2026-12-16T11:29:14.639996+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "internship",
+        "country_code": "FR",
+        "country": "France",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "voodoo.io",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/723e32d5-8246-4170-916a-4b76eaad46ca/7c7cee3a089583c77f9ae111bbc8cd0c75b4ff8d43a9a07661eb0560e88b1b18.webp"
+        }
+      }
+    },
+    {
+      "id": "ee51e135-c217-4b1c-aacf-a104f1ccbb9b",
+      "category": "ai",
+      "postedAt": "2026-12-16T09:31:19+00:00",
+      "row": {
+        "id": "ee51e135-c217-4b1c-aacf-a104f1ccbb9b",
+        "title": "Machine Learning Specialist",
+        "company": "Growy Group BV",
+        "company_id": "0cfa3ebb-bd75-4d80-adba-fd3f2adf66a1",
+        "location": "Amsterdam, Noord-Holland, Netherlands",
+        "category": "ai",
+        "posted_at": "2026-12-16T09:31:19+00:00",
+        "first_seen_at": "2026-12-16T11:29:17.709514+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "NL",
+        "country": "Netherlands",
+        "role_category": "AI_ML",
+        "top_keywords": [
+          "Machine Learning",
+          "Computer Vision"
+        ],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "42c18dc9-d5e4-4b42-9f3f-33eb1fffcbb3",
+      "category": "devops",
+      "postedAt": "2026-12-16T10:43:52.174+00:00",
+      "row": {
+        "id": "42c18dc9-d5e4-4b42-9f3f-33eb1fffcbb3",
+        "title": "Senior Cloud Architect, MAP (Multiple)",
+        "company": "Cloudscaler",
+        "company_id": "ef728d9c-2b07-4baa-963e-99f3038ac6af",
+        "location": "London",
+        "category": "devops",
+        "posted_at": "2026-12-16T10:43:52.174+00:00",
+        "first_seen_at": "2026-12-16T11:55:04.129996+00:00",
+        "salary_min": 120000,
+        "salary_max": 140000,
+        "salary_text": "£120,000 - £140,000 /yr",
+        "salary_period": "yearly",
+        "currency": "GBP",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "hybrid",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "GB",
+        "country": "United Kingdom",
+        "role_category": "CLOUD",
+        "top_keywords": [
+          "AWS"
+        ],
+        "companies": {
+          "domain": "cloudscaler.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/ef728d9c-2b07-4baa-963e-99f3038ac6af/34f9ba41f07e15d8c07e1778e1f4c9250855791288d22639d46d4f69ae891199.webp"
+        }
+      }
+    },
+    {
+      "id": "dc33d512-2be7-4636-a9e9-daa0855a8703",
+      "category": "operations",
+      "postedAt": "2026-12-16T06:01:46+00:00",
+      "row": {
+        "id": "dc33d512-2be7-4636-a9e9-daa0855a8703",
+        "title": "Deal Operations Support",
+        "company": "Okta",
+        "company_id": "a6242fef-babf-4ef1-8809-fe4904aec642",
+        "location": "Philippines Remote",
+        "category": "operations",
+        "posted_at": "2026-12-16T06:01:46+00:00",
+        "first_seen_at": "2026-12-16T08:31:11.947421+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": true,
+        "is_remote": true,
+        "remote_scope": "remote",
+        "remote_eligibility": "country_restricted",
+        "job_type": "job",
+        "country_code": "PH",
+        "country": null,
+        "role_category": "OTHER",
+        "top_keywords": [
+          "AWS"
+        ],
+        "companies": {
+          "domain": "okta.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/a6242fef-babf-4ef1-8809-fe4904aec642/b04904bfe0b15e1a6c865e006a892daa59dba9bc3e4dad08234720ae5817509c.png"
+        }
+      }
+    },
+    {
+      "id": "8b79226c-579c-44a0-a55e-07aaf33d838e",
+      "category": "engineering",
+      "postedAt": "2026-12-16T11:10:28.446+00:00",
+      "row": {
+        "id": "8b79226c-579c-44a0-a55e-07aaf33d838e",
+        "title": "Global Head of Partnerships - B2B",
+        "company": "Wise",
+        "company_id": "909127a2-46fe-447f-abce-849971a57b77",
+        "location": "London, GB",
+        "category": "engineering",
+        "posted_at": "2026-12-16T11:10:28.446+00:00",
+        "first_seen_at": "2026-12-16T11:34:17.698719+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": "https://www.google.com/s2/favicons?domain=wise.com&sz=128",
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "GB",
+        "country": "United Kingdom",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": "wise.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/909127a2-46fe-447f-abce-849971a57b77/5a1ebcbc2488e1b2b48fe51bc52b08ae7951430e56740f26e428262b53017e81.webp"
+        }
+      }
+    },
+    {
+      "id": "857fdc47-1f4c-4e12-afd6-da54a0b050a1",
+      "category": "sales",
+      "postedAt": "2026-12-16T11:46:16+00:00",
+      "row": {
+        "id": "857fdc47-1f4c-4e12-afd6-da54a0b050a1",
+        "title": "Regional Director, Cloud Product Line Sales – EMEA & APJ",
+        "company": "Rubrik",
+        "company_id": "fe8b0a27-4a96-4f78-b6d8-083e8f26e2e7",
+        "location": "United Kingdom",
+        "category": "sales",
+        "posted_at": "2026-12-16T11:46:16+00:00",
+        "first_seen_at": "2026-12-16T12:17:31.363369+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": null,
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "job",
+        "country_code": "GB",
+        "country": "United Kingdom",
+        "role_category": "CLOUD",
+        "top_keywords": [
+          "AWS",
+          "GCP",
+          "Azure",
+          "Kubernetes"
+        ],
+        "companies": {
+          "domain": "rubrik.com",
+          "logo_url": "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/fe8b0a27-4a96-4f78-b6d8-083e8f26e2e7/70c8d3b98500d2f3a169771cfd53e2cc65b2b7152fa11cae342c8d3fe1d4c8e4.png"
+        }
+      }
+    },
+    {
+      "id": "c5513c77-d65b-4741-ae64-420935cc5309",
+      "category": "marketing",
+      "postedAt": "2026-12-16T09:31:25+00:00",
+      "row": {
+        "id": "c5513c77-d65b-4741-ae64-420935cc5309",
+        "title": "Afstudeerstage: marketing & arbeidsmarktcommunicatie",
+        "company": "DPD",
+        "company_id": "1c3180d5-dca3-4f51-b6c9-94fc07bb1751",
+        "location": "Eindhoven, Noord-Brabant, Nederland",
+        "category": "marketing",
+        "posted_at": "2026-12-16T09:31:25+00:00",
+        "first_seen_at": "2026-12-16T11:29:11.046322+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": null,
+        "country": "",
+        "role_category": "OTHER",
+        "top_keywords": [],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "498eb820-c201-4399-ad25-fa916e13457a",
+      "category": "ai",
+      "postedAt": "2026-12-16T08:30:54+00:00",
+      "row": {
+        "id": "498eb820-c201-4399-ad25-fa916e13457a",
+        "title": "Co-Founder & CTO – Robotics & Physical AI",
+        "company": "Robot Heart",
+        "company_id": "316ef12a-76e9-42c3-9e1b-3584922e5b81",
+        "location": "Zürich",
+        "category": "ai",
+        "posted_at": "2026-12-16T08:30:54+00:00",
+        "first_seen_at": "2026-12-16T11:29:11.046322+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": null,
+        "country": "",
+        "role_category": "AI_ML",
+        "top_keywords": [
+          "Machine Learning",
+          "Deep Learning",
+          "Python"
+        ],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    },
+    {
+      "id": "0318dced-da51-44c6-aa74-f6585cd6007d",
+      "category": "devops",
+      "postedAt": "2026-12-16T09:31:24+00:00",
+      "row": {
+        "id": "0318dced-da51-44c6-aa74-f6585cd6007d",
+        "title": "Administrateur Systèmes, Réseaux & Cloud Confirmé F/H",
+        "company": "Mismo",
+        "company_id": "03f55ffb-51c5-4f38-81e7-99b34713a115",
+        "location": "La Chapelle sur Erdre, Pays de la Loire, France",
+        "category": "devops",
+        "posted_at": "2026-12-16T09:31:24+00:00",
+        "first_seen_at": "2026-12-16T11:29:11.046322+00:00",
+        "salary_min": null,
+        "salary_max": null,
+        "salary_text": null,
+        "salary_period": null,
+        "currency": "USD",
+        "logo_url": null,
+        "remote": false,
+        "is_remote": false,
+        "remote_scope": "onsite",
+        "remote_eligibility": "unknown",
+        "job_type": "full-time",
+        "country_code": "FR",
+        "country": "France",
+        "role_category": "CLOUD",
+        "top_keywords": [
+          "Azure"
+        ],
+        "companies": {
+          "domain": null,
+          "logo_url": null
+        }
+      }
+    }
+  ]
+}

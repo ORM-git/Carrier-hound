@@ -1,6 +1,7 @@
 "use client";
 
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
+import { useViewJobsHref } from "@/lib/landing/useViewJobsHref";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useDailyJobsCount } from "@/lib/api/stats";
 import Link from "next/link";
@@ -75,6 +76,9 @@ function diffAngle(from: number, to: number): number {
 }
 
 export default function LandingGlobeFeatureSection() {
+  // Session-aware, like the landing page's own CTAs: a guest goes to the demo, a reader with a session to today's
+  // destination.
+  const viewJobsHref = useViewJobsHref(VIEW_JOBS_AUTH_HREF);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -788,7 +792,7 @@ export default function LandingGlobeFeatureSection() {
       {/* 4. Dark Pill CTA Button + Descriptive Caption */}
       <div className="mt-5 sm:mt-7 flex flex-col items-center justify-center gap-2 sm:gap-2.5">
         <Link
-          href={VIEW_JOBS_AUTH_HREF}
+          href={viewJobsHref}
           className="inline-flex items-center justify-center gap-2 bg-[#090E34] hover:bg-[#1E293B] text-white font-semibold text-sm sm:text-base px-7 py-3 sm:px-8 sm:py-3.5 rounded-full shadow-md hover:shadow-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 cursor-pointer"
         >
           <span>View jobs</span>
