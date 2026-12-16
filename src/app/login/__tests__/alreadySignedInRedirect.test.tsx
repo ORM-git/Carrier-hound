@@ -85,11 +85,14 @@ describe("/login already-signed-in redirect", () => {
     for (let i = 0; i < 8; i++) await act(async () => await Promise.resolve());
   }
 
-  it("not-onboarded signed-in user: one navigation to onboarding, validated returnTo kept", async () => {
+  // Renamed with the rule it tests (owner, 16 Dec 2026): an unfinished account goes to /start, which is where the
+  // payment gate lives and where a paid reader is sent on to onboarding. The property this case is really about is
+  // unchanged and still asserted: the validated returnTo survives the trip as `next`.
+  it("not-onboarded signed-in user: one navigation to /start, validated returnTo kept", async () => {
     currentUser = fakeDb.signUp("fresh@example.test");
     await mountAt("/login?returnTo=%2Fjobs%2Fsaved");
     expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs%2Fsaved");
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs%2Fsaved");
   });
 
   it("completed signed-in user keeps the destination (no stale /jobs navigation first)", async () => {
