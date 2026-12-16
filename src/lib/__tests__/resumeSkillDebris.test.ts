@@ -7,6 +7,7 @@ import {
   joinBrokenSkillItems,
   normalizeStoredProfile,
   parseResumeProfileRules,
+  splitSkillList,
 } from "../onboarding/resumeProfile";
 
 /**
@@ -257,5 +258,43 @@ describe("a stored list joins a broken word before it is cleaned", () => {
     expect(p.skills).toContain("SQL (PostgreSQL, MySQL)");
     expect(p.skills.some((s) => s === "SQL (PostgreSQL")).toBe(false);
     expect(p.skills.some((s) => s === "MySQL)")).toBe(false);
+  });
+});
+
+/**
+ * Owner report 16 Dec, same document: "SQL (PostgreSQL, MySQL)" was stored as two skills, "SQL (PostgreSQL" and
+ * "MySQL)", because the comma inside the parentheses was read as a separator. The parentheses are part of one item.
+ */
+describe("a comma inside brackets does not split a skill", () => {
+  it("keeps a bracketed list together", () => {
+    expect(splitSkillList("SQL (PostgreSQL, MySQL), Redis")).toEqual(["SQL (PostgreSQL, MySQL)", " Redis"]);
+    expect(splitSkillList("Languages: Java, Python")).toEqual(["Languages: Java", " Python"]);
+    expect(splitSkillList("Git [GitHub, GitLab]; Docker")).toEqual(["Git [GitHub, GitLab]", " Docker"]);
+  });
+
+  it("treats an unbalanced bracket as inside, rather than splitting the rest of the line", () => {
+    expect(splitSkillList("SQL (PostgreSQL, MySQL")).toEqual(["SQL (PostgreSQL, MySQL"]);
+  });
+
+  it("keeps every usable skill on a line whose bracket never closes", () => {
+    // The keeper's case, measured end to end: with the depth-aware split alone this line collapses to one
+    // over-long item and the filter drops it, so a reader loses all five skills where they used to lose one.
+    // The fallback splits the line the plain way when nothing survives, so the line yields what it yields today.
+    expect(extractSectionSkills(["Skills", "\u2022 Java (Spring Boot, Python, Go, Rust, Docker"]))
+      .toEqual(["Java (Spring Boot", "Python", "Go", "Rust", "Docker"]);
+  });
+
+  it("keeps a short unclosed bracket whole through the real section reader", () => {
+    expect(extractSectionSkills(["Skills", "\u2022 SQL (PostgreSQL, MySQL"]))
+      .toEqual(["SQL (PostgreSQL, MySQL"]);
+  });
+
+  it("stores the bracketed skill as one item from a real section", () => {
+    const skills = extractSectionSkills(["Skills", "• Languages: Java, Python, JavaScript (ES6+), SQL (PostgreSQL, MySQL), HTML5/CSS3."]);
+    expect(skills).toContain("SQL (PostgreSQL, MySQL)");
+    expect(skills).not.toContain("SQL (PostgreSQL");
+    expect(skills).not.toContain("MySQL)");
+    expect(skills).toContain("JavaScript (ES6+)");
+    expect(skills).toContain("HTML5/CSS3");
   });
 });
