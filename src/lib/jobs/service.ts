@@ -734,13 +734,23 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
   let previewFallback: "preview-fallback" | null = null;
   if (shouldUseServer) {
     try {
+      // Two attempts, not one. This read can fail transiently - a storage lock, a token refresh in flight - and the
+      // failure used to be silent: the request went out with no Authorization header, and the route resolves identity
+      // from that header alone (recommended/route.ts:3245), so it answered as a guest and every card printed its
+      // no-score state for a signed-in reader. The page already retries this symptom in two places
+      // (page.tsx:1262-1280 before the gate opens, page.tsx:1966-1968 for a page the server stamped not-computed);
+      // the fetch path did not. Only a throw is retried: a null session is a guest, which is an answer, not a
+      // failure, and retrying it would double every guest's first request.
       let token: string | undefined;
-      try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        token = session?.access_token;
-      } catch {
-        // Unauthenticated guest or testing environment
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const supabase = createClient();
+          const { data: { session } } = await supabase.auth.getSession();
+          token = session?.access_token;
+          break;
+        } catch {
+          // Unauthenticated guest or testing environment. One retry before sending without a token.
+        }
       }
       const headers: Record<string, string> = {};
       if (token) {
