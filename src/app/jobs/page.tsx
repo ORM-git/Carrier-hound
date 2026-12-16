@@ -889,12 +889,15 @@ function JobsPageInner() {
     router.push(demoExitHref({ category: demoCategory, signedIn: Boolean(user) }));
   }, [demoCategory, router, user]);
 
-  // The demo is for people without an account. A signed-in reader who reaches /demo is sent to the real feed: a guest
-  // tour of a product they already own is a downgrade, and the demo routes refuse a session anyway.
+  // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
+  // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
+  // tour of a product they already own is a downgrade. The decision waits for a definitive plan, so a slow entitlement
+  // read can neither bounce an unpaid reader out of the demo nor leave a paying one sitting in it.
   useEffect(() => {
     if (!demo || !user) return;
+    if (!isProDefinitive || !isPro) return;
     router.replace("/jobs");
-  }, [demo, user, router]);
+  }, [demo, user, isPro, isProDefinitive, router]);
 
   // NEXT_PUBLIC_GUEST_DEMO_ENABLED is off in production until the owner turns it on, and both demo routes answer 404 while it
   // is. That is the ship-dark state: the category step still renders, and picking a category falls back to the
