@@ -342,7 +342,7 @@ describe("masking", () => {
   it("Free with a confirmed resume and a server Free-tier score: the three resume sub-scores stay masked even when a breakdown is sent", () => {
     show({
       isPro: false,
-      job: { ...job, matchScore: 62, scoreRevision: "v.f.abc", matchBreakdown: { skills: 100, experience: 50, seniority: 67, industry: 80, recency: 40 } },
+      job: { ...job, matchScore: 62.4, scoreRevision: "v.f.abc", matchBreakdown: { skills: 87.6, experience: 50.4, seniority: 67.5, industry: 80.2, recency: 40.6 } },
     });
     const section = screen.getByTestId("mobile-match-score");
     expect(tileTexts(section)).toEqual(["62% Good match", "••% Experience Level", "••% Skill", "••% Role Match"]);

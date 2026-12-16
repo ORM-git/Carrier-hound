@@ -7,6 +7,7 @@ import { Sparkles, Ban, Heart, ArrowRight, Lock, RefreshCw, AlertCircle } from "
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { clampMatchScore, computeFitDiagnostics, displayMatchScore, remapMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import {
@@ -229,7 +230,7 @@ export function SmallComponentRing({
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
           <span className="text-[11px] font-black text-[#0F172A] leading-none">
-            {score}%
+            {formatWholeNumber(score)}%
           </span>
         </div>
       </div>
@@ -298,7 +299,7 @@ export function OverallMatchRing({
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">
         <span className="text-2xl font-black text-white leading-none tracking-tight">
-          {score}%
+          {formatWholeNumber(score)}%
         </span>
       </div>
     </div>

@@ -192,7 +192,7 @@ function run() {
             // Overall may show a Free server score; paid component numbers may not.
             if (code(child.condition) === "(isUnlocked||overall)&&value!==null")
               flags.values = ts.isParenthesizedExpression(child.whenTrue) && ts.isJsxFragment(child.whenTrue.expression) &&
-                code(child.whenTrue).includes("{value}") && code(child.whenFalse).includes('isUnlocked?"—":"••%"');
+                code(child.whenTrue).includes("{formatWholeNumber(value)}") && code(child.whenFalse).includes('isUnlocked?"—":"••%"');
             if (code(child.condition) === "overall" && code(child.whenTrue) === "matchLabel" && code(child.whenFalse) === "label")
               flags.matchLabel = true;
           }

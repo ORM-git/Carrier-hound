@@ -16,6 +16,7 @@ import {
   Info,
 } from "lucide-react";
 import { FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { CandidateProfile } from "@/lib/resume/types";
 import { addApplicationToTracker } from "@/lib/tracker/storage";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
@@ -176,7 +177,7 @@ export default function FitDiagnosticsModal({
               <div
                 className={`w-16 h-16 sm:w-20 sm:h-20 rounded-2xl flex flex-col items-center justify-center border font-black text-2xl sm:text-3xl shadow-xs shrink-0 ${scoreBadgeColor}`}
               >
-                <span>{score}%</span>
+                <span>{formatWholeNumber(score)}%</span>
                 <span className="text-[10px] uppercase font-bold tracking-wider -mt-1">Match</span>
               </div>
               <div className="space-y-1">

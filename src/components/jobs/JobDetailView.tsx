@@ -22,6 +22,7 @@ import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { CandidateProfile } from "@/lib/resume/types";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, isMatchScoreSuppressed, toFitInput } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 
 import { barsHaveEvidence } from "@/lib/matcher/prefPartsEvidence";
 import { companySourceLabel } from "@/lib/company-profile/industryTags";
@@ -153,7 +154,7 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
             <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
               {(isUnlocked || overall) && value !== null ? (
                 <>
-                  <span className={`${overall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{value}</span>
+                  <span className={`${overall ? "font-black" : "font-semibold"} text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums`}>{formatWholeNumber(value)}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
               ) : (
@@ -190,7 +191,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
           <dd className="flex items-baseline gap-px leading-none">
             {overall !== null ? (
               <>
-                <span className="font-black text-[26px] tabular-nums">{overall}</span>
+                <span className="font-black text-[26px] tabular-nums">{formatWholeNumber(overall)}</span>
                 <span className="text-[12px] font-semibold text-[#475569]">%</span>
               </>
             ) : (
@@ -210,7 +211,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
             <dd className="flex-1 flex items-baseline justify-center gap-px px-1 pt-3 pb-2.5 leading-none text-[#0F172A]">
               {value !== null ? (
                 <>
-                  <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums">{value}</span>
+                  <span className="font-semibold text-[22px] min-[360px]:text-[26px] sm:text-[30px] tabular-nums">{formatWholeNumber(value)}</span>
                   <span className="text-[11px] sm:text-xs font-semibold text-[#475569]">%</span>
                 </>
               ) : valueText ? (
@@ -257,7 +258,7 @@ function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText
       <div className="flex items-center justify-between">
         <span>{label}</span>
         <span className="text-[15px] font-semibold text-[#0F172A] tabular-nums">
-          {isUnlocked ? (value !== null ? `${value}%` : valueText ?? unknownLabel) : "••%"}
+          {isUnlocked ? (value !== null ? `${formatWholeNumber(value)}%` : valueText ?? unknownLabel) : "••%"}
         </span>
       </div>
       {value === null && note ? (
@@ -271,7 +272,7 @@ function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText
         aria-label={`${label} sub-score`}
         aria-valuemin={0}
         aria-valuemax={100}
-        {...(shown ? { "aria-valuenow": value as number } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
+        {...(shown && Number.isFinite(value) ? { "aria-valuenow": Number(formatWholeNumber(value as number)) } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
       >
         <div className="h-full rounded-full bg-[#d8ff49]" style={{ width: `${shown ? value : 0}%` }} />
       </div>
@@ -1171,7 +1172,7 @@ export default function JobDetailView({
               <div data-testid="desktop-match-score" className="p-1.5 rounded-[18px] bg-gradient-to-b from-[#DBEAFE] to-[#EFF6FF] ring-1 ring-[#BFDBFE]">
                 <div className="flex items-end justify-between gap-3 px-3.5 pt-3 pb-3">
                   <div className="text-[34px] font-bold text-[#0F172A] leading-none tabular-nums">
-                    {matchScore}<span className="text-[18px] font-normal text-[#334155]">%</span>
+                    {formatWholeNumber(matchScore)}<span className="text-[18px] font-normal text-[#334155]">%</span>
                   </div>
                   <span className="text-[12px] font-bold text-[#1E3A8A] uppercase tracking-wide pb-1">{matchLabel}</span>
                 </div>
@@ -1257,7 +1258,7 @@ export default function JobDetailView({
             // does, rather than a second, different story built from the fit sub-scores (owner, 13 Dec).
             <section data-testid="mobile-score-basis" className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0] space-y-1.5">
               <div className="flex items-baseline gap-1 text-[#0F172A]">
-                <span className="font-black text-[26px] tabular-nums">{matchScore}</span>
+                <span className="font-black text-[26px] tabular-nums">{formatWholeNumber(matchScore)}</span>
                 <span className="text-[12px] font-semibold text-[#475569]">%</span>
                 <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
               </div>

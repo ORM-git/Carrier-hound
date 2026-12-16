@@ -21,6 +21,7 @@ import dynamic from "next/dynamic";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getLiveJobs, getTopRankedJobsForCandidate, LiveJob } from "@/lib/jobs/service";
 import { computeFitDiagnostics, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 
 const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
 const CoverLetterModal = dynamic(() => import("@/components/resume/CoverLetterModal"), { ssr: false });
@@ -208,7 +209,7 @@ export default function TopTenCompatibleJobs({
                     className={`flex flex-col items-center justify-center w-16 h-16 sm:w-18 sm:h-18 rounded-2xl border ${scoreColor} shrink-0 text-center shadow-xs`}
                   >
                     <span className="text-lg sm:text-xl font-black leading-none">
-                      {diagnostics.score}%
+                      {formatWholeNumber(diagnostics.score)}%
                     </span>
                     <span className="text-[10px] uppercase font-bold tracking-wider mt-0.5">
                       Match

@@ -13,6 +13,7 @@ import {
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
 import { displayMatchScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import type { User } from "@supabase/supabase-js";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 
@@ -60,6 +61,7 @@ export default function JobAiToolsPanel({
   // is treated as no score here, so neither the number nor its label can appear for it. The value stays `matchScore`
   // above because this surface is pinned to the shared display score by name in matchScoreContract.test.ts.
   const printedScore = matchScore !== null && matchScore > 0 ? matchScore : null;
+  const formattedScore = formatWholeNumber(printedScore);
   // Same threshold table as the card and the detail (owner report 9 Dec).
   const matchTierValue = printedScore !== null ? matchTier(printedScore) : null;
   const matchLabel = matchTierValue ? MATCH_TIER_SENTENCE_LABEL[matchTierValue] : null;
@@ -89,7 +91,7 @@ export default function JobAiToolsPanel({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-[#1D4ED8] border border-blue-200/70 shrink-0"
                 >
                   <Target className="w-3 h-3 text-[#2563EB]" />
-                  {printedScore}% Match
+                  {formattedScore}% Match
                 </span>
               )}
             </div>
@@ -203,7 +205,7 @@ export default function JobAiToolsPanel({
                 )}
               </div>
               <div className="text-xs font-bold text-[#1D4ED8] bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200/60">
-                {printedScore}% match score
+                {formattedScore}% match score
               </div>
             </div>
 

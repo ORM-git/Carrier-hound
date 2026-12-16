@@ -13,6 +13,7 @@ import { cityLabel, locationSummary } from "@/lib/jobs/locationParts";
 import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 
 
 export interface JobCardContentProps {
@@ -221,7 +222,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
     if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
   }
   const whySentence = whyBars.length
-    ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${b.value}%`).join(" and ")}.`
+    ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${formatWholeNumber(b.value)}%`).join(" and ")}.`
     : null;
   // One block for both layouts: a summary line that costs the collapsed card nothing, and the bars behind it.
   const whyBlock = whyBars.length ? (
@@ -244,7 +245,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
               <span className="h-1.5 flex-1 rounded-full bg-[#E2E8F0] overflow-hidden">
                 <span className="block h-full rounded-full bg-[#2563EB]" style={{ width: `${bar.value}%` }} />
               </span>
-              <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{bar.value}%</span>
+              <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{formatWholeNumber(bar.value)}%</span>
             </div>
           ))}
         </div>
@@ -686,8 +687,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       data-tour={index === 0 ? "tour-score" : undefined}
                                       className="flex flex-col items-center gap-1 shrink-0"
                                       role="img"
-                                      title={scoreDescription || `Fit Match: ${cardScore}%`}
-                                      aria-label={scoreDescription || `Fit Match: ${cardScore}%`}
+                                      title={scoreDescription || `Fit Match: ${formatWholeNumber(cardScore)}%`}
+                                      aria-label={scoreDescription || `Fit Match: ${formatWholeNumber(cardScore)}%`}
                                     >
                                       <CircularMatchRing score={cardScore} size={44} strokeWidth={3.5} shape="circle" glow />
                                       {scoreDescription ? (
@@ -891,6 +892,7 @@ function CircularMatchRing({
   glow?: boolean;
 }) {
   const displayScore = Math.min(100, Math.max(0, score));
+  const formattedDisplayScore = formatWholeNumber(displayScore);
   const textClass = size >= 75 ? "text-2xl font-black" : size >= 65 ? "text-xl font-black" : size >= 50 ? "text-[16px] font-bold" : "text-[13px] font-bold";
 
   const capsuleTextClass = size >= 65 ? "text-[21px] font-extrabold" : "text-[17px] font-extrabold";
@@ -937,7 +939,7 @@ function CircularMatchRing({
         </svg>
         <div className="absolute inset-0 flex items-center justify-center">
           <span className={`${textClass} ${onDark ? "text-white" : "text-[#0F172A]"} leading-none tracking-tight`}>
-            {displayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
+            {formattedDisplayScore}<span className="text-[0.6em] font-semibold ml-px">%</span>
           </span>
         </div>
       </div>
@@ -983,7 +985,7 @@ function CircularMatchRing({
       </svg>
       <div className="absolute inset-0 flex items-center justify-center">
         <span className={`${capsuleTextClass} ${light ? "text-[#0B1220]" : "text-white"} leading-none tracking-tight`}>
-          {displayScore}<span className="text-[0.62em] font-bold ml-px">%</span>
+          {formattedDisplayScore}<span className="text-[0.62em] font-bold ml-px">%</span>
         </span>
       </div>
     </div>
