@@ -62,6 +62,34 @@ export function hasSeenDemo(): boolean {
   }
 }
 
+/**
+ * Marks that this browser has already been shown the demo's tour, so it is not opened again.
+ *
+ * Owner, 16 Dec 2026: the tour appears once, after the choice. It is deliberately NOT the funnel's own marker
+ * (GUEST_DEMO_DONE_KEY in the jobs page): that one says the funnel has run and opens the one-open state on a return,
+ * and a reader who only dismissed the tour should come back to the demo they were looking at - ten open cards with
+ * their scores - not to a masked list.
+ */
+export const DEMO_TOUR_DISMISSED_KEY = "cm.demo.tourDismissed.v1";
+
+export function markDemoTourDismissed(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEMO_TOUR_DISMISSED_KEY, "1");
+  } catch {
+    // Storage refused: the tour simply opens again next time; it never blocks the demo.
+  }
+}
+
+export function hasDemoTourDismissed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DEMO_TOUR_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
 export const DEMO_STEP_COUNT = 5;
 export const DEMO_LAST_STEP_INDEX = DEMO_STEP_COUNT - 1;
