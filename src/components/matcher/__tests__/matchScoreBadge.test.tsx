@@ -42,6 +42,19 @@ describe("MatchScoreBadge display contract", () => {
     render(<MatchScoreBadge job={job} candidateProfile={candidate} />);
     expect(screen.getByText(`${expected}%`)).toBeTruthy();
   });
+
+  it("rounds the fractional example before rendering the badge", () => {
+    const { container } = render(<MatchScoreBadge job={{ ...job, matchScore: 90.21 }} candidateProfile={candidate} resolvedScore={90.21} />);
+    expect(screen.getByText("90%")).toBeTruthy();
+    expect(container.querySelector('[title="Fit Score: 90% match."]')).toBeTruthy();
+  });
+
+  it.each([100, 99.5])("prints %s as a whole-number percentage", (score) => {
+    const { container } = render(<MatchScoreBadge job={{ ...job, matchScore: score }} candidateProfile={candidate} resolvedScore={score} />);
+    expect(screen.getByText("100%")).toBeTruthy();
+    expect(container.querySelector('[title="Fit Score: 100% match."]')).toBeTruthy();
+    expect(container.textContent).not.toContain("100.0");
+  });
 });
 
 // Owner, 13 Dec: a computed 0 prints no chip at all. A tracker or radar row with no badge reads as "no score yet"; a

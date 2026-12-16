@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Sparkles, Target, Zap } from "lucide-react";
 import dynamic from "next/dynamic";
 import { computeFitDiagnostics, displayMatchScore, FitDiagnosticsResult, StandardJobScoringInput } from "@/lib/matcher/scoring";
+import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { CandidateProfile } from "@/lib/resume/types";
 import { useSharedCandidateProfile } from "@/lib/resume/useCandidateProfile";
 
@@ -83,6 +84,7 @@ export default function MatchScoreBadge({
   // "0% Match" (or just "Match") reads as broken. The null case above keeps its resume prompt - that is not a score
   // chip - but a zero never becomes one.
   if (score === 0) return null;
+  const formattedScore = formatWholeNumber(score);
 
   // The one displayed score (scoring.ts displayMatchScore): the job's server score when the row carries one,
   // else the remapped fit fallback. Same job object and candidate print the same number as the feed card and
@@ -116,10 +118,10 @@ export default function MatchScoreBadge({
     return (
       <span
         className={`inline-flex items-center font-bold rounded-lg border shadow-2xs ${colorClasses} ${sizeClasses}`}
-        title={`Fit Score: ${score}% match.`}
+        title={`Fit Score: ${formattedScore}% match.`}
       >
         <span className={`w-1.5 h-1.5 rounded-full ${dotColor} shrink-0`} />
-        <span>{score}%</span>
+        <span>{formattedScore}%</span>
         {showLabel && <span className="font-medium text-[11px] opacity-90">Match</span>}
       </span>
     );
@@ -134,10 +136,10 @@ export default function MatchScoreBadge({
           setIsDiagnosticsOpen(true);
         }}
         className={`inline-flex items-center font-bold rounded-lg border transition-all cursor-pointer shadow-2xs focus:outline-hidden focus:ring-2 ${colorClasses} ${ringClasses} ${sizeClasses}`}
-        title={`Fit Score: ${score}% match. Click to view honest skill & requirement breakdown.`}
+        title={`Fit Score: ${formattedScore}% match. Click to view honest skill & requirement breakdown.`}
       >
         <span className={`w-1.5 h-1.5 rounded-full ${dotColor} shrink-0`} />
-        <span>{score}%</span>
+        <span>{formattedScore}%</span>
         {showLabel && <span className="font-medium text-[11px] opacity-90">Match</span>}
       </button>
 

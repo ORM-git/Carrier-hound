@@ -103,7 +103,7 @@ describe("mobile card score weight (item 19)", () => {
     // 14 Dec: this line is the guard contract from #2230 - the block has to hold its own cardScore, whatever shape
     // the pill around it takes. It is asserted here so the two changes cannot drift apart again.
     expect(block).toContain("const cardScore = matchScore;");
-    expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${cardScore}%`}");
+    expect(block).toContain("aria-label={scoreDescription || `Fit Match: ${formatWholeNumber(cardScore)}%`}");
     // 14 Dec, owner: "wo pop karna hai neon me" - the phone card draws the same gauge as the laptop, so the block
     // now holds the ring rather than the outlined pill it replaced. The number is still the score itself.
     expect(block).toContain("<CircularMatchRing score={cardScore} size={44} strokeWidth={3.5} shape=\"circle\" glow />");
