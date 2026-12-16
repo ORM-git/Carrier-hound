@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import BrandIcon from "@/components/BrandIcon";
 import { ArrowLeft, FileText, CheckCircle2, AlertCircle, Upload, Loader2, Check, FileCheck, LogOut } from "lucide-react";
 import { toast } from "react-toastify";
+import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
 import { RESUME_MIME } from "@/lib/onboarding/step2Resume";
@@ -233,10 +234,22 @@ export default function OnboardingStep2({
       onResumeSaved?.(finalName, finalParse);
       setResumeFile(file);
       onResumeFileSaved?.(file);
+      // Main, 16 Dec 2026: record the result, not just the intent. Without this nobody can tell whether readers are
+      // blocked at this step or walking away from it - the funnel has an "onboarding_started" and an
+      // "onboarding_completed" and nothing in between.
+      trackFunnelEvent("onboarding_resume_upload", { path: "/onboarding", metadata: { result: "success" } });
       toast.success("Resume saved");
     } catch (err: any) {
       if (reqId === activeUploadRef.current) {
-        setResumeError(err?.message || "Couldn't upload your resume.");
+        const message = err?.message || "Couldn't upload your resume.";
+        setResumeError(message);
+        // A coarse code, never the server's sentence: this metadata is stored, and an error string is the one place a
+        // reader's own filename or path could leak into an analytics row. "empty_file" is the message the live upload
+        // defect produces, so it is worth telling apart from a transport failure.
+        trackFunnelEvent("onboarding_resume_upload", {
+          path: "/onboarding",
+          metadata: { result: "failed", reason: /empty/i.test(message) ? "empty_file" : "upload_error" },
+        });
       }
     } finally {
       if (reqId === activeUploadRef.current) {
