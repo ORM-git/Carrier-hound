@@ -1638,13 +1638,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-drivewealth",
-    "name": "DriveWealth",
-    "type": "greenhouse",
-    "target": "drivewealth",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-dropbox",
     "name": "Dropbox",
     "type": "greenhouse",
@@ -5933,13 +5926,6 @@
     "name": "Rojo Integrations",
     "type": "ashby",
     "target": "rojointegrations",
-    "enabled": true
-  },
-  {
-    "id": "ashby-rollstack",
-    "name": "Rollstack",
-    "type": "ashby",
-    "target": "rollstack",
     "enabled": true
   },
   {
@@ -34356,13 +34342,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-payabli",
-    "name": "Payabli",
-    "type": "ashby",
-    "target": "payabli",
-    "enabled": true
-  },
-  {
     "id": "ashby-pensive",
     "name": "Pensive",
     "type": "ashby",
@@ -62332,13 +62311,6 @@
     "name": "GitLab Prospects",
     "type": "greenhouse",
     "target": "gitlabcrm",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-goodwin",
-    "name": "Goodwin",
-    "type": "greenhouse",
-    "target": "goodwin",
     "enabled": true
   },
   {

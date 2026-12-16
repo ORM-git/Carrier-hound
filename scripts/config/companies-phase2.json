@@ -3206,13 +3206,6 @@
     "enabled": true
   },
   {
-    "id": "drivewealth",
-    "name": "DriveWealth",
-    "type": "greenhouse",
-    "target": "drivewealth",
-    "enabled": true
-  },
-  {
     "id": "upguard",
     "name": "UpGuard",
     "type": "ashby",
