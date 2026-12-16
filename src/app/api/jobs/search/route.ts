@@ -1482,6 +1482,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // 0 is the strict query. A cursor written before the ladder existed carries no rung and decodes as 0, so an old
     // cursor continues the strict page instead of erroring or restarting the list.
     const startRung = cursor?.rung ?? 0;
+    // A rung batch is never served from the strict pool's page window (the rule /api/jobs/recommended already follows).
+    // The strict page that ended in a rung row left the pool EXHAUSTED below its own anchor - that is why the ladder ran
+    // at all - so a row the strict read returns below a RUNG anchor is a row this walk already served. Measured on the
+    // one-rung change before this line: page two came back [strict-1, category-1] with strict-1 already on page one, and
+    // it would have come back again on every rung page after it. Dropping them here is what stops one rung per batch
+    // from turning into repeats; nothing is lost, because a short strict page means there is no unserved strict row left.
+    if (startRung > 0 && !rowsCache.hit && sessionServed === null) rows = [];
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !industryActive && rows.length < pageSize) {
       const rungs = plannedRungs;
@@ -1507,6 +1514,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         };
         const firstRungIndex = Math.max(0, startRung - 1);
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
+        // Owner, 14 Dec, wired here 16 Dec: ONE rung per batch. The walk steps past a rung that served nothing - stepping
+        // on from an empty rung mixes nothing - and STOPS at the first rung that served a row. The next rung reaches the
+        // next page through the cursor. Filling the page from a second rung is what put two relaxations on one page with
+        // nothing a reader could see to tell them apart: `tierProvenance` is data, and the reader never sees the payload.
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) break;
           const rung = rungs[i];
@@ -1523,12 +1534,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             const usable = rung === "other_countries"
               ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
               : fresh;
+            // Dry below this anchor: nothing was served, so stepping on does not mix two rungs on the page.
+            if (usable.length === 0) continue;
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
               tierProvenance.set(String(r.id), { tier: i + 1, relaxations: [RUNG_RELAXATION[rung]] });
               ladderAdded++;
             }
+            // This page's rung, and no other: the loop ends here whether or not the page is full.
+            break;
           } finally {
             filterBar = strictFilterBar;
           }
@@ -1539,7 +1554,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           if (lastRow) {
             const lastTier = tierProvenance.get(String(lastRow.id))?.tier ?? 0;
             nextCursor = encodeCursor(cursorTs(lastRow.posted_at), lastRow.id, { ...(cursorKeyOpts(lastRow) ?? {}), rung: lastTier });
-            hasNextPage = rows.length >= pageSize;
+            // A page that stopped on a rung can come back SHORT, because that rung had only a few rows left. That is the
+            // shape of one rung per batch, not the end of the list, so the promise is made whenever a rung served a row:
+            // the cursor always carries somewhere to ask from - this rung below its anchor, then the next rung, then the
+            // tail. The client treats this flag and the cursor as the authority and never the page's length
+            // (service.ts:949 only falls back to `rows.length >= pageSize` when the field is absent; page.tsx:2278 proves
+            // the end from `!nextCursor && !hasNextPage`). A short page read as "no more jobs" would be worse than the
+            // mixing this replaces, and it is the same failure as the 106-card stop.
+            hasNextPage = rows.length >= pageSize || ladderAdded > 0;
           }
         }
       }
@@ -1562,7 +1584,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // #2213 reverted), and the tail costs one extra page-sized query whose predicate is indexable. A tail that
     // filtered eligibility only in memory would fetch a page of rejects and leave the page short again, which is the
     // state the reader must never see. The in-memory check below stays as the authority it always was.
-    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize) {
+    // A page a rung served from is never topped up from the tail: that would put a second, broader batch on the same
+    // page, and it would overwrite the cursor with the tail's tier, so the rungs still ahead would be skipped entirely.
+    // The tail fills a page only when no rung served a row on it - the state where the ladder has nothing left to say.
+    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize && ladderAdded === 0) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
       const tailNeed = pageSize - rows.length;
       const tailFilters: FilterBar = {

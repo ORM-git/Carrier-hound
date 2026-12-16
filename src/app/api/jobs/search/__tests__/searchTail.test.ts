@@ -95,6 +95,20 @@ const US_SALES = mk("00000000-0000-4000-8000-000000000005", {
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-in" } }));
 const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
+// Owner, 14 Dec, wired 16 Dec: one rung per batch. The reader's list is the same; it now takes one request per batch to
+// get through it, so these walks follow the cursor the way the client does.
+const walk = async (qs: string, max = 10) => {
+  const pages: any[] = [];
+  let cursor: string | null = null;
+  for (let i = 0; i < max; i++) {
+    const body: any = await (await get(qs + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""))).json();
+    pages.push(body);
+    if (!body.nextCursor || !body.hasNextPage) break;
+    cursor = body.nextCursor;
+  }
+  return pages;
+};
+const dedup = (list: string[]) => list.filter((id, i) => list.indexOf(id) === i);
 const QS = "category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest";
 
 beforeAll(async () => {
@@ -134,23 +148,28 @@ afterEach(() => { process.env.TIER_CONTINUATION_ENABLED = "false"; });
 // A relaxed row prints the number the sort used; the tier and the "Broader match" pill are what mark it.
 describe("the list does not end at the last rung", () => {
   it("a narrow filter keeps getting rows past the strict pool and past every rung", async () => {
-    const body = await (await get(QS)).json();
-    // Without the tail this page is [STRICT, PART_TIME] and stops: the rung's row is the last match the filters can
-    // produce. The off-category in-country rows come after it, and nothing else does.
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, DESIGN.id]);
+    const pages = await walk(QS);
+    // The same four rows a reader ends up with, in the order the batches gave them: the strict row, the job-type rung's
+    // row, then the two only a broader batch can produce. Nothing is lost by serving one rung per page.
+    expect(dedup(pages.flatMap((b) => ids(b)))).toEqual([STRICT.id, PART_TIME.id, SALES.id, DESIGN.id]);
+    // And no page carries two rungs' rows: that is the whole point of the change.
+    for (const page of pages) {
+      const rungs = new Set((page.jobs as any[]).map((j: any) => (j.tierProvenance?.relaxations ?? []).join("+")).filter(Boolean));
+      expect(rungs.size).toBeLessThanOrEqual(1);
+    }
   });
 
   it("none of those rows carries a score, and the rows that are matches keep theirs", async () => {
-    const body = await (await get(QS)).json();
-    const byId = new Map(body.jobs.map((j: any) => [j.id, j]));
+    const pages = await walk(QS);
+    const byId = new Map(pages.flatMap((b: any) => b.jobs as any[]).map((j: any) => [j.id, j]));
     // The two the filters actually produced: one strict, one through the job-type rung.
     expect(typeof (byId.get(STRICT.id) as any).matchScore).toBe("number");
     // Everything past them: present, labelled with the rung it stands on, and printing no number at all.
     for (const id of [SALES.id, DESIGN.id]) {
       const row = byId.get(id) as any;
-      expect(row, `${id} must be served by the tail`).toBeTruthy();
+      expect(row, `${id} must be served`).toBeTruthy();
       expect(typeof row.matchScore, `${id} prints the number the sort used`).toBe("number");
-      expect(row.tierProvenance?.tier, `${id} must say it is past the rungs`).toBeGreaterThan(1);
+      expect(row.tierProvenance?.tier, `${id} must say it is past the strict pool`).toBeGreaterThan(1);
       expect(row.tierProvenance?.relaxations?.length, `${id} must name the rungs it stands on`).toBeGreaterThan(0);
     }
   });
