@@ -17,6 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -131,6 +132,124 @@ function seed() {
   return { jobs, bodies };
 }
 
+/**
+ * A stand-in for the Supabase client the source backfill writes through. It implements exactly the
+ * three calls writeDescriptions makes, including the semantics that carry the safety property:
+ * `upsert(..., { ignoreDuplicates: true })` is ON CONFLICT DO NOTHING, and the update applies only
+ * where the stored text is null or empty.
+ */
+function createDescriptionStore(initial: Array<{ job_id: string; description_text: string | null }>) {
+  const rows = new Map<string, string | null>(initial.map((r) => [r.job_id, r.description_text]));
+  const log = { inserts: 0, fills: 0, replaced: 0, skillsFor: [] as string[] };
+  /**
+   * Runs when a fill is issued, before its conditions are evaluated - the window in which another run can land a body
+   * on the same row. Without this the fake cannot reproduce the race the compare-and-set exists for, which is why
+   * deleting the guard used to leave every case green.
+   */
+  let beforeFill: ((id: string) => void) | null = null;
+  rows.set('job-raced', 'Body that arrived first.');
+  // A row that was read as having no description row, and that another run inserts before this one's insert
+  // lands. The insert is attempted and does not land, which is the case that separates "counted what was
+  // attempted" from "counted what landed": without it fresh.length equals the number actually inserted.
+  rows.set('job-insert-raced', 'Body inserted by another run first.');
+  /**
+   * Evaluates the shape of .or() the write path could plausibly use, so a guard written that way is a failing
+   * assertion rather than a TypeError that aborts the suite. An unmodelled part throws on purpose.
+   */
+  const matchesOr = (expr: string, current: string | null): boolean =>
+    expr.split(',').some((raw) => {
+      const part = raw.trim();
+      if (part === 'description_text.is.null') return current === null;
+      if (part.startsWith('description_text.eq.')) return current === part.slice('description_text.eq.'.length);
+      throw new Error(`fake client cannot evaluate or-condition: ${part}`);
+    });
+  const hasRealBody = (text: string | null | undefined) => Boolean(text && text.trim().length > 0);
+
+  const client = {
+    from(table: string) {
+      return {
+        upsert(payload: Array<{ job_id: string; description_text: string }>, opts?: { ignoreDuplicates?: boolean }) {
+          const inserted: Array<{ job_id: string }> = [];
+          for (const r of payload) {
+            if (rows.has(r.job_id)) {
+              if (!opts?.ignoreDuplicates) {
+                if (hasRealBody(rows.get(r.job_id))) log.replaced++;
+                rows.set(r.job_id, r.description_text);
+                inserted.push({ job_id: r.job_id });
+              }
+              continue;
+            }
+            rows.set(r.job_id, r.description_text);
+            log.inserts++;
+            inserted.push({ job_id: r.job_id });
+          }
+          return { select: () => Promise.resolve({ data: inserted, error: null }) };
+        },
+        update(payload: { description_text?: string; skills?: unknown }) {
+          // 'or' is here because the fake models the PostgREST or-expression the write path could use; without it the
+          // predicate cannot be expressed at all and the suite aborts instead of failing.
+          const conditions: Array<{ column: string; kind: 'eq' | 'is' | 'or'; value: unknown }> = [];
+          const builder: any = {
+            eq(column: string, value: unknown) {
+              conditions.push({ column, kind: 'eq', value });
+              return builder;
+            },
+            is(column: string, value: unknown) {
+              conditions.push({ column, kind: 'is', value });
+              return builder;
+            },
+            or(expr: string) {
+              conditions.push({ column: 'description_text', kind: 'or', value: expr });
+              return builder;
+            },
+            select() {
+              if (table !== 'job_descriptions' || payload.description_text === undefined) {
+                return Promise.resolve({ data: [], error: null });
+              }
+              const idCond = conditions.find((c) => c.column === 'job_id');
+              const textCond = conditions.find((c) => c.column === 'description_text' && c.kind === 'eq');
+              const isCond = conditions.find((c) => c.column === 'description_text' && c.kind === 'is');
+              const orCond = conditions.find((c) => c.kind === 'or');
+              const id = idCond?.value as string;
+              if (beforeFill && id) beforeFill(id);
+              if (!rows.has(id)) return Promise.resolve({ data: [], error: null });
+              const current = rows.get(id) ?? null;
+              const matches = textCond
+                ? current === textCond.value
+                : isCond
+                  ? current === (isCond.value as string | null)
+                  : orCond
+                    ? matchesOr(String(orCond.value), current)
+                    : true;
+              if (!matches) return Promise.resolve({ data: [], error: null });
+              if (hasRealBody(current)) log.replaced++;
+              rows.set(id, payload.description_text as string);
+              log.fills++;
+              return Promise.resolve({ data: [{ job_id: id }], error: null });
+            },
+            then(resolve: (v: { error: null }) => unknown) {
+              if (table === 'jobs' && payload.skills !== undefined) {
+                const id = conditions.find((c) => c.column === 'id')?.value as string;
+                if (id) log.skillsFor.push(id);
+              }
+              return Promise.resolve({ error: null }).then(resolve);
+            },
+          };
+          return builder;
+        },
+      };
+    },
+  };
+  return {
+    client,
+    rows,
+    log,
+    setBeforeFill(fn: ((id: string) => void) | null) {
+      beforeFill = fn;
+    },
+  };
+}
+
 let passed = 0;
 let failed = 0;
 function check(ok: boolean, message: string, detail?: unknown) {
@@ -195,6 +314,88 @@ async function run() {
     legacyCount < TOTAL,
     `the old offset paging leaves rows untouched on the same fixture (touched ${legacyCount} of ${TOTAL})`
   );
+
+  // ---------------------------------------------------------------------------------------------
+  // The fill-only guards on the workflow's own write path (scripts/backfill-source-descriptions.ts).
+  // The daily cron calls that script, so its promise - it never replaces a description that already
+  // exists - has to be proven here rather than asserted in a comment.
+  // ---------------------------------------------------------------------------------------------
+  console.log('\n=== fill-only guards: the source backfill never replaces a body ===');
+
+  const LONG_BODY = 'A full posting body that the adapter returned for this job. '.repeat(3);
+
+  // Candidacy. The shared 400-character floor from adapters/descriptionFetch would call the short
+  // body below a stub and overwrite it; this predicate must not.
+  check(hasNoBodyAtAll(null), 'null counts as no body');
+  check(hasNoBodyAtAll('   '), 'whitespace-only counts as no body');
+  check(!hasNoBodyAtAll('Short but real body.'), 'a short but real body is NOT a candidate (the 400-char floor would replace it)');
+
+  const store = createDescriptionStore([
+    { job_id: 'job-short', description_text: 'Short but real body.' },
+    { job_id: 'job-space', description_text: '   ' },
+    { job_id: 'job-space-2', description_text: '\n\t ' },
+  ]);
+  const written = await writeDescriptions(store.client as any, [
+    { id: 'job-short', title: 'Short one', description: LONG_BODY, hasDescriptionRow: true, storedText: 'Short but real body.' },
+    { id: 'job-space', title: 'Whitespace one', description: LONG_BODY, hasDescriptionRow: true, storedText: '   ' },
+    { id: 'job-space-2', title: 'Whitespace two', description: LONG_BODY, hasDescriptionRow: true, storedText: '\n\t ' },
+    { id: 'job-absent', title: 'No row yet', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
+    { id: 'job-absent-2', title: 'No row yet either', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
+    { id: 'job-absent-3', title: 'No row yet either 2', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
+    // A row that appeared between the read and the write: hasDescriptionRow said false, but the store
+    // already holds a body. The insert must not replace it.
+    { id: 'job-raced', title: 'Raced', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
+    // The same race one level down: the row did not exist at read time and was inserted by another run
+    // before this insert landed. Four inserts are attempted here and three land, so a count of attempts
+    // cannot equal a count of writes.
+    { id: 'job-insert-raced', title: 'Insert raced', description: LONG_BODY, hasDescriptionRow: false, storedText: null },
+  ]);
+
+  check(store.rows.get('job-short') === 'Short but real body.', 'an existing short description survives the run untouched');
+  check(store.rows.get('job-space') === LONG_BODY, 'a whitespace-only description gets filled');
+  check(store.rows.get('job-space-2') === LONG_BODY, 'whitespace made of a newline and a tab is filled too');
+  check(store.rows.get('job-absent') === LONG_BODY, 'a row with no description row at all gets inserted');
+  check(store.rows.get('job-absent-2') === LONG_BODY, 'a second row with no description row gets inserted');
+  check(store.rows.get('job-insert-raced') === 'Body inserted by another run first.', 'an insert that loses the race leaves the landed body alone');
+  check(store.rows.get('job-raced') === 'Body that arrived first.', 'an insert that loses a race does not replace the body that landed first');
+  check(store.log.replaced === 0, `nothing was replaced (replacements seen: ${store.log.replaced})`);
+  // Five rows took a body: three inserts landed and two fills landed. Four inserts were attempted and two
+  // fills were attempted, so attempted (6) and landed (5) differ by exactly the row that lost the race, and
+  // neither fresh.length alone (4) nor fresh.length plus fills (6) can produce 5.
+  check(written === 5, `five bodies counted as written; the two that lost a race are not (actual: ${written})`);
+  // Skills are derived from the body, so they follow the write: the two rows that took a body get them, and the row that
+  // already had one and the row that lost the insert race do not - their cards would otherwise show skills their stored
+  // description does not support.
+  check(
+    [...store.log.skillsFor].sort().join(',') === 'job-absent,job-absent-2,job-insert-raced,job-space,job-space-2'.replace('job-insert-raced','job-absent-3'),
+    `skills written only for the rows that took a body (actual: ${store.log.skillsFor.join(',') || 'none'})`
+  );
+
+  // The compare-and-set, tested rather than assumed. A row was read as holding nothing, and another run lands a real
+  // body before this one's fill is issued. The fill is guarded on the exact text that was read, so it must not land -
+  // and deleting that guard must turn this red, which is what the reviewer checked by hand and the suite did not.
+  {
+    const raceStore = createDescriptionStore([{ job_id: 'job-late', description_text: null }]);
+    raceStore.setBeforeFill((id) => {
+      if (id === 'job-late') raceStore.rows.set('job-late', 'Body that landed between read and write.');
+    });
+    const raced = await writeDescriptions(raceStore.client as any, [
+      { id: 'job-late', title: 'Late', description: LONG_BODY, hasDescriptionRow: true, storedText: null },
+    ]);
+    check(
+      raceStore.rows.get('job-late') === 'Body that landed between read and write.',
+      'a body that landed between the read and the write is not overwritten by the fill'
+    );
+    check(raced === 0, `a fill that lost the race is not counted as written (actual: ${raced})`);
+    check(raceStore.log.replaced === 0, `nothing was replaced in the race (replacements seen: ${raceStore.log.replaced})`);
+  }
+
+  // A run that writes nothing must not report success. The failure this covers: an apply run that attempted writes and
+  // completed none printed the same "Done." as a run that finished the corpus.
+  check(drainOutcome(true, 250, 0) === 'skip', 'a dry run is a skip even with candidates, because it wrote nothing on purpose');
+  check(drainOutcome(false, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
+  check(drainOutcome(false, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
+  check(drainOutcome(false, 250, 0) === 'failed', 'an apply run that attempted writes and wrote none is a failure');
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

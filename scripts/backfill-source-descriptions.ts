@@ -127,8 +127,20 @@ interface StoredRow {
  * already there, not even a short snippet: overwriting a good body with a worse one is the one failure
  * that would be invisible, so this is stricter than the adapter's 400-char "usable" floor.
  */
-function hasNoBodyAtAll(text: string | null | undefined): boolean {
+export function hasNoBodyAtAll(text: string | null | undefined): boolean {
   return !text || text.trim().length === 0;
+}
+
+/**
+ * What a finished run means, decided in one place so it can be tested without a database.
+ *
+ * A dry run, or a run with nothing to attempt, is a skip. An apply run that wrote something is ok. An apply run
+ * that had rows needing a body and completed none is a failure, not a quiet success: a drain that writes nothing
+ * looks exactly like one that finished the corpus.
+ */
+export function drainOutcome(isDry: boolean, candidates: number, written: number): 'skip' | 'ok' | 'failed' {
+  if (isDry || candidates === 0) return 'skip';
+  return written > 0 ? 'ok' : 'failed';
 }
 
 /** Stored rows for one board, with the body read from job_descriptions (jobs.description is not written). */
@@ -185,9 +197,9 @@ async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string
   return written;
 }
 
-async function writeDescriptions(
+export async function writeDescriptions(
   supabase: SupabaseClient,
-  updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }>
+  updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean; storedText: string | null }>
 ): Promise<number> {
   let written = 0;
   // One row per job_id: a board can return the same posting twice (two locations under one requisition
@@ -207,34 +219,50 @@ async function writeDescriptions(
     }
     const now = new Date().toISOString();
     const fresh = batch.filter((u) => !u.hasDescriptionRow);
-    const empty = batch.filter((u) => u.hasDescriptionRow);
+    // Only a row whose stored text is empty is fillable. A caller that hands this function a row with a real
+    // body gets nothing written: the guard is not a caller's promise, it is checked here.
+    const empty = batch.filter((u) => u.hasDescriptionRow && hasNoBodyAtAll(u.storedText));
+    // Which rows actually took a body, by id. Skills are derived from the body, so they are written for those
+    // rows and no others: a row whose description write was skipped must not carry skills its body does not
+    // support.
+    const wrote = new Set<string>();
     if (fresh.length) {
-      // ignoreDuplicates makes ON CONFLICT DO NOTHING: an existing description can never be replaced.
-      const { error } = await supabase
+      // ignoreDuplicates makes ON CONFLICT DO NOTHING: an existing description can never be replaced, even one
+      // that landed between this run's read and this write. select() returns only the rows actually inserted, so
+      // a duplicate is neither replaced nor counted.
+      const { data: inserted, error } = await supabase
         .from('job_descriptions')
         .upsert(fresh.map((u) => ({ job_id: u.id, description_text: u.description, updated_at: now })), {
           onConflict: 'job_id',
           ignoreDuplicates: true,
-        });
+        })
+        .select('job_id');
       if (error) console.error(`   job_descriptions insert failed: ${error.message}`);
-      else written += fresh.length;
+      else for (const row of (inserted as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
     }
     for (const u of empty) {
-      // The row exists but holds nothing; the guard means this update cannot land on a real body.
-      const { error } = await supabase
+      // The row exists but holds nothing. The guard is a compare-and-set on the exact text this run read: null,
+      // or the whitespace that made the row a candidate. The previous form, .or('description_text.is.null,
+      // description_text.eq.'), cannot match whitespace-only text, so a whitespace row would stay unfilled
+      // forever and still be counted as written; the suite's whitespace fixture is what caught it.
+      let fill = supabase
         .from('job_descriptions')
         .update({ description_text: u.description, updated_at: now })
-        .eq('job_id', u.id)
-        .or('description_text.is.null,description_text.eq.');
+        .eq('job_id', u.id);
+      fill = u.storedText === null ? fill.is('description_text', null) : fill.eq('description_text', u.storedText);
+      const { data: filled, error } = await fill.select('job_id');
       if (error) console.error(`   job_descriptions fill failed for ${u.id}: ${error.message}`);
-      else written++;
+      else for (const row of (filled as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
     }
-    // Skills are derived from the body at write time in the ingest; keep the same rule here.
+    // Skills are derived from the body at write time in the ingest; keep the same rule here, for the rows that
+    // actually took a body.
     for (const u of batch) {
+      if (!wrote.has(u.id)) continue;
       const skills = rowSkillsForIngest({ title: u.title, description: u.description });
       const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
       if (skillErr) console.error(`   skills update failed for ${u.id}: ${skillErr.message}`);
     }
+    written += wrote.size;
   }
   return written;
 }
@@ -347,13 +375,19 @@ async function main() {
       // the request count understates what the backfill costs per row it actually fills.
       stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
 
-      const updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean }> = [];
+      const updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean; storedText: string | null }> = [];
       for (const job of jobs) {
         if (hasNoBodyAtAll(job.description)) continue;
         const row = stored.get(job.source_job_id);
         if (!row) continue; // not stored (new posting): the hourly ingest will insert it
         if (!hasNoBodyAtAll(row.description)) continue; // already has a description: never replaced
-        updates.push({ id: row.id, title: row.title, description: job.description as string, hasDescriptionRow: row.hasDescriptionRow });
+        updates.push({
+          id: row.id,
+          title: row.title,
+          description: job.description as string,
+          hasDescriptionRow: row.hasDescriptionRow,
+          storedText: row.description,
+        });
       }
       stats.attempted += updates.length;
       stats.still_missing += missing - updates.length;
@@ -379,7 +413,9 @@ async function main() {
       if (updates.length) {
         const written = await writeDescriptions(supabase, updates);
         stats.written += written;
-        console.log(`   ${source.id}: ${updates.length} bodies ${isDryRun ? 'would be' : ''} written (${missing} missing before)`);
+        console.log(
+          `   ${source.id}: ${updates.length} attempted, ${written} ${isDryRun ? 'would be written' : 'written'} (${missing} missing before)`
+        );
       }
       if (postedFills.length) {
         stats.posted_at_written += await writePostedAt(supabase, postedFills);
@@ -425,7 +461,16 @@ async function main() {
     process.exit(5);
   }
 
-  if (emptyRuns.length > 0) {
+  const totals = Object.values(summary).reduce(
+    (acc, s) => ({
+      candidates: acc.candidates + s.candidates,
+      attempted: acc.attempted + s.attempted,
+      written: acc.written + s.written,
+    }),
+    { candidates: 0, attempted: 0, written: 0 }
+  );
+  const outcome = drainOutcome(isDryRun, totals.candidates, totals.written);
+  if (outcome === 'failed' || emptyRuns.length > 0) {
     // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
     // an ingest run that expires rows and prints success: silence must not read as done.
     console.error(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`);
@@ -448,7 +493,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('backfill failed:', err);
-  process.exit(1);
-});
+// Only run when invoked directly. Importing this module must not start a production backfill: the regression
+// suite imports writeDescriptions to prove the fill-only guards, and an unguarded main() there would run the
+// whole drain before a single assertion.
+const isDirectRun = Boolean(process.argv[1]) && path.resolve(process.argv[1] as string) === path.resolve(__filename);
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error('backfill failed:', err);
+    process.exit(1);
+  });
+}
