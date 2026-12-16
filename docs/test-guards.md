@@ -73,6 +73,23 @@ policy guard - and neither was a behaviour break.
 
    Both cases are from 16 Dec on the globe hit test, #2579.
 
+9. **A proof that can run somewhere other than where it claims is not a proof.** A merge gate's local-merge
+   step claims to test a branch against the current tip inside a scratch worktree. On 16 Dec that step exited
+   1 for two merges and the run continued, because the exit read as "the check failed" rather than "the check
+   never happened": the scratch directory had been deleted without pruning its worktree registration, the next
+   `git worktree add` failed, the `cd` into the missing directory failed too, and the merge then ran in the main
+   clone, where local state made it error. A failed proof and a proof that never ran produce the same non-zero
+   exit, and the run cannot tell them apart.
+
+   Make the location a checked fact rather than a convention: `git worktree prune` before every add, and after
+   the `cd`, assert that `git rev-parse --show-toplevel` equals the scratch path before the merge command runs.
+   Abort loudly when it does not, instead of falling through to the next command in the wrong directory.
+
+   And treat a non-zero exit from a proof as no merge until it is explained, even when the other signals are
+   green. A clean `mergeable_state` is the stronger signal when it is available, but a green check next to a
+   broken proof means we do not know what was checked, and that is a question for the person who owns the
+   merge, asked before the PUT rather than after it.
+
 ## Signals that look like evidence, and are not
 
 The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
