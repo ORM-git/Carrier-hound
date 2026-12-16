@@ -222,6 +222,15 @@ async function main() {
   check('an unknown source date therefore cannot make a row look changed',
     !compareColumns.filter((c) => c in undatedUpdate).includes('posted_at'));
 
+  const noType = payloadRow({ job_type: null });
+  check('unknown incoming employment type cannot erase any stored type on update',
+    !('job_type' in buildJobUpdatePayload(noType)));
+  check('stated contract and internship are retained in updates',
+    buildJobUpdatePayload(payloadRow({ job_type: 'contract' })).job_type === 'contract' &&
+    buildJobUpdatePayload(payloadRow({ job_type: 'internship' })).job_type === 'internship');
+  check('unknown type is explicit null on insert',
+    planExistingWrites([noType], [noType as any], [undefined], compareColumns).toInsert[0].job_type === null);
+
   // ---- 4. planExistingWrites: unchanged vs update vs insert -----------------------------------
   const rows = [storedRow()];
   const { client } = fakeClient(rows);

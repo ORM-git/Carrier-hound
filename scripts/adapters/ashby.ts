@@ -1,3 +1,4 @@
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
@@ -6,7 +7,6 @@ import {
   stripHtml,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -60,6 +60,7 @@ export interface AshbyJob {
   location?: string;
   secondaryLocations?: Array<AshbySecondaryLocation | string>;
   department?: string;
+  employmentType?: string;
   isRemote?: boolean;
   isListed?: boolean;
   workplaceType?: string; // 'Remote', 'Hybrid', 'OnSite'
@@ -133,7 +134,7 @@ export class AshbyAdapter implements SourceAdapter {
           remoteScope = remote ? 'remote' : 'onsite';
         }
 
-        const jobType = detectJobType(title);
+        const jobType = observedEmploymentType(title, j.employmentType);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
 

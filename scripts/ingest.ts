@@ -1554,6 +1554,9 @@ export function buildJobUpdatePayload(item: any): any {
   const sourcePostedAt = normalizeDate(item.posted_at);
   if (sourcePostedAt === null) delete updateItem.posted_at;
   else updateItem.posted_at = sourcePostedAt;
+  // An unsupported or unobserved type is null on insert, but is not evidence to erase a stored type
+  // on refresh (including when Rippling skips a detail it already fetched on an earlier run).
+  if (updateItem.job_type === null) delete updateItem.job_type;
   delete updateItem.discovered_at;
   return updateItem;
 }
@@ -2854,9 +2857,10 @@ async function main() {
             // A legacy conflict upsert cannot express "keep OLD date when incoming date is unknown".
             // Route such batches through identity lookup + separate insert/update so inserts send explicit null
             // while updates omit the date. Fully dated legacy batches retain their existing bulk path.
+            // A missing job type follows the same insert-null/update-omit rule as a missing source date.
             // With hasVerifiedColumn the payload carries discovered_at, which ON CONFLICT would overwrite (insert-only).
             const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null)
-              && applicantKeysUniform(jobsPayload);
+              && jobsPayload.every(item => item.job_type !== null) && applicantKeysUniform(jobsPayload);
             if (useLegacyUpsert) {
               ({ data: upsertedRows, error: upsertErr } = await supabase
                 .from('jobs')

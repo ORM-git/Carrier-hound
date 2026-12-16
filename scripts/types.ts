@@ -68,7 +68,7 @@ export interface NormalizedJob {
   remote: boolean;
   remote_scope?: 'remote' | 'hybrid' | 'onsite' | 'any';
   remote_eligibility?: 'worldwide' | 'country_restricted' | 'unknown';
-  job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other';
+  job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other' | null;
   seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
   description?: string | null;
   skills?: string[];

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { sourceEmploymentType } from '../../../../scripts/utils/sourceEmploymentType';
+import { describe, expect, it, vi } from 'vitest';
+import { AshbyAdapter } from '../../../../scripts/adapters/ashby';
+import { employmentTypeCode, observedEmploymentType, sourceEmploymentType } from '../../../../scripts/utils/sourceEmploymentType';
 import { jobTypeOrClause, matchesJobTypeFilter } from '../jobFilters';
 import { matchesPostgrestOr } from './postgrestLogicTree';
 import { formatJobType } from '../formatJobType';
@@ -54,4 +55,44 @@ describe('structured ingestion values through existing employment filters and fo
       expect(matchesJobTypeFilter(null, selection)).toBe(false);
     });
   }
+});
+
+
+describe('observed ATS employment types', () => {
+  it('returns null for unsupported labels, numeric codes, ambiguous values or no field', () => {
+    for (const raw of ['seasonal', 7, 'full time or part time', 'job', 'other', '', undefined, ['full-time', 'part-time']]) {
+      expect(observedEmploymentType('Engineer', raw)).toBeNull();
+    }
+    expect(observedEmploymentType('Engineer', employmentTypeCode('PART_TIME'))).toBe('part-time');
+    expect(observedEmploymentType('Engineer', 'Contractor')).toBe('contract');
+    expect(observedEmploymentType('Intern Engineer', 'FULL TIME')).toBe('internship');
+  });
+
+  it('Ashby maps the list field without interpreting the posting body or fetching details', async () => {
+    const list = 'https://api.ashbyhq.com/posting-api/job-board/employment-test?includeCompensation=true';
+    const raw = [
+      ['Analyst', 'PartTime'], ['Design Technician', 'FullTime'], ['Consultant', 'Contract'],
+      ['Campus Intern', undefined], ['Researcher', 'Seasonal'], ['Editor', undefined],
+    ];
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/robots.txt')) return new Response('User-agent: *\nAllow: /\n');
+      requests.push(url);
+      if (url !== list) throw new Error('unexpected fetch');
+      return new Response(JSON.stringify({ jobs: raw.map(([title, employmentType], index) => ({
+        id: `ashby-${index}`, title, employmentType, isListed: true, location: 'New York, NY',
+        descriptionPlain: 'Join our full-time engineering team.', jobUrl: `https://jobs.ashbyhq.com/employment-test/${index}`,
+      })) }));
+    });
+    try {
+      const jobs = await new AshbyAdapter().fetchJobs({
+        id: 'employment-test', name: 'Example', type: 'ashby', target: 'employment-test', enabled: true,
+      });
+      expect(jobs.map(j => j.job_type)).toEqual(['part-time', 'full-time', 'contract', 'internship', null, null]);
+      expect(requests).toEqual([list]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

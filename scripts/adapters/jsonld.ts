@@ -1,3 +1,4 @@
+import { employmentTypeCode, observedEmploymentType } from '../utils/sourceEmploymentType';
 import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
@@ -6,7 +7,6 @@ import {
   cleanText,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -118,7 +118,6 @@ export class JsonLdAdapter implements SourceAdapter {
       if (validThrough && new Date(validThrough).getTime() < Date.now()) continue;
 
       const remote = str(p.jobLocationType).toUpperCase() === 'TELECOMMUTE' || detectRemote(title, location);
-      const empType = Array.isArray(p.employmentType) ? p.employmentType.join(' ') : str(p.employmentType);
       const slug = pageHost.replace(/[^a-z0-9]+/g, '-');
       out.push({
         source: 'jsonld',
@@ -132,7 +131,7 @@ export class JsonLdAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, empType),
+        job_type: observedEmploymentType(title, employmentTypeCode(p.employmentType)),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(str(p.description), 4000),
         apply_url: applyUrl,

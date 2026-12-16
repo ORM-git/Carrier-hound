@@ -70,6 +70,8 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   assert.strictEqual(byId.get("expo-j3")!.description, null, "an empty posting at the source stays without a body");
   assert.strictEqual(byId.get("expo-j1")!.posted_at, "2026-10-30T16:52:37.770Z", "posted_at comes from the detail's createdOn");
   assert.strictEqual(byId.get("expo-j2")!.posted_at, null, "a detail with no createdOn stays undated");
+  assert.strictEqual(byId.get("expo-j1")!.job_type, "full-time", "the verified SALARIED_FT detail code is mapped");
+  assert.strictEqual(byId.get("expo-j2")!.job_type, null, "no schedule is invented when the detail has no label");
 
   assert.strictEqual(detailCalls().length, 3, "one detail request per posting");
   assert.ok(detailCalls().every((c) => c.startsWith("https://api.rippling.com/")), "details come from the v1 host");
@@ -88,6 +90,7 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   assert.strictEqual(detailCalls().length, 1, "only the unseen posting is fetched");
   assert.ok(detailCalls()[0].endsWith("/jobs/j3"));
   assert.strictEqual(reused.find((j) => j.source_job_id === "expo-j1")!.description, null, "a stored body is not re-emitted");
+  assert.strictEqual(reused.find((j) => j.source_job_id === "expo-j1")!.job_type, null, "a skipped detail does not invent a replacement type");
 
   // per-board cap
   calls.length = 0;

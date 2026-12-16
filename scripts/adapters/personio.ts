@@ -1,3 +1,4 @@
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter } from './types';
 import { decodeEntitiesDeep } from '../utils/xml-entities';
 import { NormalizedJob, SourceConfig } from '../types';
@@ -6,7 +7,6 @@ import {
   cleanText,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -71,7 +71,11 @@ export class PersonioAdapter implements SourceAdapter {
 
         const location = office ? cleanText(office) : 'Unspecified';
         const remote = detectRemote(title, location);
-        const jobType = detectJobType(title, `${schedule} ${employmentType}`);
+        // A contract or internship comes from the employment field. Otherwise the schedule is the first
+        // source of hours: "permanent" describes duration, and does not settle full-time vs part-time.
+        const employment = observedEmploymentType(title, employmentType.trim().toLowerCase() === 'permanent' ? null : employmentType);
+        const hours = observedEmploymentType(title, schedule);
+        const jobType = employment === 'contract' || employment === 'internship' ? employment : hours ?? employment;
         const description = cleanAndTruncateDescription(combinedDesc, 4000);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);

@@ -27,6 +27,7 @@ globalThis.fetch = (async (input: any) => {
   assert.strictEqual(small.length, 2);
   assert.strictEqual(small[0].apply_url, "https://www.careers-page.com/small/job/H0");
   assert.strictEqual(small[0].remote, true);
+  assert.strictEqual(small[0].job_type, "full-time");
   assert.strictEqual(ctx.report.reportedTotal, 2);
   const big: any = {};
   const bigJobs = await ad.fetchJobs({ id: "m-big", name: "Big Co", type: "manatal" as any, target: "big-co", enabled: true }, big);

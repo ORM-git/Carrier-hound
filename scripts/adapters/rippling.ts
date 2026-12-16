@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
@@ -154,6 +154,7 @@ export class RipplingAdapter implements SourceAdapter {
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
+    const employmentTypeById = new Map<string, unknown>();
     for (const { item } of byId.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
       if (known) {
@@ -170,6 +171,9 @@ export class RipplingAdapter implements SourceAdapter {
         const detail = await politeFetchJson<any>(
           `https://api.rippling.com/platform/api/ats/v1/board/${encodeURIComponent(slug)}/jobs/${encodeURIComponent(item.id)}`
         );
+        const label = detail?.employmentType?.label;
+        // The expo detail captured by test-rippling-detail uses a vendor code rather than a display label.
+        employmentTypeById.set(item.id, label === 'SALARIED_FT' ? 'full-time' : label);
         const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
         if (desc) descriptionById.set(item.id, desc);
         const postedAt = parseRipplingPostedAt(detail);
@@ -205,7 +209,7 @@ export class RipplingAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : hybrid ? 'hybrid' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: sourceEmploymentType(title, undefined), // no employment type in the list
+        job_type: observedEmploymentType(title, employmentTypeById.get(item.id)), // not in the list
         seniority: detectSeniority(title),
         description: descriptionById.get(item.id) ?? null,
         apply_url: applyUrl,

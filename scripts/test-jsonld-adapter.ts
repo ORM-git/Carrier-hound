@@ -11,7 +11,7 @@ const jp = (extra: any) => ({ "@type": "JobPosting", title: "Backend Engineer", 
 
 const PAGES: Record<string, string> = {
   "https://acme.example/careers": "<html><head>" + J({ "@context": "https://schema.org", "@graph": [{ "@type": "Organization", name: "Acme" }, jp({ url: "https://acme.example/careers/be-1", identifier: { "@type": "PropertyValue", value: "BE-1" }, jobLocation: { address: { addressLocality: "Pune", addressRegion: "MH", addressCountry: "IN" } } })] }) + J(jp({ title: "Data Analyst", url: "https://evil.example/apply", validThrough: future })) + J(jp({ title: "Old Role", validThrough: past })) + J(jp({ title: "Backend Engineer", url: "https://acme.example/careers/be-1", identifier: "BE-1" })) + "<script type=\"application/ld+json\">{ broken json</script></head><body></body></html>",
-  "https://emp.example/careers": "<html><head>" + J(jp({ title: "Copywriter", jobLocation: { address: { addressLocality: "Full-time · Mumbai", addressCountry: "IN" } } })) + J(jp({ title: "Planner", jobLocation: { address: { addressLocality: "Full-timeville", addressCountry: "US" } } })) + "</head></html>",
+  "https://emp.example/careers": "<html><head>" + J(jp({ title: "Copywriter", employmentType: ["PART_TIME"], jobLocation: { address: { addressLocality: "Full-time · Mumbai", addressCountry: "IN" } } })) + J(jp({ title: "Planner", employmentType: ["FULL_TIME", "PART_TIME"], jobLocation: { address: { addressLocality: "Full-timeville", addressCountry: "US" } } })) + "</head></html>",
   "https://nojobs.example/careers": "<html><head>" + J({ "@type": "Organization", name: "X" }) + "</head></html>",
   "https://plain.example/careers": "plain text, not html",
 };
@@ -43,6 +43,8 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "jsonld" a
   const emp = await new JsonLdAdapter().fetchJobs(src("E", "emp.example/careers"));
   assert.strictEqual(emp.find((j) => j.title === "Copywriter")!.location, "Mumbai, IN", "employment-type prefix is dropped from the locality");
   assert.strictEqual(emp.find((j) => j.title === "Planner")!.location, "Full-timeville, US", "a real place that starts like the prefix is untouched");
+  assert.strictEqual(emp.find((j) => j.title === "Copywriter")!.job_type, "part-time");
+  assert.strictEqual(emp.find((j) => j.title === "Planner")!.job_type, null, "conflicting schedules do not produce a badge");
   await assert.rejects(() => new JsonLdAdapter().fetchJobs(src("N", "nojobs.example/careers")), /no JobPosting/, "no postings must throw, never return []");
   await assert.rejects(() => new JsonLdAdapter().fetchJobs(src("P", "plain.example/careers")), /not an HTML page/);
   for (const bad of ["https://acme.example/careers", "acme.example/careers?x=1", "localhost", "acme.example:8080/x"]) {

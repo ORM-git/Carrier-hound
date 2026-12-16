@@ -1,7 +1,8 @@
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 
 // Kula careers pages (https://careers.kula.ai/{slug}) are server-rendered: one card per job with title, location and
 // "type • work mode" lines and a link /{slug}/{id}-{title-slug}. target = "{slug}". One GET per run. The /api/ and /portal paths
@@ -61,7 +62,7 @@ export class KulaAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, c.typeLine.split('•')[0] || ''),
+        job_type: observedEmploymentType(title, c.typeLine.split('•')[0]),
         seniority: detectSeniority(title),
         description: '',
         apply_url: url,

@@ -57,6 +57,8 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "wpjobs" a
   assert.strictEqual(wpm.length, 2, "filled job dropped");
   assert.strictEqual(wpm.find((j) => j.title === "Backend Engineer")!.location, "Pune, India");
   assert.strictEqual(wpm.find((j) => j.title === "Remote Role")!.remote, true);
+  assert.strictEqual(wpm.find((j) => j.title === "Backend Engineer")!.job_type, "full-time");
+  assert.strictEqual(wpm.find((j) => j.title === "Remote Role")!.job_type, null);
 
   assert.strictEqual((await new WpJobsAdapter().fetchJobs(src("C", "cust.example/jobpost"))).length, 1, "employer-specific post type from the fixed list works");
   const ent = await new WpJobsAdapter().fetchJobs(src("Ent", "ent.example/jobpost"));
