@@ -64,6 +64,20 @@ const formatPlanEnd = (iso: string) =>
     timeZone: "Asia/Kolkata",
   });
 
+/**
+ * True when the payment's return path points at one job rather than at the feed.
+ *
+ * The apply flow hands over "/jobs?id=<id>" (and the retired detail links "/jobs/<slug>"), so those are jobs.
+ * The feed ("/jobs", with or without filters) is not, and neither is the onboarding hand-off the paid gate
+ * sends a new account with ("/onboarding?next=/jobs"). Only a job gets told it came from a job.
+ */
+const isJobReturnPath = (path: string | null): boolean => {
+  if (!path) return false;
+  const [pathname, query = ""] = path.split("?");
+  if (pathname !== "/jobs") return pathname.startsWith("/jobs/") && pathname !== "/jobs/";
+  return new URLSearchParams(query).has("id");
+};
+
 export default function PricingPage() {
   const [user, setUser] = useState<User | null>(null);
   const [isPro, setIsPro] = useState(false);
@@ -585,7 +599,9 @@ export default function PricingPage() {
           data-testid="pricing-return-to-job"
           className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
         >
-          You came here from a job. Once the payment is confirmed you go straight back to it, unlocked.
+          {isJobReturnPath(returnTo)
+            ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
+            : "Once the payment is confirmed you pick up where you left off."}
         </p>
       )}
 
