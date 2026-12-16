@@ -73,6 +73,34 @@ policy guard - and neither was a behaviour break.
 
    Both cases are from 16 Dec on the globe hit test, #2579.
 
+9. **A proof that can run somewhere other than where it claims is not a proof.** A merge gate's local-merge
+   step claims to test a branch against the current tip inside a scratch worktree. On 16 Dec that step exited
+   1 for two merges and the run continued, because the exit read as "the check failed" rather than "the check
+   never happened": the scratch directory had been deleted without pruning its worktree registration, the next
+   `git worktree add` failed, the `cd` into the missing directory failed too, and the merge then ran in the main
+   clone, where local state made it error. A failed proof and a proof that never ran produce the same non-zero
+   exit, and the run cannot tell them apart.
+
+   Make the location a checked fact rather than a convention: `git worktree prune` before every add, and after
+   the `cd`, assert that `git rev-parse --show-toplevel` equals the scratch path before the merge command runs.
+   Abort loudly when it does not, instead of falling through to the next command in the wrong directory.
+
+   And treat a non-zero exit from a proof as no merge until it is explained, even when the other signals are
+   green. A clean `mergeable_state` is the stronger signal when it is available, but a green check next to a
+   broken proof means we do not know what was checked, and that is a question for the person who owns the
+   merge, asked before the PUT rather than after it.
+
+10. **A cancelled run is evidence about nothing.** A check row is green when it is `success` or `skipped`, red
+   when it is `failure` or `timed_out`, and `cancelled` means the run was superseded - evidence about nothing, to
+   be reported as cancelled rather than as either of the other two. A filter that can only say pass or fail will
+   call a superseded run a failure and a skipped guard a pass.
+
+   Two ways this bites on the same data. Reading `status` instead of `conclusion` blocks on a row that is
+   finished: a check with conclusion `success` and a `completed_at` can still carry `status: in_progress`, and a
+   gate that treats anything but `completed` as pending waits forever on a label. Reading only "did it fail"
+   goes wrong the other way, treating a run that was superseded by a newer push as a defect in the code. Read
+   the conclusion, and report `cancelled` as its own outcome rather than folding it into either side.
+
 ## Signals that look like evidence, and are not
 
 The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
