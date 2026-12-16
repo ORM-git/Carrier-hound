@@ -33,6 +33,35 @@ export const DEMO_MARKER_VALUE = "1";
 export const DEMO_REQUIRE_RESUME_PARAM = "requireResume";
 export const DEMO_REQUIRE_RESUME_VALUE = "1";
 
+/**
+ * Marks that this browser has been through the demo.
+ *
+ * Owner, 16 Dec 2026: after the demo, a reader goes straight to signup - the Sign up / View demo choice on /start is
+ * only for someone who has not seen the demo. The marker is written the moment the reader makes the choice that opens
+ * the demo (picks a category), not when they leave it: a reader who presses Apply inside the demo never exits the
+ * tour, and the job id in the return path only exists on the Apply route, so neither of those is a reliable signal on
+ * its own. This one is written before any of that can happen.
+ */
+export const DEMO_SEEN_KEY = "cm.demo.seen.v1";
+
+export function markDemoSeen(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEMO_SEEN_KEY, "1");
+  } catch {
+    // A browser that refuses storage just means /start offers the choice again; it never blocks the demo.
+  }
+}
+
+export function hasSeenDemo(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DEMO_SEEN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
 export const DEMO_STEP_COUNT = 5;
 export const DEMO_LAST_STEP_INDEX = DEMO_STEP_COUNT - 1;
