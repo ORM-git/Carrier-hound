@@ -66,13 +66,17 @@ describe("demoTourStateFromMetadata", () => {
         post_onboarding_demo_at: "2026-12-15T07:02:00.000Z",
         unrelated: "ignored",
       })
-    ).toEqual({ startedAt: START, finishedAt: "2026-12-15T07:02:00.000Z" });
+    ).toEqual({ startedAt: START, finishedAt: "2026-12-15T07:02:00.000Z", dummyFinishedAt: null });
   });
 
   it("treats a cleared key and a missing object as no state at all", () => {
     // The clearer writes null, not a deletion, so null has to read as absent.
-    expect(demoTourStateFromMetadata({ [DEMO_TOUR_STARTED_KEY]: null })).toEqual({ startedAt: null, finishedAt: null });
-    expect(demoTourStateFromMetadata(null)).toEqual({ startedAt: null, finishedAt: null });
+    expect(demoTourStateFromMetadata({ [DEMO_TOUR_STARTED_KEY]: null })).toEqual({
+      startedAt: null,
+      finishedAt: null,
+      dummyFinishedAt: null,
+    });
+    expect(demoTourStateFromMetadata(null)).toEqual({ startedAt: null, finishedAt: null, dummyFinishedAt: null });
   });
 });
 

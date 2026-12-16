@@ -14,6 +14,7 @@ import { demoSampleAnswers } from "@/lib/jobs/demoSampleResume";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { withLockedFields } from "@/lib/jobs/lockedFields";
 import { isDemoWindowOpen } from "@/lib/demo/demoWindow";
+import { demoDummyScore } from "@/lib/demo/demoScore";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -208,6 +209,16 @@ export async function GET(request: Request) {
       return null;
     }
   };
+  /**
+   * Owner, 16 Dec 2026 (app chat): "demo demo ka score jo hoga wo dummy rakhna".
+   *
+   * The token says which numbers this tour may carry, and the mint decided it from the account's own resume. A dummy
+   * tour never reaches the scorer at all: no sample profile is built, nothing is computed, and the row gets a constant
+   * from src/lib/demo/demoScore.ts. That is the difference between a placeholder and a real computation presented as
+   * the reader's own score, which is the thing the owner ruled out.
+   */
+  const scoreForRow = (row: any, index: number): number | null =>
+    session.scoreMode === "dummy" ? demoDummyScore(index) : scoreOf(row);
   // The token's order is the tour's order, so the window is a position in that order. A single-row read is the
   // post-pricing return, where the one row the demo leaves open is the row it asked for: never masked.
   const singleRow = Boolean(wantedId);
@@ -227,7 +238,7 @@ export async function GET(request: Request) {
     }
     return {
       ...card,
-      score: scoreOf(byId.get(id)),
+      score: scoreForRow(byId.get(id), index),
     };
   });
   if (jobs.length === 0) {
