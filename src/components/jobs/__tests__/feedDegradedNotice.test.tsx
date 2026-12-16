@@ -72,3 +72,36 @@ describe("the line above a degraded list", () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the line above a page the server narrowed to a time window", () => {
+  // Owner, 16 Dec, via main: the route computes the window and the page threw it away, so a list that stopped early
+  // for a time cut read as a list that simply ends. The sentence carries the number the server sent, in plain words.
+  it("says which range it is showing, with the number", () => {
+    render(<FeedDegradedNotice reason={null} windowDays={30} />);
+
+    const text = screen.getByTestId("feed-degraded-window").textContent || "";
+    expect(text).toMatch(/last 30 days/i);
+    // A windowed search page kept every filter and narrowed the time range; it is not a wider list.
+    expect(text).not.toMatch(/wider than your filters/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+  });
+
+  it("says one day, not one days", () => {
+    render(<FeedDegradedNotice reason={null} windowDays={1} />);
+
+    expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 1 day\b/i);
+  });
+
+  it("says both things when a wider pool was also narrowed: wider filters AND a shorter window", () => {
+    render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} />);
+
+    expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
+    expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
+  });
+
+  it("claims no window on a page the server never narrowed", () => {
+    render(<FeedDegradedNotice reason="deadline-fallback" />);
+
+    expect(screen.queryByTestId("feed-degraded-window")).toBeNull();
+  });
+});
