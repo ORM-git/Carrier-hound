@@ -49,7 +49,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -219,7 +219,14 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
       if (c.name.startsWith("guest")) expect(c.redis, c.name).toEqual([]);
       // Explicit-filter requests whose role-gated list is under one page are filled (underfill rule) and never stored,
       // so a repeat recomputes instead of losing the filled rows: no by-id hit expected for those two cases.
-      else if (!UNDERFILLED_FILTER_CASES.has(c.name)) expect(c.queries[1], `${c.name} second request`).toEqual(["by-id"]);
+      else if (!UNDERFILLED_FILTER_CASES.has(c.name)) {
+        // Owner, 16 Dec: a hit reads the cached ranked list by id and then the open card's own mark by id. Neither is a
+        // pool query, and the line below still fails if a real pool query appears on a hit.
+        // The open card is page 1 only, so page 2 of a two-page case reads the cache and nothing else.
+        const openCardExpected = !/page 2/.test(c.name);
+        expect(c.queries[1], `${c.name} second request`).toEqual(openCardExpected ? ["by-id", "open-card"] : ["by-id"]);
+        expect(c.queries[1].filter((q: string) => q === "pool"), `${c.name} second request must not touch the pool`).toEqual([]);
+      }
     });
   });
   it("M5 cache entries never cross-key: one key per user and filter set, each tagged with the pool version", () => {

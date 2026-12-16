@@ -423,6 +423,12 @@ const req = (url: string, token: string = "tok-user-no-answers") =>
     headers: { Authorization: `Bearer ${token}` },
   });
 
+// The one open card's own read (owner, 16 Dec): a primary-key lookup of that row's company mark, not a pool query.
+// It is identified by its id predicate, because `state.reads` records clauses and filters while `state.queries`
+// records columns - a `r.cols` test here matches nothing and would silently count it as a pool read.
+const isOpenRowRead = (r: any) =>
+  (Array.isArray(r?.filters) ? r.filters : []).some((f: string) => f.startsWith("eq.id="));
+
 let recommendedRoute: (r: Request) => Promise<Response>;
 const originalFetch = globalThis.fetch;
 
@@ -764,7 +770,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // continuation that the short page above guarantees. A future extra strict read would settle first and
         // satisfy the assertions below while the fallback was broken, so the absence of a third read is part of the
         // guard too.
-        const [fallback, continuation, ...extraJobsReads] = state.reads.filter((r) => r.table.startsWith("jobs"));
+        // The open card's own by-id read of its company mark is not a query of the pool, so it is counted on its own
+        // line below rather than being folded into the claim about which queries this path issued.
+        const [fallback, continuation, ...extraJobsReads] = state.reads
+          .filter((r) => r.table.startsWith("jobs") && !isOpenRowRead(r));
         // The invariant the read count was standing in for: the FIRST read to reach the table is the fallback's own
         // query, carrying the saved role, the saved country and the relevance term. That survives any change in how
         // many stages fit inside the budget, which a count of reads does not.
@@ -772,6 +781,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(fallback, "the degraded fallback must issue its own jobs read").toBeTruthy();
         expect(continuation, "a short fallback page must be filled by a continuation read").toBeTruthy();
         expect(extraJobsReads, "no third jobs read: the fallback and its continuation are the whole degraded path").toEqual([]);
+        expect(
+          state.reads.filter((r) => r.table.startsWith("jobs") && isOpenRowRead(r)),
+          "the open card's mark is read once, by primary key, even on the degraded path"
+        ).toHaveLength(1);
         const clauses = fallback?.clauses ?? [];
         expect(clauses.length).toBeGreaterThan(0);
         const issued = clauses.join(" | ");
@@ -1157,8 +1170,16 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-degraded")).toBeNull();
     expect(res.headers.get("Server-Timing") || "").not.toContain("cheaptopup");
+    // Owner, 16 Dec: a signed-in Free page-1 request pays for the pool read plus the open card's own primary-key
+    // read of its company mark. Those are the only two, and the second one is why the card can show a real logo.
     const jobsReads = state.reads.filter((r) => r.table.startsWith("jobs"));
-    expect(jobsReads.length).toBe(1);
+    expect(jobsReads.length).toBe(2);
+    expect(jobsReads.filter(isOpenRowRead), "the second read is the open card's mark, by primary key").toHaveLength(1);
+    // `state.reads` carries clauses and filters, not columns, so the mark's column list is asserted on `state.queries`.
+    expect(
+      state.queries.filter((q: any) => q.table === "jobs" && /companies\(/.test(q.cols ?? "")),
+      "the open card's read is the only one that asks for the company mark"
+    ).toHaveLength(1);
   }, 25000);
 
   const hangFirstJobsQueries = async (hangCount: number) => {
@@ -2050,7 +2071,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
   });
 
   describe("2. Free User Masking vs Pro User (Page 1 & Page 11)", () => {
-    it("Free user: company is 'Verified Employer', opaque companyGroupId, salary empty, applyUrl empty on Page 1 AND Page 11", async () => {
+    it("Free user: company is 'Verified Employer', opaque companyGroupId, salary empty, applyUrl empty on Page 11, and on Page 1 for every row but the one open card", async () => {
       for (const pageNum of [1, 11]) {
         const res = await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=${pageNum}&pageSize=25`, "tok-free-with-answers")
@@ -2060,8 +2081,12 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.isPro).toBe(false);
         expect(body.jobs.length).toBe(25);
+        // Owner, 16 Dec: page 1 carries one open card for a Free reader; page 11 carries none.
+        const openOnThisPage = body.jobs.filter((job: any) => job.comp_masked === false);
+        expect(openOnThisPage).toHaveLength(pageNum === 1 ? 1 : 0);
 
         for (const job of body.jobs) {
+          if (job.comp_masked === false) continue;
           expect(job.company).toBe("Verified Employer");
           expect(job.company_id).toBeUndefined();
           expect(job.companyId).toBeUndefined();
@@ -2076,30 +2101,37 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
-    it("the one-open return state exists only for an account the server recorded as having finished the demo", async () => {
-      // The gate the keeper will check: no query parameter, no header, no client flag can produce an unmasked row. Only
-      // the stored timestamp can, and it is written by /api/demo/post-onboarding alone.
+    it("every signed-in Free reader gets exactly one open card on page 1, whether or not the demo marker is set", async () => {
+      // Owner, 16 Dec: "Free me 1st card free rakho usme tap kare to paywall." The rule was already built but gated on
+      // the post-onboarding demo timestamp, so a Free reader who never finished that demo never got it. The gate is now
+      // the plan alone. Still not askable: no query parameter or client flag produces an unmasked row.
       const testUser = state.users["tok-free-with-answers"] as any;
-      const before = await (await recommendedRoute(
+      delete testUser.user_metadata?.post_onboarding_demo_at;
+
+      const withoutMarker = await (await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
       )).json();
-      for (const job of before.jobs) expect(job.company).toBe("Verified Employer");
+      const openWithout = withoutMarker.jobs.filter((job: any) => job.comp_masked === false);
+      expect(openWithout).toHaveLength(1);
+      expect(openWithout[0].company).not.toBe("Verified Employer");
+      for (const job of withoutMarker.jobs.filter((j: any) => j.comp_masked !== false)) {
+        expect(job.company).toBe("Verified Employer");
+      }
 
-      // A parameter that claims the state changes nothing.
+      // A parameter that claims the state changes nothing: still exactly one open row, the same one.
       const asked = await (await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25&postDemo=open&openTopCard=1", "tok-free-with-answers")
       )).json();
-      for (const job of asked.jobs) expect(job.company).toBe("Verified Employer");
+      expect(asked.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(1);
 
-      // The recorded completion is the only thing that opens it, and it opens exactly one row on page 1.
+      // With the marker set, the answer is the same shape.
       testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
       try {
-        const after = await (await recommendedRoute(
+        const withMarker = await (await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
         )).json();
-        expect(after.jobs[0].company).not.toBe("Verified Employer");
-        expect(after.jobs[0].comp_masked).toBe(false);
-        for (const job of after.jobs.slice(1)) expect(job.company).toBe("Verified Employer");
+        expect(withMarker.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(1);
+        expect(withMarker.jobs[0].comp_masked).toBe(false);
 
         const page11 = await (await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=11&pageSize=25", "tok-free-with-answers")
@@ -2193,17 +2225,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
-    it("a Free reader with no open row issues no company read at all", async () => {
+    it("a Free reader's page 1 issues exactly one company read, and it is the open card's own row", async () => {
       // The other half of the accounting: the extra read belongs to the open row, so the ordinary masked feed must not
       // pay for it. This is what keeps the narrow Free candidate path narrow.
       const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
       expect(res.status).toBe(200);
       const body = await res.json();
-      for (const job of body.jobs) {
+      const open = body.jobs.filter((j: any) => j.comp_masked === false);
+      expect(open).toHaveLength(1);
+      for (const job of body.jobs.filter((j: any) => j.comp_masked !== false)) {
         expect(job.logoUrl).toBeNull();
         expect(job.companyLogoUrl).toBeUndefined();
       }
-      expect(state.queries.filter((q: any) => q.table === "jobs" && /companies\(/.test(q.cols))).toHaveLength(0);
+      // One read, by primary key, for the one row the route opened. No other row is enriched.
+      const companyReads = state.queries.filter((q: any) => q.table === "jobs" && /companies\(/.test(q.cols));
+      expect(companyReads).toHaveLength(1);
     });
 
     it("Pro user: unmasked company name, companyId, salary, applyUrl, and skills on Page 1 AND Page 11", async () => {
@@ -2287,9 +2323,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
       // Verify masked: the service carries a session now, so the reader here is signed-in Free, and Free keeps the
       // withheld salary and apply URL.
-      expect(res.jobs[0].company).toBe("Verified Employer");
-      expect(res.jobs[0].salary).toBe("");
-      expect(res.jobs[0].applyUrl).toBe("");
+      // Owner, 16 Dec: card one is the open card for a Free reader; the masked contract now starts at card two.
+      expect(res.jobs[0].comp_masked).toBe(false);
+      expect(res.jobs[0].company).not.toBe("Verified Employer");
+      expect(res.jobs[1].company).toBe("Verified Employer");
+      expect(res.jobs[1].applyUrl).toBe("");
 
       delete process.env.LOCK_LOCATION_SALARY_ENABLED;
 
@@ -2829,7 +2867,7 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
         await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
       ).json();
 
-      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs"));
+      const poolReads = state.queries.slice(before).filter((q) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? ""));
       expect(poolReads.length, "the superset is read as two arms, not one or()").toBe(2);
       const [countryArm, remoteArm] = poolReads.map((q) => q.ids);
       // Both arms really returned the overlapping row: this is what makes the dedupe load-bearing.
@@ -2851,6 +2889,8 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     for (const j of Object.values(EXCLUDED)) expect(got.has(j.id), `leaked ${j.id}`).toBe(false);
     expect(jobs.some((j) => String(j.id).startsWith("us-ae-"))).toBe(false);
     for (const j of jobs) {
+      // Owner, 16 Dec: a Free reader's first card is open by rule, so it is not part of the masked set.
+      if (j.comp_masked === false) continue;
       // Server-side masking for Free: no company, apply link, description or skills.
       // Salary stays visible to signed-in users (owner, 24 Nov); every fixture here is salary-bearing.
       expect(j.company).toBe("Verified Employer");
@@ -3306,11 +3346,16 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     const res = await recommendedRoute(req(url, "tok-free-with-answers"));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(state.queries).toHaveLength(1);
-    expect(state.queries[0].count).toBeUndefined();
-    expect(state.queries[0].cols).not.toMatch(WIDE);
+    // The candidate read, plus the open card's primary-key company read (owner, 16 Dec).
+    const candidateReads = state.queries.filter((q: any) => !/companies\(/.test(q.cols ?? ""));
+    expect(candidateReads).toHaveLength(1);
+    expect(candidateReads[0].count).toBeUndefined();
+    expect(candidateReads[0].cols).not.toMatch(WIDE);
     expect(body.jobs).toHaveLength(25);
-    for (const j of body.jobs) {
+    // Owner, 16 Dec: page 1 carries one open card, so the masked shape is asserted on the other 24 rows.
+    const openRows = body.jobs.filter((j: any) => j.comp_masked === false);
+    expect(openRows).toHaveLength(1);
+    for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) {
       expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
       // Signed-in Free keeps salary (owner, 24 Nov); these fixtures are salary-bearing.
       expect(j.salary).not.toBe("");
@@ -3318,6 +3363,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       expect(j.companyId).toBeUndefined();
       expect(j.companyGroupId).toMatch(/^[a-f0-9]{12}$/);
     }
+    // The open card is the row the server chose to print. It names its employer and keeps every withheld field withheld.
+    expect(openRows[0].company).not.toBe("Verified Employer");
+    expect(openRows[0].applyUrl).toBe("");
+    expect(openRows[0].description).toBe("");
+    expect(openRows[0].skills).toEqual([]);
   });
 
   it("Pro: one 25-row hydration; payload and paid card/detail score equal the full database row", async () => {
@@ -3523,12 +3573,20 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(JSON.stringify(body)).not.toContain("Verified Employer");
   }, 20000);
 
-  it("a guest is untouched by that rule: no plan to read, so the masked set is the answer", async () => {
+  it("a reader with no subscription row is untouched by that rule: one open card over the masked set, not a 503", async () => {
+    // `req(url)` with no explicit token is the signed-in Free reader (see the note on `req`), which is the shape this
+    // test has always exercised: a session whose plan read succeeds and answers "Free". The rule it is named for is
+    // that a readable plan, however modest, is never the entitlement-unknown answer.
     const res = await recommendedRoute(req(url));
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.length).toBeGreaterThan(0);
-    expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);
+    // Owner, 16 Dec: the first card is open for a Free reader, so the masked contract is asserted on the rest of them.
+    const open = body.jobs.filter((j: any) => j.comp_masked === false);
+    expect(open, "exactly one open card on page 1").toHaveLength(1);
+    expect(open[0].company).not.toBe("Verified Employer");
+    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
+    // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
     expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
   }, 20000);
 
@@ -3871,6 +3929,8 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
         expect(job.experienceBuckets).toBeUndefined();
         expect(job.description).toBe("");
         expect(job.skills).toEqual([]);
+        // The one open card (Free only) carries the real employer; every other row is masked.
+        if (job.comp_masked === false) { expect(job.company).not.toBe("Verified Employer"); continue; }
         expect(job.company).toBe("Verified Employer");
       }
     }
@@ -4161,7 +4221,7 @@ describe("6. A degraded answer never ships an empty page", () => {
       // Two reads, the same two this path made before the top-up: the eligibility-narrowed probe, then the blind cheap
       // read. The top-up itself issues no query here because the probe's rows were still in hand - it reuses them, so
       // the fix costs nothing on the database.
-      const jobsReads = state.reads.filter((r) => r.table.startsWith("jobs"));
+      const jobsReads = state.reads.filter((r) => r.table.startsWith("jobs") && !isOpenRowRead(r));
       expect(jobsReads.length).toBe(2);
       expect(jobsReads.some((r) => r.clauses.join(" | ").includes("country_code.eq.IN"))).toBe(true);
       expect(jobsReads.some((r) => !r.clauses.join(" | ").includes("country_code.eq.IN"))).toBe(true);
@@ -4328,7 +4388,7 @@ describe("6. A degraded answer never ships an empty page", () => {
       // test is named for, and it is deliberately not a read count: the count depended on the clock and on which query
       // the hang landed on, so it measured the machine. A route that pays for the full predicate reds this wherever
       // the extra read happens and however long it took.
-      const clauses = state.reads.map((r) => r.clauses.join(" | "));
+      const clauses = state.reads.filter((r) => !isOpenRowRead(r)).map((r) => r.clauses.join(" | "));
       // Exactly one jobs read: the indexed probe. If the probe had come up short the route would have issued the
       // plain fallback read below it, which carries the visible-source filter and no eligibility branch at all -
       // so it lands here as a second clause. Counting reads is safe in this test because the budget seam above
@@ -4589,7 +4649,7 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     // different and weaker claim: a signed-in request also reads auth, preferences and the entitlement row, and those
     // are not the pool. Counting all of them made this assertion fail on a cache hit that had run one more of them,
     // which says nothing about the cache. Asserting on the pool reads keeps the rule and drops the noise.
-    const poolReadsOnHit = state.queries.slice(readsOnMiss).filter((q) => q.table.startsWith("jobs"));
+    const poolReadsOnHit = state.queries.slice(readsOnMiss).filter((q) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? ""));
     expect(poolReadsOnHit).toEqual([]);
   }, 30000);
 
@@ -4619,7 +4679,8 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     const secondBody = await second.json();
     expect(second.status).toBe(200);
     expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
-    expect(state.queries.length).toBe(readsOnMiss);
+    expect(state.queries.filter((q: any) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? "")).length)
+      .toBe(state.queries.slice(0, readsOnMiss).filter((q: any) => q.table.startsWith("jobs") && !/companies\(/.test(q.cols ?? "")).length);
     expect(secondBody.jobs.map((j: any) => j.id)).toEqual(firstBody.jobs.map((j: any) => j.id));
     // The hit serves the same rows and the in-memory exclusion still runs over them: a cached row set that lacked
     // `skills` would let every excluded row through here, which is exactly what the old gate was guarding against.

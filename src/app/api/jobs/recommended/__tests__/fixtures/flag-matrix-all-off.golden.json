@@ -4,7 +4,7 @@
    {
     "id": "m-strict-1",
     "title": "Frontend Developer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-1",
     "companyGroupId": "0a8d777eee7b",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -30,7 +30,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.1adc44bd.a-b962d3d7"
+    "scoreRevision": "12.f.1adc44bd.a-b962d3d7",
+    "companyId": "co_m-strict-1",
+    "company_id": "co_m-strict-1",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-unknown",
@@ -144,7 +149,7 @@
    {
     "id": "m-strict-1",
     "title": "Frontend Developer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-1",
     "companyGroupId": "0a8d777eee7b",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -170,7 +175,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.1adc44bd.a-b962d3d7"
+    "scoreRevision": "12.f.1adc44bd.a-b962d3d7",
+    "companyId": "co_m-strict-1",
+    "company_id": "co_m-strict-1",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-unknown",
@@ -425,7 +435,7 @@
    {
     "id": "m-occ-in",
     "title": "Account Executive",
-    "company": "Verified Employer",
+    "company": "Co m-occ-in",
     "companyGroupId": "36a2d8622922",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -451,7 +461,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.ce37be83.a-b962d3d7"
+    "scoreRevision": "12.f.ce37be83.a-b962d3d7",
+    "companyId": "co_m-occ-in",
+    "company_id": "co_m-occ-in",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,
@@ -596,7 +611,7 @@
    {
     "id": "m-occ-in",
     "title": "Account Executive",
-    "company": "Verified Employer",
+    "company": "Co m-occ-in",
     "companyGroupId": "36a2d8622922",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -622,7 +637,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.ce37be83.a-b962d3d7"
+    "scoreRevision": "12.f.ce37be83.a-b962d3d7",
+    "companyId": "co_m-occ-in",
+    "company_id": "co_m-occ-in",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,
@@ -644,7 +664,7 @@
    {
     "id": "m-strict-1",
     "title": "Frontend Developer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-1",
     "companyGroupId": "0a8d777eee7b",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -670,7 +690,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.1adc44bd.a-b962d3d7"
+    "scoreRevision": "12.f.1adc44bd.a-b962d3d7",
+    "companyId": "co_m-strict-1",
+    "company_id": "co_m-strict-1",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-unknown",

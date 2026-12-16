@@ -325,8 +325,15 @@ describe("S3 GET /api/jobs/recommended", () => {
     const { GET } = await import("@/app/api/jobs/recommended/route");
     const body = await (await GET(req("/api/jobs/recommended?pageSize=10", TOKENS.free))).json();
     expect(body.jobs.length).toBeGreaterThan(0);
-    body.jobs.forEach(expectFreeJob);
-    expectNoLeak("S3 free", body);
+    // Owner, 16 Dec: a signed-in Free reader's page 1 carries exactly one open card, so the masked contract is
+    // asserted on every other row and the open card is asserted to be exactly one row and to be the opened one.
+    const open = body.jobs.filter((j: any) => j.comp_masked === false);
+    expect(open, "exactly one open card on page 1").toHaveLength(1);
+    expect(open[0].company).not.toBe("Verified Employer");
+    const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
+    expect(masked.length).toBe(body.jobs.length - 1);
+    masked.forEach(expectFreeJob);
+    expectNoLeak("S3 free, every row but the open card", { ...body, jobs: masked });
   });
 
   it("anon no-service-key branch (jobs_public): masked", async () => {

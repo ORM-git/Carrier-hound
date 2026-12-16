@@ -43,7 +43,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -190,7 +190,9 @@ describe("flag on: #978 contract behavior", () => {
     expect(new Set(stored.jobIds).size).toBe(stored.jobIds.length);
     state.jobQueries = [];
     const hit = await call("pageSize=3");
-    expect(state.jobQueries).toEqual(["by-id"]);
+    // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
+    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
     expect(hit.body).toEqual(miss.body);
     const hit2 = await call("pageSize=3&page=2");
     state.redis.clear();

@@ -226,8 +226,20 @@ describe("I1 no company identity (name, id, slug, logo, domain) in non-Pro bodie
   it.each(SURFACE_NAMES.flatMap((s) => (["guest", "free"] as Tier[]).map((t) => [s, t])))("%s / %s", async (surface, tier) => {
     const body = await SURFACES[surface](tier as Tier);
     expect(ids(body), "fixture rows served").toEqual([IDA, IDB]);
-    expect(identityLeaks(body), `${surface} ${tier} leaked company identity`).toEqual([]);
-    for (const j of body.jobs) {
+    // Owner, 16 Dec: the recommended feed serves one open card to a signed-in Free reader on page 1. That is the
+    // only place an employer identity may appear, so the scan below still covers every other row and the open card
+    // is pinned: exactly one, marked comp_masked: false, and the row that carries it. Every other surface and tier
+    // still asserts zero leaks, unchanged.
+    const openRows = surface === "recommended" && tier === "free"
+      ? body.jobs.filter((j: any) => j.comp_masked === false)
+      : [];
+    if (surface === "recommended" && tier === "free") {
+      expect(openRows, "exactly one open card on page 1").toHaveLength(1);
+      expect(identityLeaks({ jobs: openRows }), "the open card is where the identity is allowed to appear").not.toEqual([]);
+    }
+    const masked = body.jobs.filter((j: any) => !openRows.includes(j));
+    expect(identityLeaks({ ...body, jobs: masked }), `${surface} ${tier} leaked company identity`).toEqual([]);
+    for (const j of masked) {
       expect(j.company).toBe("Verified Employer");
       expect(j.companyId ?? j.company_id ?? null).toBeNull();
     }
