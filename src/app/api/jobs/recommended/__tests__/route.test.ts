@@ -1423,6 +1423,29 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     expect(guestTiming).not.toContain("prepool");
   });
 
+  // Owner, 16 Dec: prepoolresume times the whole function, so it reads the same whether the two resume doors run in
+  // sequence or together. One mark per door is what says which of them the reader actually waited on.
+  it("the resume read publishes one mark per door, for a resolved reader", async () => {
+    // The resume read only runs with step 2 on, and it is the read these marks time.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    try {
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=doors", "tok-pro-with-answers"));
+      expect(res.status).toBe(200);
+      const timing = res.headers.get("Server-Timing") || "";
+      expect(timing).toMatch(/prepoolresume;dur=\d+/);
+      // Both doors are read on every request now, so both marks are present, and the group's wall time is the larger of
+      // them rather than their sum.
+      expect(timing).toMatch(/prepooldoorA;dur=\d+/);
+      expect(timing).toMatch(/prepooldoorB;dur=\d+/);
+      const dur = (name: string) => Number((timing.match(new RegExp(`${name};dur=(\\d+)`)) || [])[1] ?? NaN);
+      expect(Math.max(dur("prepooldoorA"), dur("prepooldoorB"))).toBeLessThanOrEqual(dur("prepoolreads"));
+      // Durations only: no id, no email, nothing about the reader.
+      expect(timing).not.toMatch(/tok-|@/);
+    } finally {
+      delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    }
+  });
+
   it("handler outlives its deadline: the deadline answer is a cheap page of masked cards, not an empty list", async () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The strict pool hangs (60s), so the handler is still waiting when the deadline fires; the cheap read is the
