@@ -57,7 +57,8 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
-import { deriveScoringInputs } from '../src/lib/jobs/scoringInputs';
+import { scoringInputsForIngestRow } from '../src/lib/jobs/scoringInputs';
+
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
@@ -2758,14 +2759,10 @@ async function main() {
                 // other moved the score on 3.4-17.4% of 900 sampled rows (16 Dec), upward for seniors and downward for
                 // graduates. The column is jsonb so a half-write is not representable.
                 ...(hasScoringInputsColumn
-                  ? {
-                      scoring_inputs: deriveScoringInputs({
-                        title: j.title,
-                        description: j.description || '',
-                        skills: rowSkillsForIngest(j),
-                        category: titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title),
-                      }),
-                    }
+                  ? scoringInputsForIngestRow(
+                        { title: j.title, description: j.description, skills: rowSkillsForIngest(j), category: j.category },
+                        titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title)
+                      )
                   : {}),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
