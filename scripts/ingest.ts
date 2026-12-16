@@ -58,6 +58,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
 import { scoringInputsForIngestRow } from '../src/lib/jobs/scoringInputs';
+import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
 import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
@@ -1778,6 +1779,31 @@ export async function insertNewJobs(
  * Updates existing jobs row by row. A failed update is retried once (transient statement timeouts),
  * and only a second failure counts as a failed job. The first error message is returned so it can be logged.
  */
+/**
+ * The stored body text for each id, read once per update pass.
+ *
+ * Null means the read failed, and a failed read must never be read as "no stored body": that would let a stub
+ * overwrite a real body again, silently, which is the defect this read exists to stop.
+ */
+async function readStoredBodies(supabase: any, ids: string[]): Promise<Map<string, string> | null> {
+  const stored = new Map<string, string>();
+  for (let i = 0; i < ids.length; i += STORED_BODY_READ_CHUNK) {
+    const slice = ids.slice(i, i + STORED_BODY_READ_CHUNK);
+    const { data, error } = await supabase
+      .from('job_descriptions')
+      .select('job_id, description_text')
+      .in('job_id', slice);
+    if (error) {
+      console.warn(`   \u26a0\ufe0f stored description read failed; keeping every stored body this pass: ${error.message || error}`);
+      return null;
+    }
+    for (const row of (data ?? []) as Array<{ job_id: string; description_text: string | null }>) {
+      stored.set(row.job_id, row.description_text ?? '');
+    }
+  }
+  return stored;
+}
+
 export async function updateExistingJobs(
   supabase: any,
   toUpdate: Array<{ id: string; item: any; original: NormalizedJob }>,
@@ -1788,6 +1814,12 @@ export async function updateExistingJobs(
 ): Promise<string | null> {
   let firstError: string | null = null;
   let raceLost = 0;
+  // Owner, 16 Dec: the incoming text used to replace whatever was stored, and adapters send stubs - 873 rows lost
+  // real bodies to 27-47 character summaries in one pass, which leaves their stored scoring_inputs with nothing to
+  // stand on. The stored bodies are read once here; a shorter incoming body is not written at all.
+  const storedBodies = hasJobDescriptionsTable
+    ? await readStoredBodies(supabase, toUpdate.filter(({ original }) => Boolean(original?.description)).map(({ id }) => id))
+    : null;
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
@@ -1831,7 +1863,12 @@ export async function updateExistingJobs(
         if (!updErr) {
           stats.updated++;
           if (original?.source_job_id) stats.writtenSourceJobIds?.add(original.source_job_id);
-          if (hasJobDescriptionsTable && original?.description) {
+          if (
+            hasJobDescriptionsTable &&
+            original?.description &&
+            storedBodies &&
+            shouldReplaceStoredBody(storedBodies.get(id), original.description)
+          ) {
             descRows.push({
               job_id: id,
               description_text: original.description,
