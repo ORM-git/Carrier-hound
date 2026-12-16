@@ -90,6 +90,17 @@ policy guard - and neither was a behaviour break.
    broken proof means we do not know what was checked, and that is a question for the person who owns the
    merge, asked before the PUT rather than after it.
 
+10. **A cancelled run is evidence about nothing.** A check row is green when it is `success` or `skipped`, red
+   when it is `failure` or `timed_out`, and `cancelled` means the run was superseded - evidence about nothing, to
+   be reported as cancelled rather than as either of the other two. A filter that can only say pass or fail will
+   call a superseded run a failure and a skipped guard a pass.
+
+   Two ways this bites on the same data. Reading `status` instead of `conclusion` blocks on a row that is
+   finished: a check with conclusion `success` and a `completed_at` can still carry `status: in_progress`, and a
+   gate that treats anything but `completed` as pending waits forever on a label. Reading only "did it fail"
+   goes wrong the other way, treating a run that was superseded by a newer push as a defect in the code. Read
+   the conclusion, and report `cancelled` as its own outcome rather than folding it into either side.
+
 ## Signals that look like evidence, and are not
 
 The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
