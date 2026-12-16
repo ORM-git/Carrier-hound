@@ -3313,7 +3313,16 @@ function JobsPageInner() {
     // they were applying to rather than the feed top.
     const target = jobId ? `/jobs?id=${encodeURIComponent(jobId)}` : "/jobs";
     if (!user) {
-      router.push(`/login?returnTo=${encodeURIComponent(target)}`);
+      // Owner, 16 Dec 2026: the order is demo, then signup. A guest who applies on a demo card is already at the end
+      // of the demo, so sending them to the login door - "Sign in / Not a member? Sign up now" - asks them to choose
+      // again for no reason. They go straight to the sign-up form, which reads `next` itself
+      // (src/app/signup/page.tsx) and hands it to /auth/callback, so the reader comes back to the card they applied
+      // to after payment and onboarding. The return path is the same one the login door carried, unchanged and
+      // validated downstream by the same gate.
+      //
+      // A guest is the only reader who reaches this branch, and /demo is the only public surface with cards, so this
+      // is the demo's Apply. A reader with a session keeps the branch below untouched.
+      router.push(`/signup?next=${encodeURIComponent(target)}`);
     } else {
       // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
       // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
