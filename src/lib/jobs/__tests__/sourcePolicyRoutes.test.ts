@@ -61,7 +61,11 @@ vi.mock("@supabase/supabase-js", () => {
   return { createClient: () => client, __client: client };
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: async (id: string) => ({ isPro: id.startsWith("pro") }) }));
+// Both reads the route can take must exist here: the route asks getServerEntitlementOrNull, and a mock that lists
+// only getServerEntitlement leaves that symbol undefined at runtime - the test still compiles and the failure lands in
+// an assertion about something else. Same answer from both, which is what the real pair does for a readable plan.
+const entitlement = async (id: string) => ({ isPro: id.startsWith("pro") });
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlement, getServerEntitlementOrNull: entitlement }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
 
 const NOW = Date.now();

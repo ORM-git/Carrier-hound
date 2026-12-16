@@ -38,6 +38,14 @@ describe("the feed and the pro route cannot disagree about one user (owner, 12 D
     await expect(resolveFeedEntitlement(read, { budgetMs: 10 })).resolves.toBeNull();
   });
 
+  it("a read that throws SYNCHRONOUSLY is unknown too, not a rejection the caller has to catch", async () => {
+    // 16 Dec: a mocked module missing the read left the route serving a Free-shaped page with the reader's company
+    // filters dropped, because a synchronous throw escaped this function instead of answering null. A throw is a read
+    // that failed, and a failed read is unknown.
+    const read = vi.fn(() => { throw new Error("not a function"); }) as any;
+    await expect(resolveFeedEntitlement(read, { budgetMs: 10 })).resolves.toBeNull();
+  });
+
   it("a genuine Free answer is passed through unchanged", async () => {
     const read = vi.fn(async () => free);
     await expect(resolveFeedEntitlement(read, { budgetMs: 50 })).resolves.toEqual(free);

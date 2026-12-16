@@ -25,8 +25,12 @@ export async function resolveFeedEntitlement<T>(
   const budget = Math.max(1, options.budgetMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    // `read` is called inside the promise chain, not beside it: a read that throws SYNCHRONOUSLY used to escape this
+    // whole function as a rejection instead of the "unknown" it is (measured 16 Dec: a mocked module missing the read
+    // left the route serving a Free-shaped page with the reader's company filters dropped, because the throw never
+    // reached the null this function promises). A throw is a read that failed, and a failed read is unknown.
     const first = await Promise.race([
-      Promise.resolve(read()).catch(() => null),
+      Promise.resolve().then(read).catch(() => null),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => resolve(null), budget);
       }),

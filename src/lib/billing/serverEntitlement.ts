@@ -50,6 +50,24 @@ function runtimeVariable(name: string, envOverrides?: Record<string, any>): { va
  * now falls back to the request context; what counts as Pro is untouched.
  */
 export async function getServerEntitlement(userId: string, existingClient?: any): Promise<ProAccessStatus> {
+  return (await getServerEntitlementOrNull(userId, existingClient)) ?? {
+    isPro: false,
+    status: "none",
+    planName: "Free Tier",
+    inGracePeriod: false,
+  };
+}
+
+/**
+ * The same read, but a read that FAILS answers null instead of a Free verdict.
+ *
+ * A failed read is not evidence about the reader. The feed needs that distinction (decided 16 Dec): a signed-in
+ * reader whose plan cannot be read must get a retryable answer, never the masked set - the masked branch invents an
+ * employer name and a score for every row, which is fabricated content presented as their feed. Callers that only
+ * need a boolean keep getServerEntitlement's fail-closed default; a caller that is deciding what to SHOW uses this one
+ * and treats null as "unknown", not as Free.
+ */
+export async function getServerEntitlementOrNull(userId: string, existingClient?: any): Promise<ProAccessStatus | null> {
   const freeDefault: ProAccessStatus = {
     isPro: false,
     status: "none",
@@ -83,7 +101,7 @@ export async function getServerEntitlement(userId: string, existingClient?: any)
         foundUrl: Boolean(supabaseUrl),
         urlSource: process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL ? "process.env" : "request context or default",
       });
-      return freeDefault;
+      return null;
     }
 
     // A caller that already holds a service-role client passes it in: constructing another one per request pays a
@@ -100,9 +118,9 @@ export async function getServerEntitlement(userId: string, existingClient?: any)
       .limit(1)
       .maybeSingle();
 
-    if (error || !sub) {
-      return freeDefault;
-    }
+    // No row is a real answer (Free). An error is not: it is a read that failed.
+    if (error) return null;
+    if (!sub) return freeDefault;
 
     const now = new Date();
     const periodEnd = sub.current_period_end ? new Date(sub.current_period_end) : null;
@@ -139,6 +157,7 @@ export async function getServerEntitlement(userId: string, existingClient?: any)
     }
   } catch (err) {
     log.error("[getServerEntitlement] Unexpected error checking entitlement:", { error: err });
+    return null;
   }
 
   return freeDefault;

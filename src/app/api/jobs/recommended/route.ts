@@ -30,7 +30,7 @@ import {
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
 } from "@/lib/checklist/sharedCacheContract";
 import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
-import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
+import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
@@ -169,6 +169,9 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
  * Owner, 11 Dec: how long the degraded page waits for its one cheap read. It runs after a budget has already been
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
  */
+/** How long the deadline answer may wait for the reader's plan before it answers the retryable state. */
+const DEADLINE_ENTITLEMENT_MS = 700;
+
 const CHEAP_READ_MS = 2000;
 /**
  * Owner, 16 Dec: how long the deadline answer may spend resolving the reader's answers when neither this request nor
@@ -411,7 +414,7 @@ async function getHandler(
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
-            marked(resolveFeedEntitlement(() => getServerEntitlement(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
+            marked(resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
             marked(settleWithin(
               supabaseAdmin
                 .from("user_preferences")
@@ -464,6 +467,31 @@ async function getHandler(
           entitlementUnknown = entitlement === null;
           isPro = entitlement ? Boolean(entitlement.isPro) : false;
           resolved.isPro = entitlement ? Boolean(entitlement.isPro) : null;
+          // Decided 16 Dec (same defect family as "a failure renders as emptiness"): a signed-in reader whose plan
+          // cannot be read is not served the masked set. The masked branch below invents content for that reader -
+          // every row reads the placeholder company and, with no answers behind the page, one identical score - which
+          // is fabricated content presented as their feed, and nothing about it looks broken. A retryable answer is
+          // the honest one, and the client already retries a 503 once before it shows its Retry card. Guests are
+          // untouched: they have no plan to read, and the masked set is what a guest is supposed to see.
+          if (entitlementUnknown) {
+            return respond(
+              {
+                error: "We could not confirm your plan just now. Please try again.",
+                jobs: [],
+                totalCount: null,
+                degraded: "entitlement-unknown",
+                entitlementUnknown: true,
+              },
+              {
+                status: 503,
+                headers: {
+                  "x-cm-degraded": "entitlement-unknown",
+                  "x-cm-relaxed": "none",
+                  "Retry-After": "2",
+                },
+              }
+            );
+          }
           displayAnswers = loadedDisplayAnswers;
           // Owner, 15 Dec: the deadline path must be able to score a page without paying for a read, so the answers this
           // request resolved are published to it two ways - in memory for a deadline that fires later in THIS request,
@@ -3221,6 +3249,48 @@ async function cheapDegradedResponse(
     response.headers.set("Cache-Control", "private, no-store");
     return response;
   };
+  // The same rule on this path (decided 16 Dec): for a signed-in reader this answer must know the plan before it
+  // serves rows, because the masked shape is fabricated content for a reader who has a plan (it invents an employer
+  // name and, with no answers behind the page, one identical score for every card). The handler died before it
+  // resolved the plan, so ask here, bounded - the plan is the one thing that decides whether this page may carry
+  // employer names at all. If the read does not answer, the honest answer is the retryable one. Guests are untouched.
+  let deadlineIsPro: boolean | null = resolved?.isPro ?? null;
+  if (signedIn && deadlineIsPro === null) {
+    const token = (req.headers.get("authorization") || req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+    if (token) {
+      const adminForEntitlement = getSupabaseAdminClient(cfEnv, true);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const verdict = await Promise.race([
+          (async () => {
+            const { data: { user } } = await adminForEntitlement.auth.getUser(token);
+            if (!user) return "unknown" as const;
+            const entitlement = await getServerEntitlementOrNull(user.id, adminForEntitlement);
+            return entitlement === null ? ("unknown" as const) : entitlement;
+          })().catch(() => "unknown" as const),
+          new Promise<"unknown">((resolve) => { timer = setTimeout(() => resolve("unknown"), DEADLINE_ENTITLEMENT_MS); }),
+        ]);
+        if (verdict !== "unknown") deadlineIsPro = Boolean((verdict as any).isPro);
+      } finally {
+        // The handle is cleared on both settle paths: the read answering first must not leave a live timer behind on
+        // the response path (the same rule the two races above follow).
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    }
+  }
+  if (signedIn && deadlineIsPro === null) {
+    return answer(
+      {
+        error: "We could not confirm your plan just now. Please try again.",
+        jobs: [],
+        totalCount: null,
+        degraded: "entitlement-unknown",
+        entitlementUnknown: true,
+      },
+      503,
+      "entitlement-unknown"
+    );
+  }
   try {
     const params = new URL(req.url).searchParams;
     const rawPageSize = Number(params.get("pageSize"));
@@ -3232,7 +3302,7 @@ async function cheapDegradedResponse(
     // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
     // reader whose entitlement is still unknown keeps the masked shape and says the plan is unknown.
-    const proShape = resolved?.isPro === true && hasServiceKey;
+    const proShape = deadlineIsPro === true && hasServiceKey;
     // description and the salary columns are here because a page from this path must be able to carry a real score
     // (owner, 15 Dec): a card that says "Not scored yet" is the state a reader reads as broken. description is the
     // expensive column, which is why the row count below is cut when this path has answers to score with.

@@ -21,7 +21,10 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: async (id: string) => ({ isPro: id.startsWith("aaaaaaaa") }) }));
+// Both reads the route can take must exist here: a mock that lists only getServerEntitlement leaves
+// getServerEntitlementOrNull undefined at runtime, and the route then answers the unknown-plan 503.
+const entitlement = async (id: string) => ({ isPro: id.startsWith("aaaaaaaa") });
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlement, getServerEntitlementOrNull: entitlement }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
 
 const DIR = path.join(__dirname, "fixtures", "postgrest-source-visibility");

@@ -109,7 +109,10 @@ vi.mock("@supabase/supabase-js", () => {
   return { createClient: () => client, __client: client };
 });
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: db.cfEnv }) }));
-vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: async (id: string) => ({ isPro: id.startsWith("pro") }) }));
+// Both reads the route can take must exist here: a mock that lists only getServerEntitlement leaves
+// getServerEntitlementOrNull undefined at runtime, and the route then answers the unknown-plan 503.
+const entitlement = async (id: string) => ({ isPro: id.startsWith("pro") });
+vi.mock("@/lib/billing/serverEntitlement", () => ({ getServerEntitlement: entitlement, getServerEntitlementOrNull: entitlement }));
 vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
 
 const NOW = Date.now();
