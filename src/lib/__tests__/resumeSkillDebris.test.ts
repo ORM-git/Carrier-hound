@@ -4,6 +4,7 @@ import {
   cleanSkillItem,
   extractSectionSkills,
   joinBrokenLines,
+  joinBrokenSkillItems,
   normalizeStoredProfile,
   parseResumeProfileRules,
 } from "../onboarding/resumeProfile";
@@ -169,7 +170,7 @@ describe("normalizeStoredProfile cleans a row written before the fix", () => {
 
   it("drops the fragments, the label and the stray period, and keeps every real skill", () => {
     const p = normalizeStoredProfile(STORED)!;
-    expect(p.skills).toEqual(["Java", "HTML5/CSS3", "React", "Vue", "C++", "R", "Next.js", "Git"]);
+    expect(p.skills).toEqual(["Java", "System Design Basics", "HTML5/CSS3", "React", "Vue", "C++", "R", "Next.js", "Git"]);
     expect(p.yearsOfExperience).toBe(3);
   });
 
@@ -201,5 +202,60 @@ describe("the cleaner never costs a canonical skill", () => {
     });
     expect(dropped).toEqual([]);
     expect(rewritten).toEqual([]);
+  });
+});
+
+/**
+ * Found on the live stored row after #2568 deployed: cleaning each item on its own turned two fragments into one
+ * meaningless one. "Google Cloud Plat-" was dropped and "form (GCP)." survived as a skill. The head has to be joined to
+ * the tail before anything is stripped, or the fix invents a new artefact.
+ */
+describe("a stored list joins a broken word before it is cleaned", () => {
+  it("joins the head of a broken word to the item after it", () => {
+    expect(joinBrokenSkillItems(["Google Cloud Plat-", "form (GCP)."])).toEqual(["Google Cloud Platform (GCP)."]);
+    expect(joinBrokenSkillItems(["Sys-", "tem Design Basics."])).toEqual(["System Design Basics."]);
+    expect(joinBrokenSkillItems(["React", "Node.js"])).toEqual(["React", "Node.js"]);
+  });
+
+  it("joins the halves of a bracketed list the line splitter cut at a comma", () => {
+    expect(joinBrokenSkillItems(["SQL (PostgreSQL", "MySQL)"])).toEqual(["SQL (PostgreSQL, MySQL)"]);
+    expect(joinBrokenSkillItems(["Git [GitHub", "GitLab]", "Docker"])).toEqual(["Git [GitHub, GitLab]", "Docker"]);
+    expect(joinBrokenSkillItems(["SQL (PostgreSQL, MySQL)", "Redis"])).toEqual(["SQL (PostgreSQL, MySQL)", "Redis"]);
+  });
+
+  it("does not join when the next item does not continue the word", () => {
+    expect(joinBrokenSkillItems(["Tools-", "Python"])).toEqual(["Tools-", "Python"]);
+    expect(joinBrokenSkillItems(["Sys-"])).toEqual(["Sys-"]);
+  });
+
+  it("stores the joined name and never the tail on its own", () => {
+    const stored = {
+      jobTitles: [],
+      skills: ["Developer Tools & Platforms: Git", "GitHub", "Docker", "Google Cloud Plat-", "form (GCP).", "Sys-", "tem Design Basics.", "React"],
+      yearsOfExperience: null,
+      education: [],
+      location: null,
+      preferredRoles: [],
+    };
+    const p = normalizeStoredProfile(stored)!;
+    expect(p.skills).toContain("Google Cloud Platform (GCP)");
+    expect(p.skills).toContain("System Design Basics");
+    expect(p.skills.some((s) => s.startsWith("form (GCP"))).toBe(false);
+    expect(p.skills.some((s) => s.endsWith("-"))).toBe(false);
+  });
+
+  it("stores a bracketed list whole instead of two halves", () => {
+    const stored = {
+      jobTitles: [],
+      skills: ["Languages: Java", "Python", "SQL (PostgreSQL", "MySQL)", "HTML5/CSS3.", "React"],
+      yearsOfExperience: null,
+      education: [],
+      location: null,
+      preferredRoles: [],
+    };
+    const p = normalizeStoredProfile(stored)!;
+    expect(p.skills).toContain("SQL (PostgreSQL, MySQL)");
+    expect(p.skills.some((s) => s === "SQL (PostgreSQL")).toBe(false);
+    expect(p.skills.some((s) => s === "MySQL)")).toBe(false);
   });
 });

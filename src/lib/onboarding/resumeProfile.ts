@@ -234,6 +234,56 @@ export function joinBrokenLines(lines: string[]): string[] {
 }
 
 /**
+ * The item-level twin of `joinBrokenLines`, for a skills list already stored in the database.
+ *
+ * Owner report 16 Dec, found on the live stored row: the list held "Google Cloud Plat-" and "form (GCP)." as two
+ * adjacent items - one word broken over a PDF line break, stored before the line join existed. Cleaning each item on
+ * its own drops the head (a token still hanging on its hyphen is debris) and keeps the tail, so the reader's list went
+ * from two fragments to one meaningless one, "form (GCP)". A fragment that survives as a new artefact is worse than
+ * the debris it replaced.
+ *
+ * So a trailing-hyphen item is joined to the next item before anything is stripped: "Google Cloud Plat-" plus
+ * "form (GCP)." is "Google Cloud Platform (GCP).", which is a real skill and what the document says. Only a lowercase
+ * continuation joins - a hyphen followed by a capital is a separator, not a broken word - and a fragment with nothing
+ * to join to is still dropped by `cleanSkillItem`.
+ */
+export function joinBrokenSkillItems(items: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < items.length; i++) {
+    let item = items[i];
+    while (i + 1 < items.length) {
+      const next = items[i + 1].trim();
+      // A word broken at a hyphen: the hyphen was the break, so it goes.
+      if (/[A-Za-z]-$/.test(item.trim()) && /^[a-z]/.test(next)) {
+        item = item.trim().slice(0, -1) + next;
+        i++;
+        continue;
+      }
+      // A bracketed list broken at a comma ("SQL (PostgreSQL" / "MySQL)"): the comma was the separator, so it comes
+      // back - the two halves were one skill the line splitter cut in the middle of its brackets.
+      if (unclosedBrackets(item) > 0) {
+        item = item.trim() + ", " + next;
+        i++;
+        continue;
+      }
+      break;
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+/** How many brackets an item opens and never closes. */
+function unclosedBrackets(item: string): number {
+  let depth = 0;
+  for (const ch of item) {
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
+  }
+  return depth;
+}
+
+/**
  * The label in front of a list, which is a heading and not the first item.
  *
  * "Languages: Java, Python" inside a skills block is split on its commas, so the label used to travel into the
@@ -598,7 +648,7 @@ export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | 
     : [];
   return finalize({
     jobTitles: arr(r.jobTitles),
-    skills: arr(r.skills)
+    skills: joinBrokenSkillItems(arr(r.skills))
       .map((s) => cleanSkillItem(s))
       .filter((s): s is string => Boolean(s)),
     yearsOfExperience: years,
