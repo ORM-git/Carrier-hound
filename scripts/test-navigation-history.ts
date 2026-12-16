@@ -32,14 +32,9 @@ export interface RouterReplaceMatch {
  * Every entry MUST have a one-line comment justifying why `replace` (not `push`) is required.
  */
 export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
-  // /demo is retired as a guest entry (owner, 15 Dec): the route replaces history to /jobs so Back does not bounce
-  // through the retired demo, and a guest's /jobs then becomes /login?returnTo=/jobs in middleware - the same door
-  // every other guest uses. replace, not push, so the retired route is not a history trap.
-  {
-    file: "src/app/demo/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ['router.replace("/jobs")'],
-  },
+  // src/app/demo/page.tsx no longer appears here: the demo is public again (owner, 16 Dec 2026 - view job, category,
+  // demo, then signup), so the route renders the jobs page instead of replacing history to it. The entry that used to
+  // permit that redirect is gone with the redirect; a new router.replace there needs its own documented entry.
   // The LinkedIn save on a dead session sends the reader to /login with the profile as the return path (2 sites):
   // replace, not push, so Back does not land on the profile that just refused the write.
   {
