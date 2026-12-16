@@ -533,7 +533,16 @@ export default function SignupPage() {
               - Desktop: full-width 48px light-grey filled box (#F3F4F5), 8px radius, border-transparent
               - Regular text with bold blue Sign in link
           */}
+          {/* Owner, 16 Dec 2026: the signup card offers both choices, and they are a branch, not a detour.
+              "Sign up" is the form above - it continues to payment and never passes through the demo. "View demo"
+              opens the demo's category step, and the demo's Apply brings the reader back here with the job they were
+              looking at (src/app/jobs/page.tsx pushes /signup?next=<job>), so the chain is category -> demo -> signup
+              -> payment -> preferences, which is the order he asked for. */}
           <p className="au-sw">
+            <Link data-testid="signup-view-demo" href="/demo">
+              View demo
+            </Link>
+            <span aria-hidden="true"> · </span>
             <span>Already a member?</span>{" "}
             <Link
               href={next ? `/login?next=${encodeURIComponent(next)}` : "/login"}
