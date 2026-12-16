@@ -25,18 +25,22 @@ vi.mock("@supabase/supabase-js", () => {
         if (column === "id") {
           state.idQueries.push(value);
           // Postgres answers a non-UUID for a uuid column with this error, not with an empty result.
-          if (typeof value === "string" && !UUID.test(value)) {
-            return { data: null, count: null, error: { message: "invalid input syntax for type uuid: " + value } };
+          const sent = Array.isArray(value) ? value : [value];
+          const bad = sent.find((candidate) => typeof candidate === "string" && !UUID.test(candidate));
+          if (bad !== undefined) {
+            return { data: null, count: null, error: { message: "invalid input syntax for type uuid: " + bad } };
           }
         }
       }
-      const data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
+      const data = (state.tables[table] || []).filter((r) =>
+        filters.every(([c, v]) => (Array.isArray(v) ? v.includes(r[c]) : r[c] === v)));
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any) => Promise.resolve(run()).then(res);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (filters.push([c, v]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => {
           const out = run();
           return { data: out.error ? null : (out.data as any[])[0] ?? null, error: out.error };
@@ -113,7 +117,8 @@ describe("a malformed job id is answered, not served as a server error", () => {
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.jobs).toHaveLength(1);
-    expect(state.idQueries).toEqual([LIVE_ID]);
+    // The single-id read is the batch read with one id, so the id travels as a one-element set.
+    expect(state.idQueries).toEqual([[LIVE_ID]]);
   });
 
   it("still answers not-found for a well-formed id that has no row", async () => {

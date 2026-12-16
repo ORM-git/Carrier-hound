@@ -2013,6 +2013,51 @@ export async function readLiveJobById(jobId: string, isPro: boolean = false): Pr
 }
 
 /** Concurrent detail requests for the same job and tier share one network round trip (select + refresh effect). */
+/**
+ * The same read as getLiveJobById, for a bounded set of ids at once.
+ *
+ * The tracker draws a badge per tracked application and used to issue one single-id read per row - up to 60 requests
+ * on one page load, with a hard ceiling at 60 because every badge cost a request. The search route answers `ids=` as
+ * a bounded batch (at most MAX_BATCH_IDS per request, refused above it), so one request reads the whole set. Each row
+ * comes back in the same wire shape the single read returns, and the mapping below is the single read's own:
+ * isExpired from the same three fields, no second copy to drift.
+ */
+/** The server's own ceiling on one `ids=` request (src/app/api/jobs/search/route.ts MAX_BATCH_IDS). */
+const MAX_BATCH_IDS_PER_REQUEST = 60;
+
+export async function getLiveJobsByIds(ids: string[]): Promise<Record<string, LiveJob>> {
+  const unique = Array.from(new Set((ids || []).filter((id): id is string => Boolean(id))));
+  const found: Record<string, LiveJob> = {};
+  if (unique.length === 0 || typeof window === "undefined") return found;
+  let token: string | undefined;
+  try {
+    const supabase = createClient();
+    const { data: { session } } = await supabase.auth.getSession();
+    token = session?.access_token;
+  } catch {}
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  // The server refuses a batch above its own cap, so the client never sends one: chunks here, not a truncation there.
+  for (let start = 0; start < unique.length; start += MAX_BATCH_IDS_PER_REQUEST) {
+    const chunk = unique.slice(start, start + MAX_BATCH_IDS_PER_REQUEST);
+    try {
+      const res = await fetch(`/api/jobs/search?ids=${encodeURIComponent(chunk.join(","))}`, { headers });
+      if (!res.ok) continue;
+      const json = await res.json();
+      for (const job of (json?.jobs || []) as any[]) {
+        found[job.id] = {
+          ...job,
+          isExpired: Boolean(job.isExpired || job.status === "expired" || job.status === "closed"),
+          proUnlockError: null,
+        } as LiveJob;
+      }
+    } catch (error: any) {
+      log.warn("Batch job read failed", { error: error?.message || String(error), ids: chunk.length });
+    }
+  }
+  return found;
+}
+
 export async function getLiveJobById(jobId: string, isPro: boolean = false): Promise<LiveJob | null> {
   const result = await readLiveJobById(jobId, isPro);
   return result.status === "found" ? { ...result.job } : null;

@@ -79,6 +79,9 @@ const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
+// The hard ceiling on `ids=`: one request may name at most this many rows. Above it the request is refused rather
+// than truncated, so a caller can never believe it read a set it did not. 60 is the tracker's own badge ceiling.
+const MAX_BATCH_IDS = 60;
 
 
 
@@ -287,14 +290,31 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const idParam = searchParams.get("id");
-    if (idParam) {
-      const cleanId = sanitizeSearchQuery(idParam).trim();
+    // A bounded batch read for the tracker: one request for the rows it tracks instead of one request per row
+    // (src/app/tracker/page.tsx used to fan out up to 60 single-id reads on every load).
+    const idsParam = searchParams.get("ids");
+    if (idParam || idsParam) {
+      const requestedIds = idParam
+        ? [idParam]
+        : String(idsParam).split(",").map((value) => value.trim()).filter(Boolean);
+      if (requestedIds.length > MAX_BATCH_IDS) {
+        // The cap travels in the message, not as a second field: an error body is { error } plus the sanctioned
+        // extras (docs/error-shape.md), and a caller still learns both numbers it needs to correct itself.
+        return NextResponse.json(
+          { error: `too many ids: ${requestedIds.length} sent, the maximum is ${MAX_BATCH_IDS}` },
+          { status: 400 }
+        );
+      }
+      const cleanIds = requestedIds.map((value) => sanitizeSearchQuery(value).trim());
       // An id that is not a UUID cannot name a row: jobs.id is a uuid column, so asking the database for one is a query
       // error, and this path answered that error as 503 "degraded" (measured 17 Dec on build bf6a53a0d144:
       // /api/jobs/search?id=not-a-uuid, 503 in 3.1s). A 503 tells the page to try again, so a reader who arrived with a
       // truncated or hand-edited link sat in a retry loop for a job that cannot exist. Answer the definitive marker
       // instead - the same shape the route already uses for an id it read and did not find.
-      if (!UUID_REGEX.test(cleanId)) {
+      if (cleanIds.some((candidate) => !UUID_REGEX.test(candidate))) {
+        // A single malformed id is a job that cannot exist, which the page already knows how to show. A malformed
+        // member of a batch is a broken request, so it is refused rather than silently dropped.
+        if (!idParam) return NextResponse.json({ error: "ids must be job UUIDs" }, { status: 400 });
         return NextResponse.json({
           jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
           jobLookup: "not-found",
@@ -307,11 +327,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, status, is_active, company_id, companies(name, logo_url), role_category, top_keywords, is_remote, description, skills"
         : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, status, is_active, role_category, top_keywords, is_remote";
 
-      const { data: rawJobRow, error: singleError } = await (supabaseAdmin
+      const { data: rawRows, error: singleError } = await (supabaseAdmin
         .from(targetTable)
         .select(singleColumns as any).or(VISIBLE_SOURCE_FILTER) as any)
-        .eq("id", cleanId)
-        .maybeSingle();
+        .in("id", cleanIds);
 
       if (singleError) {
         log.error("single query error", { error: singleError.message || singleError });
@@ -331,12 +350,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // A reader with a parsed resume gets the description read too (the feed already selects it for them); the payload
       // still masks both, so nothing paid is displayed.
       const readsScoreInputs = isPro || Boolean(displayAnswers?.resumeProfile);
-      if (rawJobRow && readsScoreInputs) {
-        const descMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, [(rawJobRow as any).id]));
-        (rawJobRow as any).description = resolveDescription((rawJobRow as any).description, descMap.get((rawJobRow as any).id));
+      const rowsRead = (rawRows || []) as any[];
+      if (rowsRead.length > 0 && readsScoreInputs) {
+        const descMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rowsRead.map((row) => row.id)));
+        for (const row of rowsRead) row.description = resolveDescription(row.description, descMap.get(row.id));
       }
 
-      if (!rawJobRow) {
+      if (rowsRead.length === 0) {
         // A definitive answer when the route can give one. With the service key this reads the base jobs table
         // (targetTable === "jobs"), so "no row" means the job does not exist for any reader: inactive and expired
         // rows live in that table, and the client's own fallback queries cannot see them anyway (anon holds no grant
@@ -344,26 +364,33 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // empty answer there may still be an inactive job and the marker stays null.
         return NextResponse.json({
           jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
-          jobLookup: hasServiceKey ? "not-found" : null,
+          // The marker is a statement about one id. A batch that found none of its ids answers an empty list.
+          jobLookup: idParam && hasServiceKey ? "not-found" : null,
         });
       }
 
-      const jobRow: any = rawJobRow;
-
-      // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
-      let singleGroupId: string | null = null;
+      // One HMAC read for every company on the page rather than one per row: the single-id path did one, and a batch
+      // of 60 would otherwise do 60.
+      let groupIdsByCompany = new Map<string, string>();
       if (!isPro) {
         try {
-          const groupMap = await buildCompanyGroupIdMap([jobRow.company_id], getRuntimeEnv(COMPANY_GROUP_SECRET_ENV, cfEnv));
-          singleGroupId = jobRow.company_id ? groupMap.get(jobRow.company_id) ?? null : null;
+          const companyIds = Array.from(new Set(rowsRead.map((row) => row.company_id).filter(Boolean))) as string[];
+          groupIdsByCompany = companyIds.length > 0
+            ? await buildCompanyGroupIdMap(companyIds, getRuntimeEnv(COMPANY_GROUP_SECRET_ENV, cfEnv))
+            : new Map<string, string>();
         } catch (groupErr: any) {
           log.error("company group secret unavailable; refusing non-Pro response", { error: groupErr?.message || String(groupErr) });
           return NextResponse.json(
-          { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-          { status: 503 }
-        );
+            { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+            { status: 503 }
+          );
         }
       }
+      const jobsOut: any[] = [];
+      for (const jobRow of rowsRead) {
+
+      // Non-Pro responses never carry the real company_id: they get an opaque keyed hash instead (fails closed).
+      const singleGroupId: string | null = !isPro && jobRow.company_id ? groupIdsByCompany.get(jobRow.company_id) ?? null : null;
 
       const isInactive = Boolean(jobRow.is_active === false || jobRow.status === "expired" || jobRow.status === "closed");
       const resolvedLogo = jobRow.logo_url || jobRow.logoUrl || jobRow.companies?.logo_url || null;
@@ -454,13 +481,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         logo_url: (isPro && !isInactive) ? resolvedLogo : null,
       };
 
+        jobsOut.push(withLockedFields(formatted, lockOn, isPro));
+      }
+
       return NextResponse.json({
-        jobs: [withLockedFields(formatted, lockOn, isPro)],
-        totalCount: 1,
+        jobs: jobsOut,
+        totalCount: jobsOut.length,
         hasNextPage: false,
         hasMore: false,
         nextCursor: null,
         appliedEligibility: null,
+        // The single-id marker keeps its meaning. A batch answers an empty list without it: it named a set, and
+        // "none of these exist" is the list being empty, not a property of one id.
+        ...(idParam && jobsOut.length === 0 ? { jobLookup: hasServiceKey ? "not-found" : null } : {}),
       });
     }
 
