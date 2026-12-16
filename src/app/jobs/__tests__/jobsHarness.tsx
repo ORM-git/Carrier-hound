@@ -108,7 +108,7 @@ export const resumeStorageMock = async () => {
 };
 export const navigationMock = () => ({
   useRouter: () => h.router,
-  usePathname: () => "/jobs",
+  usePathname: () => (typeof window !== "undefined" ? window.location.pathname : "/jobs"),
   useSearchParams: () => new URLSearchParams(window.location.search),
 });
 export const funnelMock = () => funnelSurface();

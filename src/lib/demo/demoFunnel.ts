@@ -110,6 +110,47 @@ export function demoRetiredTarget(hasSession: boolean): string {
   return hasSession ? "/jobs" : `/login?returnTo=${encodeURIComponent("/jobs")}`;
 }
 
+/** The demo's entry state: whether the page is in demo mode, and the params it arrived with. */
+export interface DemoEntry {
+  active: boolean;
+  category: string;
+  phase: DemoPhase;
+}
+
+/**
+ * Is this pathname the demo route?
+ *
+ * Owner, 16 Dec 2026: every entry into the demo - the landing CTA, the signup card's View demo, /start's View demo and
+ * any in-app link - lands on the same address, so the address alone decides demo mode. Nothing else may.
+ */
+export function isDemoRoute(pathname: string | null | undefined): boolean {
+  return (pathname || "").replace(/\/+$/, "") === DEMO_ROUTE;
+}
+
+/**
+ * Demo mode for a committed pathname, and the entry whose params the page should use.
+ *
+ * Two owner reports meet here and both must hold:
+ * - 14 Dec: the filter-sync effect rewrites the query on its first pass and stripped the demo's own params, so the
+ *   first commit keeps the entry captured during the first render rather than re-reading a URL that may already have
+ *   been rewritten.
+ * - 16 Dec: a client-side arrival at /demo (the signup card's View demo, an in-app link) must enter demo mode exactly
+ *   like a full page load. The one-shot capture could not do that, because it ran before the address was /demo.
+ *
+ * So: the pathname owns demo mode, and every later pathname change re-reads the address. The entry only ever owns the
+ * params, and only the first commit is protected from the rewrite.
+ */
+export function resolveDemoArrival(args: {
+  pathname: string | null | undefined;
+  search: string;
+  firstCommit: boolean;
+  captured: DemoEntry | null;
+}): { demo: boolean; entry: DemoEntry | null } {
+  if (!isDemoRoute(args.pathname)) return { demo: false, entry: args.captured };
+  if (args.firstCommit && args.captured) return { demo: true, entry: args.captured };
+  return { demo: true, entry: { active: true, ...parseDemoQuery(args.search) } };
+}
+
 /** Step 1: the category on its own, so a reload of the chosen category starts the tour instead of asking again. */
 export function demoCategoryHref(category: string): string {
   const picked = category.trim();
