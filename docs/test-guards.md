@@ -40,6 +40,16 @@ policy guard - and neither was a behaviour break.
 
 5. **Read the source before concluding behaviour broke.** An index of -1 and an index on the wrong
    side of the comparison both fail the same assertion. They mean different things.
+
+6. **A fallback that re-reads a legacy column is not equivalent to the path it replaces.** Before
+   swapping which column or table a fallback reads, check both against the same rows. The lean
+   scoring path reads a stored `scoring_inputs` and, for rows without one, falls back to
+   `jobs.description` - the legacy column - not `job_descriptions`, where the bodies actually live.
+   Measured 16 Dec: that fallback is empty on every one of 200 sampled rows, so nulling a stored
+   value there is inert, but pointing the same fallback at `job_descriptions` moved 1 of those 200
+   rows from 68.07 to 50.00. A one-line change to which table is read would have been a live score
+   change on real rows, and nothing in the diff would have looked like one.
+
 ## Signals that look like evidence, and are not
 
 The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
