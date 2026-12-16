@@ -30,14 +30,15 @@ function health(over: Partial<SourceHealthResult> = {}): SourceHealthResult {
 describe("the gate's exit code, which is what the cron workflow reads", () => {
   // The defect this pins: the script's catch-all `status !== "healthy"` branch caught the amber verdict it had
   // just printed, attempted an unavailable alert and exited 2, so the job stayed red while nothing had failed.
-  it("an incomplete verdict with freshness not configured exits 0, with a notice and no alert", () => {
+  it("an incomplete verdict with freshness not configured exits 2, with a notice and no alert", () => {
     const d = decideSourceHealthGate({
       health: health({ status: "incomplete", reason: "4 of the last 6 cycles did not complete; none failed." }),
       freshness: freshness(),
     });
-    expect(d.exitCode).toBe(0);
+    expect(d.exitCode).toBe(2);
     expect(d.alert).toBeUndefined();
-    expect(d.error).toBeUndefined();
+    expect(d.error).toContain("[SOURCE-HEALTH-UNAVAILABLE] per-source freshness not_configured");
+    expect(d.notice).not.toContain("the job passes");
     expect(d.notice).toContain("incomplete");
     expect(d.notice).toContain("4 of the last 6 cycles did not complete");
   });
@@ -103,13 +104,17 @@ describe("the gate's exit code, which is what the cron workflow reads", () => {
 
   it("a clean run exits 0 and names the sources it judged when freshness is configured", () => {
     const unconfigured = decideSourceHealthGate({ health: health(), freshness: freshness() });
-    expect(unconfigured.exitCode).toBe(0);
-    expect(unconfigured.message).toBe("Source health is healthy.");
+    expect(unconfigured.exitCode).toBe(2);
+    expect(unconfigured.error).toContain("[SOURCE-HEALTH-UNAVAILABLE] per-source freshness not_configured");
+    expect(unconfigured.message).toBeUndefined();
     expect(unconfigured.notice).toBeUndefined();
 
     const configured = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), expectedSourceCount: 3 });
     expect(configured.exitCode).toBe(0);
-    expect(configured.message).toContain("3 configured source(s)");
+    expect(configured.message).toContain("all 3 configured sources were visited inside the freshness window");
+    // The line must say what was proven, not that the source is healthy: the badge is read weeks later by someone who
+    // sees only this text.
+    expect(configured.message).not.toContain("healthy for");
   });
 });
 
@@ -138,7 +143,7 @@ describe("the 12 December shape, from ingest_runs rows to the exit code", () => 
     ...wholeCycle("ok-old", 6),
   ];
 
-  it("classifies as incomplete and the gate lets the job pass", () => {
+  it("classifies as incomplete but cannot pass without freshness configuration", () => {
     const verdict = evaluateSourceHealth(rows, policy, NOW);
     expect(verdict.status).toBe("incomplete");
     expect(verdict.reason).toContain("did not complete");
@@ -148,7 +153,7 @@ describe("the 12 December shape, from ingest_runs rows to the exit code", () => 
     const f = evaluateSourceFreshness(rows, { expectedSources: [], sourceStaleAfterHours: 24 }, NOW);
     expect(f.status).toBe("not_configured");
     const d = decideSourceHealthGate({ health: verdict, freshness: f });
-    expect(d.exitCode).toBe(0);
+    expect(d.exitCode).toBe(2);
     expect(d.alert).toBeUndefined();
   });
 

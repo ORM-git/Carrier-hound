@@ -202,7 +202,7 @@ async function probeChecks(): Promise<void> {
   check("a robots.txt refusal is not a status", statusFromPoliteError(new Error("Access disallowed by robots.txt: https://x")) === null);
   check("a timeout is not a status", statusFromPoliteError(new Error("The operation was aborted")) === null);
 
-  // The names reach the run's annotation list, one line per target: a reader without log access cannot see the log.
+  // The names reach the run's annotation list, one line per target: the reader cannot open the step log.
   const goneTargets = [
     { id: "greenhouse-newco", source: "greenhouse", board: "newco", failures: 3, lastFailureAt: "2026-12-16T09:00:00Z" },
     { id: "ashby-known", source: "ashby", board: "known", failures: 2, lastFailureAt: "2026-12-16T08:00:00Z" },

@@ -44,9 +44,9 @@ export interface SourceHealthGateDecision {
 function freshnessParts(freshness: SourceFreshnessResult): string {
   return [
     freshness.staleSources.length
-      ? `stale: ${freshness.staleSources.map((s) => `${s.source} (last success ${s.lastSuccessAt})`).join(", ")}`
+      ? `not visited inside the window: ${freshness.staleSources.map((s) => `${s.source} (last visited ${s.lastSuccessAt})`).join(", ")}`
       : "",
-    freshness.neverSeenSources.length ? `never seen: ${freshness.neverSeenSources.join(", ")}` : "",
+    freshness.neverSeenSources.length ? `never visited: ${freshness.neverSeenSources.join(", ")}` : "",
   ]
     .filter(Boolean)
     .join("; ");
@@ -55,7 +55,9 @@ function freshnessParts(freshness: SourceFreshnessResult): string {
 function freshnessUnavailableError(freshness: SourceFreshnessResult): string {
   return (
     `[SOURCE-HEALTH-UNAVAILABLE] per-source freshness ${freshness.status}` +
-    (freshness.insufficientEvidenceSources.length ? `: ${freshness.insufficientEvidenceSources.join(", ")}` : "")
+    (freshness.insufficientEvidenceSources.length
+      ? `: visit not proven for ${freshness.insufficientEvidenceSources.join(", ")}`
+      : "")
   );
 }
 
@@ -114,16 +116,10 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
-  // The only two freshness states in which an amber verdict may pass: judged healthy, or deliberately not
-  // configured. Anything else means the freshness question is still open, so it decides on its own terms below.
-  const freshnessJudged = freshness.status === "healthy" || freshness.status === "not_configured";
-
   if (health.status === "incomplete") {
-    const notice = `source-health incomplete: ${
-      health.reason ?? "cycles did not complete"
-    } - no shard failed; amber, the job passes.`;
-    if (freshnessJudged) return { exitCode: 0, notice };
-    return { exitCode: 2, notice, error: freshnessUnavailableError(freshness) };
+    const reason = `source-health incomplete: ${health.reason ?? "cycles did not complete"} - no shard failed`;
+    if (freshness.status === "healthy") return { exitCode: 0, notice: `${reason}; amber, the job passes.` };
+    return { exitCode: 2, notice: `${reason}; per-source freshness was not judged.`, error: freshnessUnavailableError(freshness) };
   }
 
   if (health.status !== "healthy") {
@@ -135,15 +131,15 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     };
   }
 
-  if (freshness.status === "insufficient_evidence" || freshness.status === "invalid") {
-    return { exitCode: 2, error: freshnessUnavailableError(freshness) };
-  }
+  if (freshness.status !== "healthy") return { exitCode: 2, error: freshnessUnavailableError(freshness) };
 
   return {
     exitCode: 0,
+    // Says what was proven: every configured source was scraped inside the window. It does not say the source is
+    // working, and the wording must not imply it - a reader three weeks from now reads this line and nothing else.
     message:
-      freshness.status === "healthy"
-        ? `Source health is healthy; per-source freshness healthy for ${expected} configured source(s).`
-        : "Source health is healthy.",
+      expected === 1
+        ? "Source health is healthy; the configured source was visited inside the freshness window."
+        : `Source health is healthy; all ${expected} configured sources were visited inside the freshness window.`,
   };
 }

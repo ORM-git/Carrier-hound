@@ -101,10 +101,9 @@ export function staleBaselineEntries(knownDead: string[], candidates: DeadTarget
  * The names, as GitHub workflow annotations.
  *
  * 2026-12-16: the gate went red on [DEAD-TARGET-ALERT] and could not say which boards. The names went to the step log
- * and to an alert email whose Apps Script pair is not configured, and the step log is exactly what a reader without
- * repository log access cannot open - the run list on that surface was cached to Dec 10, so even the run could not be
- * named. A red gate that names nothing is the state this gate exists to prevent. Annotations are part of the run
- * object and are readable without log access, so one line per target puts the names where they can be read.
+ * and to an alert email whose Apps Script pair is not configured, and the log is exactly what the reader on the other
+ * side cannot open - so a red gate that names nothing is the state this gate exists to prevent. Annotations are part
+ * of the run object, readable without log access, so one line per target puts the names where they can be read.
  *
  * Only the reporting changes: `dead` is what the probe found gone, `newDead` is the subset the gate already fails on,
  * so a newly dead target is an error line and a baseline entry that is still gone is a warning line. The exit code is

@@ -4,7 +4,7 @@
  * Row 46 wiring test: check-source-health.ts must call the #791 per-source
  * freshness evaluator (previously merged but unwired) and map its verdicts
  * onto the gate's exit codes (1 = degraded alert, 2 = unavailable,
- * not_configured = old behavior preserved).
+ * not_configured = unavailable).
  *
  * Usage: npx tsx scripts/test-source-health-freshness.ts  -> exit 0 on pass
  */
@@ -23,7 +23,7 @@ assert.ok(
   "script must hand the freshness verdict to decideSourceHealthGate"
 );
 assert.ok(/evaluateSourceFreshness\(/.test(src), "script must call evaluateSourceFreshness");
-assert.ok(src.includes("SOURCE_HEALTH_EXPECTED_SOURCES"), "expectedSources must come from env (opt-in)");
+assert.ok(src.includes("SOURCE_HEALTH_EXPECTED_SOURCES"), "expectedSources must come from env");
 assert.ok(src.includes("SOURCE_HEALTH_SOURCE_STALE_HOURS"), "per-source stale hours must come from env");
 
 // 2. The gate's behaviour, which is what the wiring exists to produce.
@@ -37,7 +37,8 @@ assert.equal(degradedDecision.alert?.kind, "degraded", "degraded freshness must 
 assert.ok(String(degradedDecision.error).includes("[SOURCE-HEALTH-ALERT]"), "degraded freshness must be an alert line");
 
 const unconfiguredDecision = decideSourceHealthGate({ health: healthyHealth, freshness: notConfigured, expectedSourceCount: 0 } as any);
-assert.equal(unconfiguredDecision.exitCode, 0, "not_configured keeps the old behaviour: the gate passes");
+assert.equal(unconfiguredDecision.exitCode, 2, "not_configured is unavailable, never a pass");
+assert.ok(unconfiguredDecision.error?.includes("[SOURCE-HEALTH-UNAVAILABLE] per-source freshness not_configured"));
 
 const brokenHealthDecision = decideSourceHealthGate({ health: { status: "degraded" as const, reason: "2 shards failed" }, freshness: notConfigured, expectedSourceCount: 0 } as any);
 assert.equal(brokenHealthDecision.exitCode, 1, "a failing shard is red whatever freshness says");

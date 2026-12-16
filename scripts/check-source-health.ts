@@ -22,13 +22,14 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
 const STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_STALE_HOURS) || 12; // GitHub delivers only 2-3 of the 6 daily 4h ingest slots; healthy gaps reached 11.3h (week of 2026-11-15), so 8h false-alarmed.
-// Row 46: per-source freshness (#791) wired into this gate. Opt-in: without SOURCE_HEALTH_EXPECTED_SOURCES
-// (comma-separated) the evaluator returns not_configured and the gate keeps its old behavior exactly.
+// Row 46: the production gate must have a verified comma-separated list of exact writer keys.
+// An empty list cannot turn a run green: the gate reports missing freshness configuration.
 const EXPECTED_SOURCES = (process.env.SOURCE_HEALTH_EXPECTED_SOURCES || "")
   .split(",")
   .map((s) => s.trim())
@@ -246,9 +247,18 @@ async function main() {
           reason: `No completed ingest run in the window; ${inFlight.length} run(s) still in flight, newest started ${inFlight[0].started_at}.`,
         }
       : evaluateSourceHealth(data ?? [], { maxFailuresInWindow: MAX_FAILURES_IN_WINDOW, staleAfterHours: STALE_AFTER_HOURS }, nowIso);
+  // The expected list names families, and per_source_counts is keyed by board, so the rows are rewritten to family
+  // totals before the evaluator sees them. Keys that match no configured family are reported, never guessed in.
+  const familyRuns = aggregateRunsByFamily(data ?? [], EXPECTED_SOURCES);
   const freshness = evaluateSourceFreshness(
-    data ?? [],
-    { expectedSources: EXPECTED_SOURCES, sourceStaleAfterHours: SOURCE_STALE_AFTER_HOURS },
+    familyRuns.runs,
+    {
+      expectedSources: EXPECTED_SOURCES,
+      sourceStaleAfterHours: SOURCE_STALE_AFTER_HOURS,
+      // A warning row proves the family was visited; it does not prove its fetch was clean. See the policy's comment:
+      // success-only left 36 of 37 real families unjudgeable on 2026-12-16 because a row's status is aggregate.
+      visitEvidence: "success_or_warning" as const,
+    },
     nowIso
   );
   const successGaps = evaluateSuccessGaps(data ?? [], { maxGapHours: MAX_SUCCESS_GAP_HOURS }, nowIso);
@@ -265,7 +275,17 @@ async function main() {
     maxLagHours: MAX_RADAR_LAG_HOURS,
   });
   // The record first: the verdict, its reason, the freshness judgement and the largest gap, in one machine-readable line.
-  console.log(JSON.stringify({ ...result, freshness, successGaps, radarFreshness }));
+  console.log(
+    JSON.stringify({
+      ...result,
+      freshness,
+      expectedSourceCount: EXPECTED_SOURCES.length,
+      unknownSourceKeys: familyRuns.unknownKeys.slice(0, 20),
+      unknownSourceKeyCount: familyRuns.unknownKeys.length,
+      successGaps,
+      radarFreshness,
+    })
+  );
 
   const decision = decideSourceHealthGate({
     health: result,
@@ -293,7 +313,7 @@ async function main() {
     if (dead.length) {
       console.log(`[DEAD-TARGETS] ${dead.length} enabled target(s) whose board is gone, ${knownDead.length} baseline entries.`);
       // The names, one annotation per target, so they are readable from the run object rather than only from a log
-      // a reader without log access cannot open. This changes how the reason is reported, not what fails the gate.
+      // nobody on the other side can open. This changes how the reason is reported, not what fails the gate.
       for (const annotation of deadTargetAnnotations(dead, newDead)) console.log(annotationLine(annotation));
     }
     if (stale.length) {
