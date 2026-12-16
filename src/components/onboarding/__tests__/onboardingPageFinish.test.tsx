@@ -42,6 +42,10 @@ vi.mock("@/lib/analytics/funnel", async () => ({
 }));
 vi.mock("@/config/onboarding", () => ({ isOnboardingActive: () => true, isOnboardingStep2EnabledClient: () => false }));
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+// The marker failure has to leave two traces: the log line and the analytics event. Mocked here so a regression that
+// drops the event is red instead of silently green (keeper's coverage note on #2621).
+const ph = vi.hoisted(() => ({ capture: vi.fn() }));
+vi.mock("@/lib/analytics/posthog", () => ({ phCapture: ph.capture }));
 
 import OnboardingPage from "@/app/onboarding/page";
 import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
@@ -66,6 +70,7 @@ beforeEach(() => {
   router.prefetch.mockReset();
   track.mockReset();
   vi.mocked(markAccountOnboardingCompleted).mockClear();
+  ph.capture.mockClear();
   vi.mocked(saveUserPreferences).mockClear();
 });
 afterEach(() => {
@@ -185,5 +190,58 @@ describe("Onboarding page finish", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     release(saveOk());
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+  });
+});
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("Onboarding finish does not wait on the completion marker", () => {
+  it("sends the reader to the feed while the marker write is still in flight", async () => {
+    const d = deferred();
+    vi.mocked(markAccountOnboardingCompleted).mockImplementationOnce(() => d.promise as never);
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    // the marker is still pending at this point, and it was still asked for
+    expect(markAccountOnboardingCompleted).toHaveBeenCalledTimes(1);
+    expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID);
+    d.resolve();
+  });
+
+  it("still writes the marker on the happy path", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID));
+  });
+
+  it("does not strand the reader when the marker write fails, and still reports it", async () => {
+    vi.mocked(markAccountOnboardingCompleted).mockImplementationOnce(async () => {
+      throw new Error("marker write failed");
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() =>
+      expect(errSpy).toHaveBeenCalledWith("[onboarding] completion marker failed after Finish", expect.anything())
+    );
+    // ...and the analytics event, which is the trace that survives in production.
+    await waitFor(() => expect(ph.capture).toHaveBeenCalledWith("onboarding_completion_marker_failed"));
+    errSpy.mockRestore();
   });
 });

@@ -340,7 +340,11 @@ function OnboardingPageInner() {
       // worth stranding the reader on a dead button - the answers are already saved, so it navigates either way -
       // but it is the worst outcome quietly: no demo, and a product that does not think they finished. Leave a
       // trace the next person can grep for.
-      await markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
+      // ...and it is deliberately NOT awaited: the answers are already saved above, so the reader moves on now
+      // and the marker write finishes behind them. Awaiting it here is what once left a finished reader watching
+      // a dead button for 25s when the write was slow. A failure still surfaces exactly as before - a log line
+      // and a PostHog event - it just no longer holds the page.
+      void markAccountOnboardingCompleted(createClient(), userId).catch((err) => {
         console.error("[onboarding] completion marker failed after Finish", err);
         phCapture("onboarding_completion_marker_failed");
       });
