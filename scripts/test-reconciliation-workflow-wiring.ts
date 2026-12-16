@@ -152,6 +152,8 @@ function createHealthyMockSupabase(overrides: {
   funnelProgressionHandler?: (stage: string) => { count: number | null; error: any };
   expiredPageViews?: number;
   expiredFunnelEvents?: number;
+  remoteArmRows?: any[];
+  remoteArmJobsRows?: any[];
 } = {}) {
   const jobsCount = overrides.jobsCount ?? 150;
   const jobsPublicCount = overrides.jobsPublicCount ?? 150;
@@ -170,6 +172,11 @@ function createHealthyMockSupabase(overrides: {
   const paymentOrdersRows = overrides.paymentOrdersRows ?? [
     { id: "order-paid-1", user_id: "u1", status: "paid" },
   ];
+  // Rows the remote-arm check reads back: empty in the healthy fixture, and a worldwide-scoped row with remote
+  // not true in the failing one.
+  const remoteArmRows = overrides.remoteArmRows ?? [];
+  // Rows the remote-arm check reads from `jobs` (the relation the service-key pool arm reads).
+  const remoteArmJobsRows = overrides.remoteArmJobsRows ?? [];
   const expiredPageViews = overrides.expiredPageViews ?? 0;
   const expiredFunnelEvents = overrides.expiredFunnelEvents ?? 0;
 
@@ -231,6 +238,14 @@ function createHealthyMockSupabase(overrides: {
             return createChainableQuery({ data: orderCreditsRows });
           }
           return createChainableQuery({ data: creditsBalanceRows });
+        }
+
+        if (table === "jobs") {
+          return createChainableQuery({ data: remoteArmJobsRows });
+        }
+
+        if (table === "jobs_public") {
+          return createChainableQuery({ data: remoteArmRows });
         }
 
         if (table === "subscriptions") {
@@ -296,7 +311,7 @@ async function run() {
   const runnerScriptPath = path.resolve("scripts/run-db-reconciliation.ts");
   check("run-db-reconciliation.ts script exists", fs.existsSync(runnerScriptPath));
 
-  // 4a. Healthy mock: all 9 checks pass (verifies all 5 paginated reads include valid .order())
+  // 4a. Healthy mock: all 11 checks pass (verifies every paginated read includes valid .order())
   const mockHealthySupabase: any = createHealthyMockSupabase();
 
   const healthyReport = await executeReconciliation(mockHealthySupabase);
@@ -305,7 +320,35 @@ async function run() {
   }
   check("reconciliation passes on healthy database state", healthyReport.healthy === true);
   check("healthy report has zero failed checks", healthyReport.failedChecks === 0);
-  check("report contains all 9 aggregate checks", healthyReport.totalChecks === 9);
+  check("report contains all 11 aggregate checks", healthyReport.totalChecks === 11);
+
+  // 4a-ii. Fixture: a worldwide-scoped row whose remote is not true fails the remote-arm check. This is the whole
+  // safety story for reading the arm as `remote = true`: the row would leave the pool, so the check must go red.
+  const armViolationRow = { id: "r1", remote: false, remote_scope: "worldwide", remote_eligibility: "unknown" };
+  const mockRemoteArmSupabase: any = createHealthyMockSupabase({
+    remoteArmRows: [armViolationRow],
+    remoteArmJobsRows: [armViolationRow],
+  });
+  const remoteArmReport = await executeReconciliation(mockRemoteArmSupabase);
+  const remoteArmCheck = remoteArmReport.results.find((r) => r.checkName === "jobs_remote_arm_equivalence");
+  const remoteArmViewCheck = remoteArmReport.results.find((r) => r.checkName === "jobs_public_remote_arm_equivalence");
+  check("worldwide scope with remote not true fails the remote-arm check on jobs", remoteArmCheck?.status === "FAIL");
+  check("the same row fails the check on jobs_public too, so neither relation is a blind spot", remoteArmViewCheck?.status === "FAIL");
+  check("each remote-arm check names the relation it proved", /public\.jobs\b/.test(remoteArmCheck?.description ?? "") && /public\.jobs_public\b/.test(remoteArmViewCheck?.description ?? ""));
+  check("the failing remote-arm check makes the report unhealthy", remoteArmReport.healthy === false);
+
+  const healthyArmCheck = healthyReport.results.find((r) => r.checkName === "jobs_remote_arm_equivalence");
+  const healthyArmViewCheck = healthyReport.results.find((r) => r.checkName === "jobs_public_remote_arm_equivalence");
+  check("the remote-arm check passes on the healthy fixture", healthyArmCheck?.status === "PASS");
+  check("the jobs_public remote-arm check passes on the healthy fixture", healthyArmViewCheck?.status === "PASS");
+
+  // 4a-iii. A GENUINE one-row disagreement must still redden after the confirmation re-read. The pair is read twice
+  // so a concurrent write cannot fail the check; this proves the second read does not also silence real drift.
+  const mockDriftSupabase: any = createHealthyMockSupabase({ jobsCount: 101, jobsPublicCount: 100 });
+  const driftReport = await executeReconciliation(mockDriftSupabase);
+  const driftCheck = driftReport.results.find((r) => r.checkName === "jobs_vs_jobs_public_count");
+  check("a persistent one-row disagreement still fails the parity check", driftCheck?.status === "FAIL");
+  check("and its description says the disagreement survived both reads", /disagreed on both paired reads/.test(driftCheck?.description ?? ""));
 
   // 4b. Fixture: pending/abandoned order without credits does NOT cause failure
   const mockPendingOrderSupabase: any = createHealthyMockSupabase({

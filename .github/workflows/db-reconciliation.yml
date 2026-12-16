@@ -2,7 +2,9 @@ name: Weekly Database Reconciliation Audit
 
 on:
   schedule:
-    - cron: '27 3 * * 1' # Weekly, Monday 03:27 UTC
+    - cron: '27 3 * * *' # Daily 03:27 UTC. The remote-arm equality check in this suite is what would catch a
+      # writer producing worldwide-scoped rows the feed's arm no longer serves; a weekly run leaves that
+      # exposure open for up to seven days, and a reader loses the job in the meantime.
   workflow_dispatch:
 
 permissions:
