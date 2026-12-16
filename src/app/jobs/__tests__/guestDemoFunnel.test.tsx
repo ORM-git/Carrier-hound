@@ -5,7 +5,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { fixtureJob, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
+import { fixtureJob, flush, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -70,6 +70,17 @@ function installFetch() {
 
 const demoCalls = () => fetchCalls.filter((call) => call.url.includes("/api/jobs/demo"));
 
+/**
+ * Owner, 16 Dec 2026: "view job then select catagory then demo". A bare /demo now opens the chooser, so every test
+ * that drives the tour picks a category first. The catalog the picker reads is served by the harness, so this is the
+ * real control, not a shortcut around it.
+ */
+async function pickCategory(label = /Engineering/i) {
+  const option = await screen.findByRole("option", { name: label });
+  fireEvent.click(option);
+  await flush();
+}
+
 beforeAll(() => {
   installBrowserStandIns();
 });
@@ -84,21 +95,52 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the demo's entry", () => {
-  it("opens on the tour with no category step, and mints the ten itself", async () => {
+  it("opens on the category step and mints nothing until one is picked", async () => {
     render(<JobsPage />);
 
-    // Owner, 15 Dec, verbatim: "View jobs ke baad catagory mat dikhaoo". No chooser is rendered at all.
-    expect(screen.queryByTestId("demo-category-step")).toBeNull();
+    // Owner, 16 Dec 2026: "view job then select catagory then demo" - the chooser is the demo's entry again. This
+    // reverses his 15 Dec "View jobs ke baad catagory mat dikhaoo", which is what this test used to pin.
+    expect(await screen.findByTestId("demo-category-step")).toBeTruthy();
+    expect(await screen.findByRole("option", { name: /Engineering/i })).toBeTruthy();
+    // Nothing has been minted for a screen that has nothing to show yet.
+    expect(demoCalls()).toHaveLength(0);
+
+    await pickCategory();
+
     await waitFor(() => expect(demoCalls().some((call) => call.url.startsWith("/api/jobs/demo/session"))).toBe(true));
     const session = demoCalls().find((call) => call.url.startsWith("/api/jobs/demo/session"))!;
     expect(session.init?.method).toBe("POST");
-    // The route picks the ten itself now, so the request carries no category at all.
-    expect(JSON.parse(String(session.init?.body))).toEqual({});
+    // The route still picks the ten itself, so the request carries no ids - but it does carry the category the
+    // reader just chose, which is what the pick is for.
+    expect(JSON.parse(String(session.init?.body))).toEqual({ category: "engineering" });
 
     // The tour's rows are the demo's own, not the guest feed's. A card prints its title twice at phone width, so the
     // count is not the assertion - its presence is.
     expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("demo-category-step")).toBeNull();
+  });
+
+  it("still reaches the tour when the category catalog cannot be read", async () => {
+    // The picker's list is a network read, and a failed read leaves it with nothing to click. The demo must not
+    // become a blank screen because of it: the skip control opens the tour with no category, which is what the route
+    // does when none is named.
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      fetchCalls.push({ url, init });
+      if (url.startsWith("/api/jobs/categories")) return jsonResponse({ error: "unavailable" }, false, 503);
+      if (url.startsWith("/api/jobs/demo/session")) {
+        return jsonResponse({ token: "demo-token", ids: TEN.map((job) => job.id) });
+      }
+      if (url.startsWith("/api/jobs/demo?")) return jsonResponse({ jobs: TEN });
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+
+    const skip = await screen.findByTestId("demo-category-skip");
+    fireEvent.click(skip);
+    await flush();
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
   });
 });
 
@@ -107,6 +149,7 @@ describe("the controls around the tour", () => {
     // Owner, 15 Dec: a control labelled Exit that navigates is not an exit. The post-pricing state belongs to the
     // funnel's own path (Done, or a tap on a card), not to this button.
     render(<JobsPage />);
+    await pickCategory();
     const exit = await screen.findByRole("button", { name: /^Exit$/i }, { timeout: 4000 });
     fireEvent.click(exit);
     await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
@@ -144,6 +187,8 @@ describe("ship dark", () => {
     demoRoutesLive = false;
     render(<JobsPage />);
 
+    // The fallback lives on the tour's own failure path, so the reader has to be past the chooser for it to fire.
+    await pickCategory();
     await waitFor(() => {
       expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fjobs");
     });
@@ -161,6 +206,10 @@ describe("when the demo has no rows", () => {
     }) as typeof fetch;
 
     render(<JobsPage />);
+    // This override answers 404 to everything, including the category catalog, so the chooser's own no-dead-end
+    // control is the way through - which is the path a real reader with a failed catalog read takes.
+    fireEvent.click(await screen.findByTestId("demo-category-skip"));
+    await flush();
 
     const notice = await screen.findByTestId("demo-feed-notice");
     expect(notice.textContent).toContain("No demo jobs to show just now");
@@ -185,6 +234,7 @@ describe("when the demo's budget refuses the pick", () => {
     }) as typeof fetch;
 
     render(<JobsPage />);
+    await pickCategory();
 
     const notice = await screen.findByTestId("demo-feed-notice");
     expect(notice.textContent).toContain("about 10 minutes");
@@ -210,6 +260,7 @@ describe("when the demo's budget refuses the pick", () => {
     }) as typeof fetch;
 
     render(<JobsPage />);
+    await pickCategory();
 
     const notice = await screen.findByTestId("demo-feed-notice");
     expect(notice.textContent).toContain("about 2 minutes");

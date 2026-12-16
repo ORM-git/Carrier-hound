@@ -47,6 +47,19 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 2,
     requiredSnippets: ['router.replace("/login?returnTo=/profile")'],
   },
+  // The sign-in branch (owner, 16 Dec 2026: a signed-in reader whose signup is not finished gets Sign up / View
+  // demo). All three redirects replace rather than push, so Back cannot return to a page that has just decided the
+  // reader does not belong on it: no session goes to the login door carrying the reader's own next=, a pending
+  // deletion goes to the settings state that explains it, and a finished account goes straight to the feed.
+  {
+    file: "src/app/start/page.tsx",
+    expectedCount: 3,
+    requiredSnippets: [
+      "router.replace(`/login?returnTo=",
+      'router.replace("/settings?tab=privacy&state=deletion_pending")',
+      'router.replace("/jobs")',
+    ],
+  },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop
   {
     file: "src/app/admin/layout.tsx",
