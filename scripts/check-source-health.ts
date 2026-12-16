@@ -186,6 +186,13 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
     `[DEAD-TARGETS] ${counts.failing} failing enabled target(s): ${counts.known} already in the baseline (not probed), ` +
       `${counts.probed} new. Of the new: ${counts.dead} gone (404/410), ${counts.alive} answered, ${counts.unknown} unknown or unprobed.`
   );
+  // Keep unknown targets visible without calling them dead. Use only registry IDs and probe metadata,
+  // never response bodies. An ID lets an operator check the real adapter endpoint before retiring a target.
+  for (const r of probed) {
+    if (r.outcome !== "unknown") continue;
+    const result = r.url === null ? "no_probe_endpoint" : r.status === null ? "no_http_status" : `http_${r.status}`;
+    console.log(`[DEAD-TARGET-UNKNOWN] ${JSON.stringify({ id: r.subject.id, result })}`);
+  }
   const deadIds = new Set(deadFromProbe(probed).map((s) => s.id));
   return { dead: toProbe.filter((c) => deadIds.has(c.id)), probed: counts, candidates, evidence: true };
 }

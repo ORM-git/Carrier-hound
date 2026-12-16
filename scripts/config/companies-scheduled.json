@@ -116564,13 +116564,6 @@
     "enabled": true
   },
   {
-    "id": "jazzhr-bankabc",
-    "name": "Bank ABC",
-    "type": "jazzhr",
-    "target": "bankabc",
-    "enabled": true
-  },
-  {
     "id": "jazzhr-baptisthousingseniorsliving",
     "name": "Baptist Housing Seniors Living",
     "type": "jazzhr",

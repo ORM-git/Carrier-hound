@@ -52,6 +52,14 @@ the specific API targets, not the employers. Existing jobs, the dead-target base
 It stays enabled in `companies-phase2.json` and is not in the scheduled list until it actually serves postings;
 disabling it would hide a company that is simply not hiring today.
 
+## Bank ABC JazzHR target retired 2026-12-16
+
+`jazzhr-bankabc` (`bankabc`) was removed from `companies-scheduled.json`. The gate's probe has no JazzHR URL
+and therefore did not produce a verdict. Checked by hand using the adapter's normal robots-aware fetch:
+[the JazzHR export](https://app.jazz.co/feeds/export/jobs/bankabc) returned HTTP 410 twice, and
+[the hosted board](https://bankabc.applytojob.com/apply) displayed JazzHR's inactive career-page screen.
+These checks retire the old JazzHR target, not Bank ABC as an employer.
+
 ## If one comes back
 
 Add the entry to the config it lived in with its old id, keep this line, and note the date it started answering

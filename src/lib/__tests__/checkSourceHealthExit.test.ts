@@ -302,6 +302,33 @@ describe("scripts/check-source-health.ts exit codes", () => {
     120_000
   );
 
+  it("names unprobed targets without failing the gate or treating them as dead", async () => {
+    const scheduled = JSON.parse(
+      readFileSync(path.join(repoRoot, "scripts", "config", "companies-scheduled.json"), "utf8")
+    ) as Array<{ id: string; type: string; target: string; enabled?: boolean }>;
+    const baseline = JSON.parse(
+      readFileSync(path.join(repoRoot, "scripts", "config", "dead-targets-baseline.json"), "utf8")
+    ) as { known_dead?: string[] };
+    const known = new Set((baseline.known_dead ?? []).map((id) => String(id).trim()));
+    const targets = ["careerspage", "htmllist", "jazzhr", "wpjobs"].map((type) => {
+      const target = scheduled.find((t) => t.type === type && t.enabled !== false && !known.has(t.id));
+      expect(target, `an enabled ${type} target with no gate probe endpoint`).toBeTruthy();
+      return target!;
+    });
+
+    rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+    radarDataAsOf = hoursAgo(1);
+    evidenceRows = targets.flatMap((target) => [2, 3].map((h) => ({
+      source: target.type, board: target.target, completeness_reason: "page_error", created_at: hoursAgo(h),
+    })));
+    const r = await runCli(404);
+    expect(r.code).toBe(0);
+    for (const target of targets) {
+      expect(r.stdout).toContain(`[DEAD-TARGET-UNKNOWN] ${JSON.stringify({ id: target.id, result: "no_probe_endpoint" })}`);
+    }
+    expect(r.stderr).not.toContain("[DEAD-TARGET-ALERT]");
+  }, 120_000);
+
   it(
     "a board that recovers, and a baseline that is only advice, leave the run green with a notice",
     async () => {
