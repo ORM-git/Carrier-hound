@@ -24,6 +24,7 @@ import { useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { logoCandidatesFor } from '@/components/CompanyLogo';
 import { startBootDeadline } from './bootDeadline';
+import { closestEventTarget } from '@/lib/dom/closestEventTarget';
 
 export function useCmGlobe(
   rootRef: React.RefObject<HTMLElement | null>,
@@ -642,9 +643,9 @@ on(qEl, 'blur', onQelBlur);
 /* ---------- keyboard ---------- */
 const onKeydown = e => {
   if (e.key === 'Escape') { if (sel >= 0) closeSheet(); else if (app.classList.contains('list')) $('#lmMap').click(); return; }
-  if (e.target.closest && e.target.closest('input')) return;
+  if (closestEventTarget(e.target, 'input')) return;
   const map = { ArrowLeft: [0, 12], ArrowRight: [0, -12], ArrowUp: [8, 0], ArrowDown: [-8, 0] }[e.key];
-  if (map && !e.target.closest('.sheet,.board,.chips,.tabs')) { e.preventDefault(); stopTour(); idle = 0; tgt.lat = clamp(tgt.lat + map[0], -60, 72); tgt.lon += map[1]; follow = 5; }
+  if (map && !closestEventTarget(e.target, '.sheet,.board,.chips,.tabs')) { e.preventDefault(); stopTour(); idle = 0; tgt.lat = clamp(tgt.lat + map[0], -60, 72); tgt.lon += map[1]; follow = 5; }
   if (e.key === '+' || e.key === '=') tgt.zoom = clamp(tgt.zoom * 0.8, zMin, 1.6);
   if (e.key === '-') tgt.zoom = clamp(tgt.zoom * 1.25, zMin, 1.6);
 };

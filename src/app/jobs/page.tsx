@@ -1,6 +1,7 @@
 "use client";
 
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
+import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
 import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import { openingsByCard } from "@/lib/jobs/openingsByCard";
@@ -2529,8 +2530,9 @@ function JobsPageInner() {
     };
     const onWheel = (event: WheelEvent) => { if (event.deltaY > 0) armFromInput(); };
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (event.repeat || target?.closest("input,textarea,select,[contenteditable=true]")) return;
+      // event.target is not always an Element: a keydown dispatched on the document arrives with target = document,
+      // which has no closest, and reading it threw an unhandled TypeError for real readers (Sentry CAREERMONKE-7).
+      if (event.repeat || isTextFieldEventTarget(event.target)) return;
       if (["End", "PageDown", "ArrowDown", " "].includes(event.key)) armFromInput();
     };
     const onTouchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? null; };
