@@ -276,8 +276,13 @@ async function runSuite() {
   {
     const RAW_X = "raw-company-x-6f1d2c9e-uuid";
     const RAW_Y = "raw-company-y-0a7b44d1-uuid";
+    // jobs.id is a uuid column, and the search route now answers an id that is not UUID-shaped with its definitive
+    // not-found marker before any masking runs (malformedIdIsNotAServerError.test.ts). A fixture id therefore has to
+    // be a real UUID, or these cases stop exercising the masking they exist for. One fixed uuid per fixture, with the
+    // fixture's index kept in the last group so the assertions below can still tell the companies apart.
+    const jobId = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
     const mk = (i: number, rawId: string | null, company: string) => ({
-      id: `grp-job-${i}`,
+      id: jobId(i),
       title: `Engineer ${i}`,
       company,
       company_id: rawId,
@@ -384,12 +389,13 @@ async function runSuite() {
         const leakedRaw = rawIds.filter((id) => text.includes(id));
         check2f(leakedRaw.length === 0, `2f-3 [${which}] no raw company id appears anywhere in the guest payload`, `[${which}] raw company ids leaked in guest payload: ${leakedRaw.join(",")}`);
 
-        const xJobs = jobs.filter((j) => /^Engineer \d+$/.test(j.title) && j.id.startsWith("grp-job-") && Number(j.id.split("-")[2]) < 12);
-        const yJobs = jobs.filter((j) => Number(j.id.split("-")[2]) >= 100 && Number(j.id.split("-")[2]) < 112);
+        const fixtureIndex = (j: any) => Number(String(j.id).split("-").pop());
+        const xJobs = jobs.filter((j) => /^Engineer \d+$/.test(j.title) && fixtureIndex(j) < 12);
+        const yJobs = jobs.filter((j) => fixtureIndex(j) >= 100 && fixtureIndex(j) < 112);
         check2f(xJobs.length > 0 && xJobs.every((j) => j.companyGroupId === expectedX), `2f-4 [${which}] same company shares one companyGroupId (HMAC of the real id)`, `[${which}] company X jobs do not share the expected companyGroupId`);
         check2f(yJobs.length > 0 && yJobs.every((j) => j.companyGroupId === expectedY) && expectedX !== expectedY, `2f-5 [${which}] different companies get different companyGroupIds`, `[${which}] company Y group ids wrong`);
 
-        const noIdJob = jobs.find((j) => j.id === "grp-job-300");
+        const noIdJob = jobs.find((j) => j.id === jobId(300));
         check2f(!noIdJob || noIdJob.companyGroupId === null, `2f-6 [${which}] job without company_id gets companyGroupId null`, `[${which}] null company_id did not map to null`);
 
         const top30 = jobs.slice(0, 30);
@@ -408,7 +414,7 @@ async function runSuite() {
         check2f(maskBroken === 0, `2f-9 [${which}] company name, salary, applyUrl, description and logo stay masked`, `[${which}] ${maskBroken} guest jobs lost masking`);
 
         // Single-job path
-        const single = await guestSingle(which, "grp-job-0");
+        const single = await guestSingle(which, jobId(0));
         const sj = JSON.parse(single.text).jobs?.[0];
         check2f(single.status === 200 && !!sj && !("companyId" in sj) && !("company_id" in sj) && sj.companyGroupId === expectedX && !rawIds.some((id) => single.text.includes(id)), `2f-10 [${which}] single-job guest response has companyGroupId and no raw company id`, `[${which}] single-job guest response leaks or lacks companyGroupId`);
         check2f(sj?.company === "Verified Employer" && sj?.applyUrl === "" && sj?.salary === "", `2f-11 [${which}] single-job masking unchanged`, `[${which}] single-job masking changed`);
@@ -421,10 +427,10 @@ async function runSuite() {
         );
         const json = await res.json();
         const proJobs: any[] = json.jobs || [];
-        const xPro = proJobs.find((j) => j.id === "grp-job-0");
+        const xPro = proJobs.find((j) => j.id === jobId(0));
         check2f(json.isPro === true && !!xPro && xPro.company_id === RAW_X && xPro.companyId === RAW_X && !("companyGroupId" in xPro) && xPro.company === "Real Company X", "2f-12 Pro list response unchanged (real company_id/companyId/name, no companyGroupId)", "Pro list response changed");
         const sres = await searchGet(
-          new Request("http://localhost:3000/api/jobs/search?id=grp-job-0", { method: "GET", headers: { Authorization: "Bearer pro-user-token" } })
+          new Request(`http://localhost:3000/api/jobs/search?id=${jobId(0)}`, { method: "GET", headers: { Authorization: "Bearer pro-user-token" } })
         );
         const spro = (await sres.json()).jobs?.[0];
         check2f(!!spro && spro.company_id === RAW_X && spro.companyId === RAW_X && !("companyGroupId" in spro), "2f-13 Pro single response unchanged", "Pro single response changed");
@@ -436,7 +442,7 @@ async function runSuite() {
         try {
           for (const which of ["next", "netlify"] as const) {
             const list = await guestList(which);
-            const single = await guestSingle(which, "grp-job-0");
+            const single = await guestSingle(which, jobId(0));
             check2f(
               list.status === 503 && single.status === 503 && !rawIds.some((id) => list.text.includes(id) || single.text.includes(id)),
               `2f-14 [${which}] missing COMPANY_GROUP_ID_SECRET fails closed with 503 and no company ids`,

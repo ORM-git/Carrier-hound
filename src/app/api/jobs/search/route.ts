@@ -1,4 +1,5 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
+import { UUID_REGEX } from "@/lib/pagination/cursor";
 import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
@@ -288,6 +289,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const idParam = searchParams.get("id");
     if (idParam) {
       const cleanId = sanitizeSearchQuery(idParam).trim();
+      // An id that is not a UUID cannot name a row: jobs.id is a uuid column, so asking the database for one is a query
+      // error, and this path answered that error as 503 "degraded" (measured 17 Dec on build bf6a53a0d144:
+      // /api/jobs/search?id=not-a-uuid, 503 in 3.1s). A 503 tells the page to try again, so a reader who arrived with a
+      // truncated or hand-edited link sat in a retry loop for a job that cannot exist. Answer the definitive marker
+      // instead - the same shape the route already uses for an id it read and did not find.
+      if (!UUID_REGEX.test(cleanId)) {
+        return NextResponse.json({
+          jobs: [], totalCount: 0, hasNextPage: false, hasMore: false, nextCursor: null,
+          jobLookup: "not-found",
+        });
+      }
       // description is read server-side for the experience chip and never returned (the response sets description: "").
       const singleColumns = (isPro && hasServiceKey)
         ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
