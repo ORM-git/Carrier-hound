@@ -50,6 +50,29 @@ policy guard - and neither was a behaviour break.
    rows from 68.07 to 50.00. A one-line change to which table is read would have been a live score
    change on real rows, and nothing in the diff would have looked like one.
 
+7. **A guard is only real if something exercises it.** A guard, a flag or a hit test is load-bearing -
+   if it is wrong, the change looks fixed and is not. Reasoning about what the state should be is not
+   evidence of what it is. Trace it to the code that produces the state, in the same read.
+
+   Trace the writer. When the load-bearing part of a claim is a guard, trace it to the code that
+   sets the value the guard reads. If that trace is not in the code in hand, the claim is unverified
+   rather than established. On 16 Dec a hidden-dot guard was described as a width/height check. That
+   is true of a pin that was never placed and false of a pin that has gone behind the globe: the
+   renderer skips a far-side pin without moving it, so it keeps a real, non-zero box at a stale spot.
+   The guard was fine; the description of it was not, and the description was what got repeated.
+
+   Trace the binder, not only the handler. A hit test argued to run before the DOM path was right
+   about which handler would decide and wrong about whether the event reaches it. The pixel belonged
+   to a sibling overlay above the stage, not to anything inside it, so the pointerup bound on the
+   stage never fired and no drawer opened with or without the fix. Which handler decides is a
+   different question from whether it runs.
+
+   Prove the test exercises it. Remove the guard and confirm the named test reddens. If nothing
+   reddens, the test describes the guard rather than exercising it, and it will keep passing through
+   the regression it was written to catch.
+
+   Both cases are from 16 Dec on the globe hit test, #2579.
+
 ## Signals that look like evidence, and are not
 
 The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
