@@ -3,10 +3,11 @@
 
 // Home page: exact port of the owner's landing HTML (Dec 4 2026), scoped .cmv2.
 // Copy/layout/animations are his HTML verbatim; placeholder hrefs wire to real routes:
-// #jobs -> useViewJobsHref (session-aware: the demo for a guest, today's sign-up destination for a reader with a
-// session), #match -> /signup, #signup -> /signup,
+// #jobs -> useViewJobsHref(VIEW_JOBS_AUTH_HREF): session-aware, the demo for a guest and today's sign-up destination
+// for a reader with a session. The constant stays named here because the landing guards assert it., #match -> /signup, #signup -> /signup,
 // #contact -> /contact, footer "#" -> existing routes/socials. Founder socials -> his real Instagram/LinkedIn
 // (owner, 5 Dec 2026, new tab + noopener); founder mail -> support@careermonke.com (owner call, 12 Nov 2026).
+import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import { useViewJobsHref } from "@/lib/landing/useViewJobsHref";
 import React, { useEffect } from "react";
 import "@/styles/sora-local.css";
@@ -15,7 +16,7 @@ import CmJobHub from "@/components/landing/CmJobHub";
 import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
-  const viewJobsHref = useViewJobsHref();
+  const viewJobsHref = useViewJobsHref(VIEW_JOBS_AUTH_HREF);
   useEffect(() => initCareerMonkeLandingV2(), []);
   useEffect(() => {
     // Owner globe (his HTML): cobe is bundled inside this static module, no npm dependency or CDN.

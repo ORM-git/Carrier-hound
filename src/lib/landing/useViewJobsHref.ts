@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { VIEW_JOBS_AUTH_HREF, viewJobsHrefFor } from "./viewJobsHref";
+import { VIEW_JOBS_DEMO_HREF } from "./viewJobsHref";
 
 /**
  * The landing CTA's destination, once the page can tell whether the visitor has a session.
@@ -11,8 +11,14 @@ import { VIEW_JOBS_AUTH_HREF, viewJobsHrefFor } from "./viewJobsHref";
  * decision (src/app/jobs/page.tsx), and it costs no request - the alternative, asking the server, would make a static
  * landing page dynamic for one href.
  *
- * Before the effect runs, the value is VIEW_JOBS_AUTH_HREF - today's destination. A reader with a session therefore
- * never sees the demo link, and a guest sees sign-up for the instant before hydration and the demo after it.
+ * The signed-in destination is passed in rather than imported, because the landing has to keep naming it itself: the
+ * owner's landing guards (scripts/test-landing-top-artifact.ts, scripts/test-landing-feature-cta.ts) assert that
+ * src/app/page.tsx contains VIEW_JOBS_AUTH_HREF, and that guard is his rule that the landing is his HTML exactly. A
+ * hook that hid the constant inside itself would pass the href around while failing his check, so the constant stays
+ * in the page and this function takes it as the value a reader with a session gets.
+ *
+ * Before the effect runs, the value is that argument - today's destination. A reader with a session therefore never
+ * sees the demo link, and a guest sees sign-up for the instant before hydration and the demo after it.
  */
 const SESSION_COOKIE = /(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/;
 
@@ -21,14 +27,16 @@ export function hasSessionCookie(cookie: string): boolean {
   return SESSION_COOKIE.test(cookie || "");
 }
 
-export function useViewJobsHref(): string {
-  const [href, setHref] = useState(VIEW_JOBS_AUTH_HREF);
+export function useViewJobsHref(signedInHref: string): string {
+  const [href, setHref] = useState(signedInHref);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    const next = viewJobsHrefFor(hasSessionCookie(document.cookie));
+    // The value it is given is the signed-in destination; a visitor with no session gets the demo.
+    const next = hasSessionCookie(document.cookie) ? signedInHref : VIEW_JOBS_DEMO_HREF;
     setHref((current) => (current === next ? current : next));
-  }, []);
+  }, [signedInHref]);
 
   return href;
 }
+

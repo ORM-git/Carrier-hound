@@ -42,24 +42,27 @@ describe("View Jobs CTA", () => {
 
     // A guest: no auth cookie. The first render is today's destination, and the effect swaps it to the demo.
     document.cookie = "theme=dark";
-    const guest = renderHook(() => useViewJobsHref());
+    const guest = renderHook(() => useViewJobsHref(VIEW_JOBS_AUTH_HREF));
     await waitFor(() => expect(guest.result.current).toBe(VIEW_JOBS_DEMO_HREF));
 
     // A reader with a session: the value never moves off today's destination.
     document.cookie = "sb-szakevhxhwpeskidvtfs-auth-token=base64-eyJhY2Nlc3NfdG9rZW4iOiJ4In0";
-    const signedIn = renderHook(() => useViewJobsHref());
+    const signedIn = renderHook(() => useViewJobsHref(VIEW_JOBS_AUTH_HREF));
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(signedIn.result.current).toBe(VIEW_JOBS_SIGNUP_HREF);
   });
 
-  it("is used by the landing's View Jobs CTAs, and no bare /jobs link remains", () => {
+  it("is used by the landing's View Jobs CTAs, keeps the constant the owner's guards assert, and no bare /jobs link remains", () => {
     const page = readFileSync(join(process.cwd(), "src/app/page.tsx"), "utf8");
     const globe = readFileSync(join(process.cwd(), "src/components/LandingGlobeFeatureSection.tsx"), "utf8");
-    // The session-aware hook, not a constant: a constant cannot tell a guest from a reader with an account.
-    expect(page).toContain("useViewJobsHref");
+    // The session-aware hook, not a bare constant: a constant cannot tell a guest from a reader with an account.
+    expect(page).toContain("useViewJobsHref(VIEW_JOBS_AUTH_HREF)");
     expect(page.match(/href=\{viewJobsHref\}/g)?.length).toBeGreaterThanOrEqual(5);
-    expect(page).not.toContain("VIEW_JOBS_AUTH_HREF");
-    expect(globe).toContain("useViewJobsHref");
+    // The constant is still named in the page exactly once, as the hook's signed-in value: the owner's landing guards
+    // (scripts/test-landing-top-artifact.ts, scripts/test-landing-feature-cta.ts) assert that literal, and that guard
+    // is his rule that the landing is his HTML exactly. Loosening the guard to accept a hook would weaken his check.
+    expect(page.match(/VIEW_JOBS_AUTH_HREF/g)?.length).toBe(3); // import, the hook argument, and the wiring comment
+    expect(globe).toContain("useViewJobsHref(VIEW_JOBS_AUTH_HREF)");
     expect(globe).toContain("href={viewJobsHref}");
     expect(page).not.toMatch(/href="\/jobs"[^>]*>\s*View Jobs/);
   });

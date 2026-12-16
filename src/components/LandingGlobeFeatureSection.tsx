@@ -1,5 +1,6 @@
 "use client";
 
+import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import { useViewJobsHref } from "@/lib/landing/useViewJobsHref";
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useDailyJobsCount } from "@/lib/api/stats";
@@ -77,7 +78,7 @@ function diffAngle(from: number, to: number): number {
 export default function LandingGlobeFeatureSection() {
   // Session-aware, like the landing page's own CTAs: a guest goes to the demo, a reader with a session to today's
   // destination.
-  const viewJobsHref = useViewJobsHref();
+  const viewJobsHref = useViewJobsHref(VIEW_JOBS_AUTH_HREF);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
