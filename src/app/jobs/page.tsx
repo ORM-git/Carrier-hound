@@ -129,6 +129,7 @@ import {
   demoFlagsFor,
   demoReturnHref,
   isDemoRoute,
+  markDemoSeen,
   parseDemoQuery,
   resolveDemoArrival,
   type DemoEntry,
@@ -776,6 +777,12 @@ function JobsPageInner() {
     setDemoPhase(takenOnce ? "post_pricing" : phase);
     setDemoResolved(true);
   }, [demo]);
+
+  // The reader has made the demo's choice, so /start stops offering them the demo again (owner, 16 Dec 2026). One
+  // place, keyed on the phase, so every way into the tour records it - the category click and a URL that names one.
+  useEffect(() => {
+    if (demo && demoPhase === "tour") markDemoSeen();
+  }, [demo, demoPhase]);
 
   // Owner, 16 Dec 2026: the demo opens on the category chooser again, and nothing is minted until one is picked, so
   // the session route is not called from a screen that has nothing to show yet.

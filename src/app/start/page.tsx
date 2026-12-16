@@ -17,10 +17,11 @@
  * comes back to /settings, not to the feed.
  */
 
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getProAccessStatus } from "@/lib/billing/subscription";
+import { hasSeenDemo } from "@/lib/demo/demoFunnel";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -79,6 +80,14 @@ export default function StartPage() {
         if (plan?.isPro) {
           setPhase("complete");
           router.replace(`/onboarding?next=${encodeURIComponent(returnTo)}`);
+          return;
+        }
+        // Owner, 16 Dec 2026: after the demo, a reader goes straight to signup. The choice below is only for someone
+        // who has not been through the demo - a reader who has already seen it is continued to the same destination the
+        // Sign up button would take them to, and is never offered the demo a second time.
+        if (hasSeenDemo()) {
+          setPhase("complete");
+          router.replace(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
           return;
         }
         setPhase("choose");
