@@ -254,6 +254,25 @@ function isMissingTombstoneTable(error: any): boolean {
 }
 
 /** Onboarding URL that carries an already-validated destination for afterwards. */
+/**
+ * Where an account that has NOT finished onboarding is sent after signing in or signing up.
+ *
+ * Owner, 16 Dec 2026: signup, then PAYMENT, then onboarding and resume - "payment ke baad hi unka preference lena abse
+ * ... sign up ke baad Nhii". The middleware already applies that rule at the login door and at the auth callback, and
+ * /start is where it lands: it sends a paid reader on to onboarding and an unpaid one to the Sign up / View demo
+ * choice. This function is the same rule for the one path that never asked - the client-side navigation out of
+ * /auth/callback, which is how a brand-new signup arrives. Before this, that path went straight to /onboarding, so a
+ * signed-up unpaid reader saw the preferences screen before paying: exactly the report from his own laptop on PC.
+ *
+ * /start decides between paid and unpaid itself (src/app/start/page.tsx), so this cannot disagree with the middleware,
+ * and the reader's destination rides along as `next` so payment and onboarding hand them back where they were going.
+ */
+export function startRedirectFor(destination: string): string {
+  const safeDestination = getValidReturnUrl(destination);
+  if (safeDestination === "/start" || safeDestination.startsWith("/start?")) return safeDestination;
+  return `/start?next=${encodeURIComponent(safeDestination)}`;
+}
+
 export function onboardingRedirectFor(destination: string): string {
   const safeDestination = getValidReturnUrl(destination);
   if (safeDestination === "/onboarding" || safeDestination.startsWith("/onboarding?")) return safeDestination;
@@ -270,7 +289,7 @@ export async function resolvePostAuthDestination(
   destination: string
 ): Promise<string> {
   const safeDestination = getValidReturnUrl(destination);
-  if (!userId) return onboardingRedirectFor(safeDestination);
+  if (!userId) return startRedirectFor(safeDestination);
 
   // In browser, use authenticated server-side status contract to inspect deletion markers
   // under server authority and respect tombstone table RLS permissions (42501).
@@ -280,7 +299,7 @@ export async function resolvePostAuthDestination(
       const token = sessionRes?.data?.session?.access_token;
       if (!token) {
         log.warn("No session token available for browser status lookup; failing closed to onboarding");
-        return onboardingRedirectFor(safeDestination);
+        return startRedirectFor(safeDestination);
       }
       const res = await fetch("/api/account/status", {
         headers: { Authorization: `Bearer ${token}` },
@@ -290,18 +309,21 @@ export async function resolvePostAuthDestination(
         if (status.deletionPending) {
           return "/settings?tab=privacy&state=deletion_pending";
         }
-        return status.onboardingCompleted ? safeDestination : onboardingRedirectFor(safeDestination);
+        // The line a brand-new signup actually takes: /auth/callback calls this in the browser, and until 16 Dec it
+        // returned onboarding for every unfinished account without ever asking about payment - which is how the
+        // preferences screen rendered before the paywall. /start decides paid vs unpaid from here.
+        return status.onboardingCompleted ? safeDestination : startRedirectFor(safeDestination);
       }
       log.warn("Server status check returned non-200 in browser; failing closed to onboarding", { status: res.status });
-      return onboardingRedirectFor(safeDestination);
+      return startRedirectFor(safeDestination);
     } catch (err) {
       log.warn("Browser status lookup failed or threw; failing closed to onboarding", { error: err });
-      return onboardingRedirectFor(safeDestination);
+      return startRedirectFor(safeDestination);
     }
   }
 
   const completed = await checkAccountOnboardingCompleted(supabase, userId);
-  return completed ? safeDestination : onboardingRedirectFor(safeDestination);
+  return completed ? safeDestination : startRedirectFor(safeDestination);
 }
 
 /**

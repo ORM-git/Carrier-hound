@@ -304,7 +304,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
       mountAt("/auth/callback?code=c1&returnTo=%2Fjobs%2Fsaved");
       await settle();
       expect(mockReplace).toHaveBeenCalledTimes(1);
-      expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs%2Fsaved");
+      expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs%2Fsaved");
     });
 
     it(`${provider} PKCE: a completed account keeps its destination`, async () => {
@@ -325,7 +325,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     mockExchangeCodeForSession.mockResolvedValueOnce({ data: { session: session(user.id) }, error: null });
     mountAt("/auth/callback?code=c3");
     await settle();
-    expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs");
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs");
     expect(fakeDb.rowsOf("profiles")).toEqual([]); // login never writes completion
   });
 
@@ -334,7 +334,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     mockExchangeCodeForSession.mockResolvedValueOnce({ data: { session: session(user.id) }, error: null });
     mountAt("/auth/callback?code=c4&returnTo=%2F%2Fevil.example");
     await settle();
-    expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs");
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs");
   });
 
   it("Google PKCE: a NEW account that has not accepted the Terms goes to the accept page first, returnTo kept", async () => {
@@ -396,7 +396,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     act(() => listener("TOKEN_REFRESHED", session(user.id)));
     await settle();
     expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs");
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs");
   });
 
   it("existing-session fallback: a fresh identity goes to onboarding, a completed one to its destination", async () => {
@@ -404,7 +404,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     mockGetSession.mockResolvedValueOnce({ data: { session: session(fresh.id) } });
     mountAt("/auth/callback?returnTo=%2Fprofile");
     await settle();
-    expect(mockReplace).toHaveBeenLastCalledWith("/onboarding?next=%2Fprofile");
+    expect(mockReplace).toHaveBeenLastCalledWith("/start?next=%2Fprofile");
 
     act(() => root!.unmount());
     root = null;
@@ -430,7 +430,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
     });
     await settle();
     expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs");
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs");
   });
 
   it("unmount while the onboarding check is pending: no navigation", async () => {
@@ -497,7 +497,7 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
       expect(mockReplace).not.toHaveBeenCalled();
       await advance(10_000);
       expect(mockReplace).toHaveBeenCalledTimes(1);
-      expect(mockReplace).toHaveBeenCalledWith("/onboarding?next=%2Fjobs%2Fsaved");
+      expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs%2Fsaved");
       expect(errorState()).toBeFalsy();
     });
 

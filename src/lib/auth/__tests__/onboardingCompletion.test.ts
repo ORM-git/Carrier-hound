@@ -80,8 +80,10 @@ describe("checkAccountOnboardingCompleted", () => {
     seedCompletedAccount(db, "u-delete-pending");
     db.insert("deleted_account_tombstones", { user_id: "u-delete-pending" });
     expect(await checkAccountOnboardingCompleted(db.client, "u-delete-pending")).toBe(false);
+    // Owner's order, 16 Dec: an unfinished account goes to /start, which sends a paid reader on to onboarding and an
+    // unpaid one to the Sign up / View demo choice. The destination still rides along as `next`.
     expect(await resolvePostAuthDestination(db.client, "u-delete-pending", "/jobs?q=remote")).toBe(
-      "/onboarding?next=%2Fjobs%3Fq%3Dremote"
+      "/start?next=%2Fjobs%3Fq%3Dremote"
     );
   });
 
@@ -155,18 +157,61 @@ describe("checkAccountOnboardingCompleted", () => {
 });
 
 describe("resolvePostAuthDestination / onboardingRedirectFor", () => {
-  it("completed keeps destination; not completed goes to onboarding with next kept", async () => {
+  // The path a brand-new signup actually takes: /auth/callback calls this in the browser, and the 200 branch is the
+  // one it lands in. Nothing covered it before - the three fail-closed branches were tested, so a patch could reroute
+  // those and leave the real one returning onboarding, which is exactly what the keeper caught on 16 Dec.
+  it("a 200 unfinished status in the browser goes through /start, not onboarding", async () => {
+    const realWindow = (globalThis as any).window;
+    const realFetch = (globalThis as any).fetch;
+    (globalThis as any).window = { location: { href: "https://careermonke.com/auth/callback" } };
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ onboardingCompleted: false, deletionPending: false }),
+    });
+    try {
+      const client = { auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } };
+      expect(await resolvePostAuthDestination(client, "fresh", "/jobs?id=job-1")).toBe(
+        "/start?next=%2Fjobs%3Fid%3Djob-1"
+      );
+    } finally {
+      (globalThis as any).window = realWindow;
+      (globalThis as any).fetch = realFetch;
+    }
+  });
+
+  it("a 200 completed status in the browser keeps the destination", async () => {
+    const realWindow = (globalThis as any).window;
+    const realFetch = (globalThis as any).fetch;
+    (globalThis as any).window = { location: { href: "https://careermonke.com/auth/callback" } };
+    (globalThis as any).fetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ onboardingCompleted: true, deletionPending: false }),
+    });
+    try {
+      const client = { auth: { getSession: async () => ({ data: { session: { access_token: "t" } } }) } };
+      expect(await resolvePostAuthDestination(client, "done", "/jobs?id=job-1")).toBe("/jobs?id=job-1");
+    } finally {
+      (globalThis as any).window = realWindow;
+      (globalThis as any).fetch = realFetch;
+    }
+  });
+
+  it("completed keeps destination; not completed goes through /start with next kept", async () => {
     const db = createFakeSupabase();
     seedCompletedAccount(db, "done");
     expect(await resolvePostAuthDestination(db.client, "done", "/jobs/saved?x=1")).toBe("/jobs/saved?x=1");
+    // /start, not /onboarding: payment comes before preferences (owner, 16 Dec 2026), and /start is where that rule
+    // already lives. It decides paid vs unpaid, and the reader's destination travels as its own `next`.
     expect(await resolvePostAuthDestination(db.client, "fresh", "/jobs/saved?x=1")).toBe(
-      "/onboarding?next=%2Fjobs%2Fsaved%3Fx%3D1"
+      "/start?next=%2Fjobs%2Fsaved%3Fx%3D1"
     );
   });
 
-  it("unknown user id goes to onboarding; an onboarding destination is not nested", async () => {
+  it("unknown user id goes through /start; a /start destination is not nested", async () => {
     const db = createFakeSupabase();
-    expect(await resolvePostAuthDestination(db.client, undefined, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, undefined, "/jobs")).toBe("/start?next=%2Fjobs");
     expect(onboardingRedirectFor("/onboarding?next=%2Fprofile")).toBe("/onboarding?next=%2Fprofile");
     expect(onboardingRedirectFor("/onboarding")).toBe("/onboarding");
   });

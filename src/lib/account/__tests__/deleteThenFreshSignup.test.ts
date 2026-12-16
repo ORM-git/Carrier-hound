@@ -55,7 +55,7 @@ describe("account deletion contract", () => {
     expect(db.calls).not.toContain("auth.deleteUser");
     expect(db.hasUser(user.id)).toBe(true);
     expect(db.rowsOf("deleted_account_tombstones")).toHaveLength(1);
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
   });
 
   it("profiles cleanup failure is reported, not swallowed", async () => {
@@ -81,8 +81,8 @@ describe("account deletion contract", () => {
     expect(body.success).toBe(false);
     expect(body.error).toContain("storage.resumes");
     expect(db.calls).not.toContain("auth.deleteUser");
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
   });
 
   it("subscription reconcile writes only real subscriptions columns (no top-level canceled_at)", async () => {
@@ -134,7 +134,7 @@ describe("account deletion contract", () => {
       expect(result.body.success).toBe(false);
       expect(db.hasUser(user.id)).toBe(true);
       expect(db.rowsOf("deleted_account_tombstones")).toHaveLength(1);
-      expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+      expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
     });
   }
 
@@ -171,7 +171,7 @@ describe("account deletion contract", () => {
     expect(db.hasUser(user.id)).toBe(true);
     expect(db.rowsOf("deleted_account_tombstones")).toHaveLength(1);
     // Same identity signs in again: no profiles marker, soft-deleted rows ignored, nothing written.
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
     expect(db.rowsOf("profiles")).toEqual([]);
   });
 });
@@ -191,7 +191,7 @@ describe("delete -> fresh sign-up with the same email (stateful local stub)", ()
       const fresh = db.signUp(email); // signup stays allowed after deletion
       expect(fresh.id).not.toBe(old.id);
       expect(await resolvePostAuthDestination(db.client, fresh.id, "/jobs/saved")).toBe(
-        "/onboarding?next=%2Fjobs%2Fsaved"
+        "/start?next=%2Fjobs%2Fsaved"
       );
       expect(await resolvePostAuthDestination(db.client, bystander.id, "/jobs/saved")).toBe("/jobs/saved");
       // Old soft-deleted rows stay for the retention window; login never restores or marks completion.
@@ -219,7 +219,7 @@ describe("delete -> fresh sign-up with the same email (stateful local stub)", ()
     expect(db.rowsOf("deleted_account_tombstones")).toHaveLength(0);
 
     // Step 3: Account can now proceed cleanly to onboarding
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
   });
 
   it("A1 regression: interrupted deletion with surviving profile resets profile on cancel and enforces fresh onboarding", async () => {
@@ -244,7 +244,7 @@ describe("delete -> fresh sign-up with the same email (stateful local stub)", ()
     expect(db.rowsOf("profiles")).toEqual([]);
     const completed = await checkAccountOnboardingCompleted(db.client, user.id);
     expect(completed).toBe(false);
-    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/onboarding?next=%2Fjobs");
+    expect(await resolvePostAuthDestination(db.client, user.id, "/jobs")).toBe("/start?next=%2Fjobs");
   });
 
   it("A2 regression: partial delete then cancel allows fresh onboarding save with readable fresh preferences", async () => {
@@ -406,7 +406,7 @@ describe("delete -> fresh sign-up with the same email (stateful local stub)", ()
         },
       };
       const dest = await resolvePostAuthDestination(fakeClient as any, "user-browser-test", "/jobs");
-      expect(dest).toBe("/onboarding?next=%2Fjobs");
+      expect(dest).toBe("/start?next=%2Fjobs");
     } finally {
       if (originalWindow === undefined) {
         delete (globalThis as any).window;
@@ -451,7 +451,7 @@ describe("delete -> fresh sign-up with the same email (stateful local stub)", ()
 
       // Completed profile + pending tombstone hidden by 42501 + status fetch throws => must return /onboarding, not /jobs
       const dest = await resolvePostAuthDestination(client as any, user.id, "/jobs");
-      expect(dest).toBe("/onboarding?next=%2Fjobs");
+      expect(dest).toBe("/start?next=%2Fjobs");
     } finally {
       if (originalWindow === undefined) {
         delete (globalThis as any).window;
