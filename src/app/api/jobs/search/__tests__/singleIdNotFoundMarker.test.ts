@@ -12,13 +12,16 @@ vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
     const run = () => {
-      const data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
+      const data = (state.tables[table] || []).filter((r) =>
+        filters.every(([c, v]) => (Array.isArray(v) ? v.includes(r[c]) : r[c] === v)));
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any) => Promise.resolve(run()).then(res);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        // The single-id read is a batch read with one id now (ids=), so the route asks with `in`, not `eq`.
+        if (prop === "in") return (c: string, v: unknown[]) => (filters.push([c, v]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
         return () => b;
       },

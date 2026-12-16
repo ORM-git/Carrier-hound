@@ -41,7 +41,7 @@ import TrackerMatchBadge from "@/components/matcher/TrackerMatchBadge";
 import ProLockScreen from "@/components/billing/ProLockScreen";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
-import { getLiveJobById, type LiveJob } from "@/lib/jobs/service";
+import { getLiveJobsByIds, type LiveJob } from "@/lib/jobs/service";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
 
@@ -129,21 +129,17 @@ export default function TrackerPage() {
     const ids = applications.map((a) => a.jobId).filter((id): id is string => Boolean(id)).slice(0, TRACKER_BADGE_JOB_LIMIT);
     if (ids.length === 0) return;
     let cancelled = false;
-    Promise.allSettled(ids.map(async (id) => ({ id, job: await getLiveJobById(id, isPro) }))).then((results) => {
+    // One bounded batch read for the whole page, not one request per row: the row mapping inside getLiveJobsByIds is
+    // the single read's own, so a badge still prints the server's number and nothing here re-derives one.
+    getLiveJobsByIds(ids).then((updates) => {
       if (cancelled) return;
-      const updates: Record<string, LiveJob> = {};
-      for (const res of results) {
-        // Every live row, not only the scored ones: the card prints the company and title from it too.
-        if (res.status === "fulfilled" && res.value.job) {
-          updates[res.value.id] = res.value.job;
-        }
-      }
+      // Every live row, not only the scored ones: the card prints the company and title from it too.
       if (Object.keys(updates).length > 0) setJobRows((prev) => ({ ...prev, ...updates }));
     });
     return () => {
       cancelled = true;
     };
-  }, [applications, isPro]);
+  }, [applications]);
 
   // Company and title come from the live row when the tracker has one for that job id: a saved copy keeps
   // the name it had at save time, so a masked or renamed employer would stay wrong for ever. The stored
