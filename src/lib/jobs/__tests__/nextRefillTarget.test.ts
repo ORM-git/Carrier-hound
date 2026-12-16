@@ -21,15 +21,27 @@ describe("nextRefillTarget", () => {
     expect(nextRefillTarget({ ...base, gesturePages: CEILING })).toBeNull();
   });
 
-  it("needs two decisions with no new card before it escapes, and stops at the ceiling", () => {
-    expect(nextRefillTarget({ ...base, cardlessPages: 1 })).toBeNull();
-    expect(nextRefillTarget({ ...base, cardlessPages: 2 })).toBe(base.loaded + 1);
-    expect(nextRefillTarget({ ...base, cardlessPages: 2, gesturePages: CEILING })).toBeNull();
+  // Owner, 16 Dec, via main: the cardless gate is the AUTOMATIC path's rule, not the reader's. A gesture spends its
+  // page whether the pages have been rendering cards or not - the feed that renders half of what it fetches is exactly
+  // the one where that counter never reached two (measured: 205 ids fetched, 106 cards rendered).
+  it("a reader's gesture spends its page whatever the pages rendered, and still stops at the ceiling", () => {
+    expect(nextRefillTarget({ ...base, cardlessPages: 0 })).toBe(base.loaded + 1);
+    expect(nextRefillTarget({ ...base, cardlessPages: 1 })).toBe(base.loaded + 1);
+    expect(nextRefillTarget({ ...base, cardlessPages: 0, gesturePages: CEILING })).toBeNull();
   });
 
-  it("does not escape on the loader's own warm-up, only on an unspent reader gesture", () => {
-    // The bounded look-ahead keeps its exact numbers while nobody is touching the page.
-    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false })).toBeNull();
+  it("the automatic path keeps the yield rule: two decisions with no new card, and never past the ceiling", () => {
+    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false, cardlessPages: 1 })).toBeNull();
+    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false, cardlessPages: 2 })).toBe(base.loaded + 1);
+    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false, cardlessPages: 2, gesturePages: CEILING })).toBeNull();
+  });
+
+  it("the loader's own warm-up does not escape while the pages are rendering cards", () => {
+    // The bounded look-ahead keeps its exact numbers while nobody is touching the page AND cards are arriving: the
+    // automatic escape needs two decisions in a row that rendered nothing (owner, 16 Dec, via main - the gate belongs
+    // to that path, and the call site now passes `false` for it instead of the literal `true` it used to).
+    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false, cardlessPages: 0 })).toBeNull();
+    expect(nextRefillTarget({ ...base, gestureEscapeAllowed: false, cardlessPages: 1 })).toBeNull();
   });
 
   it("never asks for a page when the server says there is no next page", () => {

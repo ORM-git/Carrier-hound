@@ -112,9 +112,16 @@ export function refillTarget(loaded: number, reached: number): number | null {
  * fetched rows never survive the filter - the loader runs PREFETCH_PAGES ahead of what rendered and `refillTarget`
  * returns null, which used to stop both automatic paths for good.
  *
- * The escape is bounded by YIELD, not by a number: one extra page per reader gesture, at most `ceiling` per gesture,
- * and never once two consecutive pages have added nothing. A filter that is merely selective keeps pulling; one that
- * has run dry ends.
+ * Two escapes, and the difference between them is who is asking (owner, 16 Dec, via main):
+ *
+ * - A READER'S GESTURE always spends one page while the server says there is more, at most `ceiling` per gesture. It
+ *   used to be gated on `cardlessPages >= 2` as well, and that gate is what refused the reader it was written for: on a
+ *   feed that renders about HALF of what it fetches - measured, 205 ids fetched against 106 cards rendered on a Mumbai
+ *   filter - every page renders a handful of cards, the counter resets on every decision, and the escape could never
+ *   fire for the sentinel or for the reader's own scroll. The counter is the wrong signal for a gesture: the reader
+ *   asking is the signal.
+ * - The AUTOMATIC path keeps the yield rule it has always had: it may only escape after two consecutive decisions that
+ *   rendered nothing, and never otherwise. A filter that is merely selective keeps pulling; one that has run dry ends.
  */
 export function nextRefillTarget(args: {
   loaded: number;
@@ -133,11 +140,12 @@ export function nextRefillTarget(args: {
   if (!args.hasNextPage) return null;
   const normal = refillTarget(args.loaded, args.reached);
   if (normal !== null) return normal;
-  if (!args.gestureEscapeAllowed) return null;
-  // Two decisions in a row with no new card rendered: one empty decision is a slow page, two is a feed that is
-  // swallowing rows.
-  if (args.cardlessPages < 2) return null;
   if (args.gesturePages >= args.ceiling) return null;
+  // The reader asked: one page, whatever the pages have been rendering.
+  if (args.gestureEscapeAllowed) return args.loaded + 1;
+  // Nobody asked: two decisions in a row with no new card rendered - one empty decision is a slow page, two is a feed
+  // that is swallowing rows - and never past the ceiling.
+  if (args.cardlessPages < 2) return null;
   return args.loaded + 1;
 }
 
