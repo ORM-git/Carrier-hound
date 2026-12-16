@@ -619,6 +619,24 @@ function applyFeedTailKeyset<T>(query: T, anchor: { at: string | null; id: strin
   );
 }
 
+/**
+ * The browser's Supabase access token, or undefined when there is no session (a guest, or a server render).
+ *
+ * Read before the pool decision, because that decision is now partly the session's: a reader who has a session never
+ * gets their feed from the public view (see shouldUseServer below).
+ */
+async function readBrowserSessionToken(): Promise<string | undefined> {
+  // No `typeof window` guard: the client is what knows whether there is a session, and outside the browser creating
+  // it either throws (no cookies, no env) or answers null. Both land on undefined, which is the guest answer.
+  try {
+    const supabase = createClient();
+    const { data: { session } } = await supabase.auth.getSession();
+    return session?.access_token;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobsResult> {
   // One reference instant per response: every score and revision below is computed at it.
   const scoredAt = Date.now();
@@ -727,21 +745,34 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     effectiveDatePosted ||
     isRequiredYearsRangeActive(requiredYears)
   );
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
+  // A reader with a session never gets their feed from the public pool below, and this is the condition that used to
+  // send them there. The pool reads `jobs_public`, the masked public view: it selects no company column at all (the
+  // view returns the literal "Verified Employer"), no description, no skills and no salary, so every row it yields is
+  // masked by construction, and the only thing that unmasks a page is a SECOND request (the batch Pro unlock). When
+  // that second request does not land - a slow or failed subscription read, a 401/403, a dropped connection - the
+  // reader's own feed renders a whole page of masked cards, all carrying one identical fallback score, while the same
+  // session's API answers real company names (owner report, 16 Dec: twice in ten minutes, signed in with a Pro badge
+  // in the header; the masked block was exactly one pool page of 25 cards).
+  //
+  // A reader with a resume and no filters was the one shape that reached the pool (candidate + relevance terms + no
+  // filters left the condition false), which is the ordinary For You reader - the reader the bug was reported by. The
+  // route ranks and scores that reader server-side and resolves the entitlement itself, in one request, so the pool
+  // buys nothing there and costs correctness. Guests keep the pool: the masked set is what a guest is supposed to see,
+  // and there is no session to resolve.
+  const browserSessionToken = await readBrowserSessionToken();
+  const signedInHere = Boolean(browserSessionToken);
+  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (signedInHere || hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
   // Why the preview list below is being served *instead of* the search the reader asked for. Null on the ordinary
   // preview path (a guest browsing with no server): there the list is the answer, not a fallback. A failure sets it,
   // and the list then renders with the notice above it rather than passing itself off as the reader's search.
   let previewFallback: "preview-fallback" | null = null;
   if (shouldUseServer) {
     try {
-      let token: string | undefined;
-      try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        token = session?.access_token;
-      } catch {
-        // Unauthenticated guest or testing environment
-      }
+      // The session was read once above, because the pool decision needs it. Reuse that token, and give a read that
+      // came back empty one more chance here: a cold load's session can land between the two reads, and this request
+      // is the one that has to carry it.
+      let token: string | undefined = browserSessionToken;
+      if (!token) token = await readBrowserSessionToken();
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
