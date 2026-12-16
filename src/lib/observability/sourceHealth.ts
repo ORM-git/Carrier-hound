@@ -735,11 +735,26 @@ export function evaluateSourceHealth(
 export interface SourceFreshnessPolicy {
   expectedSources?: string[] | null;
   sourceStaleAfterHours: number;
+  /**
+   * Which rows can prove a source was visited.
+   *
+   * "success_only" (the default, kept as the strict mode) counts a source as fresh only from a status "success" row.
+   * "success_or_warning" also counts a usable count in a status "warning" row.
+   *
+   * The 2026-12-16 replay of 50 real rows is why the second mode exists: 41 of them were "warning" because some source
+   * in that shard warned, and a row records no per-family status, so under success-only 36 of 37 families read
+   * insufficient_evidence at 24h while every family had been visited within 9.9h. The row status is aggregate; a
+   * family's key in a warning row proves the family was visited, not that its own fetch was clean. "failed" and
+   * "interrupted" rows stay non-evidence in both modes.
+   */
+  visitEvidence?: "success_only" | "success_or_warning";
 }
 
 export interface SourceFreshnessResult {
   status: "not_configured" | "invalid" | "healthy" | "degraded" | "insufficient_evidence";
   referenceTime: string;
+  /** The newest row that proved this source was visited. Named for the strict mode it was written for; under
+   *  visitEvidence "success_or_warning" it is the newest visit evidence, which may be a warning row. */
   staleSources: Array<{ source: string; lastSuccessAt: string }>;
   neverSeenSources: string[];
   unknownSources: string[];
@@ -793,7 +808,9 @@ export function evaluateSourceFreshness(
     for (const [source, count] of Array.from(entries)) {
       seen.add(source);
       const validCount = typeof count === "number" && Number.isFinite(count) && count >= 0;
-      if (run.status === "success" && validCount && Number.isFinite(at) && at <= ref) {
+      const provesVisit =
+        run.status === "success" || (policy.visitEvidence === "success_or_warning" && run.status === "warning");
+      if (provesVisit && validCount && Number.isFinite(at) && at <= ref) {
         lastSuccess.set(source, Math.max(lastSuccess.get(source) ?? -Infinity, at));
       } else {
         noteAmbiguous(source, at);

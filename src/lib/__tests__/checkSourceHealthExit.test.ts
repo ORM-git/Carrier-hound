@@ -57,14 +57,14 @@ const wholeCycle = (id: string, h: number): Row[] =>
     started_at: hoursAgo(h),
     finished_at: hoursAgo(h),
     status: "success",
-    per_source_counts: { coverage: { cycle_id: id, shard_id, expected_shards: 2 } },
+    per_source_counts: { "fixture-board": 0, coverage: { cycle_id: id, shard_id, expected_shards: 2 } },
   }));
 
 /**
  * Runs the CLI as the cron does. `probeStatus` installs the vendor fetch stub (fixtures/deadTargetProbeStub.cjs), so
  * the dead-target probe answers that status instead of calling the board's API.
  */
-function runCli(probeStatus?: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function runCli(probeStatus?: number, expectedSources = "fixture-board"): Promise<{ code: number | null; stdout: string; stderr: string }> {
   const preload = probeStatus ? ["-r", path.join(repoRoot, "src", "lib", "__tests__", "fixtures", "deadTargetProbeStub.cjs")] : [];
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [...preload, "-r", "tsx", CLI], {
@@ -78,9 +78,8 @@ function runCli(probeStatus?: number): Promise<{ code: number | null; stdout: st
         // The radar read goes to this file's server, never to careermonke.com.
         SOURCE_HEALTH_RADAR_URL: `${baseUrl}/api/radar`,
         SOURCE_HEALTH_MAX_RADAR_LAG_HOURS: "6",
-        // Freshness deliberately unconfigured, as the cron workflow runs it: it passes neither source list nor
-        // mail settings, so an alert here is an attempt that ends in a notice, never a delivery.
-        SOURCE_HEALTH_EXPECTED_SOURCES: "",
+        // Fixtures cover a real zero-count success. Leave mail unconfigured: the test never sends.
+        SOURCE_HEALTH_EXPECTED_SOURCES: expectedSources,
         DEAD_TARGET_PROBE_STUB_STATUS: probeStatus ? String(probeStatus) : "",
         SOURCE_HEALTH_STALE_HOURS: "24",
         APPS_SCRIPT_MAIL_URL: "",
@@ -188,12 +187,21 @@ describe("scripts/check-source-health.ts exit codes", () => {
       rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
       radarDataAsOf = hoursAgo(1);
       const r = await runCli();
-      expect(r.stdout).toContain("Source health is healthy.");
+      expect(r.stdout).toContain("Source health is healthy; the configured source was visited inside the freshness window.");
       expect(r.stdout).not.toContain("::notice::source-health incomplete");
       expect(r.code).toBe(0);
     },
     120_000
   );
+
+  it("a missing source list never passes even with healthy cycle and radar evidence", async () => {
+    rows = [...wholeCycle("ok-new", 1), ...wholeCycle("ok-old", 5)];
+    radarDataAsOf = hoursAgo(1);
+    const r = await runCli(undefined, "");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("[SOURCE-HEALTH-UNAVAILABLE] per-source freshness not_configured");
+    expect(r.stdout).not.toContain("Source health is healthy");
+  }, 120_000);
 
   it(
     "a radar payload six hours behind the newest ingest exits 1, even with healthy ingest",
@@ -295,6 +303,10 @@ describe("scripts/check-source-health.ts exit codes", () => {
       const r = await runCli(404);
       expect(r.stderr).toContain("[DEAD-TARGET-ALERT]");
       expect(r.stderr).toContain(target!.id);
+      // The name in the annotation list, not only in the log: that list is readable without log access.
+      expect(r.stdout).toContain(
+        `::error::[DEAD-TARGET-ALERT] newly dead enabled target: ${target!.id} (greenhouse/${target!.target}) - 2 failed fetches`
+      );
       expect(r.code).toBe(1);
       // The probe really ran: the stub answered 404 for this board, so the gate judged a dead board, not an empty read.
       expect(r.stdout).toContain("[DEAD-TARGETS] 1 enabled target(s) whose board is gone");
@@ -349,9 +361,11 @@ describe("scripts/check-source-health.ts exit codes", () => {
       ];
       const r = await runCli(404);
       expect(r.code).toBe(0);
-      expect(r.stdout).toContain("Source health is healthy.");
+      expect(r.stdout).toContain("Source health is healthy; the configured source was visited inside the freshness window.");
       expect(r.stdout).toContain("::notice::[DEAD-TARGET-BASELINE]");
       expect(r.stderr).not.toContain("[DEAD-TARGET-ALERT]");
+      // Nothing is gone, so nothing is annotated: a gate that always annotates would not read as a signal.
+      expect(r.stdout).not.toContain("::error::[DEAD-TARGET-ALERT]");
     },
     120_000
   );
