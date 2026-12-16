@@ -950,6 +950,35 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.hasNextPage).toBe(true);
   });
 
+  it("a timed-out continuation keeps the cursor the client asks with, not only the promise", async () => {
+    // Owner, 16 Dec, from the live 71-card stop: a page whose continuation timed out came back with hasNextPage true and
+    // NO cursor, and the rows it carried were the ones the reader already had. hasNextPage true with nothing to ask with
+    // is the one state a client cannot act on - it can neither continue nor honestly end. The two decisions are made in
+    // different places, which is how they came apart: the degraded override restores the promise at the response, and the
+    // stuck-walk rule drops the cursor. A failed read is not evidence of no progress, so the cursor the client sent is
+    // handed back and the next press is a retry.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+
+    state.jobQueries = 0;
+    state.poolQueries = 0;
+    state.hangJobsQueryNo = 2;   // the continuation read never answers
+    state.failJobsQueryNo = 3;   // and the retry fails too
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
+    // The pair, asserted together because either one alone is the bug: a promise with no way to ask, or a cursor with
+    // no promise.
+    expect(body.hasNextPage).toBe(true);
+    expect(body.nextCursor).toBe(firstBody.nextCursor);
+  });
+
   const emptyContinuation = async () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
     process.env.TIER_CONTINUATION_ENABLED = "true";
@@ -978,6 +1007,10 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs).toHaveLength(0);
     // A read that did not answer is not evidence of the end.
     expect(body.hasNextPage).toBe(true);
+    // This page already hands the reader's cursor back, which is the pre-existing treatment for a failed filling read
+    // (tailFailed is in the same exemption). Pinned so the 16 Dec change is visibly a widening of an existing rule rather
+    // than a new one: before it, a continuation timeout was the only failed read that LOST the cursor.
+    expect(body.nextCursor).toBeTruthy();
   });
 
   it("a genuinely exhausted pool still ends cleanly, with the end state the page already has", async () => {
