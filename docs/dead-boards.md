@@ -27,6 +27,20 @@ new target dies is `scripts/check-source-health.ts` (row 35).
 `companies-scheduled.json` too. The other six were only in `companies-phase2.json`, which the scheduled run does not
 read.
 
+## Removed 2026-12-16 after Source Health Monitoring flagged them
+
+The scheduled gate saw repeated failed fetches and a 404 for each board. A fresh check using the scraper's
+robots-aware fetch returned HTTP 404 on both the gate probe URL and the adapter's normal list URL. This retires
+the specific API targets, not the employers. Existing jobs, the dead-target baseline, and gate settings are unchanged.
+
+| Slug | Id it had | Config it was removed from | Type | Status seen |
+| --- | --- | --- | --- | --- |
+| `payabli` | `ashby-payabli` | `companies-scheduled.json` | ashby | 404 |
+| `rollstack` | `ashby-rollstack` | `companies-scheduled.json` | ashby | 404 |
+| `drivewealth` | `greenhouse-drivewealth` | `companies-scheduled.json` | greenhouse | 404 |
+| `drivewealth` | `drivewealth` | `companies-phase2.json` | greenhouse | 404 on the same board token |
+| `goodwin` | `greenhouse-goodwin` | `companies-scheduled.json` | greenhouse | 404 |
+
 ## Re-homed, not removed (the board answers on another host)
 
 | Slug | Id | Was | Now | Status seen 2026-12-16 |
