@@ -9,16 +9,21 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 afterEach(() => __setFeedNoCountForTests(null));
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const preds: Array<(r: any) => boolean> = [];
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
+    // The open card's own by-id read of its company mark is not a pool query (owner, 16 Dec). It is counted in
+    // jobQueries, which is what the failure-injection indices use, and excluded from poolQueries, which is the
+    // assertion that still fails if the route ever issues a second real pool read.
+    let isOpenCardRead = false;
     const run = () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
+        if (!isOpenCardRead) state.poolQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
       }
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
@@ -37,7 +42,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -91,6 +96,7 @@ beforeEach(() => {
   // This file pins the continuation POOL. The ladder is off here so the two mechanisms cannot fill the same page.
   process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
+  state.poolQueries = 0;
   state.failJobsQueryNo = 0;
   const jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US];
   state.tables = {
@@ -104,7 +110,10 @@ describe("flag off (default)", () => {
   it("matched list only, one pool query, body shape unchanged", async () => {
     const { body } = await call();
     expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
-    expect(state.jobQueries).toBe(1);
+    // One pool query, plus the open card's own by-id read of its mark (owner, 16 Dec). poolQueries is what still
+    // fails if a second real pool read appears.
+    expect(state.jobQueries).toBe(2);
+    expect(state.poolQueries, "exactly one pool query").toBe(1);
     // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path. Nothing else is added.
     // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a clock, not a body-shape change.
     // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;

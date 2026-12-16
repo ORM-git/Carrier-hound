@@ -204,6 +204,12 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
     expect(ids(body)).toEqual(ALL);
     const jobs = byId(body);
     const e = EXPECT[tier];
+    // Owner, 16 Dec: a signed-in Free reader's recommended page 1 carries exactly one open card. It is pinned here -
+    // exactly one row, marked comp_masked: false - and every other row in every cell keeps the masked contract below.
+    const openedIds = tier === "free" && route === "recommended"
+      ? ALL.filter((id) => jobs[id].comp_masked === false)
+      : [];
+    if (tier === "free" && route === "recommended") expect(openedIds, "exactly one open card on page 1").toHaveLength(1);
     for (const id of [IDA, IDC]) expect(jobs[id].salary).toBe(e.salaryPresent);
     for (const k of SALARY_KEYS) expect(jobs[IDB][k] || "", `absent salary ${k} is never invented`).toBe("");
     if (tier === "guest") for (const id of ALL) expect(jobs[id].salary_display ?? null).toBeNull();
@@ -213,6 +219,12 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
         expect(j.company).toMatch(/qxid Corp$/);
         expect(j.companyId).toMatch(/^co-/);
         expect(j.applyUrl).toMatch(/^https:\/\/jobs\./);
+      } else if (openedIds.includes(id)) {
+        // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
+        expect(j.company).toMatch(/qxid Corp$/);
+        expect(j.companyId).toMatch(/^co-/);
+        expect(j.companyGroupId).toMatch(/^[0-9a-f]{12}$/);
+        expect(j.applyUrl).toBe("");
       } else {
         expect(j.company).toBe("Verified Employer");
         expect(j.companyId ?? j.company_id ?? null).toBeNull();
@@ -256,8 +268,14 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // scoreBasis (13 Dec) is the same score's own provenance - it says whether the number was computed, absent or a
     // zero - so it belongs in the allowance by the rule above, not as a new exemption.
     const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis"];
+    // Owner, 16 Dec: on the recommended feed the Free reader's one open card carries identity a guest's row cannot,
+    // so those keys are dropped for that row only - and the row is pinned to be exactly one and to be the open one.
+    const openFreeIds = route === "recommended" ? ALL.filter((id) => f[id].comp_masked === false) : [];
+    if (route === "recommended") expect(openFreeIds, "exactly one open card on page 1").toHaveLength(1);
+    const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked"];
     for (const id of ALL) {
-      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS]));
+      const allow = route === "recommended" && openFreeIds.includes(id) ? OPEN_KEYS : [];
+      expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
     }
@@ -265,14 +283,36 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
 
   it.each(TIERS)("%s: search and recommended agree on salary, employer and group id for each job", async (tier) => {
     const [s, r] = [byId((await ROUTES.search(tier)).body), byId((await ROUTES.recommended(tier)).body)];
-    for (const id of ALL) for (const k of ["salary", "company", "companyId", "companyGroupId", "applyUrl"]) expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
+    // Owner, 16 Dec: on the recommended feed a Free reader's one open card names its employer where search masks it.
+    // That row is pinned to be exactly one, and every other row and every other key still agrees with search.
+    const openOnRecommended = tier === "free" ? ALL.filter((id) => r[id].comp_masked === false) : [];
+    if (tier === "free") expect(openOnRecommended, "exactly one open card on page 1").toHaveLength(1);
+    for (const id of ALL) for (const k of ["salary", "company", "companyId", "companyGroupId", "applyUrl"]) {
+      if (tier === "free" && openOnRecommended.includes(id) && (k === "company" || k === "companyId")) {
+        expect(r[id][k], `${tier} ${id} ${k} is the open card, so it differs from the masked search row`).not.toEqual(s[id][k]);
+        continue;
+      }
+      expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
+    }
   });
 });
 
 const CONSTRAINT_QS = { excludeTitle: "Platform", includeCompany: ["Acmeqxid Corp", "Borealqxid Corp"], excludeCompany: "Borealqxid Corp", datePosted: "24h" };
 describe("A3 row 47: no employer identity reaches guest or Free bodies", () => {
   it.each(CELLS.filter(([, t]) => t !== "pro"))("%s / %s, plain and with every saved-feed param", async (route, tier) => {
-    for (const qs of [{}, CONSTRAINT_QS]) expect(identityLeaks((await ROUTES[route](tier, qs)).body)).toEqual([]);
+    for (const qs of [{}, CONSTRAINT_QS]) {
+      const body = (await ROUTES[route](tier, qs)).body;
+      const open = (body.jobs ?? []).filter((j: any) => j.comp_masked === false);
+      if (route === "recommended" && tier === "free") {
+        // Owner, 16 Dec: the open card is the one place an employer identity may appear on this feed. It is pinned to
+        // exactly one row whenever the page carries rows, and the detector still runs over every other row.
+        expect(open.length, "exactly one open card on page 1").toBe((body.jobs ?? []).length > 0 ? 1 : 0);
+        expect(identityLeaks({ jobs: open }), "the open card is where the identity is allowed to appear").not.toEqual([]);
+        expect(identityLeaks({ ...body, jobs: (body.jobs ?? []).filter((j: any) => j.comp_masked !== false) })).toEqual([]);
+      } else {
+        expect(identityLeaks(body)).toEqual([]);
+      }
+    }
   });
   it.each(ROUTE_NAMES)("Pro control on %s: the detector fires", async (route) => {
     expect(identityLeaks((await ROUTES[route]("pro")).body).length).toBeGreaterThan(0);

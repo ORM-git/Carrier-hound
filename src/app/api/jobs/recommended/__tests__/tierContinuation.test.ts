@@ -12,7 +12,7 @@ import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 const state = vi.hoisted(() => ({
-  tables: {} as Record<string, any[]>, jobQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
+  tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0, hangJobsQueryNo: 0,
   // A jobs read that answers late, so the route's own "is the strict pool slow" arithmetic can be exercised.
   slowJobsQueryNo: 0, slowMs: 0, failJobsFrom: 0,
 }));
@@ -22,9 +22,13 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
+    // The open card's own by-id read of its mark is not a pool query (owner, 16 Dec). It counts in jobQueries, which
+    // the failure-injection indices use, and not in poolQueries, which is what still fails on a second real pool read.
+    let isOpenCardRead = false;
     const run = () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
+        if (!isOpenCardRead) state.poolQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
         // Every read from here on fails. Owner, 17 Dec: a case about "the read that fills this page did not answer" should
         // not encode WHICH read that is - the rung read gained a retry, which shifted the count, and the case then passed
@@ -56,7 +60,7 @@ vi.mock("@supabase/supabase-js", () => {
             return settled.then(res, rej);
           };
         }
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -165,6 +169,7 @@ beforeAll(async () => {
 beforeEach(() => {
   process.env.TIER_CONTINUATION_ENABLED = "false";
   state.jobQueries = 0;
+  state.poolQueries = 0;
   state.failJobsQueryNo = 0;
   state.hangJobsQueryNo = 0;
   state.slowJobsQueryNo = 0;
@@ -184,11 +189,14 @@ describe("ladder off: an explicit false only", () => {
     for (const v of ["false", "0", "off", "no"]) {
       process.env.TIER_CONTINUATION_ENABLED = v;
       state.jobQueries = 0;
+    state.poolQueries = 0;
       const { status, body } = await call();
       expect(status).toBe(200);
       expect(ids(body).sort()).toEqual(["t0-known", "t0-unknown"]);
       expect(body.totalCount).toBeNull(); // FEED_NO_COUNT: rows below carry the claim, no total is reported
-      expect(state.jobQueries).toBe(1);
+      // One pool query plus the open card's by-id read; poolQueries is the count that still catches a second pool read.
+      expect(state.jobQueries).toBe(2);
+      expect(state.poolQueries, "exactly one pool query").toBe(1);
       // The paging contract (QA live, 11 Dec): hasNextPage is present and boolean on every path, so the feed page can
       // read it as evidence instead of getting undefined. Nothing else is added when the flag is off.
       // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
@@ -211,6 +219,7 @@ describe("ladder on without an env var", () => {
     for (const v of [undefined, "", "1", "TRUE", "yes"]) {
       if (v === undefined) delete process.env.TIER_CONTINUATION_ENABLED; else process.env.TIER_CONTINUATION_ENABLED = v;
       state.jobQueries = 0;
+    state.poolQueries = 0;
       const { body } = await call();
       expect(state.jobQueries).toBeGreaterThan(1);
       for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).not.toContain("category");
@@ -897,6 +906,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(firstBody.nextCursor).toBeTruthy();
 
     state.jobQueries = 0;
+    state.poolQueries = 0;
     state.hangJobsQueryNo = 2;   // the continuation read itself never answers
     state.slowJobsQueryNo = 3;   // the retry takes 2s: only the fallback budget can hold it
     state.slowMs = 2000;
@@ -922,6 +932,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(firstBody.nextCursor).toBeTruthy();
 
     state.jobQueries = 0;
+    state.poolQueries = 0;
     state.hangJobsQueryNo = 2;   // the continuation read never answers
     state.failJobsQueryNo = 3;   // and the retry fails
     const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
@@ -950,6 +961,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     // Nothing left below the anchor: the strict continuation finds no rows, so the tail read is the one that decides.
     state.tables = { ...state.tables, jobs: rows.slice(0, 25), jobs_public: rows.slice(0, 25) };
     state.jobQueries = 0;
+    state.poolQueries = 0;
     return firstBody.nextCursor as string;
   };
 

@@ -51,7 +51,7 @@ vi.mock("@supabase/supabase-js", () => {
         return (res: any, rej: any) =>
           (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
       }
-        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -184,7 +184,9 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
     state.jobQueries = [];
     const second = await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
+    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
     expect(second).toEqual(first);
   });
   it("1000.3 bumping RANKING_POOL_VERSION forces a new key (miss), then hits again", async () => {
@@ -197,7 +199,9 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     expect(new Set(state.redisCalls.filter((c) => c.startsWith("set ")).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
     state.jobQueries = [];
     await call();
-    expect(state.jobQueries).toEqual(["by-id"]);
+    // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
+    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
   });
   it("1000.4 flip back (both off): no cache calls and the flag-off body", async () => {
     const off = JSON.stringify(await call());
