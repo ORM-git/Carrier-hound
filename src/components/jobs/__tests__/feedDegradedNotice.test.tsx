@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Owner, 14 Dec: a degraded page must say which fallback it is. The deadline fallback is not a widened search,
-// it is an unranked page with no scores and no salary, and it must say so and offer the retry.
+// it is an unranked page, and it must say so and offer the retry. Owner, 16 Dec: it may not say a field is missing
+// unless it is - the deadline answer scores every card it serves and carries salary for a Pro reader.
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -14,10 +15,22 @@ describe("the line above a degraded list", () => {
     render(<FeedDegradedNotice reason="deadline-fallback" onRetry={onRetry} />);
 
     expect(screen.getByTestId("feed-degraded-deadline").textContent).toMatch(/could not be ranked in time/i);
-    expect(screen.getByTestId("feed-degraded-deadline").textContent).toMatch(/scores and salary are missing/i);
+    expect(screen.getByTestId("feed-degraded-deadline").textContent).toMatch(/recent jobs instead/i);
     expect(screen.queryByText(/wider than your filters/i)).toBeNull();
     fireEvent.click(screen.getByTestId("feed-degraded-retry"));
     expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("never claims a score or a salary is missing on the deadline page, because neither is", () => {
+    // Owner, 16 Dec, the pin: the deadline answer stamps a score on every row it serves (route.test.ts counts them)
+    // and a Pro reader's rows carry salary on the same page. The sentence this replaces said "Scores and salary are
+    // missing on this page" over cards that had both, which is a false statement about our own output. If a later
+    // change takes either away, the page may say so again - but only with a sentence that is true.
+    render(<FeedDegradedNotice reason="deadline-fallback" />);
+    const text = screen.getByTestId("feed-degraded-deadline").textContent || "";
+    expect(text).not.toMatch(/score/i);
+    expect(text).not.toMatch(/salary/i);
+    expect(text).not.toMatch(/missing/i);
   });
 
   it("keeps the widened-set sentence for the pool fallback", () => {

@@ -1504,6 +1504,96 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    // Owner, 16 Dec: "Score q nhi dikh rahe". The deadline answer is the one page that used to decide how many cards
+    // it could show a number for, and it decided wrong twice: it served ten scored cards where the request asked for
+    // twenty-five, and when its answers were missing it served the whole page with no number on any card.
+    it("a deadline page serves a number on every card, at the page size the request asked for", async () => {
+      // Measured, not assumed: 25 rows of the display score cost 6.35ms against 3.07ms for ten, at 500, 4,000 and
+      // 12,000-character descriptions (20 reps each). Scoring was never what the ten-row cap was buying.
+      state.tables.candidate_profiles = [{
+        user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+        skills: ["React", "TypeScript", "Node.js", "CSS"], headline: "Senior Frontend Developer",
+        location: "Bhubaneswar, India", experience_json: [], education_json: [],
+      }];
+      process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=deadline-scores", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.jobs.length).toBe(25);
+        for (const job of body.jobs) {
+          expect(typeof job.matchScore).toBe("number");
+        }
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+        delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+      }
+    }, 25000);
+
+    it("the deadline answer resolves the answers itself when the pre-pool group never finished", async () => {
+      // The reader's own reads are the thing that ran out of time: the entitlement read hangs, so the handler never
+      // reaches the point where it hands its answers over, and the one-minute cache is cold on a fresh isolate. Before
+      // this the page went out with every card unscored, for a reader whose resume the route could have read.
+      state.tables.candidate_profiles = [{
+        user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+        skills: ["React", "TypeScript", "Node.js", "CSS"], headline: "Senior Frontend Developer",
+        location: "Bhubaneswar, India", experience_json: [], education_json: [],
+      }];
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try { Promise.resolve((t as any).then(onF, onR)).then(res2, rej2); } catch (e) { rej2(e); }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      let jobQueries = 0;
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if (table === "subscriptions") return hang(builder);
+          if ((table === "jobs" || table === "jobs_public") && jobQueries++ < 1) return hang(builder);
+          return builder;
+        },
+      };
+      process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=deadline-answers-read", "tok-pro-with-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.jobs.length).toBe(25);
+        expect(body.jobs.filter((job: any) => typeof job.matchScore === "number").length).toBe(25);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+        delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+      }
+    }, 25000);
+
     it("a city filter survives the deadline path, and the header names what it could not carry", async () => {
       // Measured live on a Pro session with Location = San Francisco: the deadline answer served a Front Desk
       // Coordinator in New York and an SDR in New York, on roughly one load in three, because that read was built from
