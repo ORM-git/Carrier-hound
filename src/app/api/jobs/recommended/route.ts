@@ -1884,7 +1884,15 @@ async function getHandler(
     // zero jobs and painted "Couldn't load jobs" over rows that did exist. Those rows ship unscored instead, and the
     // page marks the answer as wider than the filters (owner, 13 Dec: no error page, and never a silent substitution).
     const relaxedFallbackPool = degradedReason === "pool-timeout-fallback" || degradedReason === "pool-timeout";
+    // JS-side split of the pool cost (owner, 16 Dec). The database answers this read in single-digit ms on the new
+    // index, so the remaining ~630-730ms of a pool miss is what the handler does with 1,000 rows: rank them, cap them
+    // per company, order and slice. `rankcap` is that pass; `compose` (below) is ordering, the tail append and the
+    // slice; `hydrate` is the Pro unlock batch; `pool`/`strict` are the arm read, and they INCLUDE JSON parsing
+    // because supabase-js parses inside the call - receive and parse cannot be separated from here. Serialisation
+    // happens after this handler returns and is not measured by any of them.
+    let rankCapMs = 0;
     const rankPool = (candidateJobs: any[], tierAnswers: OnboardingAnswers) => {
+      const rankStart = Date.now();
       // Owner, 11 Dec: with an explicit category the reader has already stated what they want, so the profile's
       // role/field gate must not reject the rows inside it. rankContinuation is exactly that relaxation - the hard
       // filters (seniority, country, salary, work model) stay, only the "is this your field" gate is dropped - which
@@ -1909,7 +1917,9 @@ async function getHandler(
       // rankJobsByRecommendation), and a second score gate here dropped rows that had passed it.
       const qualifyingJobs = rankedJobs;
 
-      return capJobsPerCompany(qualifyingJobs, 3, 30);
+      const capped = capJobsPerCompany(qualifyingJobs, 3, 30);
+      rankCapMs += Date.now() - rankStart;
+      return capped;
     };
     // dbPaging: the rows ARE the page (DB order, newest first); one extra probe row only tells hasNextPage.
     const dbPageRows: any[] = dbPaging ? (rawJobs || []).slice(0, pageSize) : [];
@@ -2458,6 +2468,7 @@ async function getHandler(
     // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
     // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
     const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    const composeStart = Date.now();
     if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;
       const matched = cappedJobs.length;
@@ -2556,6 +2567,10 @@ async function getHandler(
       }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
+    // Order, per-company cap, slice and the tail append. When the tail runs this also contains its own DB read, so a
+    // page that reaches the end of the pool shows a larger compose than one that does not.
+    serverTiming.push(`compose;dur=${Date.now() - composeStart}`);
+    serverTiming.push(`rankcap;dur=${rankCapMs}`);
 
     // Row 73 miss: store the ranked id order (fail-open; the no-op adapter stores nothing).
     // A degraded answer is never frozen: a slow request that served one cheap row used to be stored for the whole TTL,
