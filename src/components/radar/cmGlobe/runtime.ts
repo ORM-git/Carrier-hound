@@ -17,6 +17,7 @@
  *   - the world map is fetched from /public/globe/cm-world-map.json instead of being bundled.
  */
 import { trackFilterChanged } from "@/lib/analytics/filters";
+import { nearestDotIndex } from "./dotHit";
 
 import * as THREE from 'three';
 import { useEffect } from 'react';
@@ -503,7 +504,13 @@ const endPtr = e => {
   ptrs.delete(e.pointerId);
   if (ptrs.size === 0) {
     stage.classList.remove('drag');
-    if (drag && !drag.moved && e.type === 'pointerup') { const i = drag.pin ? +drag.pin.dataset.i : pickAt(e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top); if (i >= 0) select(i); }
+    if (drag && !drag.moved && e.type === 'pointerup') {
+      // The dot decides before the DOM does: a dot hangs off its own button box, so the pixel a
+      // reader aims at can belong to a neighbouring label and open the wrong city (16 Dec).
+      const near = nearestDotIndex(C.map(c => { const d = c.el && c.el.querySelector('.pd'); return d ? d.getBoundingClientRect() : null; }), e.clientX, e.clientY);
+      const i = near >= 0 ? C[near].i : (drag.pin ? +drag.pin.dataset.i : pickAt(e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top));
+      if (i >= 0) select(i);
+    }
     if (drag && e.timeStamp - drag.ts > 90) vel.lat = vel.lon = 0;
     drag = null; pinch = 0; follow = 9;
   } else pinch = 0;
