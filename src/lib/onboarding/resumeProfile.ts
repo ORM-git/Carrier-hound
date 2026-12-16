@@ -624,6 +624,30 @@ export function mergeAiProfile(
 }
 
 /**
+ * A skills list on its way into the database, cleaned before it is written.
+ *
+ * The read-side cleaner repairs rows that are already stored, on the onboarding door. The ranker has a second door -
+ * candidate_profiles, written by the Resume page and read through `profileFromCandidateRow`, which trims and dedupes
+ * but does not clean - so a skills list written there is scored exactly as stored. Cleaning it here stops the row
+ * carrying debris in the first place.
+ *
+ * This changes no existing row and therefore moves no score. Adding the cleaner to the read side of that door would
+ * change scores for every row it touches, which is a score change and needs its own decision (see
+ * docs/test-guards.md, "a change to what the scorer reads is a score change").
+ *
+ * Same cleaner as the parse and the stored-profile read: join a broken word or an unclosed bracket to the item it
+ * continues into, then strip labels, bullets and stray punctuation, then drop case-insensitive duplicates. Nothing is
+ * dropped for being short or unfamiliar - "C++", "Go", ".NET" and "Node.js" survive, and the tests pin that.
+ */
+export function skillsForStorage(input: unknown, max: number = PROFILE_LIMITS.skills): string[] {
+  const raw = Array.isArray(input) ? input.filter((s): s is string => typeof s === "string") : [];
+  const cleaned = joinBrokenSkillItems(raw)
+    .map((s) => cleanSkillItem(cleanField(s, PROFILE_LIMITS.skillChars)))
+    .filter((s): s is string => Boolean(s));
+  return uniqueCaseless(cleaned, max);
+}
+
+/**
  * Validates and normalizes a stored profile read back from the database.
  *
  * The stored skills pass through the same `cleanSkillItem` the parse uses (owner, 16 Dec). Rows written before the

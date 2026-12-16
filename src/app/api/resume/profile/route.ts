@@ -11,6 +11,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { upsertCandidateProfileRow } from "@/lib/resume/serverProfileWrite";
+import { skillsForStorage } from "@/lib/onboarding/resumeProfile";
 
 export const runtime = "edge";
 
@@ -80,6 +81,9 @@ async function handlePost(req: Request) {
       if (column === "user_id") continue;
       if (profile[column] !== undefined) row[column] = profile[column];
     }
+    // A skills list is cleaned before it is written: this door feeds the ranker through profileFromCandidateRow,
+    // which trims and dedupes but does not clean, so anything stored here is scored as stored.
+    if (row.skills !== undefined) row.skills = skillsForStorage(row.skills);
     if (!row.confirmed_at) row.confirmed_at = new Date().toISOString();
     if (!row.updated_at) row.updated_at = new Date().toISOString();
     if (!row.email) row.email = user.email ?? null;
