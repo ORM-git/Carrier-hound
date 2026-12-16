@@ -48,7 +48,10 @@ describe("a degraded feed answer that carries rows", () => {
 
     const marker = await screen.findByTestId("feed-degraded-wider");
     expect(marker.textContent).toMatch(/could not be ranked in time/i);
-    expect(marker.textContent).toMatch(/Scores and salary are missing/i);
+    // Owner, 16 Dec: the page may not claim a score or a salary is missing - the deadline answer scores every row it
+    // serves, and a Pro reader's rows on it carry salary (measured on the route harness).
+    expect(marker.textContent).toMatch(/recent jobs instead/i);
+    expect(marker.textContent).not.toMatch(/missing/i);
     // The rows are on screen, and the failure block is not.
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
     expect(screen.queryByTestId("search-degraded-state")).toBeNull();

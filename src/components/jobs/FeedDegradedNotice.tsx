@@ -7,8 +7,13 @@ import React from "react";
  *
  * Owner, 14 Dec: a fallback page that says the list "is wider than your filters" is telling the truth about one
  * fallback and the wrong story about the other. The pool-timeout fallback serves the reader's filters from a wider
- * pool. The deadline fallback never ranked anything: it serves recent jobs, masked, with no scores and no salary,
- * and the reader deserves to be told that instead of being left to wonder where the numbers went.
+ * pool. The deadline fallback never ranked anything: it serves recent jobs, and the reader deserves to be told that
+ * instead of being left to wonder why the order is not theirs.
+ *
+ * Owner, 16 Dec: and it may not claim a field is missing unless it is. The deadline answer scores every row it serves,
+ * and a Pro reader's rows on that page carry salary too (measured: "$50,000 - $70,000 /yr" on a Pro deadline page),
+ * so "Scores and salary are missing on this page" was false about our own output. What is true for every reader of
+ * that page is the first sentence only.
  */
 export default function FeedDegradedNotice({
   reason,
@@ -21,8 +26,7 @@ export default function FeedDegradedNotice({
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
         <span data-testid="feed-degraded-deadline">
-          This list could not be ranked in time, so it shows recent jobs instead. Scores and salary are missing on
-          this page.
+          This list could not be ranked in time, so it shows recent jobs instead.
         </span>
         {onRetry && (
           <button

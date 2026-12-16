@@ -170,10 +170,12 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
  * spent, so it gets a hard cap of its own - a fallback that can hang is not a fallback.
  */
 const CHEAP_READ_MS = 2000;
-// How many rows the deadline answer serves when it can score them. description is the expensive column and this read
-// has 2000ms, so the trade is fewer, correctly scored cards rather than a long page of "Not scored yet" (owner, 15 Dec):
-// a reader with ten scored cards understands the product, a reader with twenty-five unscored ones thinks it is broken.
-const DEGRADED_SCORED_ROWS = 10;
+/**
+ * Owner, 16 Dec: how long the deadline answer may spend resolving the reader's answers when neither this request nor
+ * the one-minute cache has them. It buys the numbers on the cards, and it is bounded because this answer is already
+ * late: past the budget the page is composed without scores rather than not composed at all.
+ */
+const DEGRADED_ANSWERS_READ_MS = 400;
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
 // their profile, not between two page loads.
 const ANSWERS_CACHE_TTL_SECONDS = 60;
@@ -3159,6 +3161,23 @@ async function getHandler(
 } 
 
 /**
+ * Resolve `work` within `ms`, or answer null. The deadline answer runs after a budget has already been spent, so every
+ * await it adds has to be bounded the same way the reads it replaced were: a fallback that can hang is not a fallback.
+ */
+async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const answered = Promise.resolve(work).catch(() => null);
+    const expired = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); });
+    return await Promise.race([answered, expired]);
+  } finally {
+    // Cleared on every path out - the work answering, the work rejecting, or the budget expiring - so no timer
+    // outlives the race. Clearing after the budget already fired is a no-op and cannot cancel a real timeout.
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
  * The answer when the whole handler outlives its deadline (the path #1678 added). It used to be jobs: [] with
  * x-cm-degraded: deadline, which the page renders as "Couldn't load jobs" over zero cards - the same false empty
  * the pool watchdog produced. Now it runs the same cheap recent read and answers with real masked cards; only a
@@ -3227,14 +3246,30 @@ async function cheapDegradedResponse(
     // excluded and the deadline answer served rows with no relation to it. The exclusion is applied to the rows in hand,
     // the same predicate the pool uses, so the response never carries a row it should have dropped.
     // The answers this request already resolved, or the copy the last successful load left in the cache. Without them
-    // this path serves the page it always did - short and unscored - rather than a number from inputs scoring never saw.
-    const scoreAnswers = resolved?.answers ?? (resolved?.userId
+    // this path serves the page it always did - unscored - rather than a number from inputs scoring never saw.
+    // Owner, 16 Dec: `answers` is set by the handler even when it resolved to "no answers", so an own-property check
+    // tells a resolved-null apart from a request whose pre-pool group never finished. Only the second is worth a read.
+    const answersResolved = Boolean(resolved && Object.prototype.hasOwnProperty.call(resolved, "answers"));
+    let scoreAnswers: any = answersResolved ? (resolved as any).answers : (resolved?.userId
       ? await readEdgePayload<any>(edgeCacheKey(req.url, `feedanswers:v1:${resolved.userId}`))
       : null);
+    // The cache covers the common miss, but a cold isolate has nothing in it and the pre-pool group may be the exact
+    // thing that ran out of time. A bounded read of the two rows the handler reads is cheaper than a page of cards
+    // with no number on them, and it cannot hang this answer: it gets DEGRADED_ANSWERS_READ_MS, then the page is
+    // composed without it. Owner, 16 Dec: no card reaches a reader who can be scored without a score.
+    if (!scoreAnswers && !answersResolved && resolved?.userId && hasServiceKey) {
+      scoreAnswers = await withinBudget(loadDisplayScoreAnswers(admin, resolved.userId, cfEnv), DEGRADED_ANSWERS_READ_MS);
+    }
     // The one reference instant for this answer, the same rule the handler follows: every score and revision below is
     // computed at it, never at a fresh Date.now() per row.
     const scoredAt = Date.now();
-    const rowLimit = scoreAnswers ? Math.min(pageSize, DEGRADED_SCORED_ROWS) : pageSize;
+    // Owner, 16 Dec: the page is the page again - every row it serves carries a number, so there is nothing left for a
+    // shorter row count to buy. The cap at ten (15 Dec) was set against scoring cost, and scoring is not where the cost
+    // is: 25 rows of the display score measure 6.35ms against 3.07ms for 10, at 500, 4,000 and 12,000-character
+    // descriptions (20 reps each). The 25-row read with description is also not new here - this path already issues it
+    // on the branch where it has no answers to score with. A short page cost the reader fifteen cards and bought
+    // nothing.
+    const rowLimit = pageSize;
     const excludedParse = parseExcludedSkillParams(params);
     const excludedSkillKeys = hasServiceKey && excludedParse.ok ? excludedParse.keys : [];
     const slug = (params.get("category") || "").toLowerCase().trim();
