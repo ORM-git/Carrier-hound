@@ -6,6 +6,7 @@ import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMo
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { hasResumeSignals } from "@/lib/jobs/recommendations";
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -616,8 +617,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A filtered page can come back short, so the read asks for this many extra rows. The windowed branch below
     // fills a page from successive windows and needs no slack; this is for the single-read branches.
     const EXCLUSION_OVERFETCH_ROWS = 100;
+    // The displayed score reads the posting's skills (src/lib/jobs/displayScore.ts: the paywall is the skills list, not
+    // the arithmetic), and the by-id path selects them. This list did not, unless a skill exclusion happened to need
+    // them, so the same job scored one number on the card and another in the detail and the Tracker. Measured on build
+    // c415ad595fc4 as a Free reader with a parsed resume: 13 of 50 rows disagreed between the feed and the by-id answer
+    // in the same minute, with an identical matchBreakdown on both - the tiles were equal because the breakdown still
+    // strips paid inputs, while the number was computed over the skills one path had and the other did not.
+    // A reader whose card prints a number is a reader whose score reads skills, so the read asks for them.
+    // The exact predicate the score itself uses (src/lib/jobs/displayScore.ts: sharedRawScore returns null without
+    // resume signals), not a looser "a resume row exists": a parsed-but-empty profile prints no number, so it must not
+    // pay for the column.
+    const scoreReadsSkills = hasResumeSignals(displayAnswers?.resumeProfile);
     const selectColumnsWithSkills =
-      needsSkillsForExclusion && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
+      (needsSkillsForExclusion || scoreReadsSkills) && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
     // four-bucket axis over companies.category): decided in the database before paging, by one RPC that takes both.
