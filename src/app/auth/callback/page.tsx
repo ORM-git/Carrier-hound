@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
-import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
+import { resolvePostAuthDestination, startRedirectFor } from "@/lib/auth/onboarding";
 import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
@@ -95,7 +95,7 @@ export default function AuthCallbackPage() {
         // New accounts that have not accepted the Terms go to the accept page first (never throws; null = continue).
         termsGateDestination(supabase, next)
           .then((gate) =>
-            gate ?? resolvePostAuthDestination(supabase, userId, next).catch(() => onboardingRedirectFor(next))
+            gate ?? resolvePostAuthDestination(supabase, userId, next).catch(() => startRedirectFor(next))
           )
           .then(navigate);
       };
@@ -126,7 +126,9 @@ export default function AuthCallbackPage() {
     // a signed-in user fails closed to onboarding (same as a failed status lookup), everyone else sees the error.
     const deadlineId = setTimeout(() => {
       if (cancelled || navigated) return;
-      if (signedIn) navigate(onboardingRedirectFor(next));
+      // Same rule as the success path: an unfinished account goes through /start, which decides paid vs unpaid, so a
+      // stalled status lookup cannot drop a reader on the preferences screen before paying (owner, 16 Dec 2026).
+      if (signedIn) navigate(startRedirectFor(next));
       else {
         resolved = true;
         setFailed(true);
