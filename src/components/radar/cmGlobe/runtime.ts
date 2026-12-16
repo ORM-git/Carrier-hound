@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import { useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { logoCandidatesFor } from '@/components/CompanyLogo';
+import { startBootDeadline } from './bootDeadline';
 
 export function useCmGlobe(
   rootRef: React.RefObject<HTMLElement | null>,
@@ -36,6 +37,24 @@ export function useCmGlobe(
     // change can land mid-await; without this the scene would then build itself against detached
     // nodes and keep asking for frames that nobody can see.
     let cancelled = false;
+    // A stalled request is silence, and silence is the one thing a reader cannot interpret: before this
+    // the label said "Loading the globe" for as long as the browser was willing to wait, with no
+    // deadline on the label and no timeout on either request that has to finish before anything is
+    // drawn. The quiet window only changes the label; the abort window ends the requests, which lands
+    // in the error path the boot already has.
+    const BOOT_QUIET_MS = 8000;
+    const BOOT_ABORT_MS = 60000;
+    const boot = startBootDeadline(BOOT_QUIET_MS, BOOT_ABORT_MS, () => {
+      if (cancelled) return;
+      const txt = root.querySelector('#loadTxt'), box = root.querySelector('#loader');
+      if (txt && box && !box.classList.contains('off')) txt.textContent = 'Still loading the globe';
+    });
+    const bootFetch = (url, init = {}) => fetch(url, { ...init, signal: boot.signal }).catch(err => {
+      // An abort is the only way a request that never answers ends, and it should read as this page's
+      // own failure rather than as the browser's "operation was aborted".
+      if (boot.signal.aborted) throw new Error('The globe took too long to load.');
+      throw err;
+    });
     (async () => {
   // Every city the aggregate resolves, the design's own order first. The port used to draw only the
   // design's 23 names, which dropped 18 real cities and understated the board by 56,239 roles; a city
@@ -43,7 +62,7 @@ export function useCmGlobe(
   const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Seoul','Washington DC','Los Angeles','Boston','Chicago','Denver','Munich','Vancouver','Pune','Dublin','Hyderabad','Zurich','Madrid','Chennai','Montreal','Barcelona','Stockholm','Melbourne','Belgrade'];
   // The map is the largest asset the page loads (716 KB raw, 264 KB gzipped), so it is fetched here,
   // behind the mount, and in parallel with the aggregate instead of after it.
-  const mapPromise = fetch('/globe/cm-world-map.json').then(r => {
+  const mapPromise = bootFetch('/globe/cm-world-map.json').then(r => {
     if (!r.ok) throw new Error(`Map asset unavailable (${r.status})`);
     return r.json();
   });
@@ -51,7 +70,7 @@ export function useCmGlobe(
   // /api/radar answers 503 while it builds the aggregate for the first time, which is exactly what the
   // first visit after a deploy gets. The existing globe waits and asks again; so does this, instead of
   // telling a working device that the globe could not start.
-  const ask = () => fetch('/api/radar', { headers: { Accept: 'application/json' } });
+  const ask = () => bootFetch('/api/radar', { headers: { Accept: 'application/json' } });
   let aggRes = await ask();
   for (let attempt = 0; aggRes.status === 503 && attempt < 3; attempt++) {
     await new Promise(r => setTimeout(r, 4000));
@@ -936,6 +955,7 @@ const frame = now => {
   if (firstFrame) {
     firstFrame = false;
     loader.classList.add('off');
+    boot.stop();
     // The label used to stay in the document at opacity 0 for the life of the page, so "Loading the globe" was
     // still in the DOM (and in the page's text) long after the globe was live. Take it out once the fade ends.
     loaderT = setTimeout(() => { loaderT = 0; if (!cancelled) loader.remove(); }, 800);
@@ -1045,6 +1065,7 @@ frameRaf = requestAnimationFrame(frame);
     cancelAnimationFrame(countRaf);
     cancelAnimationFrame(boardRaf);
     if (loaderT) clearTimeout(loaderT);
+    boot.stop();
     if (blurT) clearTimeout(blurT);
     if (hashT) clearTimeout(hashT);
     if (jobsT) clearTimeout(jobsT);

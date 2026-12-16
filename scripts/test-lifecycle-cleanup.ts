@@ -129,6 +129,20 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
       "armTimeout returns the canceller that clearTimeout()s this handle, and scheduleSentryClientLoad stores it in cancelPending, which runs on the first interaction or on fire. One-shot scheduler, so no timer outlives its purpose; the scanner pairs clears by same-scope AST text and does not follow a returned closure.",
   },
   {
+    file: "src/components/radar/cmGlobe/bootDeadline.ts",
+    kind: "timeout",
+    snippetMatch: "setTimeout(onQuiet, quietMs)",
+    reason:
+      "startBootDeadline returns stop(), which clearTimeout()s this handle, and both callers stop it: the globe's first-frame path and the effect teardown. The scanner pairs clears by same-scope AST text and does not follow a returned closure, so the canceller it cannot see is what this entry records.",
+  },
+  {
+    file: "src/components/radar/cmGlobe/bootDeadline.ts",
+    kind: "timeout",
+    snippetMatch: "setTimeout(() => controller.abort(), abortMs)",
+    reason:
+      "Cleared by the same returned stop(); firing it aborts the boot's two requests and is the intended end of a stalled boot rather than a leak. Listed separately from the quiet timer so a third unpaired timer in this module is still caught - the scanner pairs clears by same-scope AST text and does not follow a returned closure.",
+  },
+  {
     file: "src/lib/billing/subscription.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener",
