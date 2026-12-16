@@ -5,6 +5,7 @@ import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRate
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
 import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
+import { pickFromSample, readDemoSample } from "@/lib/demo/demoSample";
 import {
   DEMO_OPEN_CARD_COUNT,
   DEMO_TOUR_STARTED_KEY,
@@ -417,16 +418,23 @@ export async function POST(request: Request) {
   // The ten the tour shows: the newest active rows of the category the caller named, or of the default category when it
   // named none. Ordering by posted_at is what makes a re-mint inside the fifteen-minute funnel choose the same rows the
   // tour showed, which is what the post-pricing return depends on.
-  const picked = await pickTen(supabaseAdmin, category);
-  if (picked.error) {
-    return json({ error: "query_failed" }, 500);
-  }
-  const ids = picked.ids;
-  if (ids.length === 0) {
+  // Main, 16 Dec 2026: no guest request may touch the corpus. A guest's rows come from the pinned sample the daily job
+  // writes, and when the sample is missing the answer is an honest empty state - never a fall back to the live query,
+  // which would put the corpus behind a public URL the first time the job is late.
+  const sample = await readDemoSample(cfEnv);
+  const sampleRows = sample ? pickFromSample(sample, category ?? "", DEMO_SESSION_MAX_IDS) : [];
+  if (sampleRows.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }
+  const ids = sampleRows.map((row) => row.id);
 
   // A guest has no resume of their own, so their tour is the placeholder one, always.
-  const token = await mintDemoSession({ ids, category: category ?? "", secret, scoreMode: "dummy" });
+  const token = await mintDemoSession({
+    ids,
+    category: category ?? "",
+    secret,
+    scoreMode: "dummy",
+    guest: true,
+  });
   return json({ token, ids });
 }

@@ -8,6 +8,14 @@ const db = vi.hoisted(() => ({
   signedInUser: null as any,
   /** Every auth user update the routes make, in order: the tour's start and its clearing are writes worth pinning. */
   updates: [] as Array<{ id: string; payload: any }>,
+  /**
+   * How many times a route reached for the admin client. A guest read must never touch the corpus, and the way that
+   * promise fails silently is the query running and its answer being ignored - which no assertion on the payload can
+   * see, because the sample serves the same rows either way.
+   */
+  adminCalls: 0,
+  /** Every query the routes make against the jobs table. A guest path must make none. */
+  jobsQueries: 0,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
@@ -31,8 +39,13 @@ vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {
     ...actual,
-    getSupabaseAdminClient: () => ({
-      from: () => builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error })),
+    getSupabaseAdminClient: () => {
+      db.adminCalls += 1;
+      return ({
+      from: (table: string) => {
+        if (table === "jobs") db.jobsQueries += 1;
+        return builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error }));
+      },
       auth: {
         getUser: async () => ({ data: { user: db.signedInUser } }),
         admin: {
@@ -42,13 +55,40 @@ vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
           },
         },
       },
-    }),
+      });
+    },
   };
 });
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({ auth: { getUser: async () => ({ data: { user: db.signedInUser } }) } }),
 }));
+
+/**
+ * The guest demo's pinned sample.
+ *
+ * Main, 16 Dec 2026: no guest request may touch the job corpus, so a guest tour is served from
+ * src/lib/demo/demoSample.generated.json and from nothing else. That file ships empty until the ingest lane runs the
+ * generator, so these tests drive a fixture sample of the same shape instead of the committed file: the corpus mocks
+ * above must have no effect on a guest read, and a test that passed by reading them would be testing the old path.
+ *
+ * The rows are built the way the generator builds them - the corpus row, with apply_url deleted - so the card the
+ * routes serve is toDemoCard's own output.
+ */
+const sample = vi.hoisted(() => ({ rows: [] as any[] }));
+
+vi.mock("@/lib/demo/demoSample", async (importOriginal) => {
+  const actual: any = await importOriginal();
+  return {
+    ...actual,
+    // The picker and the shape check stay real: they are the part worth testing. The signature is spelled out
+    // deliberately - a zero-argument mock is what hid a call site passing the runtime env from the type check.
+    readDemoSample: (_env?: Record<string, any>) =>
+      sample.rows.length
+        ? { version: 1, generatedAt: "2026-12-16T00:00:00.000Z", rows: sample.rows }
+        : null,
+  };
+});
 
 const ENV_KEYS = ["NEXT_PUBLIC_GUEST_DEMO_ENABLED", "SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY"];
 
@@ -88,8 +128,16 @@ beforeEach(async () => {
   db.error = null;
   db.signedInUser = null;
   db.updates = [];
+  db.adminCalls = 0;
+  db.jobsQueries = 0;
   cf.env = undefined;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+  // Ten rows, one category, in IDS order: the pick of ten is then exactly IDS, which is what the guest tests assert.
+  sample.rows = IDS.map((id) => {
+    const row: any = { ...jobRow(id) };
+    delete row.apply_url;
+    return { id, category: "engineering", postedAt: row.posted_at, row };
+  });
   // The mint limiter is in-process memory keyed by client IP, and every test in this file calls the same helper from
   // the same IP. This file now mints more than ten times (the flag-on cases mint too), so without a reset the eleventh
   // test onwards saw 429 where it expected a session - the "scores each card" case failed with 401 on a missing token,
@@ -394,9 +442,37 @@ describe("POST /api/jobs/demo/session", () => {
     expect(res.status).toBe(400);
   });
 
-  it("answers 404 when the category has nothing active behind it", async () => {
+  it("picks ten of the sample, the named category first, and never a row from outside it", async () => {
+    // The sample holds 25 rows so every category the chooser offers has something. A tour shows ten of them, the
+    // named category first, then a top-up from the rest - a guest who picks a thin category still gets a tour, and
+    // never a row the sample does not hold.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
-    db.idRows = [];
+    const CATEGORIES = ["engineering", "healthcare", "sales", "marketing", "ai"];
+    sample.rows = Array.from({ length: 25 }, (_, i) => {
+      const id = `88888888-8888-8888-8888-${String(i).padStart(12, "0")}`;
+      const row: any = { ...jobRow(id), category: CATEGORIES[i % CATEGORIES.length] };
+      delete row.apply_url;
+      return { id, category: row.category, postedAt: row.posted_at, row };
+    });
+    // A corpus that shares no id with the sample: if any guest path still reads it, the ids below cannot match.
+    db.jobRows = IDS.map(jobRow);
+
+    const { body } = await mintSession(); // category: engineering
+    expect(body.ids).toHaveLength(10);
+    const engineering = sample.rows.filter((r) => r.category === "engineering").map((r) => r.id);
+    expect(body.ids.slice(0, engineering.length)).toEqual(engineering);
+    expect(new Set(body.ids).size).toBe(10);
+    for (const id of body.ids) expect(sample.rows.some((r) => r.id === id)).toBe(true);
+  });
+
+  it("answers 404 when the sample is empty, and never falls back to the corpus", async () => {
+    // The generated file ships empty until the ingest lane fills it. The honest answer is an empty state, not a query:
+    // a fallback would put the corpus behind a public URL the first time the job is late. The corpus mock is full here
+    // on purpose - if any path still reads it, this test returns 200 and fails.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    sample.rows = [];
+    db.idRows = IDS.map((id) => ({ id }));
+    db.jobRows = IDS.map(jobRow);
     const { res, body } = await mintSession();
     expect(res.status).toBe(404);
     expect(body.error).toBe("no_demo_jobs");
@@ -523,6 +599,32 @@ describe("GET /api/jobs/demo", () => {
     expect(dark.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("never reaches the corpus on a guest read: no admin client, no query", async () => {
+    // The promise this patch rests on is that a guest read cannot touch the jobs table. The payload cannot prove it:
+    // the sample serves the same rows whether the query ran or not, and with a corpus that shares no id with the
+    // sample the old code ran the query, threw the answer away and passed. So this asserts the reach itself - the
+    // admin client is never constructed on a guest read.
+    const { body } = await mintSession();
+    db.adminCalls = 0;
+  db.jobsQueries = 0;
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(body.token)}`));
+    expect(res.status).toBe(200);
+    expect((await res.json()).jobs).toHaveLength(10);
+    expect(db.adminCalls).toBe(0);
+    expect(db.jobsQueries).toBe(0);
+
+    // A signed-in token still reads the corpus: the check above is about the guest path, not about the client.
+    const signedIn = await mintSignedInSession();
+    db.adminCalls = 0;
+  db.jobsQueries = 0;
+    const signedInRead = await GET(
+      new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(signedIn.body.token)}`)
+    );
+    expect(signedInRead.status).toBe(200);
+    expect(db.adminCalls).toBeGreaterThan(0);
+  });
+
   it("refuses a token it did not sign", async () => {
     const { GET } = await import("../demo/route");
     const res = await GET(new Request("https://careermonke.test/api/jobs/demo?token=abc.def"));
@@ -532,7 +634,10 @@ describe("GET /api/jobs/demo", () => {
 });
 
 describe("the score the demo shows", () => {
-  it("scores each card against the sample profile and sends only the number", async () => {
+  it("sends the dummy ladder, in tour order, and computes nothing from a profile", async () => {
+    // Owner, 16 Dec 2026: "demo demo ka score jo hoga wo dummy rakhna". A guest has no resume, so a score derived from
+    // a sample profile would be a real computation presented as the reader's own. This asserts the constant ladder and
+    // that no scoring input reaches the payload.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const { body: session } = await mintSession();
     db.jobRows = [jobRow(IDS[0])];
@@ -545,9 +650,12 @@ describe("the score the demo shows", () => {
     const body = await res.json();
     const card = body.jobs[0];
 
-    expect(typeof card.score).toBe("number");
-    expect(card.score).toBeGreaterThanOrEqual(0);
-    expect(card.score).toBeLessThanOrEqual(100);
+    const { DEMO_DUMMY_SCORES } = await import("@/lib/demo/demoScore");
+    expect(body.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, body.jobs.length));
+    expect(card.score).toBe(DEMO_DUMMY_SCORES[0]);
+    // The guest's Apply is a signup button with no URL behind it, and the sample never carried one to begin with.
+    expect(card.applyUrl).toBe("");
+    expect(card.applyDestination).toBeNull();
 
     const keys = Object.keys(card).sort();
     expect(keys).toEqual(
