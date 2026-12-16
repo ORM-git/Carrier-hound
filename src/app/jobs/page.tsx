@@ -129,8 +129,10 @@ import {
   demoExitHref,
   demoFlagsFor,
   demoReturnHref,
+  hasDemoTourDismissed,
   isDemoRoute,
   markDemoSeen,
+  markDemoTourDismissed,
   parseDemoQuery,
   resolveDemoArrival,
   type DemoEntry,
@@ -867,15 +869,11 @@ function JobsPageInner() {
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
-  // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. A dismissal that a reload undoes is the same
-  // popup again in slower form, so Exit records the same marker the funnel's completion path records (see
-  // exitDemoToPricing below, which owns the write on completion). The marker name and the completion path are unchanged.
+  // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. Exit records the DISMISSAL, not the funnel's
+  // own marker: a reader who dismissed the tour and reloads must come back to the demo they were looking at (ten open
+  // cards with their scores), not to the masked one-open state that the completion path (exitDemoToPricing) marks.
   const exitDemoTour = useCallback(() => {
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
-      } catch {}
-    }
+    markDemoTourDismissed();
     setDemoTourClosed(true);
   }, []);
 
@@ -3187,7 +3185,9 @@ function JobsPageInner() {
   // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
   // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's
   // own path (Done, or a tap on a card) still ends the demo; this only hides the overlay.
-  const [demoTourClosed, setDemoTourClosed] = useState(false);
+  // The reader's own dismissal counts from the first render, so a reload never flashes the popup before an effect can
+  // close it. hasDismissedTour() is false during SSR, which is also the state the server renders.
+  const [demoTourClosed, setDemoTourClosed] = useState(() => hasDemoTourDismissed());
   // A tap that arrives while the billing read is still in the air is never answered with a guess: it waits for the
   // plan, shows the detail skeleton meanwhile, and then takes the branch the answer earns. Owner, 15 Dec: the detail
   // is Pro's alone, so "unknown" may not fall through to the listing (that was the leak), and it may not fall through

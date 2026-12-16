@@ -89,6 +89,8 @@ beforeEach(() => {
   resetHarness();
   installFetch();
   demoRoutesLive = true;
+  // The tour's dismissal is a browser marker now, so one test's dismissal must not follow the next test into the demo.
+  window.localStorage.clear();
   window.history.replaceState({}, "", "/demo");
 });
 
@@ -200,24 +202,31 @@ describe("the controls around the tour", () => {
 
   // Owner, 16 Dec 2026: the tour appears once, after the choice. A dismissal that a reload undoes is the same popup
   // again in slower form, so Exit records the reader's own marker - the same one the funnel's completion path writes.
-  it("records the dismissal so a reload does not bring the tour back", { timeout: 20000 }, async () => {
+  it("records the dismissal so a reload does not bring the tour back, and keeps the demo's open cards", { timeout: 25000 }, async () => {
     render(<JobsPage />);
     await pickCategory();
     const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
     fireEvent.click(exits[0]);
-    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+    // The dismissal is its own marker. The funnel's marker stays unset, because a reader who only closed the tour has
+    // not run the funnel and must not come back to the masked one-open state.
+    expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBe("1");
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBeNull();
 
-    // A reload of the same URL, with the marker the reader's browser now holds.
+    // A reload of the same URL, with the markers the reader's browser now holds.
     cleanup();
+    fetchCalls.length = 0;
     window.history.replaceState({}, "", "/demo?category=engineering");
     render(<JobsPage />);
-    // The rows have to be on screen before the absence means anything: the tour only mounts against a ready feed, and
-    // an absence check that runs while the feed is still loading passes even when the popup is about to appear.
+    // The rows have to be on screen before the absence means anything: the tour only mounts against a ready feed.
     expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 3200));
     });
     expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
+    // And the demo is still the tour-shaped one: every row is read, never the single-open read the funnel's completion
+    // produces.
+    const reads = fetchCalls.filter((call) => call.url.startsWith("/api/jobs/demo?"));
+    expect(reads.some((call) => call.url.includes("id="))).toBe(false);
   });
 
   it("still records the marker when the funnel completes", { timeout: 25000 }, async () => {
@@ -230,6 +239,8 @@ describe("the controls around the tour", () => {
       await flush();
     }
     await waitFor(() => expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1"));
+    // The completion path marks the funnel, not a dismissal: the two must not be the same write.
+    expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBeNull();
   });
 
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {
