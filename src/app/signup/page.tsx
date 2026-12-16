@@ -9,6 +9,7 @@ import { getValidReturnUrl, getValidatedAuthUser } from "@/lib/auth/session";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import { getSiteUrl } from "@/lib/siteUrl";
 import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { phCapture } from "@/lib/analytics/posthog";
 import { TERMS_ACK_STORAGE_KEY, TERMS_VERSION } from "@/lib/auth/terms";
 import { validateEmail, validateNewPassword, friendlyAuthError } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
@@ -137,6 +138,7 @@ export default function SignupPage() {
     setLoading(true);
     setError("");
     trackFunnelEvent("signup_started", { path: "/signup" });
+    phCapture("signup_started", { method: "email" });
 
     try {
       // Server-enforced consent: /api/auth/signup refuses unless termsAccepted is true, then signs the user up.
@@ -253,6 +255,7 @@ export default function SignupPage() {
     setGoogleLoading(true);
     setError("");
     trackFunnelEvent("signup_started", { path: "/signup", metadata: { method: "google" } });
+    phCapture("signup_started", { method: "google" });
     // The box was ticked: remember it across the Google redirect so /auth/callback can record it for a new account.
     try {
       sessionStorage.setItem(TERMS_ACK_STORAGE_KEY, TERMS_VERSION);
