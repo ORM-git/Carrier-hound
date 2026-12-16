@@ -242,11 +242,21 @@ async function loadCandidateProfileForRanking(
  */
 export async function loadResumeProfileForRanking(
   supabaseAdmin: any,
-  userId: string
+  userId: string,
+  /** Per-door durations, so a caller can tell what each door cost (owner, 16 Dec). Durations only, nothing about the user. */
+  onDoor?: (door: "onboarding" | "candidate", ms: number) => void
 ): Promise<OnboardingResumeProfile | null> {
+  const timed = async <T>(door: "onboarding" | "candidate", work: Promise<T>): Promise<T> => {
+    const started = Date.now();
+    try {
+      return await work;
+    } finally {
+      onDoor?.(door, Date.now() - started);
+    }
+  };
   const [fromOnboarding, fromCandidate] = await Promise.all([
-    loadOnboardingProfileForRanking(supabaseAdmin, userId),
-    loadCandidateProfileForRanking(supabaseAdmin, userId),
+    timed("onboarding", loadOnboardingProfileForRanking(supabaseAdmin, userId)),
+    timed("candidate", loadCandidateProfileForRanking(supabaseAdmin, userId)),
   ]);
   // Order is the rule, not timing: the onboarding store wins whenever it has an answer.
   return fromOnboarding ?? fromCandidate;

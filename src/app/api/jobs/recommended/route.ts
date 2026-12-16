@@ -353,6 +353,10 @@ async function getHandler(
     let prepoolEntitlementMs: number | null = null;
     let prepoolPrefsMs: number | null = null;
     let prepoolResumeMs: number | null = null;
+    // One mark per resume door. `prepoolresume` times the whole function, which reads the same whether the two doors run
+    // in sequence or together, so it cannot say which door the reader waited on (owner, 16 Dec). These two can.
+    let prepoolDoorAMs: number | null = null;
+    let prepoolDoorBMs: number | null = null;
     const handlerStart = Date.now();
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
@@ -417,7 +421,13 @@ async function getHandler(
               { data: null, error: null } as { data: any; error: any }
             ), "prefs"),
             isOnboardingStep2EnabledServer(cfEnv)
-              ? marked(settleWithin(loadResumeProfileForRanking(supabaseAdmin, user.id), PREPOOL_READ_BUDGET_MS, null), "resume")
+              ? marked(settleWithin(
+                  loadResumeProfileForRanking(supabaseAdmin, user.id, (door, ms) => {
+                    if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
+                  }),
+                  PREPOOL_READ_BUDGET_MS,
+                  null
+                ), "resume")
               : Promise.resolve(null),
           ]);
           prepoolReadsMs = Date.now() - readsStart;
@@ -1450,6 +1460,8 @@ async function getHandler(
     if (prepoolEntitlementMs !== null) serverTiming.push(`prepoolent;dur=${prepoolEntitlementMs}`);
     if (prepoolPrefsMs !== null) serverTiming.push(`prepoolprefs;dur=${prepoolPrefsMs}`);
     if (prepoolResumeMs !== null) serverTiming.push(`prepoolresume;dur=${prepoolResumeMs}`);
+    if (prepoolDoorAMs !== null) serverTiming.push(`prepooldoorA;dur=${prepoolDoorAMs}`);
+    if (prepoolDoorBMs !== null) serverTiming.push(`prepooldoorB;dur=${prepoolDoorBMs}`);
     // Saved-country superset, read as two ordered arms when the equality rule is on. The country arm is
     // served by jobs_active_country_type_posted_idx in list order and the remote arm by the covering index;
     // the single or() over the same superset has no index for either half and seq-scans the visible table
