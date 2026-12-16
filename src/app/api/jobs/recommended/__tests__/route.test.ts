@@ -3486,18 +3486,33 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
   // The budgets are only real if a read that misses them is visible in the answer. Both tests below fail when the
   // corresponding budget is removed or widened past the point where it can bite: the first would render Pro data
   // for a reader whose entitlement read never answered, the second would hold the request until the test times out.
-  it("an entitlement read that misses its budget is unknown: never Pro, and no longer a Free verdict either", async () => {
-    // Only the subscription read hangs: getServerEntitlement is its one caller, so this is exactly the read whose
-    // budget decides isPro. Owner, 14 Dec: a missed read used to answer isPro:false, which is a claim about the reader
-    // made from no evidence - the card now gets entitlementUnknown and says "Plan unconfirmed" instead.
+  it("an entitlement read that misses its budget answers a retryable error with no rows, never the masked set", async () => {
+    // Only the subscription read hangs: getServerEntitlementOrNull is its one caller, so this is exactly the read
+    // whose budget decides isPro.
+    //
+    // Decided 16 Dec, replacing what this test used to pin. It used to answer 200 with every row reading the
+    // placeholder company: a page of cards whose employer name was invented and whose score was identical on every
+    // one, presented as the reader's feed. That is fabricated content, and nothing about it looks broken - worse than
+    // an error, which at least offers Retry. A signed-in reader whose plan cannot be read now gets the retryable
+    // answer and no rows, and the client retries a 503 once before it shows its Retry card.
     state.hangWhen = (table) => table === "subscriptions";
     const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("entitlement-unknown");
+    expect(res.headers.get("Retry-After")).toBe("2");
+    const body = await res.json();
+    expect(body.jobs).toEqual([]);
+    expect(body.entitlementUnknown).toBe(true);
+    expect(body.isPro).not.toBe(true);
+    // The pin: no row at all, so nothing on this answer can carry the placeholder company.
+    expect(JSON.stringify(body)).not.toContain("Verified Employer");
+  }, 20000);
+
+  it("a guest is untouched by that rule: no plan to read, so the masked set is the answer", async () => {
+    const res = await recommendedRoute(req(url));
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.isPro).not.toBe(true);
-    expect(body.entitlementUnknown).toBe(true);
     expect(body.jobs.length).toBeGreaterThan(0);
-    // Free rows are masked: no employer name, no apply destination. Pro data behind a missed read would be a leak.
     expect(body.jobs.every((j: any) => j.company === "Verified Employer")).toBe(true);
     expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
   }, 20000);
