@@ -586,6 +586,27 @@ function JobsPageInner() {
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
+  // The server's own stamp: every row on this page came back "not-computed", so the page has no numbers to show.
+  // It is a FACT from the response, kept in state rather than acted on inside the fetch effect, because whether it
+  // is worth a line above the list depends on the reader's resume - and the effect's closure cannot see a
+  // resumeState that settles after the response arrives (its dependency array does not carry it, and adding it
+  // would re-issue the page-1 request the retry gate exists to prevent). So the fact is stored with the query key it
+  // was true for, and both the line and the retry are decided from it where the settled resume state is visible.
+  // The key is part of the fact rather than a bare boolean: two consecutive pages can both be stamped, and a
+  // boolean that stays true through both would not re-run the retry effect for the second one.
+  const [scoresUnavailableKey, setScoresUnavailableKey] = useState<string | null>(null);
+  // "loading" is not-yet-known and says nothing, so a reader without a resume never sees this line appear and then
+  // vanish while the presence read lands. The card prompt is unchanged and still waits for the settled "none".
+  const resumeSettled = resumeState !== "loading";
+  // The readers a retry cannot help, and the ones the card already speaks to. "none" is no resume at all;
+  // "unconfirmed" is a resume that exists but has nothing a score can be built from - his own account on 16 Dec was
+  // exactly this, an onboarding profile whose parse failed and no candidate profile behind it. A retry asks the
+  // route the same question and gets the same answer for both, so both are told by the card instead of by a line
+  // offering to try again.
+  const resumeNotScorable = resumeState === "none" || resumeState === "unconfirmed";
+  const showScoresNotice = Boolean(scoresUnavailableKey) && resumeSettled && !resumeNotScorable && !feedDegradedReason;
+  const noticeWiderSet = feedWiderSet || showScoresNotice;
+  const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
   // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
   // filter or preference read tells the reader the wrong story; the card names the read instead.
   const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
@@ -601,6 +622,18 @@ function JobsPageInner() {
   // usable list, and says what happened instead of offering a Retry that can never work.
   const [rejectedCategory, setRejectedCategory] = useState<string>("");
   const [retryNonce, setRetryNonce] = useState<number>(0);
+  // The one automatic retry for a page the server stamped unscored, decided where the settled resume state is
+  // visible. A reader with nothing to score is skipped: the route cannot score them, so the retry asks the same
+  // question again and gets the same answer - the measured cost was a second full page-1 request on every load of
+  // an account with no resume, which is every reader before they upload one. "loading" waits rather than guessing,
+  // and the per-key guard keeps it to one retry per query key whatever order these facts arrive in.
+  useEffect(() => {
+    if (!scoresUnavailableKey) return;
+    if (!resumeSettled || resumeNotScorable) return;
+    if (scoresRetriedKeysRef.current.has(scoresUnavailableKey)) return;
+    scoresRetriedKeysRef.current.add(scoresUnavailableKey);
+    setRetryNonce((n) => n + 1);
+  }, [scoresUnavailableKey, resumeSettled, resumeNotScorable]);
 
   // First-run welcome + guided tour: desktop (>=1024px) only; mobile/tablet Jobs is unchanged.
   const [isDesktop, setIsDesktop] = useState(false);
@@ -1932,27 +1965,28 @@ function JobsPageInner() {
             Boolean(user) &&
             res.jobs.length > 0 &&
             res.jobs.every((job) => job.scoreBasis === "not-computed");
-          // A page of not-computed rows is only a recoverable miss when the reader has something to score. With no
-          // resume the route cannot score any row, so the retry asks the same question again and gets the same
-          // answer. Measured live 15 Dec (QA account, no resume): that second ask was a full page-1 request on every
-          // load, and the same is true of every reader before they upload a resume - not only that account. So the
-          // retry is kept for a reader who can be scored, and dropped only when we positively know there is nothing
-          // to score; the notice below still tells that reader what is missing.
-          const readerHasSomethingToScore = Boolean(candidate) || hasResumeRowRef.current || resumeState !== "none";
-          if (scoresUnavailablePage && readerHasSomethingToScore && !scoresRetriedKeysRef.current.has(visibleKey)) {
-            scoresRetriedKeysRef.current.add(visibleKey);
-            setRetryNonce((n) => n + 1);
-          }
+          // Owner, 16 Dec: the card already says "Upload your resume to get the score", and that is the whole
+          // message a resumeless reader needs. A line above the list offering a retry is wrong for them - a retry
+          // cannot score a reader with no resume - and it was costing a second full page-1 request on every load
+          // (measured 15 Dec on the no-resume QA account). So the retry and the line are both kept for a reader who
+          // can be scored and dropped when we know there is nothing to score.
+          //
+          // Neither is decided here. This effect's closure holds the resume state from the moment it was created,
+          // which in production is still "loading" when the first response lands, so any test made here is a test of
+          // load ordering, not of the reader. The fact is stored with its query key below; the retry effect and the
+          // render derivation decide once the presence read has settled.
           // Owner, 14 Dec: the server sets isDegraded whenever it answered degraded, rows or not. What this flag
           // decides is whether the page shows its failure block instead of the list, so the answer only counts as a
           // failure here when it left nothing to show. A fallback that carried rows renders them, and those rows
           // carry their own marking. Rows held in memory are not rows on screen (a filter change keeps the old rows
           // while the list shows skeletons), which is what !keepRowsOnScreen already says.
           setIsDegraded(Boolean((res.isDegraded && res.jobs.length === 0) || isRequestFailure) && !keepRowsOnScreen);
-          // A reason the server already gave wins: the notice names what actually happened, and this branch only
-          // speaks when the server said nothing.
-          setFeedWiderSet(Boolean(res.widerSet) || (scoresUnavailablePage && !res.degradedReason));
-          setFeedDegradedReason(res.degradedReason ?? (scoresUnavailablePage ? "scores-unavailable" : null));
+          // Facts only here, never the decision: the notice is derived at render (see showScoresNotice) so it can
+          // follow a resume state that settles after this response. A reason the server already gave still wins,
+          // because noticeReason prefers it.
+          setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
+          setFeedWiderSet(Boolean(res.widerSet));
+          setFeedDegradedReason(res.degradedReason ?? null);
           setFeedFailureReason(res.failureReason ?? null);
           setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
@@ -2720,10 +2754,10 @@ function JobsPageInner() {
     if (feedErrorForRef.current === feedRequestStartedAt) return;
     feedErrorForRef.current = feedRequestStartedAt;
     phCapture("feed_error", {
-      reason: feedDegradedReason ?? feedFailureReason ?? "degraded",
+      reason: noticeReason ?? feedFailureReason ?? "degraded",
       waited_ms: Math.max(0, Date.now() - feedRequestStartedAt),
     });
-  }, [isDegraded, feedDegradedReason, feedFailureReason, feedRequestStartedAt]);
+  }, [isDegraded, noticeReason, feedFailureReason, feedRequestStartedAt]);
   const awaitingFirstRows =
     displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
@@ -4156,14 +4190,14 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
-                      {feedWiderSet && displayedJobs.length > 0 && (
+                      {noticeWiderSet && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
                            substitution; the error block above is for a degraded answer that carried no rows.
                            Which fallback it was decides the sentence - the deadline fallback never ranked
                            anything and carries no scores, so it must not be described as a widened search. */
                         <FeedDegradedNotice
-                          reason={feedDegradedReason}
+                          reason={noticeReason}
                           onRetry={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);
@@ -4265,7 +4299,7 @@ function JobsPageInner() {
                               scoreDescription={demoScore !== null ? "Example score: what your match will look like once your resume is in." : undefined}
                               signedIn={Boolean(user)}
                               scoreUnavailable={entitlementUnknown}
-                              resumeMissing={resumeState === "none"}
+                              resumeMissing={resumeNotScorable}
                               isRecent={isRecent}
                               postedRelative={postedRelative}
                               companyPills={companyPills}
