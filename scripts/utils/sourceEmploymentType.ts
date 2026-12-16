@@ -13,3 +13,28 @@ export function sourceEmploymentType(title: string, raw: unknown): CanonicalJobT
   if (detectJobType(title) === 'internship') return 'internship';
   return stated ?? detectJobType(title);
 }
+
+/** Map a dedicated field without treating missing, unsupported or conflicting data as a job type. */
+export function observedEmploymentType(title: string, raw: unknown): CanonicalJobType | null {
+  const values = Array.isArray(raw) ? raw : [raw];
+  const types = new Set<CanonicalJobType>();
+  for (const value of values) {
+    const result = mapEmploymentType(value);
+    // Even when stated verbatim, `job` and `other` do not establish an employment type.
+    if (result.confidence !== 'fallback' && result.job_type !== 'job' && result.job_type !== 'other') types.add(result.job_type);
+  }
+  // Retain the existing title rule for a real internship, not a substring like "Internal".
+  if (detectJobType(title) === 'internship') return 'internship';
+  return types.size === 1 ? [...types][0] : null;
+}
+
+/** Some vendor fields are documented/observed codes rather than display labels. Do not guess numeric codes. */
+export function employmentTypeCode(raw: unknown): unknown {
+  if (Array.isArray(raw)) return raw.map(employmentTypeCode);
+  if (typeof raw !== 'string') return raw;
+  switch (raw.trim().toLowerCase()) {
+    case 'full_time': return 'full-time';
+    case 'part_time': return 'part-time';
+    default: return raw;
+  }
+}

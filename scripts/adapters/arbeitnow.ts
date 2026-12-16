@@ -1,3 +1,4 @@
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter } from './types';
 import { isSourceSelfCompany } from '../utils/sourceSelfName';
 import { NormalizedJob, SourceConfig } from '../types';
@@ -6,7 +7,6 @@ import {
   cleanText,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -106,7 +106,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
         const company = cleanText(j.company_name);
         const location = cleanText(j.location || (j.remote ? 'Remote' : 'Unspecified'));
         const remote = detectRemote(title, location, j.remote);
-        const jobType = detectJobType(title, (j.job_types || []).join(' '));
+        const jobType = observedEmploymentType(title, j.job_types);
         const description = cleanAndTruncateDescription(j.description, 4000);
         const salary = parseSalary(description, { title, location });
         const postedAt = normalizeDate(j.created_at == null ? null : j.created_at * 1000);

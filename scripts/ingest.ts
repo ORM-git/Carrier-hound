@@ -1555,8 +1555,44 @@ export function buildJobUpdatePayload(item: any): any {
   const sourcePostedAt = normalizeDate(item.posted_at);
   if (sourcePostedAt === null) delete updateItem.posted_at;
   else updateItem.posted_at = sourcePostedAt;
+  // An unsupported or unobserved type is null on insert, but is not evidence to erase a stored type
+  // on refresh (including when Rippling skips a detail it already fetched on an earlier run).
+  if (updateItem.job_type === null) delete updateItem.job_type;
   delete updateItem.discovered_at;
   return updateItem;
+}
+
+/**
+ * The old conflict key is available only on legacy schemas. Keep its existing date, discovery-date and
+ * payload-shape gates. Within an otherwise eligible batch, only rows with a non-null type can use the
+ * bulk upsert: PostgREST cannot express "keep the stored type" for a null in that payload.
+ */
+export async function upsertLegacyTypedJobs(
+  supabase: any,
+  jobsPayload: Array<Record<string, unknown>>,
+  opts: { hasSourceIdColumn: boolean; hasVerifiedColumn: boolean },
+): Promise<{
+  written: number;
+  rows: Array<{ id: string; source_job_id: string }>;
+  // Undefined means fall back to the original batch (ineligible, all unknown, or failed bulk attempt).
+  remainingIndexes?: number[];
+}> {
+  const fallback = { written: 0, rows: [] };
+  if (opts.hasSourceIdColumn || opts.hasVerifiedColumn ||
+      jobsPayload.some(item => item.posted_at === null) || !applicantKeysUniform(jobsPayload)) return fallback;
+
+  const typed: Array<Record<string, unknown>> = [];
+  const remainingIndexes: number[] = [];
+  for (let i = 0; i < jobsPayload.length; i++) {
+    const item = jobsPayload[i];
+    if (item.job_type == null) remainingIndexes.push(i);
+    else typed.push(item);
+  }
+  if (!typed.length) return fallback;
+  const { data, error } = await supabase.from('jobs')
+    .upsert(typed, { onConflict: 'source,source_job_id' }).select('id, source_job_id');
+  if (error) return fallback;
+  return { written: typed.length, rows: data ?? [], remainingIndexes };
 }
 
 /** Unchanged rows are heartbeaten in batches of this many ids per statement. */
@@ -2884,29 +2920,14 @@ async function main() {
 
             if (hasSourceIdColumn) assertCanonicalSourceIds(jobsPayload);
 
-            // Legacy schema (no source_id column) upserts on (source, source_job_id). With source_id the
-            // partial canonical index cannot be an ON CONFLICT target, so the identity lookup below is the write key.
-            let upsertedRows: Array<{ id: string; source_job_id: string }> | null = null;
-            let upsertErr: any = null;
-            // A legacy conflict upsert cannot express "keep OLD date when incoming date is unknown".
-            // Route such batches through identity lookup + separate insert/update so inserts send explicit null
-            // while updates omit the date. Fully dated legacy batches retain their existing bulk path.
-            // With hasVerifiedColumn the payload carries discovered_at, which ON CONFLICT would overwrite (insert-only).
-            const useLegacyUpsert = !hasSourceIdColumn && !hasVerifiedColumn && jobsPayload.every(item => item.posted_at !== null)
-              && applicantKeysUniform(jobsPayload);
-            if (useLegacyUpsert) {
-              ({ data: upsertedRows, error: upsertErr } = await supabase
-                .from('jobs')
-                .upsert(jobsPayload, { onConflict: 'source,source_job_id' })
-                .select('id, source_job_id'));
-            }
-
-            if (useLegacyUpsert && !upsertErr) {
-              stats.inserted += jobsPayload.length;
+            // One unknown job type must not turn an otherwise eligible legacy batch into row updates.
+            const legacy = await upsertLegacyTypedJobs(supabase, jobsPayload, { hasSourceIdColumn, hasVerifiedColumn });
+            if (legacy.written > 0) {
+              stats.inserted += legacy.written;
 
               // If job_descriptions table exists, insert/upsert descriptions
-              if (hasJobDescriptionsTable && upsertedRows && upsertedRows.length > 0) {
-                const descPayload = upsertedRows
+              if (hasJobDescriptionsTable && legacy.rows.length > 0) {
+                const descPayload = legacy.rows
                   .map((r) => {
                     const original = batchChunk.find((b) => b.source_job_id === r.source_job_id);
                     if (!original?.description) return null;
@@ -2923,22 +2944,27 @@ async function main() {
                   await supabase.from('job_descriptions').upsert(descPayload, { onConflict: 'job_id' });
                 }
               }
-            } else {
+            }
+
+            // Keep each lookup row aligned to its original for description fills and update retries.
+            const identityPayload = legacy.remainingIndexes?.map(i => jobsPayload[i]) ?? jobsPayload;
+            const identityChunk = legacy.remainingIndexes?.map(i => batchChunk[i]) ?? batchChunk;
+            if (identityPayload.length > 0) {
               // Identity-scoped lookup: canonical (source_id, source_job_id), or (source, source_job_id) on the
               // legacy schema. Never by apply URL, so it cannot pick a row that belongs to another identity.
               // The compared columns ride along with the identity lookup, so the change decision costs
               // no extra read: one select per 100 ids, same as before, just wider rows.
-              const compareColumns = comparableJobColumns(jobsPayload.flatMap((item) => Object.keys(item)));
+              const compareColumns = comparableJobColumns(identityPayload.flatMap((item) => Object.keys(item)));
               // The posting-date clamp reads the stored date and the row's first-seen moment; both ride
               // along with this same lookup (a wider select on the same query), so the clamp adds no read
               // of its own. See scripts/utils/postingDate.ts for why the date never moves forward.
               const lookupColumns = Array.from(new Set([...compareColumns, ...POSTING_DATE_LOOKUP_COLUMNS]));
-              const existing = await findExistingJobs(supabase, jobsPayload, {
+              const existing = await findExistingJobs(supabase, identityPayload, {
                 canonical: hasSourceIdColumn,
                 compareColumns: lookupColumns,
               });
 
-              const { toInsert, toUpdate, unchanged } = planExistingWrites(jobsPayload, batchChunk, existing, compareColumns);
+              const { toInsert, toUpdate, unchanged } = planExistingWrites(identityPayload, identityChunk, existing, compareColumns);
               // What was actually changing, per source. This is the measurement: without it "updated"
               // cannot be told apart from "rewritten because nothing compared the row".
               for (const row of toUpdate) {
@@ -2990,7 +3016,7 @@ async function main() {
 
               // 1. Batch Insert ALL new items at once (retried once on a statement timeout, then row by row)
               if (toInsert.length > 0) {
-                await insertNewJobs(supabase, toInsert, stats, { hasJobDescriptionsTable, batchChunk, sourceName: source.name });
+                await insertNewJobs(supabase, toInsert, stats, { hasJobDescriptionsTable, batchChunk: identityChunk, sourceName: source.name });
               }
 
               // 2. Parallel Update for existing items (retried once; real failures are counted and logged)

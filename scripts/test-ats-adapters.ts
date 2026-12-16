@@ -118,6 +118,7 @@ const RECRUITEE_FIXTURE = {
     {
       id: 501,
       title: 'Product Designer',
+      employment_type_code: 'part_time',
       city: 'London',
       country: 'United Kingdom',
       country_code: 'GB',
@@ -377,6 +378,7 @@ async function runTests() {
   assert(recruiteeJobs.length === 1, 'Recruitee returns 1 job');
   assert(recruiteeJobs[0].source === 'recruitee', 'Recruitee source is recruitee');
   assert(recruiteeJobs[0].title === 'Product Designer', 'Recruitee title parsed');
+  assert(recruiteeJobs[0].job_type === 'part-time', 'Recruitee maps the stated part-time code');
   assert(recruiteeJobs[0].country_code === 'GB', 'Recruitee country code parsed');
   assert(recruiteeJobs[0].remote === true, 'Recruitee remote mapped');
   assert(recruiteeJobs[0].apply_url === 'https://acme.recruitee.com/o/501', 'Recruitee apply_url preserved');
@@ -486,6 +488,7 @@ async function runTests() {
   };
   const personioJobs = await personio.fetchJobs(personioSource);
   assert(personioJobs.length === 1, 'Personio returns 1 job');
+  assert(personioJobs[0].job_type === 'full-time', 'Personio reads the stated schedule');
   assert(personioJobs[0].source === 'personio', 'Personio source is personio');
   assert(personioJobs[0].title === 'Data Analyst', 'Personio title parsed from position');
   assert(personioJobs[0].location === 'Munich', 'Personio office mapped to location');

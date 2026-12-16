@@ -1,3 +1,4 @@
+import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
@@ -7,7 +8,6 @@ import {
   stripHtml,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -85,7 +85,7 @@ export class WpJobsAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, typeNames.join(' ')),
+        job_type: observedEmploymentType(title, typeNames),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
         apply_url: applyUrl,
