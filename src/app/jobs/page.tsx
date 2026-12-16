@@ -859,6 +859,18 @@ function JobsPageInner() {
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
+  // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. A dismissal that a reload undoes is the same
+  // popup again in slower form, so Exit records the same marker the funnel's completion path records (see
+  // exitDemoToPricing below, which owns the write on completion). The marker name and the completion path are unchanged.
+  const exitDemoTour = useCallback(() => {
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+      } catch {}
+    }
+    setDemoTourClosed(true);
+  }, []);
+
   const exitDemoToPricing = useCallback(() => {
     // The demo has run: mark it before the reader leaves for pricing, so coming back opens the one-open state even
     // if the pricing page never returns them here.
@@ -4701,7 +4713,7 @@ function JobsPageInner() {
                 : tourActive && !welcomeOpen
           }
           onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
-          onExit={demo ? () => setDemoTourClosed(true) : postDemo === "tour" ? endPostDemo : endTour}
+          onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
         />

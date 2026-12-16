@@ -198,6 +198,40 @@ describe("the controls around the tour", () => {
     expect(screen.queryByRole("dialog", TOUR)).toBeNull();
   });
 
+  // Owner, 16 Dec 2026: the tour appears once, after the choice. A dismissal that a reload undoes is the same popup
+  // again in slower form, so Exit records the reader's own marker - the same one the funnel's completion path writes.
+  it("records the dismissal so a reload does not bring the tour back", { timeout: 20000 }, async () => {
+    render(<JobsPage />);
+    await pickCategory();
+    const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    fireEvent.click(exits[0]);
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+
+    // A reload of the same URL, with the marker the reader's browser now holds.
+    cleanup();
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    // The rows have to be on screen before the absence means anything: the tour only mounts against a ready feed, and
+    // an absence check that runs while the feed is still loading passes even when the popup is about to appear.
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3200));
+    });
+    expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
+  });
+
+  it("still records the marker when the funnel completes", { timeout: 25000 }, async () => {
+    // The completion path owns its own write; this pins it so the Exit change cannot quietly replace it.
+    render(<JobsPage />);
+    await pickCategory();
+    for (let step = 0; step < 5; step += 1) {
+      const control = await screen.findByRole("button", { name: /^(Next|Done)/i }, { timeout: 6000 });
+      fireEvent.click(control);
+      await flush();
+    }
+    await waitFor(() => expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1"));
+  });
+
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {
     // Same rule for a session: the choice earns the tour. Exit must not navigate - a control labelled Exit that moves
     // the reader is not an exit.
