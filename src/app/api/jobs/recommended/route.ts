@@ -3515,11 +3515,19 @@ async function cheapDegradedResponse(
     // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
     // one arrived, is a promise made without evidence (owner, 15 Dec).
     const incomingCursorVerified = incomingCursor ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) : false;
-    const anchor = incomingCursor
-      ? { nextCursor: incomingCursorVerified ? incomingCursor : undefined }
-      : lastServed
-        ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
-        : {};
+    const mintFromServed: { nextCursor?: string } = lastServed
+      ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
+      : {};
+    const anchor: { nextCursor?: string } = incomingCursor
+      ? incomingCursorVerified
+        ? { nextCursor: incomingCursor }
+        // An incoming cursor we cannot verify is not a cursor, and it is not evidence that nothing follows either: the
+        // rows this page served are. Minting from the last row served is what a page-1 request does on this path, and it
+        // is the only honest alternative to promising more with nothing to ask with - measured live 16 Dec, the same
+        // failure in the other direction: a short page (19, 20, 23 rows against 25) that said hasNextPage true and
+        // carried no cursor, because Boolean(jobs.length) was standing in for "there is more".
+        : mintFromServed
+      : mintFromServed;
     // A guest is genuinely Free (no session, no answers); a signed-in reader's entitlement is unknown here, so the body
     // omits isPro rather than asserting false and flags the unknown instead. The client keeps its own answer when the
     // field is absent, and the card renders the "Plan unconfirmed" state for the rows this page carries.
@@ -3528,9 +3536,10 @@ async function cheapDegradedResponse(
       totalCount: null,
       degraded: reason,
       ...relaxedBody,
-      // True only when the cursor verified, or when there is no cursor and this page carries rows. A request that
-      // arrived with an unverifiable cursor is a request with no cursor.
-      hasNextPage: incomingCursorVerified ? true : Boolean(jobs.length),
+      // True only when this answer hands back a way to ask: the reader's own cursor when it verified, or one minted from
+      // the last row served. The promise follows the cursor, not the row count - a page that cannot be continued is the
+      // end of this answer whatever it served, and a page that carries a cursor has earned the promise.
+      hasNextPage: Boolean(anchor.nextCursor),
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),

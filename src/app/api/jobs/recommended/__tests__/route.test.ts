@@ -1515,6 +1515,53 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("an unverifiable cursor on the deadline answer mints one from the rows it served", async () => {
+      // Owner, 16 Dec: the other half of the same lie. A short deadline page (19, 20, 23 rows against 25) said
+      // hasNextPage true and carried no cursor, because Boolean(jobs.length) was standing in for "there is more" when the
+      // incoming cursor did not verify. A promise with nothing to ask with is the state a reader cannot act on, and it is
+      // the same pair as the full page of repeats with no cursor on the ranked path.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=not-a-real-cursor", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.jobs.length).toBeGreaterThan(0);
+        // The pair, together, because either half alone is the bug.
+        expect(body.hasNextPage).toBe(true);
+        expect(body.nextCursor).toBeTruthy();
+        // And it is a cursor this route minted, not the unverifiable one echoed back.
+        expect(body.nextCursor).not.toBe("not-a-real-cursor");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
+    it("a verified cursor on the deadline answer is still handed straight back", async () => {
+      // The other side of the same rule, so the fix cannot be read as "this path never promises more".
+      const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      const firstBody = await first.json();
+      expect(firstBody.nextCursor).toBeTruthy();
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`)
+        );
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect(body.nextCursor).toBe(firstBody.nextCursor);
+        expect(body.hasNextPage).toBe(true);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 25000);
+
     it("a Pro request that hits the deadline is never served the masked shape", async () => {
       // Owner, 14 Dec: measured live, a Pro reader whose request hit this deadline was served "Verified Employer"
       // cards with no apply link, and the page then dropped the rows it could not prove matched. The deadline answer
