@@ -573,7 +573,19 @@ export function mergeAiProfile(
   });
 }
 
-/** Validates and normalizes a stored profile read back from the database. */
+/**
+ * Validates and normalizes a stored profile read back from the database.
+ *
+ * The stored skills pass through the same `cleanSkillItem` the parse uses (owner, 16 Dec). Rows written before the
+ * line-break fix hold the debris - "Sys-", "Languages: Java", "HTML5/CSS3." - and nothing re-parses a stored resume
+ * on read, so without this every existing reader would keep being scored on it until they upload again. One cleaner,
+ * two call sites: a second copy tuned for stored data is how the next fix lands in one place and not the other.
+ *
+ * This changes the number existing readers see, slightly, and that is a correction rather than a regression: the parts
+ * of the list that were fragments were never evidence of a skill, and the parts that were real ("Java", "HTML5/CSS3")
+ * start matching postings they should always have matched. Idempotent by construction - a stored list that is already
+ * clean comes back identical, which the tests assert.
+ */
 export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -586,7 +598,9 @@ export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | 
     : [];
   return finalize({
     jobTitles: arr(r.jobTitles),
-    skills: arr(r.skills),
+    skills: arr(r.skills)
+      .map((s) => cleanSkillItem(s))
+      .filter((s): s is string => Boolean(s)),
     yearsOfExperience: years,
     education: edu,
     location: typeof r.location === "string" ? r.location : null,

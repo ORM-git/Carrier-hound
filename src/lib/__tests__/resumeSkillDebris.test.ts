@@ -3,6 +3,7 @@ import {
   cleanSkillItem,
   extractSectionSkills,
   joinBrokenLines,
+  normalizeStoredProfile,
   parseResumeProfileRules,
 } from "../onboarding/resumeProfile";
 
@@ -136,5 +137,50 @@ describe("parseResumeProfileRules on a mangled skills block", () => {
     expect(profile.skills).toContain("System Design Basics");
     expect(profile.skills.length).toBeGreaterThanOrEqual(9);
     expect(profile.yearsOfExperience).not.toBeNull();
+  });
+});
+
+/**
+ * The stored rows are the ones readers are actually scored on, and nothing re-parses a stored resume on read: the feed
+ * reads onboarding_resume_profiles through normalizeStoredProfile every time. So the same cleaner runs there (owner,
+ * 16 Dec), and it has to be safe to run on a list that is already clean.
+ */
+describe("normalizeStoredProfile cleans a row written before the fix", () => {
+  const STORED = {
+    jobTitles: ["Frontend Developer"],
+    skills: [
+      "Languages: Java",
+      "Sys-",
+      "tem Design Basics.",
+      "HTML5/CSS3.",
+      "React",
+      "Vue",
+      "C++",
+      "R",
+      "Next.js",
+      "- Git",
+    ],
+    yearsOfExperience: 3,
+    education: [],
+    location: "Bengaluru, Karnataka, India",
+    preferredRoles: ["Frontend Developer"],
+  };
+
+  it("drops the fragments, the label and the stray period, and keeps every real skill", () => {
+    const p = normalizeStoredProfile(STORED)!;
+    expect(p.skills).toEqual(["Java", "HTML5/CSS3", "React", "Vue", "C++", "R", "Next.js", "Git"]);
+    expect(p.yearsOfExperience).toBe(3);
+  });
+
+  it("is safe to run twice: a cleaned profile comes back identical", () => {
+    const once = normalizeStoredProfile(STORED)!;
+    const twice = normalizeStoredProfile(once)!;
+    expect(twice).toEqual(once);
+  });
+
+  it("does not drift when the cleaner is applied to its own output item by item", () => {
+    for (const s of normalizeStoredProfile(STORED)!.skills) {
+      expect(cleanSkillItem(s)).toBe(s);
+    }
   });
 });
