@@ -830,7 +830,71 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     vi.stubGlobal("fetch", (fetchMock = vi.fn()));
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     fireEvent.change(screen.getByTestId("input-resume-file-mobile"), { target: { files: [file()] } });
-    expect((await screen.findByTestId("resume-error-mobile")).textContent).toContain(message);
+    // A file the picker says is empty is only called empty once the page has waited for bytes that never come.
+    expect((await screen.findByTestId("resume-error-mobile", undefined, { timeout: 5000 })).textContent).toContain(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  // Live defect, 16 Dec: on the config where the picker stages a file in two steps, the change event hands over an
+  // empty placeholder and the bytes arrive a moment later. The page decided "empty" from the first synchronous read
+  // and returned before any request, so a reader with a good file was told it was empty and nothing was uploaded.
+  const setInputFiles = (input: HTMLInputElement, files: File[]) => {
+    Object.defineProperty(input, "files", { value: files, configurable: true, writable: true });
+  };
+
+  it("a pick whose bytes land after the change event is uploaded, not reported as empty", async () => {
+    vi.stubGlobal(
+      "fetch",
+      (fetchMock = vi.fn(async () => new Response(JSON.stringify({ fileName: "late.pdf", parse: null }), { status: 200 })))
+    );
+    render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
+    const input = screen.getByTestId("input-resume-file-mobile") as HTMLInputElement;
+    const late = pdf("late.pdf");
+    const placeholder = new File([], "late.pdf", { type: "application/pdf" });
+    fireEvent.change(input, { target: { files: [placeholder] } });
+    // The browser replaces the placeholder with the materialised file a moment later, with no second change event.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+      setInputFiles(input, [late]);
+    });
+
+    await waitFor(() => expect(screen.getByTestId("resume-success-mobile")).toBeTruthy());
+    expect(screen.queryByText("That file is empty.")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = (fetchMock.mock.calls[0][1] as RequestInit).body as FormData;
+    expect((body.get("file") as File).size).toBe(late.size);
+  });
+
+  it("a change event that arrives with no file yet still uploads once the picker fills the input", async () => {
+    vi.stubGlobal(
+      "fetch",
+      (fetchMock = vi.fn(async () => new Response(JSON.stringify({ fileName: "filled.pdf", parse: null }), { status: 200 })))
+    );
+    render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
+    const input = screen.getByTestId("input-resume-file-mobile") as HTMLInputElement;
+    const filled = pdf("filled.pdf");
+    fireEvent.change(input, { target: { files: [] } });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 150));
+      setInputFiles(input, [filled]);
+    });
+
+    await waitFor(() => expect(screen.getByTestId("resume-success-mobile")).toBeTruthy());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = (fetchMock.mock.calls[0][1] as RequestInit).body as FormData;
+    expect((body.get("file") as File).size).toBe(filled.size);
+  });
+
+  it("a file that reports a size but yields no bytes says it could not be read, not that it is empty", async () => {
+    vi.stubGlobal("fetch", (fetchMock = vi.fn()));
+    render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
+    const unreadable = pdf("unreadable.pdf");
+    Object.defineProperty(unreadable, "arrayBuffer", { value: async () => new ArrayBuffer(0) });
+    fireEvent.change(screen.getByTestId("input-resume-file-mobile"), { target: { files: [unreadable] } });
+
+    const error = await screen.findByTestId("resume-error-mobile", undefined, { timeout: 5000 });
+    expect(error.textContent).toContain("couldn't read that file");
+    expect(error.textContent).not.toContain("empty");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -840,8 +904,11 @@ describe("Step 2 phone behaviour (items 10/11): uploads, validation, double subm
     vi.stubGlobal("fetch", (fetchMock = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)));
     render(<OnboardingStep2 onBack={() => {}} onFinish={() => {}} isSaving={false} authToken="t" />);
     fireEvent.change(screen.getByTestId("input-resume-file-mobile"), { target: { files: [pdf("old.pdf")] } });
+    // The first pick is in flight before the second one arrives, so both requests really do race.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     // A drop is still delivered while the button is busy, so a second upload can race the first.
     fireEvent.drop(screen.getByTestId("resume-dropzone-mobile"), { dataTransfer: { files: [pdf("new.pdf")] } });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     await act(async () => second.resolve(new Response(JSON.stringify({ fileName: "new.pdf" }), { status: 200 })));
     await act(async () => first.resolve(new Response(JSON.stringify({ fileName: "old.pdf" }), { status: 200 })));
     await waitFor(() => expect(document.getElementById("resume-card-title-mobile")?.textContent).toBe("new.pdf"));

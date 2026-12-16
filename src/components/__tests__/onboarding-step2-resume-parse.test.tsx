@@ -52,7 +52,8 @@ describe("Onboarding Step 2: resume or LinkedIn PDF", () => {
     const onFinish = vi.fn();
     render(<OnboardingStep2 onBack={vi.fn()} onFinish={onFinish} isSaving={false} authToken="tok" />);
     pickFile();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // The page now reads the picked bytes before it posts, so the request lands a microtask after the change event.
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(screen.getByText("Uploading and reading your resume...")).toBeTruthy();
     const visible = document.body.cloneNode(true) as HTMLElement;
     visible.querySelectorAll("style").forEach((s) => s.remove()); // CSS keyframes are not user-visible text

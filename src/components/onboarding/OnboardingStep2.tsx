@@ -6,7 +6,8 @@ import { ArrowLeft, FileText, CheckCircle2, AlertCircle, Upload, Loader2, Check,
 import { toast } from "react-toastify";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
-import { MAX_RESUME_SIZE_BYTES, RESUME_MIME } from "@/lib/onboarding/step2Resume";
+import { RESUME_MIME } from "@/lib/onboarding/step2Resume";
+import { resolveResumePick } from "@/lib/onboarding/resumePick";
 import OnboardingProcessingScreen from "./OnboardingProcessingScreen";
 
 interface OnboardingStep2Props {
@@ -92,7 +93,7 @@ function SkipLink({ onClick, label, testId }: { onClick: () => void; label: stri
 
 export default function OnboardingStep2({
   onBack,
-  onFinish,
+  onFinish: requestFinish,
   isSaving,
   authToken,
   onLogout,
@@ -176,16 +177,20 @@ export default function OnboardingStep2({
     }
   };
 
-  const uploadResume = async (file: File) => {
+  // The File a change event hands over is not always readable yet: a pick staged in two steps arrives as an empty
+  // placeholder that the browser replaces a moment later, with no second change event. Reading `file.size` once and
+  // returning early called that file empty, said so to the reader, and never sent it. So resolve the bytes first (the
+  // wait only happens when the pick is not readable yet) and upload the bytes we resolved.
+  const uploadResume = async (picked: File | null, input: HTMLInputElement | null) => {
     setResumeError(null);
-    const ext = file.name.toLowerCase().split(".").pop();
-    if (!(ext === "pdf" || ext === "docx")) {
-      setResumeError("Please upload a PDF or DOCX file.");
-      return;
-    }
-    if (file.size === 0 || file.size > MAX_RESUME_SIZE_BYTES) {
-      setResumeError(file.size === 0 ? "That file is empty." : "Resume must be 5 MB or smaller.");
-      return;
+    // The name and the session are known without reading anything, so they still answer immediately.
+    const named = picked ?? (input?.files && input.files.length > 0 ? input.files[0] : null);
+    if (named) {
+      const ext = named.name.toLowerCase().split(".").pop();
+      if (!(ext === "pdf" || ext === "docx")) {
+        setResumeError("Please upload a PDF or DOCX file.");
+        return;
+      }
     }
     if (!authToken) {
       setResumeError("Your session expired. Please sign in again, or skip for now.");
@@ -194,10 +199,19 @@ export default function OnboardingStep2({
 
     // Concurrency & stale response guard
     const reqId = ++activeUploadRef.current;
-    setPendingUploadName(file.name);
+    setPendingUploadName(picked?.name ?? null);
     setResumeUploading(true);
 
     try {
+      const resolved = await resolveResumePick(picked, input);
+      if (reqId !== activeUploadRef.current) return;
+      // A dismissed picker hands over nothing: that is not an error to show.
+      if (resolved.status === "none") return;
+      if (resolved.status === "error") {
+        setResumeError(resolved.error);
+        return;
+      }
+      const file = resolved.file;
       const form = new FormData();
       form.append("file", file);
       const res = await fetch("/api/onboarding/resume", {
@@ -254,6 +268,14 @@ export default function OnboardingStep2({
     setResumeFileUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [resumeFile]);
+
+  // The one way out of the step. Guarded here rather than only in handleFinish, because a pick is now read before it
+  // is posted and any control added to this step later (a paid-reader escape, for instance) must not finish past an
+  // upload that is still resolving. Nothing changes for the existing paths: handleFinish already refused while busy.
+  const onFinish = () => {
+    if (isSaving || resumeUploading || linkedinSaving) return;
+    requestFinish();
+  };
 
   const handleFinish = () => {
     if (isSaving || resumeUploading || linkedinSaving) return;
@@ -431,10 +453,7 @@ export default function OnboardingStep2({
                 accept={ACCEPT}
                 aria-label="Upload resume file (PDF or DOCX) (mobile)"
                 data-testid="input-resume-file-mobile"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void uploadResume(f);
-                }}
+                onChange={(e) => void uploadResume(e.target.files?.[0] ?? null, e.currentTarget)}
                 className="hidden"
               />
               <div className="space-y-2">
@@ -455,8 +474,8 @@ export default function OnboardingStep2({
                   onDrop={(e) => {
                     e.preventDefault();
                     setIsDragging(false);
-                    const f = e.dataTransfer.files?.[0];
-                    if (f) void uploadResume(f);
+                    // A dropped File is already complete; there is no input to re-read.
+                    void uploadResume(e.dataTransfer.files?.[0] ?? null, null);
                   }}
                   className={`w-full min-h-[48px] rounded-xl text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white disabled:opacity-50 inline-flex items-center justify-center gap-2 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0082FF] focus-visible:ring-offset-2${isDragging ? " ring-2 ring-[#0039F5]" : ""}`}
                 >
@@ -662,10 +681,7 @@ export default function OnboardingStep2({
                           accept={ACCEPT}
                           aria-label="Upload resume file (PDF or DOCX)"
                           data-testid="input-resume-file"
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            if (f) void uploadResume(f);
-                          }}
+                          onChange={(e) => void uploadResume(e.target.files?.[0] ?? null, e.currentTarget)}
                           className="hidden"
                         />
                         <button
@@ -685,8 +701,8 @@ export default function OnboardingStep2({
                           onDrop={(e) => {
                             e.preventDefault();
                             setIsDragging(false);
-                            const f = e.dataTransfer.files?.[0];
-                            if (f) void uploadResume(f);
+                            // A dropped File is already complete; there is no input to re-read.
+                            void uploadResume(e.dataTransfer.files?.[0] ?? null, null);
                           }}
                           className={`w-full border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition flex flex-col items-center justify-center min-h-[160px] ${
                             isDragging

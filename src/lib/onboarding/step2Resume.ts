@@ -234,7 +234,7 @@ export interface ResumeValidation {
 /** Declared MIME, extension and magic bytes must all agree on PDF or DOCX; size 1 byte..5 MB. */
 export function validateResumeFile(bytes: Uint8Array, declaredMime: string, fileName: string): ResumeValidation {
   if (hasUnsafeFileNameChars(fileName)) return { ok: false, error: "That file name isn't allowed." };
-  if (bytes.byteLength === 0) return { ok: false, error: "That file is empty." };
+  if (bytes.byteLength === 0) return { ok: false, error: "The upload arrived without the file. Please try uploading it again." };
   if (bytes.byteLength > MAX_RESUME_SIZE_BYTES) return { ok: false, error: "Resume must be 5 MB or smaller." };
 
   const ext = fileName.toLowerCase().split(".").pop();
