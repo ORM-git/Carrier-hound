@@ -3154,7 +3154,18 @@ async function getHandler(
       // promise of another page for a page that served the window it was already given.
       // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not
       // evidence of the end, and the client's own press is what asks again (owner, 15 Dec).
-      ...(cursorStuck && !(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed)) ? { nextCursor: undefined, hasNextPage: false } : {}),
+      ...(cursorStuck && !(searchParams.get("cursor") && (tailFailed || cursorTerminalFailed || rungReadFailed))
+        ? degradedReason === "continuation-timeout" && searchParams.get("cursor")
+          // A continuation that did not answer is not evidence of NO PROGRESS either (owner, 16 Dec, measured on the live
+          // 71-card stop). The page it leaves behind repeats rows the reader already has, the advance check reads that as
+          // a stuck walk, and nulling the cursor left the client holding hasNextPage true with nothing to ask with - a
+          // feed that can neither continue nor honestly end. Handing back the cursor it sent turns the stuck page into a
+          // retry, which is exactly what the next press did when the read answered: same request, 50 fresh rows.
+          // Only the cursor is decided here: hasNextPage is already forced true for this reason further down, and a
+          // second assignment to it in this object is what the compiler refuses (and what would make the pair drift).
+          ? { nextCursor: searchParams.get("cursor") as string }
+          : { nextCursor: undefined, hasNextPage: false }
+        : {}),
       // The rung walk reached the end of its last rung: that is the end of the list, whatever a full page would otherwise
       // have promised. The cursor and the promise are the same decision and are made once (owner, 15 Dec).
       ...(rungWalkNext === null ? { hasNextPage: false } : {}),
