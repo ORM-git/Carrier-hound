@@ -100,10 +100,14 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
 
   // The positive control: without this, the two tests above would pass on a gate that never redirects
   // at all, which is the opposite defect. It is the reason this file exists.
-  it("still sends a signed-in account with no onboarding work to onboarding", async () => {
+  //
+  // Since 16 Dec 2026 an unfinished account pays before it is onboarded (owner: "signup ke baad payment
+  // karna uske baad hi onboarding and resume"), so the destination for a reader with no plan is pricing,
+  // carrying the feed. The paid path is covered in paidOnboardingGate.test.ts.
+  it("still sends a signed-in account with no onboarding work and no plan to pricing", async () => {
     db.mode = "empty";
     const res = await run();
-    expect(res.headers.get("location") || "").toContain("/onboarding");
+    expect(res.headers.get("location") || "").toContain("/pricing");
   });
 
   // The failure mode worth losing sleep over: a gate that redirects a page into itself. The target of
@@ -113,7 +117,7 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
     db.mode = "empty";
     const first = await run("/jobs");
     const location = first.headers.get("location") || "";
-    expect(location).toContain("/onboarding");
+    expect(location).toContain("/pricing");
     const target = new URL(location);
     const second = await run(target.pathname + target.search);
     // The page is served, not redirected again: that is what makes the loop impossible.
