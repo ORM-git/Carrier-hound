@@ -84,3 +84,31 @@ export function leanScoringRow(row: Record<string, unknown>, stored: unknown): (
     requiredYearsMin: inputs.requiredYearsMin,
   };
 }
+
+
+/** A body shorter than this cannot state a requirement, and a row that cannot be derived stays null. */
+export const SCORING_INPUTS_MIN_BODY = 60;
+
+/**
+ * The ingest write shape for one row: `{ scoring_inputs }` when there is a body to read, `{}` otherwise.
+ *
+ * A stored value WINS over the row's text when the reader scores it, so a value derived from a missing or stub body
+ * freezes that row at "no requirement stated" - and keeps winning after the body arrives. Measured 16 Dec: about a
+ * quarter of active rows have no body, and the ungated ingest write put {"v":1,"skills":[],"requiredYearsMin":null}
+ * on 7,013 of them in one night. Null means "not derived yet", which is what the reader already falls back on.
+ */
+export function scoringInputsForIngestRow(
+  row: { title?: string | null; description?: string | null; skills?: string[] | null; category?: string | null },
+  category: string
+): { scoring_inputs?: ScoringInputs } {
+  const body = (row.description || "").trim();
+  if (body.length < SCORING_INPUTS_MIN_BODY) return {};
+  return {
+    scoring_inputs: deriveScoringInputs({
+      title: row.title ?? "",
+      description: body,
+      skills: row.skills ?? undefined,
+      category,
+    }),
+  };
+}
