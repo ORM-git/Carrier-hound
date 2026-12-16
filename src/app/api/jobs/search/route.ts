@@ -2039,7 +2039,30 @@ const LADDER_BUDGET_MS = 2500;
 const isStatementTimeout = (e: any) =>
   e?.code === "57014" || String(e?.code) === "57014" || (typeof e?.message === "string" && (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
 
+/**
+ * A signed-in answer from this route is about one reader: real company names, salaries and apply links for a Pro
+ * reader, a score derived from their own resume, and their own saved preferences deciding the filter. Until now the
+ * route pinned a directive only on the session-rotation branch below, so an ordinary authenticated page came back
+ * with no Cache-Control at all, and a shared cache was free to keep that answer and hand it to the next reader.
+ * The guest answer is a different thing (masked rows, no reader), and docs/cache-posture.md forbids an unconditional
+ * public s-maxage here, so this pins the directive exactly where the answer stops being anonymous: on a request that
+ * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
+ */
 export async function GET(req: Request) {
+  const response = await handleSearch(req);
+  if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
+}
+
+/** Same signal the handler itself uses to decide the answer is reader-specific: a Bearer session was presented. */
+function carriesReaderSession(req: Request) {
+  const auth = req.headers.get("authorization") || req.headers.get("Authorization");
+  return Boolean(auth && auth.startsWith("Bearer "));
+}
+
+async function handleSearch(req: Request) {
   // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
   //
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
