@@ -2332,7 +2332,7 @@ function JobsPageInner() {
 
   // The reader reached rendered page `page` (a page's worth of cards seen, or the tail with a gesture).
   // Repeated reports coalesce: the deepest page wins and a running chain re-checks once it settles.
-  const reachPage = (page: number) => {
+  const reachPage = (page: number, opts?: { gesture?: boolean }) => {
     reachedPageRef.current = Math.max(reachedPageRef.current, page);
     // Did anything actually RENDER since the last decision? If not, the feed is swallowing rows, which is the only
     // state that earns the escape.
@@ -2351,8 +2351,10 @@ function JobsPageInner() {
       gesturePages: gesturePagesRef.current,
       cardlessPages: cardlessDecisionsRef.current,
       ceiling: PAGE_GESTURE_CEILING,
-      // One page per real gesture: the token advances on wheel/key/touch only, and the escape spends it.
-      gestureEscapeAllowed: true,
+      // True only for a decision a real gesture produced (wheel, key, touch). Owner, 16 Dec, via main: this used to be
+      // the literal `true`, so the gesture check inside nextRefillTarget was a no-op and the reader's own scroll was
+      // refused by the cardless gate. The automatic paths pass nothing and keep the yield rule.
+      gestureEscapeAllowed: opts?.gesture === true,
     });
     if (normal === null) return;
     // Count a page taken on the yield escape, so one gesture cannot pull the whole feed.
@@ -2456,7 +2458,7 @@ function JobsPageInner() {
         const rect = el.getBoundingClientRect();
         if (autoLoadArmedRef.current && rect.top <= window.innerHeight + 400 && rect.bottom >= -400) {
           autoLoadArmedRef.current = false;
-          reachPage(loadedPageRef.current);
+          reachPage(loadedPageRef.current, { gesture: true });
         }
       });
     };
