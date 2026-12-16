@@ -1,0 +1,54 @@
+-- ============================================================================
+-- Migration: 20261216e_jobs_active_posted_id_live_view_index.sql
+-- STATUS: NOT APPLIED - apply this one statement standalone, in autocommit mode,
+-- outside BEGIN/COMMIT, DO blocks, functions or a transactional migration runner.
+-- After applying, record it:
+--   node scripts/record-migration.cjs 20261216e_jobs_active_posted_id_live_view_index
+--
+-- What this is for, in plain terms:
+--   The live jobs_public view filters WHERE is_active alone. Every partial index on public.jobs is
+--   declared WHERE is_active AND status = 'active', and is_active alone does not imply
+--   status = 'active', so the planner cannot use any of them for the view's predicate. The pool read
+--   therefore fell back to a sequential scan: 708,430 rows filtered and top-N sorted, about 8,071ms
+--   and 166,000 shared buffers per execution, re-read from disk every time. The same read on the
+--   predicate every migration uses is an index-only scan at 0.169ms.
+--
+--   This index was built ad hoc on production at 07:05 on 16 December 2026, CONCURRENTLY, to make the
+--   view's predicate plan usable. It is captured here so a rebuild from history does not lose it and
+--   get the 8-second sequential scan back.
+--
+-- NOTHING HERE IS DESIGNED, and the statement below is not retyped. It is production's own
+-- pg_indexes.indexdef for the index that was built, read back on 2026-12-16 after the build:
+--   CREATE INDEX idx_jobs_active_posted_id_live_view ON public.jobs USING btree
+--     (posted_at DESC NULLS LAST, id DESC) WHERE is_active
+-- Checked after the build: pg_index.indisvalid = true, indisready = true, size 27 MB.
+--
+-- Measured on production immediately after it existed, EXPLAIN (ANALYZE, BUFFERS), same read:
+--   SELECT id FROM public.jobs_public ORDER BY posted_at DESC NULLS LAST, id DESC LIMIT 25
+--     before: Seq Scan on jobs, 8,071ms, about 166,000 shared buffers
+--     after:  Index Only Scan using idx_jobs_active_posted_id_live_view, 0.170ms, 22 buffers,
+--             Heap Fetches 0
+--
+-- Why the key order: the pool read orders by posted_at DESC NULLS LAST, id DESC, so both columns are
+-- key columns in that order.
+-- Why the predicate is is_active alone: it is the view's predicate. is_active AND status = 'active'
+-- would not be implied by the view and the index would be unusable there.
+-- This index is additive: no row changes, no data rewrite, and DROP INDEX CONCURRENTLY undoes it.
+--
+-- CONCURRENTLY needs two scans and can wait for existing transactions; it is not lock-free, and it
+-- cannot run inside a transaction block. This file contains exactly one executable statement.
+-- IF NOT EXISTS checks only the NAME: a cancelled or failed concurrent build can leave an INVALID
+-- index under this name and IF NOT EXISTS will not repair it. Check pg_index.indisvalid first, and
+-- drop and retry if it is false.
+-- ============================================================================
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_jobs_active_posted_id_live_view
+  ON public.jobs USING btree (posted_at DESC NULLS LAST, id DESC)
+  WHERE is_active;
+
+-- ============================================================================
+-- ROLLBACK (run manually as one autocommit statement, outside a transaction):
+--   DROP INDEX CONCURRENTLY IF EXISTS public.idx_jobs_active_posted_id_live_view;
+-- Dropping it is safe: it is an index only, it changes no row, and the read goes back to the
+-- sequential scan it had before this file existed.
+-- ============================================================================
