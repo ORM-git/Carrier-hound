@@ -201,6 +201,79 @@ export function extractTimeline(lines: string[], now: Date = new Date()): { titl
   return { titles: uniqueCaseless(titles, PROFILE_LIMITS.jobTitles), ranges };
 }
 
+/**
+ * Rejoins what a PDF wrapped across two lines.
+ *
+ * Owner report 16 Dec: the stored profile held "Sys-" and "tem Design Basics." as two separate skills. Neither is a
+ * skill and both are halves of one word - the PDF put "System Design Basics" over a line break and the hyphen came
+ * with it. The section reader treats every line as one item, so the repair belongs here, before any line is read.
+ *
+ * Two shapes are joined, both unambiguous:
+ *  - a word broken at a hyphen ("Sys-" + "tem Design Basics") - joined with no hyphen, because the hyphen was the
+ *    break and not part of the word. A genuine compound broken this way ("front-" + "end") reads "frontend" after
+ *    joining, which is the form a skills list would have stored anyway and is better than two fragments.
+ *  - a date range broken after its dash ("Jan 2020 -" + "Present") - joined keeping the dash, so the range is still a
+ *    range and the years it carries are still counted.
+ * A hyphen with a space in front of it is a separator, not a break ("Languages -" + "Java"), and is left alone.
+ */
+export function joinBrokenLines(lines: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i];
+    while (i + 1 < lines.length && /-$/.test(line)) {
+      const next = lines[i + 1];
+      const continuesWord = /[A-Za-z]-$/.test(line) && /^[a-z]/.test(next);
+      const continuesRange = /\s-$/.test(line) && /^(present|current|now|today)\b/i.test(next);
+      if (!continuesWord && !continuesRange) break;
+      line = continuesWord ? line.slice(0, -1) + next : line + " " + next;
+      i++;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+/**
+ * The label in front of a list, which is a heading and not the first item.
+ *
+ * "Languages: Java, Python" inside a skills block is split on its commas, so the label used to travel into the
+ * profile attached to the first skill ("Languages: Java"). Only category words are stripped, so an item that
+ * legitimately contains a colon keeps it.
+ */
+const SKILL_LABEL_PREFIX =
+  /^(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control)\s+)?(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?)\s*:\s*/i;
+
+/** Product names that really do start with a lowercase letter and are followed by a capitalised word. */
+const MIXED_CASE_PREFIX =
+  /^(?:iOS|iPadOS|macOS|watchOS|tvOS|iCloud|iMessage|iPhone|iPad|eCommerce|eLearning|eSports|jQuery|i18n|l10n)$/;
+
+/**
+ * One skill item, or null when what arrived is debris rather than a name.
+ *
+ * The rule is the owner's (16 Dec): better skills, not fewer. So this removes only what is structurally incomplete -
+ * a bullet, a stray period, a label, an unjoined mid-word break - and never a short or unfamiliar token for being
+ * short or unfamiliar. "R", "Go", "C++", "Vue" and "iOS App Development" all survive; "Sys-" and
+ * "tem Design Basics." cannot.
+ */
+export function cleanSkillItem(raw: string): string | null {
+  let t = String(raw ?? "")
+    .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
+    .trim();
+  for (let pass = 0; pass < 2; pass++) t = t.replace(SKILL_LABEL_PREFIX, "").trim();
+  if (!t) return null;
+  // A word still hanging on its hyphen is the first half of something the join above could not see.
+  if (/[A-Za-z]-$/.test(t)) return null;
+  t = t.replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "").trim();
+  if (!/[A-Za-z]/.test(t)) return null;
+  if (SECTION_HEADING.test(t)) return null;
+  // The second half of a split word: a short lowercase fragment in front of a capitalised word.
+  const words = t.split(/\s+/);
+  if (words.length >= 2 && /^[a-z]{1,4}$/.test(words[0]) && !MIXED_CASE_PREFIX.test(words[0]) && /^[A-Z]/.test(words[1])) {
+    return null;
+  }
+  return t;
+}
+
 function sectionLines(lines: string[], heading: RegExp, maxLines = 30): string[] {
   const idx = lines.findIndex((l) => heading.test(l));
   if (idx < 0) return [];
@@ -212,19 +285,32 @@ function sectionLines(lines: string[], heading: RegExp, maxLines = 30): string[]
   return out;
 }
 
-/** "Top Skills" (LinkedIn) and "Skills" sections: one per line or comma/pipe separated. */
+/**
+ * "Top Skills" (LinkedIn) and "Skills" sections: one per line or comma/pipe separated.
+ *
+ * Two repairs happen before the list is read (owner report 16 Dec): the lines are joined where a PDF broke a word,
+ * and each item is cleaned of its label, bullets and stray punctuation by `cleanSkillItem`. A skills heading that
+ * carries its list on the same line ("Skills: Java, Python") is read as well - until now that line matched no
+ * heading, so a resume written that way had its whole skills list dropped.
+ */
 export function extractSectionSkills(lines: string[]): string[] {
+  const joined = joinBrokenLines(lines);
+  const inline = joined
+    .map((l) => l.match(/^(?:technical |core |key |top )?skills\s*:\s*(.+)$/i))
+    .filter((m): m is RegExpMatchArray => Boolean(m && m[1].trim()))
+    .map((m) => m[1]);
   const raw = [
     // LinkedIn exports list at most 3 top skills; its side column has no heading after
     // them, so reading further would pull in the name and headline of the main column.
-    ...sectionLines(lines, /^top skills\s*:?$/i, 3),
-    ...sectionLines(lines, /^(skills|technical skills|key skills|core skills)\s*:?$/i, 15),
+    ...sectionLines(joined, /^top skills\s*:?$/i, 3),
+    ...sectionLines(joined, /^(skills|technical skills|key skills|core skills)\s*:?$/i, 15),
+    ...inline,
   ];
   const items: string[] = [];
   for (const line of raw) {
-    for (const part of line.split(/[,|•·;]/)) {
-      const s = cleanField(part.replace(/^[-*]\s*/, ""), PROFILE_LIMITS.skillChars);
-      if (s.length >= 1 && s.length <= 40 && s.split(" ").length <= 4 && !DATE_RANGE.test(s)) items.push(s);
+    for (const part of line.split(/[,|\u2022\u00b7;]/)) {
+      const s = cleanSkillItem(cleanField(part, PROFILE_LIMITS.skillChars));
+      if (s && s.length <= 40 && s.split(/\s+/).length <= 4 && !DATE_RANGE.test(s)) items.push(s);
     }
   }
   return items;
@@ -420,7 +506,8 @@ function toLines(text: string): string[] {
 
 /** Deterministic parse. Never throws; returns an empty profile on unreadable input. */
 export function parseResumeProfileRules(text: string, now: Date = new Date()): OnboardingResumeProfile {
-  const lines = toLines(text || "");
+  // Joined before anything reads them, so the timeline and education see the same whole words the skills do.
+  const lines = joinBrokenLines(toLines(text || ""));
   if (lines.length === 0) return { ...EMPTY_RESUME_PROFILE };
 
   let base: CandidateProfile | null = null;
@@ -486,7 +573,19 @@ export function mergeAiProfile(
   });
 }
 
-/** Validates and normalizes a stored profile read back from the database. */
+/**
+ * Validates and normalizes a stored profile read back from the database.
+ *
+ * The stored skills pass through the same `cleanSkillItem` the parse uses (owner, 16 Dec). Rows written before the
+ * line-break fix hold the debris - "Sys-", "Languages: Java", "HTML5/CSS3." - and nothing re-parses a stored resume
+ * on read, so without this every existing reader would keep being scored on it until they upload again. One cleaner,
+ * two call sites: a second copy tuned for stored data is how the next fix lands in one place and not the other.
+ *
+ * This changes the number existing readers see, slightly, and that is a correction rather than a regression: the parts
+ * of the list that were fragments were never evidence of a skill, and the parts that were real ("Java", "HTML5/CSS3")
+ * start matching postings they should always have matched. Idempotent by construction - a stored list that is already
+ * clean comes back identical, which the tests assert.
+ */
 export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -499,7 +598,9 @@ export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | 
     : [];
   return finalize({
     jobTitles: arr(r.jobTitles),
-    skills: arr(r.skills),
+    skills: arr(r.skills)
+      .map((s) => cleanSkillItem(s))
+      .filter((s): s is string => Boolean(s)),
     yearsOfExperience: years,
     education: edu,
     location: typeof r.location === "string" ? r.location : null,
