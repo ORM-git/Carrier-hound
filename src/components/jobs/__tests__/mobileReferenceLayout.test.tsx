@@ -13,6 +13,10 @@ it('phone card omits duplicate Apply but keeps save/menu actions and card detail
  const mobile=within(r.getByTestId('mobile-reference-card'));
  expect(mobile.getByRole('button',{name:/^Apply$/}).getAttribute('data-mobile-list-apply')).toBe('true');
  expect(readFileSync('src/app/jobs/mobile-reference.css','utf8')).toContain('.cm-jobs-reference [data-mobile-list-apply] { display: none; }');
+ // The demo is the exception (owner, 16 Dec 2026): its phone card must reach signup, so the page marks the feed and the
+ // demo's Apply survives. Both halves are asserted, so removing either one fails here.
+ expect(readFileSync('src/app/jobs/mobile-reference.css','utf8')).toContain('.cm-jobs-reference[data-demo="1"] [data-mobile-list-apply] { display: inline-flex; }');
+ expect(readFileSync('src/app/jobs/page.tsx','utf8')).toContain('data-demo={demo ? "1" : undefined}');
  fireEvent.click(mobile.getByRole('button',{name:'Save job'}));expect(save).toHaveBeenCalledWith(job);expect(select).not.toHaveBeenCalled();
  fireEvent.click(mobile.getByRole('heading',{name:'Fixture engineer'}));expect(select).toHaveBeenCalledOnce();
 });
