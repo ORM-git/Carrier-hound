@@ -28,6 +28,18 @@ function assert(cond: boolean, name: string, detail?: string) {
   }
 }
 
+function legacyWriteGuard(source: string): { helperWrites: boolean; orderedCall: boolean } {
+  const helper = /export async function upsertLegacyTypedJobs\([\s\S]*?^\}\s*$/m.exec(source)?.[0] ?? "";
+  const helperWrites = /\.from\(['"]jobs['"]\)\s*\.upsert\(typed, \{ onConflict: ['"]source,source_job_id['"] \}\)/.test(helper);
+  const fetchCall = source.indexOf("rawJobs = await fetchRawJobsRaced(");
+  const afterFetch = source.indexOf("stats.fetched = rawJobs.length", fetchCall);
+  const writeBatch = source.indexOf("const batchChunk = validJobs.slice(", afterFetch);
+  const calls = [...source.matchAll(/\bawait\s+upsertLegacyTypedJobs\(/g)];
+  const orderedCall = fetchCall >= 0 && afterFetch > fetchCall && writeBatch > afterFetch &&
+    calls.length === 1 && calls[0].index! > writeBatch;
+  return { helperWrites, orderedCall };
+}
+
 async function runTests() {
   console.log("======================================================");
   console.log("🧪 Scheduled Jobs Policy & Timeout Scope Guard Tests");
@@ -51,14 +63,21 @@ async function runTests() {
   const hasImmediateClear = /clearTimeout\(timeoutId\)/.test(ingestCode);
   assert(hasImmediateClear, "timeoutId is cleared immediately upon fetch resolution");
 
-  // Verify that multi-batch DB writes are outside the timeoutPromise
-  const dbWriteMatch = ingestCode.match(/\.from\(['"]jobs['"]\)\s*\.upsert\(\s*jobsPayload/);
-  const dbWriteAfterFetch = dbWriteMatch?.index ?? -1;
-  const fetchTimeoutIndex = ingestCode.indexOf("await fetchWithTimeout(");
-  assert(
-    dbWriteAfterFetch > fetchTimeoutIndex,
-    "Database upsert loop occurs sequentially AFTER the fetch Promise.race finishes"
+  // The split moved the upsert into a helper, not into the timed fetch. Enforce both claims separately.
+  const guard = legacyWriteGuard(ingestCode);
+  assert(guard.helperWrites, "Legacy write helper bulk-upserts typed jobs using the source and job conflict key");
+  assert(guard.orderedCall, "Database upsert loop occurs sequentially AFTER the fetch Promise.race finishes");
+
+  const writeLine = /^\s*const legacy = await upsertLegacyTypedJobs\([^\n]+$/m.exec(ingestCode)?.[0] ?? "";
+  const movedIntoFetch = ingestCode.replace(writeLine, "").replace(
+    "rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);",
+    `rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);\n${writeLine}`,
   );
+  assert(Boolean(writeLine) && !legacyWriteGuard(movedIntoFetch).orderedCall,
+    "Negative control: moving the awaited write inside the fetch branch is rejected");
+  const noUpsert = ingestCode.replace(".upsert(typed,", ".insert(typed,");
+  assert(legacyWriteGuard(noUpsert).orderedCall && !legacyWriteGuard(noUpsert).helperWrites,
+    "Negative control: a correctly ordered helper without an upsert is rejected");
 
   // ---------------------------------------------------------------------------
   // TEST 2: Daily Digest Cron Secret Hygiene
