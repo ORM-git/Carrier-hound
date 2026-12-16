@@ -586,8 +586,11 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     authenticatedClassification: "private/no-store",
     hasCacheControl: true,
     expectedHeaderSnippet: "no-store",
-    directiveProvidesNoStore: false,
-    needsRemediation: true,
+    // 17 Dec: the GET wrapper now pins "private, no-store" on every response to a request that presented a Bearer
+    // session, not just on the stable-pagination branch. The guest answer is untouched (still no directive, and an
+    // unconditional public s-maxage remains forbidden here). The Netlify twin keeps the old gap.
+    directiveProvidesNoStore: true,
+    needsRemediation: false,
   },
   "src/app/api/jobs/skill-suggestions/route.ts": {
     filePath: "src/app/api/jobs/skill-suggestions/route.ts",
