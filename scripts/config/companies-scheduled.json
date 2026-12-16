@@ -14924,13 +14924,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-inbolt",
-    "name": "Inbolt",
-    "type": "ashby",
-    "target": "inbolt",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-levelaccess",
     "name": "Level Access",
     "type": "greenhouse",
@@ -24182,13 +24175,6 @@
     "name": "loveholidays",
     "type": "ashby",
     "target": "loveholidays",
-    "enabled": true
-  },
-  {
-    "id": "ashby-lotus-ai",
-    "name": "Lotus AI",
-    "type": "ashby",
-    "target": "lotushealth",
     "enabled": true
   },
   {
@@ -80343,13 +80329,6 @@
     "name": "Cook Systems",
     "type": "greenhouse",
     "target": "cooksys",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-cloud-chamber",
-    "name": "Cloud Chamber",
-    "type": "greenhouse",
-    "target": "cloudchamberen",
     "enabled": true
   },
   {
