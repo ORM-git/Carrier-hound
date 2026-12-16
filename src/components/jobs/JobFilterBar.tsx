@@ -791,7 +791,13 @@ export default function JobFilterBar({
         </div>
 
         {/* ROW 2: Work Model, Date Posted, Years of Experience, Min Salary, Source, Company, Hidden Jobs, All Filters */}
+        {/* The container keeps its shape - flex flex-wrap items-center - and the chip group inside it does the work
+            ROW 1 already does for Sort: it takes flex-1 min-w-0 flex-wrap so it absorbs the width deficit, and All
+            Filters stays pinned beside it with shrink-0. Owner, 16 Dec 2026 ("Extra space mat lagao uss all filters
+            me"): as one flat wrapping line, All Filters fell onto a row of its own whenever the chips before it filled
+            the width, leaving a gap above it and empty space around it. No chip is added, removed or reordered. */}
         <div className="flex flex-wrap items-center gap-1.5 lg:gap-2">
+          <div className="flex items-center gap-1 lg:gap-1.5 min-w-0 flex-wrap flex-1">
           {/* WORK MODEL CHIP & POPOVER (Multi-select) */}
           {locked ? lockedChip('Work model', 'Work model filter: Pro feature') : (
           <div className={`relative chip-workmodel ${shown.workModel ? "chip-active" : ""}`}>
@@ -1344,6 +1350,7 @@ export default function JobFilterBar({
 
           )}
 
+          </div>
           {/* All Filters Button (locked for a Free reader: the drawer is a Pro surface, owner 14 Dec) */}
           {locked ? (
             lockedChip("All Filters", "All filters: Pro feature", true)

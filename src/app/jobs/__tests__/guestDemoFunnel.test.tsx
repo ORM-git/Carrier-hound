@@ -4,7 +4,7 @@
 // routes 404.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { fixtureJob, flush, installBrowserStandIns, page, resetHarness, h } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -145,9 +145,29 @@ describe("the demo's entry", () => {
 });
 
 describe("the controls around the tour", () => {
-  it("Exit closes the tour and leaves the reader where they were", async () => {
+  // Owner, 16 Dec 2026, from a photo of his own screen: the tour popup opened over the first demo card and covered its
+  // score. A guest coming from the landing gets the demo and its scores clean; the tour belongs to a reader who has
+  // made a choice. So the guest path never opens it by itself, and this asserts the absence rather than a popup.
+  it("does not auto-open the tour for a guest, so the cards and scores are unobstructed", async () => {
+    render(<JobsPage />);
+    await pickCategory();
+    // The demo's own rows are on screen - the tour is absent, not the page.
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    // The tour only mounts after its own anchor wait (up to 2500ms in JobsProductTour), so an absence check that runs
+    // now passes even when the popup is about to appear - which is exactly how this case stayed green while the
+    // guest popup was live on 16 Dec. Wait past that window, then assert on the tour's own dialog.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3200));
+    });
+    expect(screen.queryByRole("dialog", { name: /Guided Product Tour/i })).toBeNull();
+    expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
+  });
+
+  it("still opens the tour for a reader with a session, and Exit closes it without navigating", async () => {
     // Owner, 15 Dec: a control labelled Exit that navigates is not an exit. The post-pricing state belongs to the
-    // funnel's own path (Done, or a tap on a card), not to this button.
+    // funnel's own path (Done, or a tap on a card), not to this button. Kept for the case the tour still serves: a
+    // signed-in reader, which is also the /start "View demo" entry.
+    h.user = { id: "user-tour", email: "reader@example.com" } as never;
     render(<JobsPage />);
     await pickCategory();
     const exit = await screen.findByRole("button", { name: /^Exit$/i }, { timeout: 4000 });
@@ -156,8 +176,6 @@ describe("the controls around the tour", () => {
     expect(window.location.pathname).toBe("/demo");
     expect(window.location.search).not.toContain("post_pricing");
   });
-
-
 });
 
 describe("the state the pricing return leaves", () => {

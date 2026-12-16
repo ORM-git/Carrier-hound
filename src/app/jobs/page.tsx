@@ -4672,7 +4672,13 @@ function JobsPageInner() {
         <JobsProductTour
           isActive={
             demo
-              ? demoPhase === "tour" && demoFeed.status === "ready" && !demoTourClosed
+              ? // Owner, 16 Dec 2026, from a photo of his own screen: the tour popup opened over the first demo card
+                // and covered its score. A guest arriving from the landing gets the demo and its dummy scores clean -
+                // the tour belongs to a reader who has made a choice, which is the signed-in demo and the /start
+                // "View demo" entry (that page needs a session), so the guest path never opens it by itself. The
+                // tour itself is untouched: same five steps, same indicator, same Exit, and a signed-in reader gets
+                // it exactly as before.
+                demoPhase === "tour" && demoFeed.status === "ready" && !demoTourClosed && Boolean(user)
               : postDemo === "tour"
                 // Same rule as the guest demo: the tour only starts once its own ten rows are on screen, so it can
                 // never activate against an empty feed and complete into the pricing hand-off.
