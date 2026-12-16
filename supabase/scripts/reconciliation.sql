@@ -80,6 +80,50 @@ WHERE (j.is_active = true OR j.status = 'active')
     SELECT 1 FROM public.jobs_public jp WHERE jp.id = j.id
   );
 
+-- ------------------------------------------------------------------------------
+-- [QUERY 1.4] The feed's remote arm reads `remote = true` alone - on the TABLE the arm reads
+-- ------------------------------------------------------------------------------
+-- The saved-countries superset is read as two ordered arms, and the remote arm is the equality
+-- `remote = true` (SAVED_COUNTRY_REMOTE_ARM_CLAUSE in src/lib/countries.ts). That is only equivalent to
+-- the historical three-term OR while no row the arm serves is worldwide-scoped or worldwide-eligible with
+-- remote not true.
+--
+-- WHICH RELATION: the route's pool reads `jobs` when the service key is present (route.ts:299,
+-- targetTable = hasServiceKey ? "jobs" : "jobs_public"), which is every server-side pool read; `jobs_public`
+-- is the keyless guest pool. So the rule is asserted on BOTH, and [QUERY 1.5] covers the other one. A guard on
+-- one relation can stay green while the other drifts, and these two objects already diverge in production.
+--
+-- The rule is WRITTEN here, not approximated: lower(btrim(...)) is exactly what the TypeScript rule does, so the
+-- count this mirror prints means the same thing as the runner's verdict. Do not widen these to ILIKE '%worldwide%':
+-- the runner can over-fetch because its rule filters afterwards, but this half has no filter behind it, and a
+-- substring match would fail on 'worldwide-ish' or a description fragment the rule never calls a violation - the
+-- two halves would then disagree, and this is the half people quote as definitive.
+-- Expected: zero rows. Any row here means the arm must be widened deliberately.
+-- ------------------------------------------------------------------------------
+SELECT
+  'jobs_remote_arm_equivalence' AS check_name,
+  COUNT(*) AS would_be_dropped,
+  CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END AS status,
+  'No active job may be remote_scope worldwide/any or remote_eligibility worldwide while remote is not true [relation: public.jobs]' AS description
+FROM public.jobs
+WHERE status = 'active'
+  AND is_active = true
+  AND (lower(btrim(remote_scope)) IN ('worldwide', 'any') OR lower(btrim(remote_eligibility)) = 'worldwide')
+  AND remote IS NOT TRUE;
+
+-- ------------------------------------------------------------------------------
+-- [QUERY 1.5] The same rule on the VIEW, which is the keyless guest pool's relation
+-- ------------------------------------------------------------------------------
+-- jobs_public IS the active set by definition, so no active predicate is restated here.
+-- ------------------------------------------------------------------------------
+SELECT
+  'jobs_public_remote_arm_equivalence' AS check_name,
+  COUNT(*) AS would_be_dropped,
+  CASE WHEN COUNT(*) = 0 THEN 'PASS' ELSE 'FAIL' END AS status,
+  'No active job may be remote_scope worldwide/any or remote_eligibility worldwide while remote is not true [relation: public.jobs_public]' AS description
+FROM public.jobs_public
+WHERE (lower(btrim(remote_scope)) IN ('worldwide', 'any') OR lower(btrim(remote_eligibility)) = 'worldwide')
+  AND remote IS NOT TRUE;
 
 -- ------------------------------------------------------------------------------
 -- 2. SUBSCRIPTIONS vs. USER_ADDON_CREDITS RECONCILIATION

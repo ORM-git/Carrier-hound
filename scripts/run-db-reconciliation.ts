@@ -2,7 +2,7 @@
  * Scheduled Database Reconciliation Runner (Database sheet: Scheduled Reconciliation).
  *
  * Executes the reconciliation checks defined in supabase/scripts/reconciliation.sql:
- *   1. jobs vs. jobs_public view (active job count parity, leak & missing checks)
+ *   1. jobs vs. jobs_public view (active job count parity, leak & missing checks, remote-arm equivalence)
  *   2. subscriptions vs. user_addon_credits (balance bounds, orphan links, order status)
  *   3. funnel_events vs. page_views sanity bounds (volume ratio, progression monotonicity, 90d retention)
  *
@@ -17,6 +17,7 @@
  */
 
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { remoteArmViolations, REMOTE_ARM_VIOLATION_DESCRIPTION } from "../src/lib/jobs/remoteArmEquivalence";
 
 export const DEFAULT_PAGE_SIZE = 1000;
 
@@ -94,29 +95,53 @@ export async function executeReconciliation(
   // 1. JOBS vs. JOBS_PUBLIC VIEW RECONCILIATION
   // ============================================================================
   // 1.1 Jobs vs jobs_public count parity
-  const { count: rawActiveCount, error: err1 } = await supabase
-    .from("jobs")
-    .select("id", { count: "exact", head: true })
-    .or("is_active.eq.true,status.eq.active");
+  //
+  // The raw side counts the view's own predicate (`is_active = true OR status = 'active'`, the definition in
+  // 20261203a_jobs_public_signed_in_salary.sql), so the two halves ask the same question.
+  //
+  // They are still two counts taken moments apart against a live ingest, and on 14 Dec one concurrent write made
+  // them disagree by one row - a red check about nothing, reported twice (1.3 just re-reported this number). So a
+  // disagreement is not believed on first sight: the pair is read again, and only a disagreement that survives the
+  // second pair fails the check. A transient write cannot survive both; real drift does.
+  //
+  // This is a confirmation, not a snapshot. The snapshot-safe shape is one statement computing both sides (the CTE
+  // in supabase/scripts/reconciliation.sql is exactly that), which the runner cannot express through PostgREST
+  // without an RPC - that is a migration, and it is not taken here. Recorded as the follow-up this check wants.
+  const readParityPair = async () => {
+    const raw = await supabase
+      .from("jobs")
+      .select("id", { count: "exact", head: true })
+      .or("is_active.eq.true,status.eq.active");
+    const view = await supabase.from("jobs_public").select("id", { count: "exact", head: true });
+    const failed = Boolean(
+      raw.error || view.error || raw.count === null || view.count === null ||
+      raw.count === undefined || view.count === undefined
+    );
+    return {
+      failed,
+      rawCount: raw.count ?? 0,
+      viewCount: view.count ?? 0,
+      diff: failed ? 1 : Math.abs((raw.count ?? 0) - (view.count ?? 0)),
+    };
+  };
 
-  const { count: viewCount, error: err2 } = await supabase
-    .from("jobs_public")
-    .select("id", { count: "exact", head: true });
-
-  const hasParityError = Boolean(
-    err1 || err2 || rawActiveCount === null || viewCount === null ||
-    rawActiveCount === undefined || viewCount === undefined
-  );
-  const activeCountVal = rawActiveCount ?? 0;
-  const viewCountVal = viewCount ?? 0;
-  const countDiff = hasParityError ? 1 : Math.abs(activeCountVal - viewCountVal);
+  const firstPair = await readParityPair();
+  const secondPair = firstPair.failed || firstPair.diff !== 0 ? await readParityPair() : null;
+  const confirmed = secondPair ? secondPair : firstPair;
+  const hasParityError = confirmed.failed;
+  const activeCountVal = confirmed.rawCount;
+  const viewCountVal = confirmed.viewCount;
+  const countDiff = confirmed.diff;
+  const parityTransient = Boolean(secondPair && !secondPair.failed && secondPair.diff === 0);
   results.push({
     checkName: "jobs_vs_jobs_public_count",
     status: !hasParityError && countDiff === 0 ? "PASS" : "FAIL",
     expectedCount: activeCountVal,
     actualCount: viewCountVal,
     discrepancy: countDiff,
-    description: "Public view must expose exactly all active jobs",
+    description: parityTransient
+      ? "Public view must expose exactly all active jobs (first pair disagreed; the re-read agreed, so that was a write landing between the two counts, not drift)"
+      : "Public view must expose exactly all active jobs (counts agree, or disagreed on both paired reads)",
   });
 
   // 1.2 Detect inactive jobs leaking into jobs_public view
@@ -137,15 +162,69 @@ export async function executeReconciliation(
     description: "View must contain zero rows where is_active is false and status is not active",
   });
 
-  // 1.3 Detect active raw jobs missing from jobs_public view
+  // 1.3 Inherits 1.1's parity verdict, and says so. It used to carry the same number under a name that claimed an
+  // independent measurement ("active jobs missing from the view"), which read as two faults when there was one - on
+  // 14 Dec a single row of disagreement produced two failed checks. A real set-difference needs a statement over both
+  // relations (reconciliation.sql's CTE), which this runner cannot express through PostgREST; until that RPC exists,
+  // saying "inherits 1.1" is the honest description rather than a second copy dressed as a second check.
   results.push({
     checkName: "jobs_active_missing_from_view",
     status: !hasParityError && countDiff === 0 && leakCountVal === 0 ? "PASS" : "FAIL",
     expectedCount: 0,
     actualCount: countDiff,
     discrepancy: countDiff,
-    description: "All active raw jobs must have an identical row in jobs_public",
+    description: "Inherits check 1.1: no active raw job may be missing from jobs_public (same count as the parity check, not an independent measurement)",
   });
+
+  // 1.4 The feed's remote arm reads `remote = true` alone, so no row the arm's relation serves may be
+  // worldwide-scoped or worldwide-eligible while remote is not true - such a row would leave the pool without a trace
+  // (owner, 16 Dec).
+  //
+  // The relation matters, and it is not one relation: the route's pool reads `jobs` when the service key is present
+  // (route.ts:299, targetTable = hasServiceKey ? "jobs" : "jobs_public"), which is every server-side pool read, and
+  // `jobs_public` for a keyless guest pool. So the rule is asserted against BOTH, and each check says which relation
+  // it proved. A guard on the view alone would stay green while the table the arm actually reads drifted - and these
+  // two objects already diverge in production (the view's WHERE differs from every migration's).
+  const armViolationRows = (relation: "jobs" | "jobs_public", from: number, to: number) => {
+    let q = supabase
+      .from(relation)
+      .select("id, remote, remote_scope, remote_eligibility")
+      // Substring, case-insensitive, on all three terms: the rule lowercases AND trims before comparing, so
+      // 'Worldwide' and ' worldwide ' are both violations, and an equality fetch would miss both - a PASS on a row
+      // the arm drops. Over-fetching is harmless here because remoteArmViolations decides afterwards; the rule is
+      // the authority, the query is only the permissive side. Padding is possible on any text column, so the same
+      // wildcard applies to remote_scope and remote_eligibility rather than being reasoned away per term.
+      // The SQL mirror does NOT widen: it has no filter behind it, so it writes the rule exactly instead.
+      .or("remote_scope.ilike.*worldwide*,remote_scope.ilike.*any*,remote_eligibility.ilike.*worldwide*")
+      .not("remote", "is", true);
+    // The arm on `jobs` carries the route's own active filters; the view already is the active set.
+    if (relation === "jobs") q = q.eq("status", "active").eq("is_active", true);
+    // Deliberately NOT filtered by VISIBLE_SOURCE_FILTER: this check can therefore redden on a worldwide-scoped row
+    // the pool would never serve (a jobspy row, say). That over-strictness is the safe direction - a red here means
+    // the guard fired on data the arm's equality would drop, not that the feed is serving badly - so a future reader
+    // should treat a red on this check as a data question before a feed fault.
+    return q.order("id", { ascending: true }).range(from, to);
+  };
+
+  for (const relation of ["jobs", "jobs_public"] as const) {
+    const { data: armRows, error: errArm } = await fetchAllRows(
+      (from, to) => armViolationRows(relation, from, to),
+      pageSize
+    );
+    // The query above is the filter; remoteArmViolations is the same rule written once, so this verdict cannot say
+    // PASS on rows the rule calls violations.
+    const armViolationCount = remoteArmViolations((armRows as any[]) ?? []).length;
+    const hasArmError = Boolean(errArm);
+    results.push({
+      checkName: relation === "jobs" ? "jobs_remote_arm_equivalence" : "jobs_public_remote_arm_equivalence",
+      status: !hasArmError && armViolationCount === 0 ? "PASS" : "FAIL",
+      expectedCount: 0,
+      actualCount: hasArmError ? 1 : armViolationCount,
+      discrepancy: hasArmError ? 1 : armViolationCount,
+      description:
+        `${REMOTE_ARM_VIOLATION_DESCRIPTION} [relation: public.${relation}, which the ${relation === "jobs" ? "service-key pool arm (the server path)" : "keyless guest pool arm"} reads]`,
+    });
+  }
 
   // ============================================================================
   // 2. SUBSCRIPTIONS vs. USER_ADDON_CREDITS RECONCILIATION

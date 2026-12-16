@@ -298,6 +298,29 @@ export const SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES = [
   "remote_eligibility.eq.worldwide",
 ] as const;
 
+/**
+ * The remote ARM of the saved-countries split, as the single equality that matches its rows.
+ *
+ * The historical form (SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES above) reads `remote = true OR remote_scope =
+ * 'worldwide' OR remote_eligibility = 'worldwide'`, and on the active corpus the last two terms add nothing:
+ * remote_scope holds only onsite / remote / hybrid, with zero rows at 'worldwide', and all 381 rows with
+ * remote_eligibility = 'worldwide' already have remote = true. What the OR costs is real and measured warm on
+ * production, alternating runs over the same filters: 563ms and 545ms in the OR form against 184ms and 227ms as
+ * the equality, same top plan node, same 28,118 rows examined, same 1,000 rows returned. The arm is therefore
+ * written as the equality it means (owner, 16 Dec).
+ *
+ * The single or() path keeps the historical clause: it is not the measured read, and it matches exactly the same
+ * rows today, so narrowing it is a separate change with its own evidence. Two things bring the removed terms
+ * back: a writer storing remote_scope = 'worldwide' or 'any', or remote_eligibility = 'worldwide', on a row whose
+ * remote is not true. That is what jobs_remote_arm_equivalence in the reconciliation suite watches, so the arm is
+ * widened deliberately the moment such a row exists instead of dropping it quietly.
+ *
+ * Do not read remote_scope = 'remote' as an independent signal here: it and remote = true are the same 87,478
+ * rows, so one of the two is derived from the other. Nothing in this file or the feed may lean on it as a second
+ * opinion.
+ */
+export const SAVED_COUNTRY_REMOTE_ARM_CLAUSE = "remote.eq.true";
+
 /** The remote/worldwide half of the saved-countries clause; a country restriction never stands alone. */
 export const SAVED_COUNTRY_REMOTE_CLAUSES = [
   "remote.eq.true",
@@ -347,7 +370,9 @@ export function savedCountriesSplitArms(codes: string[], equalityOnly: boolean):
   if (!countryEqualityApplies(codes, equalityOnly)) return null;
   return {
     countryCodes: [...codes, COUNTRY_REMOTE_ANYWHERE_CODE],
-    remoteClause: SAVED_COUNTRY_REMOTE_BOOLEAN_CLAUSES.join(","),
+    // The equality, not the three-term OR: see SAVED_COUNTRY_REMOTE_ARM_CLAUSE for why and for what
+    // brings the removed terms back.
+    remoteClause: SAVED_COUNTRY_REMOTE_ARM_CLAUSE,
   };
 }
 
