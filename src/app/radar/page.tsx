@@ -90,6 +90,18 @@ export default function RadarPage() {
     };
   }, [checkAccess]);
 
+  // The globe's two heaviest inputs do not depend on the answer the check is waiting for. Measured on
+  // live /radar: the check's own billing read starts at 964ms and lands around 1459ms, while
+  // /globe/cm-world-map.json and /api/radar do not start until 1768 and 1769ms, so 716KB of map and the
+  // aggregate were serialised roughly 800ms behind a check neither needs. Both plans get the globe, so
+  // the answer never makes this work wasted. The map is served with max-age=604800 and
+  // stale-while-revalidate=86400, so the globe's own fetch is a cache hit, not a second download.
+  useEffect(() => {
+    if (access !== "checking") return;
+    void import("@/components/radar/cmGlobe/CmGlobe");
+    void fetch("/globe/cm-world-map.json").catch(() => {});
+  }, [access]);
+
   useEffect(() => {
     if (access !== "checking") {
       setCheckingSlow(false);
