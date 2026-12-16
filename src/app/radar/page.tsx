@@ -19,7 +19,7 @@ const CmGlobe = dynamic(() => import("@/components/radar/cmGlobe/CmGlobe"), {
   // No app bar above this globe (its own dark header is the page's header), so the placeholder fills the
   // viewport rather than leaving the 56px the bar used to take.
   loading: () => (
-    <div className="w-full h-[100svh] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
+    <div className="w-full h-[100dvh] min-h-[540px] bg-[#070F3A]" aria-busy="true" />
   ),
 });
 

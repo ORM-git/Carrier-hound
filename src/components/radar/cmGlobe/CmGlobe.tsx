@@ -90,7 +90,7 @@ export default function CmGlobe({ user = null, isPro, onSignOut }: CmGlobeProps)
   return (
     <>
       <div
-        className="cm-globe-root h-[100svh] min-h-[540px]"
+        className="cm-globe-root h-[100dvh] min-h-[540px]"
         ref={rootRef}
         // The hamburger is part of the ported markup, not of React, so its click is caught here, delegated
         // from the root. It opens the app's own drawer: the one the white bar opened on every other page.
