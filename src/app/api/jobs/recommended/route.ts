@@ -1368,9 +1368,18 @@ async function getHandler(
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
     const serverTiming: string[] = [];
-    /** The header value: the full split for a resolved reader, one coarse total for anyone else. */
-    const timingHeaderValue = (totalMs: number) =>
-      timingReader ? [...serverTiming, `total;dur=${Math.round(totalMs)}`].join(", ") : `total;dur=${Math.round(totalMs)}`;
+    /**
+     * The header value: the full split for a resolved reader, one coarse number for anyone else.
+     *
+     * The span this closes is the BUILDER, not the request: it starts at `strictStart`, after the pre-pool group,
+     * and ends when the response has been built. It used to be published as `total`, which read as the request's
+     * own cost and was quoted that way - a cached answer showed `total 300ms` while the request took 720ms. A
+     * resolved reader now gets `builder`, and the nesting is stated once in lib/observability/serverTiming.ts.
+     * The unresolved-identity path keeps the single `total` mark, because for that reader it is the whole handler
+     * and other things already read it.
+     */
+    const timingHeaderValue = (builderMs: number) =>
+      timingReader ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ") : `total;dur=${Math.round(builderMs)}`;
     let poolDegraded = false;
     // Owner, 11 Dec: which path served the rows, or null for a healthy answer. This is the value the response
     // repeats in `degraded` and in x-cm-degraded, so how often each fallback runs is measurable from logs.
@@ -2899,7 +2908,7 @@ async function getHandler(
     // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
     if (formattedJobs.length === 0 && degradedReason) {
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
-      serverTiming.push(`total;dur=${Date.now() - strictStart}`);
+      serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
       return respond(
         { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
         { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }

@@ -557,7 +557,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(signedInTiming).toContain("strict;dur=");
       expect(signedInTiming).toContain("app;dur=");
       expect(signedInTiming).toContain("flags;dur="); // the pre-handler flag read stays visible to a resolved reader
-      expect(signedInTiming).toContain("total;dur=");
+      expect(signedInTiming).toContain("builder;dur=");
 
       // No Authorization header at all: `req`'s default token would make this a resolved reader.
       const anonymous = await recommendedRoute(
@@ -645,7 +645,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(res.status).toBe(200); // never a 5xx for a slow query
         expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
         expect(res.headers.get("Server-Timing")).toContain("strict;dur=");
-        expect(res.headers.get("Server-Timing")).toContain("total;dur=");
+        expect(res.headers.get("Server-Timing")).toContain("builder;dur=");
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout");
         expect(body.jobs.length).toBeGreaterThan(0); // the plain pool, not the error state
