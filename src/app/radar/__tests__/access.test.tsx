@@ -53,6 +53,24 @@ describe("Radar route access (owner, 14 Dec: the globe is free, the jobs behind 
     // The plan is unknown, so the shell must not paint a "Free" pill or an upgrade CTA.
     expect(h.shell?.isPro).toBeUndefined();
   });
+  it("starts the map asset while the plan check is still in flight", async () => {
+    // The globe's heaviest input does not depend on the answer, so it must not wait for it: the check
+    // never answers here, and the map request still has to be seen.
+    h.hang = true;
+    const seen: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url: any) => {
+      seen.push(String(url));
+      return { ok: true, json: async () => ({}) } as any;
+    }) as any;
+    try {
+      render(<RadarPage />);
+      await waitFor(() => expect(seen.some((u) => u.includes("/globe/cm-world-map.json"))).toBe(true));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
   it("a confirmed Free reader is still isPro={false}, so nothing unlocks beyond the globe", async () => {
     render(<RadarPage />);
     await screen.findByTestId("radar-globe");
