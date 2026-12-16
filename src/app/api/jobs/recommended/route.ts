@@ -13,7 +13,7 @@ import { applyLocationPoolFilter, locationMatchesFilter } from "@/lib/jobs/locat
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedDisplayScoreUnlessIneligible, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
@@ -2814,6 +2814,18 @@ async function getHandler(
       };
     };
 
+    // A row the scorer rejected (country, seniority, salary) is not a match, and ZERO_MATCH_DISPLAY would print it as
+    // one. A ranked page never carries such a row - the ranker drops it - but a degraded answer serves the newest rows
+    // corpus-wide, so on the degraded paths the number is withheld instead of printed as 35.
+    //
+    // Gated on degradedReason only, deliberately: the deadline fallback keeps printing a number on every card it
+    // serves (owner rule, "har card pe number", restored on that page on 16 Dec and pinned by route tests), and
+    // whether a rejected row on that page should print 35 or nothing is a decision, not a defect to fix here.
+    const rowScore = (row: any): number | null =>
+      degradedReason
+        ? sharedDisplayScoreUnlessIneligible(row, displayAnswersFor(row), isPro, scoredAt)
+        : sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
+
     const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowId !== null && row.id === openRowId;
@@ -2857,8 +2869,8 @@ async function getHandler(
           // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
-          matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
-          scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
+          matchScore: rowScore(row),
+          scoreBasis: scoreBasisOf(rowScore(row)),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -2895,8 +2907,8 @@ async function getHandler(
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
-        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
+        matchScore: (isPro || isSignedIn) ? rowScore(row) : null,
+        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? rowScore(row) : null),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),

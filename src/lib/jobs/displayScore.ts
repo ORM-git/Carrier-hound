@@ -101,6 +101,34 @@ export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, 
   return raw === null ? null : remapMatchScore(raw);
 }
 
+/**
+ * The display score for a row on a DEGRADED page: the same number as sharedDisplayScore, unless the scorer rejected
+ * the row as ineligible for this reader.
+ *
+ * A rejection is not a match. `remapMatchScore` prints `ZERO_MATCH_DISPLAY` (35) for a raw zero, which is right for a
+ * row that was compared and matched nothing, and wrong for a row that never entered the ranking at all. A degraded
+ * answer serves the newest rows corpus-wide, so most of them fail the reader's own country or seniority rule, and each
+ * would print "35% match" - twenty times over, on a list that was never ranked for that reader. Ranked pages never need
+ * this: their ranker drops ineligible rows before they reach the wire, which is why 35 does not appear on a clean read
+ * at all.
+ *
+ * Null here means "we have no score to show", which the card already renders, and `scoreBasisOf(null)` reports it as
+ * "not-computed" rather than as a computed zero.
+ */
+export function sharedDisplayScoreUnlessIneligible(
+  row: any,
+  answers: OnboardingAnswers | null,
+  includePaidInputs = true,
+  now: number = Date.now()
+): number | null {
+  if (!answers) return null;
+  // The same guard sharedRawScore applies: without a resume profile there is no number to show, never a zero.
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
+  const scored = scoreJobRecommendation(row, answers, now);
+  if (scored.ineligible) return null;
+  return remapMatchScore(scored.score);
+}
+
 // Owner, 14 Dec (second shape): the panel's tiles are the four questions the score is made of - the resume against the
 // job on skills, experience, seniority and industry. A part the job does not state is null, not 0: the tile reads "not
 // stated" and the number was computed over the parts that were stated. Recency is the feed's tie-break only.
