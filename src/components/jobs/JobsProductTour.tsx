@@ -344,10 +344,18 @@ export default function JobsProductTour({
     cardLeft = Math.max(16, Math.round((window.innerWidth - cardWidth) / 2));
   } else {
     const spaceBelow = window.innerHeight - (targetRect.top + targetRect.height + padding);
-    const placeAbove = spaceBelow < cardHeight && targetRect.top > cardHeight;
-    cardTop = placeAbove
-      ? Math.max(16, targetRect.top - cardHeight - 12)
-      : targetRect.top + targetRect.height + padding + 12;
+    const spaceAbove = targetRect.top - 12;
+    const placeAbove = spaceBelow < cardHeight && spaceAbove >= cardHeight;
+    if (placeAbove) {
+      cardTop = Math.max(16, targetRect.top - cardHeight - 12);
+    } else if (spaceBelow >= cardHeight) {
+      cardTop = targetRect.top + targetRect.height + padding + 12;
+    } else {
+      // Owner, 16 Dec 2026 (his photo, at 390): the first card is taller than the room left under it, and the tour card
+      // used to land on top of that card - straight over the score badge the step is talking about. When neither side
+      // has room, dock the card to the bottom of the viewport, clear of the anchor, so the badge stays readable.
+      cardTop = Math.max(16, window.innerHeight - cardHeight - 16);
+    }
     cardLeft = targetRect.left;
     if (cardLeft + cardWidth > window.innerWidth - 16) {
       cardLeft = window.innerWidth - cardWidth - 16;
