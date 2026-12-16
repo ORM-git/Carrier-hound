@@ -13,6 +13,7 @@ import {
   touchUnchangedLastSeen,
   updateExistingJobs,
   buildJobUpdatePayload,
+  upsertLegacyTypedJobs,
   heartbeatRetryBudget,
   resetHeartbeatRetryBudget,
   rowsInSourceForBudget,
@@ -231,6 +232,51 @@ async function main() {
   check('unknown type is explicit null on insert',
     planExistingWrites([noType], [noType as any], [undefined], compareColumns).toInsert[0].job_type === null);
 
+  const chunk = [
+    payloadRow({ source_job_id: 'typed-a', job_type: 'part-time' }),
+    payloadRow({ source_job_id: 'unknown-b', job_type: null }),
+    payloadRow({ source_job_id: 'typed-c', job_type: 'contract' }),
+  ];
+  const bulkCalls: Array<{ ids: unknown[]; key: string }> = [];
+  let bulkError: { message: string } | null = null;
+  const bulkClient = {
+    from: (_table: string) => ({ upsert: (rows: typeof chunk, opts: { onConflict: string }) => ({
+      select: async () => {
+        bulkCalls.push({ ids: rows.map(row => row.source_job_id), key: opts.onConflict });
+        return {
+          data: bulkError ? null : rows.map(row => ({ id: `db-${row.source_job_id}`, source_job_id: row.source_job_id })),
+          error: bulkError,
+        };
+      },
+    }) }),
+  };
+  const legacySchema = { hasSourceIdColumn: false, hasVerifiedColumn: false };
+  const split = await upsertLegacyTypedJobs(bulkClient, chunk, legacySchema);
+  check('mixed legacy batch bulk-upserts only typed rows with the original conflict key',
+    bulkCalls.length === 1 && bulkCalls[0].ids.join() === 'typed-a,typed-c' &&
+    bulkCalls[0].key === 'source,source_job_id' && split.written === 2 &&
+    split.rows.map(row => row.source_job_id).join() === 'typed-a,typed-c');
+  check('remaining identity indexes point to the correct original unknown posting',
+    split.remainingIndexes?.map(i => chunk[i].source_job_id).join() === 'unknown-b');
+  const allTyped = await upsertLegacyTypedJobs(bulkClient, [chunk[0], chunk[2]], legacySchema);
+  check('fully typed legacy batch has no identity remainder', allTyped.remainingIndexes?.length === 0 && allTyped.written === 2);
+  for (const [label, rows, opts] of [
+    ['all unknown', [chunk[1]], legacySchema],
+    ['canonical schema', chunk, { ...legacySchema, hasSourceIdColumn: true }],
+    ['discovery-date schema', chunk, { ...legacySchema, hasVerifiedColumn: true }],
+    ['unknown date', [chunk[0], { ...chunk[1], posted_at: null }], legacySchema],
+    ['nonuniform applicant keys', [{ ...chunk[0], applicant_count: 5 }, chunk[1]], legacySchema],
+  ] as const) {
+    const before = bulkCalls.length;
+    const result = await upsertLegacyTypedJobs(bulkClient, [...rows], opts);
+    check(`${label} leaves the entire batch on the identity path without a bulk call`,
+      bulkCalls.length === before && result.remainingIndexes === undefined && result.written === 0);
+  }
+  bulkError = { message: 'simulated upsert failure' };
+  const failedSplit = await upsertLegacyTypedJobs(bulkClient, chunk, legacySchema);
+  check('failed typed upsert falls back to the entire original batch, not only unknown rows',
+    failedSplit.remainingIndexes === undefined && failedSplit.written === 0 && failedSplit.rows.length === 0);
+
   // ---- 4. planExistingWrites: unchanged vs update vs insert -----------------------------------
   const rows = [storedRow()];
   const { client } = fakeClient(rows);
@@ -427,7 +473,7 @@ async function main() {
   const path = await import('path');
   const ingestSrc = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ingest.ts'), 'utf8');
   check('the batch loop plans writes instead of pushing every hit into toUpdate',
-    ingestSrc.includes('planExistingWrites(jobsPayload, batchChunk, existing, compareColumns)'));
+    ingestSrc.includes('planExistingWrites(identityPayload, identityChunk, existing, compareColumns)'));
   check('the old unconditional update path is gone',
     !/if \(hit\) \{\s*\/\/ Keep the existing row's source[\s\S]{0,200}toUpdate\.push/.test(ingestSrc));
   // ---- 9. The update guard: a write that loses the race is skipped visibly, not silently ---------
