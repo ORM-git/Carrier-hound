@@ -89,7 +89,10 @@ function OnboardingPageInner() {
   // Funnel tracking: onboarding started on mount. Editing saved preferences is not onboarding,
   // so edit mode emits no funnel events (keeps the signup -> onboarding funnel honest).
   useEffect(() => {
-    if (!isEditMode) trackFunnelEvent("onboarding_started", { path: "/onboarding" });
+    if (!isEditMode) {
+      trackFunnelEvent("onboarding_started", { path: "/onboarding" });
+      phCapture("onboarding_started");
+    }
   }, [isEditMode]);
 
   // Auth gate & existing preferences check
