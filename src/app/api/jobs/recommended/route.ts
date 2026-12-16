@@ -307,8 +307,8 @@ async function getHandler(
     let isPro = false;
     let entitlementUnknown = false;
     let isSignedIn = false;
-    /** True when the server has recorded that this account finished the post-onboarding demo (see /api/demo/post-onboarding). */
-    let postOnboardingDemoAt = false;
+    // Owner, 16 Dec: every signed-in Free reader gets one open card, so this route no longer reads the demo-completion
+    // marker that used to gate it. See openCardForFreeReader below.
     let signedInUserId: string | null = null;
     let dbAnswers: OnboardingAnswers = {};
     let displayAnswers: OnboardingAnswers | null = null;
@@ -506,10 +506,6 @@ async function getHandler(
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
           // apply the rule unconditionally, so a reader who had turned it off in search still had it applied here.
           eligibilityFilterPref = (prefs as any)?.eligibility_filter;
-          // The marker lives in this account's auth user_metadata, written only by /api/demo/post-onboarding. It rides
-          // on the auth call this route already makes, so it costs nothing extra and needs no schema change.
-          postOnboardingDemoAt = Boolean((user.user_metadata as any)?.post_onboarding_demo_at);
-
           if (prefs) {
             dbAnswers = {
               roles: Array.isArray(prefs.roles) ? prefs.roles : [],
@@ -2718,14 +2714,15 @@ async function getHandler(
       : undefined;
 
     /**
-     * The return state: one open card, the rest masked, for a reader who has finished the post-onboarding demo.
+     * The return state: one open card, the rest masked, for every signed-in Free reader.
      *
-     * Server-asserted on purpose (main, 15 Dec): it is keyed to the timestamp the server wrote when the demo finished,
-     * never to a query parameter, so a browser cannot ask for an unmasked row. A Pro reader never gets it - they see
-     * everything already. The timestamp is written once and never cleared, so the reader keeps this state, and a
-     * reader who upgrades and later downgrades cannot get a second open card they have already used.
+     * Owner, 16 Dec, verbatim: "Free me 1st card free rakho usme tap kare to paywall. Ye rule rakho". The rule was
+     * already built but it was gated on the post-onboarding demo timestamp, so for a Free reader who never finished
+     * that demo it had never once fired - which is how the owner came to report it as missing. The gate is now the
+     * plan alone: signed in and not Pro. Still server-asserted and still not askable: no query parameter, header or
+     * client flag produces an unmasked row. A Pro reader never gets it - they see everything already.
      */
-    const postDemoRecorded = postOnboardingDemoAt && isSignedIn && !isPro;
+    const openCardForFreeReader = isSignedIn && !isPro;
     /**
      * Which row the one open card belongs to.
      *
@@ -2737,7 +2734,7 @@ async function getHandler(
      * orders, so the open row has to be the first row of the page in the READER's order, decided with the same
      * comparator module the browser uses so the two cannot drift apart.
      */
-    const openRowId = postDemoRecorded && page === 1
+    const openRowId = openCardForFreeReader && page === 1
       ? [...paginatedJobs]
           .filter((row: any) => row.comp_masked !== true)
           .sort((a: any, b: any) => compareByRecommendedRanking(
@@ -2772,8 +2769,10 @@ async function getHandler(
       const logoDeadline = cappedBy(Date.now() + CONTINUATION_QUERY_FLOOR_MS + OPEN_ROW_LOGO_BUDGET_MS);
       const logoOutcome = await withQueryBudget(
         // Same visible-source rule as every other read of this table: the row already came from the filtered pool,
-        // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too.
-        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("id", openRowId).maybeSingle(),
+        // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too. The status
+        // predicate rides along for the same reason: every read of this table carries it, the partial indexes are
+        // keyed on it, and a by-id read that dropped it would be the one read a blanket guard could not cover.
+        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("status", "active").eq("id", openRowId).maybeSingle(),
         OPEN_ROW_LOGO_BUDGET_MS,
         logoDeadline,
       );
