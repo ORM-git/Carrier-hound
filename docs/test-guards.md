@@ -100,3 +100,41 @@ already cost a session.
 
 The pattern in all three: the measurement has to distinguish the case you are looking for from the case that
 merely resembles it. If it cannot, it is a way to choose what to read next, not a finding to act on.
+
+## A change to what the scorer reads is a score change
+
+The score-drift gate has two legs and both are about the scorer's own code and fixtures:
+
+- `src/lib/eval/__tests__/goldenScoreCorpus.test.ts` scores 12 fixture jobs against 4 fixture profiles and fails if any
+  pair moves while `MATCH_SCORE_VERSION` is unchanged.
+- `scripts/score-distribution-check.ts` compares a live distribution against `docs/baselines/score-drift-live.json`,
+  again over the same fixture profiles.
+
+Neither leg can see a change that alters the **input** the scorer reads rather than the formula it applies. On 16 Dec
+the read-time resume cleaner (#2568) normalised the skills list of every stored profile before ranking saw it. The
+golden corpus stayed green, because its fixture profiles were already clean. The scorer's output for real readers
+moved anyway.
+
+Measured over 40 active engineering jobs for the account whose stored list held debris, with everything except the
+skills list held constant: 4 rows changed score, 1 up and 3 down, the largest move -7.67 raw, and one row crossed a
+band a reader sees (62.10 shown to 56.65, GOOD MATCH to FAIR MATCH). The same comparison over a 200-row
+random-within-category sample moved nothing, which is why a sample can pass this by luck.
+
+So the rule is:
+
+1. **Ask what the scorer reads, not what it computes.** A normalisation, a stored-data cleanup, a mapper that rewrites
+   a field on the way out of the database, a migration that rewrites rows - each of these changes scores without
+   touching a weight or a formula.
+2. **When the answer is "it reads something different", treat it as a scorer change.** Bump `MATCH_SCORE_VERSION` in
+   the same PR so cached scores drop, exactly as an intended formula change does. A version that stays put leaves
+   readers on scores computed from input that no longer exists.
+3. **Check it against real stored rows, not only fixtures.** The fixture profiles cannot move for a change that only
+   touches real debris. The check is the same rows scored twice - once with the input as stored, once as it comes out
+   of the new code - and it reports how many rows moved, in which direction, and whether any crossed a band boundary.
+4. **Do not read "zero rows moved" on one sample as zero.** Say which sample it was. A 40-row sample of newest rows and
+   a 200-row random sample disagreed on this exact change, and only one of them contained the row that moved.
+
+A move that looks like a regression is not automatically one: on that row the debris had been matching the word
+"systems" in postings through a fragment, so cleaning removed a match that was never evidence. That is worth knowing
+before someone reports the drop as a bug, and it is also the reason a drop has to be explained rather than waved
+through.
