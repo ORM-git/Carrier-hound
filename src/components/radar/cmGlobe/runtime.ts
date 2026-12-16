@@ -507,7 +507,15 @@ const endPtr = e => {
     if (drag && !drag.moved && e.type === 'pointerup') {
       // The dot decides before the DOM does: a dot hangs off its own button box, so the pixel a
       // reader aims at can belong to a neighbouring label and open the wrong city (16 Dec).
-      const near = nearestDotIndex(C.map(c => { const d = c.el && c.el.querySelector('.pd'); return d ? d.getBoundingClientRect() : null; }), e.clientX, e.clientY);
+      const near = nearestDotIndex(C.map(c => {
+        const d = c.el && c.el.querySelector('.pd');
+        if (!d) return null;
+        const r = d.getBoundingClientRect();
+        // A far-side pin keeps its last box (the renderer skips it without moving it), so exclude it
+        // by its own visibility: its stale box can sit on the near side, next to a real dot.
+        const hidden = c.el.style.visibility === 'hidden' || parseFloat(c.el.style.opacity || '1') <= 0.01;
+        return { left: r.left, top: r.top, width: r.width, height: r.height, hidden };
+      }), e.clientX, e.clientY);
       const i = near >= 0 ? C[near].i : (drag.pin ? +drag.pin.dataset.i : pickAt(e.clientX - stage.getBoundingClientRect().left, e.clientY - stage.getBoundingClientRect().top));
       if (i >= 0) select(i);
     }

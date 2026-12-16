@@ -53,4 +53,16 @@ describe("a click belongs to the dot it lands on", () => {
     const one = [dot(100, 100)];
     expect(nearestDotIndex(one, 100 + 5.5 + 13, 100 + 5.5)).toBe(-1);
   });
+
+  it("a pin on the far side of the globe does not take a click from the dot in front of it", () => {
+    // The renderer skips a far-side pin without moving it, so it keeps a real box at a stale spot.
+    const hiddenBehind = { ...dot(496, 374), hidden: true };
+    const inFront = dot(496, 374);
+    expect(nearestDotIndex([hiddenBehind, inFront], 501.5, 379.5)).toBe(1);
+  });
+
+  it("a far-side pin is ruled out by its visibility, not by having no box", () => {
+    // Same size as a real dot, same pixel, but not drawn: the caller must fall through to the DOM.
+    expect(nearestDotIndex([{ ...dot(496, 374), hidden: true }], 501.5, 379.5)).toBe(-1);
+  });
 });

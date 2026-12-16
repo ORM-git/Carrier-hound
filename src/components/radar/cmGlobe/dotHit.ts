@@ -14,6 +14,12 @@ export interface DotBox {
   top: number;
   width: number;
   height: number;
+  /**
+   * The pin is drawn nowhere a reader can aim: it is on the far side of the globe, or faded out.
+   * Such a pin keeps its last layout box (the renderer skips it without moving it), so size alone
+   * cannot rule it out - a stale box on the near side would otherwise take the click.
+   */
+  hidden?: boolean;
 }
 
 /** Index of the nearest drawn dot within `radius` px of the point, or -1 when none is that close. */
@@ -22,8 +28,8 @@ export function nearestDotIndex(dots: ReadonlyArray<DotBox | null | undefined>, 
   let bestDist = radius * radius;
   for (let i = 0; i < dots.length; i++) {
     const box = dots[i];
-    // A pin that is not on screen (hidden, or not placed yet) has no box: it cannot be aimed at.
-    if (!box || !(box.width > 0) || !(box.height > 0)) continue;
+    // A pin that is not on screen cannot be aimed at: no box at all, no size, or not visible.
+    if (!box || box.hidden || !(box.width > 0) || !(box.height > 0)) continue;
     const dx = x - (box.left + box.width / 2);
     const dy = y - (box.top + box.height / 2);
     const dist = dx * dx + dy * dy;
