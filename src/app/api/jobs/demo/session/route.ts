@@ -4,9 +4,11 @@ import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
+import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
 import {
   DEMO_OPEN_CARD_COUNT,
   DEMO_TOUR_STARTED_KEY,
+  DEMO_DUMMY_FINISHED_KEY,
   demoTourStateFromMetadata,
   isDemoTourLive,
 } from "@/lib/demo/demoWindow";
@@ -17,6 +19,8 @@ import { createLogger } from "@/lib/observability/logger";
 export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
+
+
 
 /**
  * A flood guard on minting, not the guest's budget.
@@ -349,7 +353,14 @@ export async function POST(request: Request) {
   // window, so the paywall resumes on its own.
   const reader = await signedInUser(request, supabaseAdmin);
   if (reader) {
-    if (typeof reader.metadata?.post_onboarding_demo_at === "string" && reader.metadata.post_onboarding_demo_at) {
+    // Owner, 16 Dec 2026: one account runs this tour twice - the dummy one before payment, the real one after the
+    // resume - so "already demoed" has to ask about the tour being asked for, not about tours in general. Reading it
+    // the other way is what would block the real tour with the dummy's stamp, which is exactly what he ruled out
+    // ("after signup the same follow-up screen comes back, with real data").
+    const scoreMode = await demoScoreModeFor(supabaseAdmin, reader.id);
+    const finishedKey = scoreMode === "dummy" ? DEMO_DUMMY_FINISHED_KEY : "post_onboarding_demo_at";
+    const finishedAt = reader.metadata?.[finishedKey];
+    if (typeof finishedAt === "string" && finishedAt) {
       return json({ error: "already_demoed" }, 403);
     }
     // Owner, 15 Dec: the ten are the route's, never the page's. A client list was honoured here for one afternoon and
@@ -381,12 +392,14 @@ export async function POST(request: Request) {
     // Read back through the one reader rather than assumed: a finished stamp already on the account (the 403 above
     // covers it) or a clock that cannot be trusted falls back to the single open card every other reader sees.
     const tourLive = isDemoTourLive(
-      demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt })
+      demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt }),
+      scoreMode
     );
     const token = await mintDemoSession({
       ids: picked.ids,
       category: "",
       secret,
+      scoreMode,
       // Never more open cards than the session has rows: a short pool still shows its own cards open rather than
       // failing the mint on a window wider than itself.
       openCards: tourLive ? Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length) : 1,
@@ -413,6 +426,7 @@ export async function POST(request: Request) {
     return json({ error: "no_demo_jobs" }, 404);
   }
 
-  const token = await mintDemoSession({ ids, category: category ?? "", secret });
+  // A guest has no resume of their own, so their tour is the placeholder one, always.
+  const token = await mintDemoSession({ ids, category: category ?? "", secret, scoreMode: "dummy" });
   return json({ token, ids });
 }

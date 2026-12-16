@@ -14,7 +14,8 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { createLogger } from "@/lib/observability/logger";
-import { DEMO_TOUR_STARTED_KEY } from "@/lib/demo/demoWindow";
+import { DEMO_DUMMY_FINISHED_KEY, DEMO_TOUR_STARTED_KEY } from "@/lib/demo/demoWindow";
+import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
 
 export const runtime = "edge";
 
@@ -47,22 +48,27 @@ export async function POST(request: Request) {
 
   try {
     const metadata = (user.user_metadata as Record<string, any>) || {};
-    // Written once and never cleared: a second call reports the existing timestamp instead of moving it.
-    if (typeof metadata.post_onboarding_demo_at === "string" && metadata.post_onboarding_demo_at) {
-      return json({ recorded: true, alreadyDone: true }, 200);
+    // Owner, 16 Dec 2026: one account runs the tour twice - a dummy one before payment and the real one after the
+    // resume - so the stamp has to say which tour finished. The server decides which, from the account's own resume,
+    // exactly as the mint does: a client that posted a body claiming "real" could otherwise mark itself done with the
+    // real tour it never had. Two keys, each written once and never cleared.
+    const scoreMode = await demoScoreModeFor(admin, user.id);
+    const finishedKey = scoreMode === "dummy" ? DEMO_DUMMY_FINISHED_KEY : "post_onboarding_demo_at";
+    if (typeof metadata[finishedKey] === "string" && metadata[finishedKey]) {
+      return json({ recorded: true, alreadyDone: true, tour: scoreMode }, 200);
     }
     const now = new Date().toISOString();
     const { error } = await admin.auth.admin.updateUserById(user.id, {
       // Merged, never replaced: this is the account's whole metadata object, not a column.
       // The tour's start is cleared in this same write: one clearer, and it clears as it records the finish, so no
       // window can outlive the stamp that says the reader is done.
-      user_metadata: { ...metadata, post_onboarding_demo_at: now, [DEMO_TOUR_STARTED_KEY]: null },
+      user_metadata: { ...metadata, [finishedKey]: now, [DEMO_TOUR_STARTED_KEY]: null },
     });
     if (error) {
       log.warn("post-onboarding demo: write failed", { error: error.message });
       return json({ recorded: false, reason: "write_failed" }, 200);
     }
-    return json({ recorded: true, alreadyDone: false }, 200);
+    return json({ recorded: true, alreadyDone: false, tour: scoreMode }, 200);
   } catch (err: any) {
     log.warn("post-onboarding demo: threw", { error: err?.message });
     return json({ recorded: false, reason: "error" }, 200);

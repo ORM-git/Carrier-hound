@@ -218,9 +218,11 @@ describe("POST /api/jobs/demo/session", () => {
     expect(typeof body.token).toBe("string");
   });
 
-  it("gives a reader who has already had the demo no second window", async () => {
+  // Owner, 16 Dec 2026: one account runs the tour twice - a dummy one before payment and the real one after the
+  // resume - so each tour has its own finished stamp and neither may block the other.
+  it("gives a reader who has already had the dummy tour no second dummy window", async () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
-    db.signedInUser = { id: "user-1", user_metadata: { post_onboarding_demo_at: "2026-12-15T02:00:00.000Z" } };
+    db.signedInUser = { id: "user-1", user_metadata: { demo_dummy_finished_at: "2026-12-15T02:00:00.000Z" } };
     const { POST } = await import("../demo/session/route");
     const res = await POST(
       new Request("https://careermonkey.test/api/jobs/demo/session", {
@@ -231,6 +233,23 @@ describe("POST /api/jobs/demo/session", () => {
     );
     expect(res.status).toBe(403);
     expect((await res.json()).error).toBe("already_demoed");
+  });
+
+  it("does not let the real tour's stamp close the dummy tour", async () => {
+    // The failure this guards: one key for both tours would tell a reader who has not paid that they have already had
+    // the follow-up screen, which is the screen he asked to come back after signup.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-1", user_metadata: { post_onboarding_demo_at: "2026-12-15T02:00:00.000Z" } };
+    db.jobRows = IDS.map(jobRow);
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonkey.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
   });
 
   it("records the tour start in the same call that mints, and signs the window into the token", async () => {
@@ -273,7 +292,10 @@ describe("POST /api/jobs/demo/session", () => {
     expect(body.recorded).toBe(true);
     expect(db.updates).toHaveLength(1);
     const written = db.updates[0].payload.user_metadata;
-    expect(typeof written.post_onboarding_demo_at).toBe("string");
+    // This fixture account has no resume, so the tour it finished is the dummy one and the stamp says so. The real
+    // tour keeps post_onboarding_demo_at for an account that does have a usable resume.
+    expect(typeof written.demo_dummy_finished_at).toBe("string");
+    expect(written.post_onboarding_demo_at).toBeUndefined();
     expect(written.post_onboarding_demo_started_at).toBeNull();
   });
 

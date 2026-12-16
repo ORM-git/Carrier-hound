@@ -45,6 +45,14 @@ type DemoPayload = {
    * own state decided, so the read route never has to ask who is asking: the signed token is the answer.
    */
   w?: number;
+  /**
+   * Score mode: "dummy" when the tour's numbers are the fixed placeholders, absent when they are real.
+   *
+   * Owner, 16 Dec 2026: the demo's score is a dummy. The mode is decided once, at the mint, from the account's own
+   * state, and signed into the token - so the read route never has to trust the page for it and a client cannot ask
+   * for real numbers by editing a request. Absent means real, which is what every token minted before today means.
+   */
+  s?: "dummy" | "real";
 };
 
 const encoder = new TextEncoder();
@@ -96,6 +104,11 @@ export interface MintDemoSessionInput {
   now?: number;
   /** How many of the ids the tour leaves open, from the top. Omitted for a guest session: all of them are open. */
   openCards?: number;
+  /**
+   * "dummy" when the rows must carry the placeholder score. Decided here, at the mint, from the account's own state:
+   * an account with no usable resume of its own gets the dummy, because a number it never earned is not its score.
+   */
+  scoreMode?: "dummy" | "real";
 }
 
 /**
@@ -107,7 +120,7 @@ export interface MintDemoSessionInput {
  * shape either way.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
-  const { ids, category, secret, now = Date.now(), openCards } = input;
+  const { ids, category, secret, now = Date.now(), openCards, scoreMode } = input;
   if (!secret) throw new Error("demo session needs a signing secret");
   if (ids.length === 0) throw new Error("demo session needs at least one id");
   if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
@@ -121,6 +134,7 @@ export async function mintDemoSession(input: MintDemoSessionInput): Promise<stri
     i: ids,
     e: now + DEMO_SESSION_TTL_SECONDS * 1000,
     ...(openCards === undefined ? {} : { w: openCards }),
+    ...(scoreMode === "dummy" || scoreMode === "real" ? { s: scoreMode } : {}),
   };
   const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
   return `${body}.${await sign(body, secret)}`;
@@ -129,6 +143,14 @@ export async function mintDemoSession(input: MintDemoSessionInput): Promise<stri
 export interface VerifiedDemoSession {
   ids: string[];
   category: string;
+  /**
+   * "dummy" when the rows must carry the placeholder score, "real" when they may carry the computed one.
+   *
+   * A token that does not say (every token minted before 16 Dec 2026) reads as "dummy": the failure this must never
+   * have is a number shown as a reader's own score that was never computed from their resume, and defaulting the other
+   * way would let a token in flight do exactly that for its remaining fifteen minutes.
+   */
+  scoreMode: "dummy" | "real";
   /** Epoch milliseconds. */
   expiresAt: number;
   /** How many of the ids the tour leaves open, from the top. Undefined means every id is open (a guest session). */
@@ -179,10 +201,15 @@ export async function verifyDemoSession(
   ) {
     return null;
   }
+  const scoreFlag = record.s;
+  if (scoreFlag !== undefined && scoreFlag !== "dummy" && scoreFlag !== "real") return null;
   return {
     ids: ids as string[],
     category,
     expiresAt,
+    // Absent is dummy: the only tokens without a mode are the ones minted before 16 Dec 2026, and the failure this
+    // must never have is printing a number as the reader's own that no resume of theirs produced.
+    scoreMode: scoreFlag === "real" ? "real" : "dummy",
     ...(openCards === undefined ? {} : { openCards: openCards as number }),
   };
 }

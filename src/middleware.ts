@@ -650,10 +650,11 @@ async function middlewareImpl(request: NextRequest) {
   // owner's 13 Dec call stands: "login jaroori he", /jobs itself stays gated.
   if (gatePath === DEMO_ROUTE || gatePath === `${DEMO_ROUTE}/`) {
     const { hasValidSession, signedOutNonAllowedUser, response } = await verifyAuthenticatedRequest(request);
-    const redirect = NextResponse.redirect(
-      new URL(demoRetiredTarget(hasValidSession && !signedOutNonAllowedUser), request.url),
-      307
-    );
+    // Owner, 16 Dec 2026: the demo now runs before payment and onboarding ("view job then select catagory then demo
+    // ... then signup karana"), so a signed-in visitor renders it here instead of being sent on to the feed. The rule
+    // in the note above is untouched - a guest still goes to the login door, /jobs stays gated.
+    if (hasValidSession && !signedOutNonAllowedUser) return response;
+    const redirect = NextResponse.redirect(new URL(demoRetiredTarget(false), request.url), 307);
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
     return redirect;
   }

@@ -1,0 +1,63 @@
+import { describe, expect, it } from "vitest";
+import { DEMO_DUMMY_SCORES, demoDummyScore } from "@/lib/demo/demoScore";
+import { mintDemoSession, verifyDemoSession } from "@/lib/demo/demoSession";
+
+// Owner, 16 Dec 2026: "demo demo ka score jo hoga wo dummy rakhna". These tests pin the two properties that make a
+// dummy score a dummy rather than a computation: it cannot vary with the row, and the token that carries it says so.
+describe("the demo's dummy score", () => {
+  it("is a constant ladder, not a function of anything about the job", () => {
+    expect([...DEMO_DUMMY_SCORES]).toEqual([86, 81, 78, 74, 71, 69, 66, 63, 61, 58]);
+    expect(demoDummyScore(0)).toBe(86);
+    expect(demoDummyScore(9)).toBe(58);
+  });
+
+  it("gives the same number for the same position on every call", () => {
+    for (let i = 0; i < DEMO_DUMMY_SCORES.length; i += 1) {
+      expect(demoDummyScore(i)).toBe(demoDummyScore(i));
+    }
+  });
+
+  it("never invents a value past the end of the ladder, and survives a nonsense index", () => {
+    expect(demoDummyScore(99)).toBe(58);
+    expect(demoDummyScore(-1)).toBe(58);
+    expect(demoDummyScore(Number.NaN)).toBe(58);
+    expect(demoDummyScore(2.7)).toBe(78);
+  });
+});
+
+describe("the score mode travels in the signed token", () => {
+  const secret = "test-secret-for-demo-session";
+  const ids = ["a", "b", "c"];
+
+  it("round-trips a dummy tour", async () => {
+    const token = await mintDemoSession({ ids, category: "", secret, scoreMode: "dummy" });
+    const session = await verifyDemoSession(token, { secret });
+    expect(session?.scoreMode).toBe("dummy");
+  });
+
+  it("round-trips a real tour", async () => {
+    const token = await mintDemoSession({ ids, category: "", secret, scoreMode: "real" });
+    const session = await verifyDemoSession(token, { secret });
+    expect(session?.scoreMode).toBe("real");
+  });
+
+  it("reads an older token that never named a mode as dummy, never as real", async () => {
+    // The token minted before 16 Dec carries no mode. It must not be allowed to print a sample-profile number as the
+    // reader's own score for the fifteen minutes it has left.
+    const token = await mintDemoSession({ ids, category: "", secret });
+    const session = await verifyDemoSession(token, { secret });
+    expect(session?.scoreMode).toBe("dummy");
+  });
+
+  it("refuses a token whose mode is something else", async () => {
+    const token = await mintDemoSession({ ids, category: "", secret, scoreMode: "dummy" });
+    const [body, signature] = token.split(".");
+    const forged = Buffer.from(JSON.stringify({ v: 1, c: "", i: ids, e: Date.now() + 60000, s: "real" }))
+      .toString("base64")
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+    expect(await verifyDemoSession(`${forged}.${signature}`, { secret })).toBeNull();
+    expect(await verifyDemoSession(`${body}.${signature}`, { secret })).not.toBeNull();
+  });
+});

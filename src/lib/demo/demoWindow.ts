@@ -32,6 +32,17 @@ export function isDemoWindowOpen(index: number, openCount: number = DEMO_OPEN_CA
 export const DEMO_TOUR_STARTED_KEY = "post_onboarding_demo_started_at";
 
 /**
+ * The dummy tour's own finished stamp.
+ *
+ * Owner, 16 Dec 2026: the demo shows once, and the same follow-up screen comes back after signup with real data. Those
+ * are two tours on one account, so they need two stamps - with one, finishing the dummy tour would tell the real one
+ * it had already been seen, which is the opposite of what he asked for. The real tour keeps the key it has always had
+ * (`post_onboarding_demo_at`); this one is the dummy's. Both live in the same user_metadata object, so no schema
+ * change is involved, and both are written once and never cleared.
+ */
+export const DEMO_DUMMY_FINISHED_KEY = "demo_dummy_finished_at";
+
+/**
  * The tour lives exactly as long as the session token that authorises it: fifteen minutes. After that the demo is over
  * whether or not the reader finished, because the rows it showed cannot be read any more.
  */
@@ -40,8 +51,10 @@ export const DEMO_TOUR_MS = 15 * 60 * 1000;
 export interface DemoTourState {
   /** user_metadata[DEMO_TOUR_STARTED_KEY]: when the tour began, ISO. */
   startedAt?: string | null;
-  /** user_metadata.post_onboarding_demo_at: when the tour was recorded finished, ISO. */
+  /** user_metadata.post_onboarding_demo_at: when the REAL tour was recorded finished, ISO. */
   finishedAt?: string | null;
+  /** user_metadata[DEMO_DUMMY_FINISHED_KEY]: when the DUMMY tour was recorded finished, ISO. */
+  dummyFinishedAt?: string | null;
   /** Epoch milliseconds, for tests. */
   now?: number;
 }
@@ -50,9 +63,11 @@ export interface DemoTourState {
 export function demoTourStateFromMetadata(metadata: Record<string, unknown> | null | undefined): DemoTourState {
   const startedAt = metadata?.[DEMO_TOUR_STARTED_KEY];
   const finishedAt = metadata?.post_onboarding_demo_at;
+  const dummyFinishedAt = metadata?.[DEMO_DUMMY_FINISHED_KEY];
   return {
     startedAt: typeof startedAt === "string" && startedAt ? startedAt : null,
     finishedAt: typeof finishedAt === "string" && finishedAt ? finishedAt : null,
+    dummyFinishedAt: typeof dummyFinishedAt === "string" && dummyFinishedAt ? dummyFinishedAt : null,
   };
 }
 
@@ -65,13 +80,16 @@ export function demoTourStateFromMetadata(metadata: Record<string, unknown> | nu
  * - a start older than the token's fifteen minutes: the rows are unreadable by then, so the tour is over;
  * - finished: once the post-onboarding stamp is written the reader is in the return state, one open card, for good.
  */
-export function isDemoTourLive(state: DemoTourState): boolean {
+export function isDemoTourLive(state: DemoTourState, mode: "dummy" | "real" = "real"): boolean {
   const started = state.startedAt ? Date.parse(state.startedAt) : NaN;
   if (!Number.isFinite(started)) return false;
   const now = typeof state.now === "number" && Number.isFinite(state.now) ? state.now : Date.now();
   if (started > now) return false;
   if (now - started >= DEMO_TOUR_MS) return false;
-  const finished = state.finishedAt ? Date.parse(state.finishedAt) : NaN;
+  // Only this tour's own stamp ends this tour: the dummy tour finishing must not end the real one, which is the whole
+  // reason there are two keys.
+  const finishedAt = mode === "dummy" ? state.dummyFinishedAt : state.finishedAt;
+  const finished = finishedAt ? Date.parse(finishedAt) : NaN;
   if (Number.isFinite(finished) && finished >= started) return false;
   return true;
 }
