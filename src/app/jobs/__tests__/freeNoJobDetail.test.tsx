@@ -130,21 +130,49 @@ describe("a reader without Pro never gets the job detail page", () => {
 });
 
 describe("a signed-in reader is never asked to sign up", () => {
-  it("on /demo, a session is sent to /jobs and never to the sign-up sheet", async () => {
-    // Owner, 15 Dec: the demo routes answer 401 signed_in for a session, and that landed in the "demo is off" branch
-    // which pushed /signup - the "Join Career Monke free" sheet the verifier saw over a blank feed before onboarding
-    // took them. This test lives here rather than in the guest file because it needs a session resolved before the
-    // demo's 401 arrives, which is what a real returning reader has.
-    h.user = { id: "u-1", email: "u@example.invalid" };
-    window.history.replaceState(null, "", "/demo");
-    globalThis.fetch = (async (input: any) => {
+  // Owner, 15 Dec: the demo routes answer 401 signed_in for a session, and that landed in the "demo is off" branch
+  // which pushed /signup - the "Join Career Monke free" sheet the verifier saw over a blank feed before onboarding
+  // took them. #2619 changed what a session gets from /demo, so the rule is now a pair and this file pins both halves:
+  // a paid session goes to the feed, an unpaid session stays on the demo, and the sign-up sheet is neither one's
+  // destination. Asserting only one half is what made the single case below red when /demo started serving an unpaid
+  // reader: it read "a session" as "a paid session".
+  const signedInDemo = () =>
+    (globalThis.fetch = (async (input: any) => {
       const url = typeof input === "string" ? input : String(input?.url ?? input);
       if (url.startsWith("/api/jobs/demo/session")) return { ok: false, status: 401, json: async () => ({ error: "signed_in" }) } as unknown as Response;
+      // The chooser reads the catalog before anything else on the demo surface.
+      if (url.startsWith("/api/jobs/categories")) return { ok: true, status: 200, json: async () => ({ categories: [{ id: "engineering", label: "Engineering", count: 10 }] }) } as unknown as Response;
       return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
-    }) as typeof fetch;
+    }) as typeof fetch);
+
+  it("a paid session on /demo goes to the feed and never to the sign-up sheet", async () => {
+    h.user = { id: "u-1", email: "u@example.invalid" };
+    h.isPro = true;
+    window.history.replaceState(null, "", "/demo");
+    signedInDemo();
 
     render(<JobsPage />);
     await waitFor(() => expect(h.router.replace).toHaveBeenCalledWith("/jobs"));
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringContaining("/signup"));
+  });
+
+  it("an unpaid session stays on the demo, and is sent neither to the feed nor to the sign-up sheet", async () => {
+    h.user = { id: "u-1", email: "u@example.invalid" };
+    h.isPro = false;
+    window.history.replaceState(null, "", "/demo");
+    signedInDemo();
+
+    render(<JobsPage />);
+    // Still on the demo's own surface: the category step is there for the reader to pick from.
+    const option = await screen.findByRole("option", { name: /Engineering/i });
+    // Picking one is what asks the demo routes for a session, and their 401 signed_in is the state the page used to
+    // turn into the sign-up sheet. Without the pick that branch never runs, and an assertion on it would pass for the
+    // wrong reason.
+    await act(async () => {
+      fireEvent.click(option);
+    });
+    await flush();
+    expect(h.router.replace).not.toHaveBeenCalledWith("/jobs");
     expect(h.router.push).not.toHaveBeenCalledWith(expect.stringContaining("/signup"));
   });
 });
