@@ -42,6 +42,10 @@ vi.mock("@/lib/analytics/funnel", async () => ({
 }));
 vi.mock("@/config/onboarding", () => ({ isOnboardingActive: () => true, isOnboardingStep2EnabledClient: () => false }));
 vi.mock("react-toastify", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+// The marker failure has to leave two traces: the log line and the analytics event. Mocked here so a regression that
+// drops the event is red instead of silently green (keeper's coverage note on #2621).
+const ph = vi.hoisted(() => ({ capture: vi.fn() }));
+vi.mock("@/lib/analytics/posthog", () => ({ phCapture: ph.capture }));
 
 import OnboardingPage from "@/app/onboarding/page";
 import { markAccountOnboardingCompleted } from "@/lib/auth/onboarding";
@@ -66,6 +70,7 @@ beforeEach(() => {
   router.prefetch.mockReset();
   track.mockReset();
   vi.mocked(markAccountOnboardingCompleted).mockClear();
+  ph.capture.mockClear();
   vi.mocked(saveUserPreferences).mockClear();
 });
 afterEach(() => {
@@ -235,6 +240,8 @@ describe("Onboarding finish does not wait on the completion marker", () => {
     await waitFor(() =>
       expect(errSpy).toHaveBeenCalledWith("[onboarding] completion marker failed after Finish", expect.anything())
     );
+    // ...and the analytics event, which is the trace that survives in production.
+    await waitFor(() => expect(ph.capture).toHaveBeenCalledWith("onboarding_completion_marker_failed"));
     errSpy.mockRestore();
   });
 });
