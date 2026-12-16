@@ -27,6 +27,37 @@ export function jobHasAnySkill(jobSkills: unknown, wanted: readonly string[]): b
   return jobSkills.some((s) => set.has(skillKey(s)));
 }
 
+/**
+ * The value half of a skill a resume wrote with a category label in front of it: "Frameworks & Libraries: React" is a
+ * skill called React, and "Tooling & DevOps: Git/GitHub" is Git/GitHub.
+ *
+ * Owner report 16 Dec, measured: a resume can carry its skills under headings ("Languages: Java", "Frameworks &
+ * Libraries: React", "Tooling & DevOps: Git/GitHub"), and the parser keeps the line as written because the label is
+ * the reader's own organisation. Matching then compared the whole string, so React in the resume never matched React
+ * in a posting - the label made it a different skill. Measured on the live account: two rows of forty gained when the
+ * label stopped counting, nothing lost.
+ *
+ * Only MATCHING reads this. The field classifier keeps reading the stored string, because on a resume with no job
+ * titles that label is the only thing putting it in a field - stripping it there zeroed the industry part on all
+ * forty rows. That is why this is a value part and not a rewrite of what is stored.
+ *
+ * A colon inside a skills list is a label; a label is short (five words at most) and is tried twice so a stacked label
+ * ("Technical Skills: Languages: Java") still reduces to the value. Anything longer is left alone rather than guessed
+ * at.
+ */
+const SKILL_LABEL_PREFIX = /^([A-Za-z][A-Za-z0-9 &/+.#-]{0,40}):\s*(.+)$/;
+
+export function skillValuePart(value: unknown): string {
+  if (typeof value !== "string") return "";
+  let v = value.trim();
+  for (let pass = 0; pass < 2; pass++) {
+    const m = v.match(SKILL_LABEL_PREFIX);
+    if (!m || m[1].split(/\s+/).length > 5) break;
+    v = m[2].trim();
+  }
+  return v;
+}
+
 export const MAX_SKILLS = 50;
 export const MAX_SKILL_LENGTH = 100;
 

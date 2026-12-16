@@ -22,7 +22,7 @@ import { isEarlyCareerJob, isDirectorTitle, parseExperienceLevels, CANONICAL_EXP
 import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
-import { skillKey } from "./skillKey";
+import { skillKey, skillValuePart } from "./skillKey";
 import { statedMinExperienceYears } from "./jobFacts";
 import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
 
@@ -159,14 +159,21 @@ function prepareResume(resume?: ResumeRankingSignals | null): PreparedResume | n
     .slice(0, 15);
   const skills: { skill: string; re: RegExp }[] = [];
   for (const s of (resume!.skills || []).slice(0, 40)) {
-    const re = typeof s === "string" ? termRegex(s) : null;
-    if (re) skills.push({ skill: s, re });
+    // A labelled item matches on its value: "Frameworks & Libraries: React" is React (owner report, 16 Dec).
+    const value = typeof s === "string" ? skillValuePart(s) : "";
+    const re = value ? termRegex(value) : null;
+    if (re) skills.push({ skill: value, re });
   }
   // The resume's fields: its titles decide first (the classifier is title-shaped), then its skills, so a resume
   // whose titles are generic ("Consultant") still lands in a field through its tools.
   const fields = new Set<string>();
   for (const term of roleTerms) for (const f of fieldsForTitle(term)) fields.add(f);
-  for (const { skill } of skills) for (const f of fieldsForTitle(skill)) fields.add(f);
+  // Fields keep reading the stored string, label included: on a resume with no job titles that label can be the only
+  // thing putting it in a field, and dropping it there took the industry part to zero on every row (measured, 16 Dec).
+  for (const raw of resume!.skills || []) {
+    if (typeof raw !== "string") continue;
+    for (const f of fieldsForTitle(raw)) fields.add(f);
+  }
   const years = typeof resume!.yearsOfExperience === "number" && Number.isFinite(resume!.yearsOfExperience)
     ? Math.max(0, resume!.yearsOfExperience)
     : null;
@@ -354,6 +361,7 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   }
   if (jobSkills.length > 0) {
     const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
+    // s.skill already holds the value part, so "Frameworks & Libraries: React" is compared as React here too.
     const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
     let hit = 0;
     for (const k of listed) if (resumeKeys.has(k)) hit++;
