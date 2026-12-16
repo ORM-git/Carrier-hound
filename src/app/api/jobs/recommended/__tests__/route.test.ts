@@ -1425,6 +1425,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
   // Owner, 16 Dec: prepoolresume times the whole function, so it reads the same whether the two resume doors run in
   // sequence or together. One mark per door is what says which of them the reader actually waited on.
+  // Owner, 16 Dec: the database answers the pool read in single-digit ms, so the remaining cost of a pool miss is what
+  // the handler does with 1,000 rows. Two marks split it: rankcap is the rank-and-cap pass, compose is ordering, the
+  // tail append and the slice. Both ride the same resolved-reader gate as every other phase mark.
+  it("splits the pool's JS-side cost into ranking and composition, for a resolved reader", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=jsplit", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    expect(timing).toMatch(/rankcap;dur=\d+/);
+    expect(timing).toMatch(/compose;dur=\d+/);
+    // Durations only, and never for a guest.
+    expect(timing).not.toMatch(/tok-|@/);
+    const guest = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
+    expect(guest.headers.get("Server-Timing") || "").toMatch(/^total;dur=\d+$/);
+  });
+
   it("the resume read publishes one mark per door, for a resolved reader", async () => {
     // The resume read only runs with step 2 on, and it is the read these marks time.
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
