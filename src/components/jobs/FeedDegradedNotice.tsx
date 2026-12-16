@@ -17,17 +17,31 @@ import React from "react";
  */
 export default function FeedDegradedNotice({
   reason,
+  windowDays,
   onRetry,
 }: {
   reason?: string | null;
+  /** The last N days of postings, when the server narrowed this page to a posted_at window. */
+  windowDays?: number | null;
   onRetry?: () => void;
 }) {
+  // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
+  // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
+  // that stops early unexplained. The deadline fallback never sets a window (it takes the newest rows corpus-wide and
+  // carries no posted_at floor), so that page keeps its own sentence and no window claim.
+  const days = typeof windowDays === "number" && windowDays > 0 ? windowDays : null;
+  const windowSpan = days !== null ? (
+    <span data-testid="feed-degraded-window">
+      {`The full search took too long, so only jobs posted in the last ${days} ${days === 1 ? "day" : "days"} are shown.`}
+    </span>
+  ) : null;
   if (reason === "deadline-fallback") {
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
         <span data-testid="feed-degraded-deadline">
           This list could not be ranked in time, so it shows recent jobs instead.
         </span>
+        {windowSpan}
         {onRetry && (
           <button
             type="button"
@@ -86,8 +100,13 @@ export default function FeedDegradedNotice({
     );
   }
   return (
-    <div className="text-xs text-[#64748B] px-1 py-0.5" data-testid="feed-degraded-wider">
-      Search is slow right now, so this list is wider than your filters.
+    <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
+      {/* "Wider than your filters" is true of the pool fallbacks and false of a windowed search page, which kept every
+          filter and narrowed the time range instead. With a reason, both are true: a wider pool AND a shorter window. */}
+      {(!days || Boolean(reason)) && (
+        <span>Search is slow right now, so this list is wider than your filters.</span>
+      )}
+      {windowSpan}
     </div>
   );
 }

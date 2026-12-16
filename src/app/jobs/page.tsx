@@ -595,6 +595,10 @@ function JobsPageInner() {
   const [feedWiderSet, setFeedWiderSet] = useState<boolean>(false);
   // Which fallback served the rows. A degraded page that names the wrong reason is its own defect.
   const [feedDegradedReason, setFeedDegradedReason] = useState<string | null>(null);
+  // The server narrowed this page to the last N days of postings because the full query hit its statement timeout.
+  // The route has computed this since #1571/#1573 and the page dropped it, so a list that stops early for a time cut
+  // looked like a list that simply ends. Kept as the number the server named, never re-derived here.
+  const [feedWindowDays, setFeedWindowDays] = useState<number | null>(null);
   // The server's own stamp: every row on this page came back "not-computed", so the page has no numbers to show.
   // It is a FACT from the response, kept in state rather than acted on inside the fetch effect, because whether it
   // is worth a line above the list depends on the reader's resume - and the effect's closure cannot see a
@@ -616,6 +620,10 @@ function JobsPageInner() {
   const showScoresNotice = Boolean(scoresUnavailableKey) && resumeSettled && !resumeNotScorable && !feedDegradedReason;
   const noticeWiderSet = feedWiderSet || showScoresNotice;
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
+  // A windowed page is not wider than the filters and is not a failure: it is the same search over a shorter time
+  // range. It gets the same line above the list, because the reader needs to know why the list is shorter than the
+  // corpus and why it ends where it does.
+  const noticeWindowDays = feedWindowDays;
   // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
   // filter or preference read tells the reader the wrong story; the card names the read instead.
   const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
@@ -2004,6 +2012,8 @@ function JobsPageInner() {
           setScoresUnavailableKey(scoresUnavailablePage ? visibleKey : null);
           setFeedWiderSet(Boolean(res.widerSet));
           setFeedDegradedReason(res.degradedReason ?? null);
+          // Per response, so a new search clears a window the previous one was served under.
+          setFeedWindowDays(typeof res.windowedDays === "number" && res.windowedDays > 0 ? res.windowedDays : null);
           setFeedFailureReason(res.failureReason ?? null);
           setFeedRetryAtMs(typeof res.retryAfterMs === "number" ? Date.now() + res.retryAfterMs : null);
           // A rejected request is not a load failure and not an empty result: it goes to the surface
@@ -2241,6 +2251,10 @@ function JobsPageInner() {
           if (!res.error && res.isDegraded && res.jobs.length === 0) {
             setFeedDegradedReason(res.degradedReason ?? "pool-timeout");
           }
+          // A continuation can be the page that hits the timeout and comes back windowed. The head of the list is then
+          // narrower than the list above it, so the line has to say so - but a later healthy page must not erase a
+          // window an earlier page was served under, which is why this only ever sets.
+          if (typeof res.windowedDays === "number" && res.windowedDays > 0) setFeedWindowDays(res.windowedDays);
           if (res.error) {
             // A degraded answer is a state the page knows how to name, not an anonymous failure (owner, 15 Dec, from
             // a live Sentry event: six of these reached the error reporter as exceptions from three readers in two
@@ -4254,7 +4268,7 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
-                      {noticeWiderSet && displayedJobs.length > 0 && (
+                      {(noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
                            substitution; the error block above is for a degraded answer that carried no rows.
@@ -4262,6 +4276,7 @@ function JobsPageInner() {
                            anything and carries no scores, so it must not be described as a widened search. */
                         <FeedDegradedNotice
                           reason={noticeReason}
+                          windowDays={noticeWindowDays}
                           onRetry={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);

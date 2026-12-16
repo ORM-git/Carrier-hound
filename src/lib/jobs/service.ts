@@ -252,6 +252,13 @@ export interface GetJobsResult {
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
+   * The server narrowed this page to the last N days of postings because the full query hit its statement timeout
+   * (`windowed` + `windowDays`, or `x-cm-windowed`). A windowed page is the reader's own filters over a shorter time
+   * range - not a wider list - so the page says which range it is showing instead of presenting a shorter list as the
+   * whole corpus. Absent on a page that was never narrowed.
+   */
+  windowedDays?: number | null;
+  /**
    * The route's own Server-Timing for a degraded answer (owner, 16 Dec). Carried so the client's report can name the
    * phase that spent the budget - pool, strict, total - instead of only the fallback's name. Durations only, exactly as
    * the header itself is; absent on healthy answers.
@@ -959,6 +966,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
             // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
             ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
+            // The windowed pool serves the reader's filters over a shorter time range. Which range is a fact the answer
+            // carries and the page did not use: without it a narrowed page reads as a short one.
+            ...(typeof json.windowDays === "number" && json.windowDays > 0
+              ? { windowedDays: json.windowDays }
+              : (() => { const w = Number(recRes.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
             // The server's entitlement answer for this request, so the page never has to gate the feed on
             // the client's own billing read.
             ...(typeof json.isPro === "boolean" ? { isPro: json.isPro } : {}),
@@ -1150,6 +1162,12 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: Boolean(json.hasNextPage),
           // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
           isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
+          // The statement-timeout ladder answers a 200 with the reader's filters narrowed to a posted_at window, and it
+          // names the window in the body and the header. A page that does not say so is shorter than the corpus for a
+          // reason the reader cannot see (route.ts:1923, x-cm-windowed).
+          ...(typeof json.windowDays === "number" && json.windowDays > 0
+            ? { windowedDays: json.windowDays }
+            : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
