@@ -78,6 +78,28 @@ describe("PDF text extraction (edge-safe, no third-party parser)", () => {
     }
   });
 
+  /**
+   * Owner report 16 Dec: the bullet bodies of a real resume came out with their words fused
+   * ("StandardizedmodularUIdesignsystemsutilizingReactandTailwindCSS") while its skills lines were clean. The bullets
+   * are set in a bold face whose word gap the producer wrote as -172 to -198 thousandths of an em, and the threshold
+   * was 200, so every gap in those runs was read as kerning. Measured on the two live documents: the smallest gap the
+   * producer used for a word is 172 and nothing in either file sits between 0 and 172.
+   */
+  it("inserts a space for a word gap a bold face writes below 200, and none for kerning", () => {
+    const fonts = new Map([["F1", { cmap: null, twoByte: false, widths: null, defaultWidth: 500 }]]);
+    const words = ["Standardized", "modular", "UI", "design", "systems"];
+    const run = (gaps: number[]) => {
+      const body = words.map((w, i) => (i < gaps.length ? `(${w}) ${gaps[i]}` : `(${w})`)).join(" ");
+      return extractTextFromContentStream(`BT /F1 10 Tf [${body}] TJ ET`, fonts as any).trim();
+    };
+    // -187 is the gap the bold bullets really used; the old 200 threshold read it as kerning and glued the words.
+    expect(run([-187, -173, -198, -186])).toBe("Standardized modular UI design systems");
+    // A kerning pair stays inside the word: no space.
+    expect(run([-60, -110, -120, -90])).toBe("StandardizedmodularUIdesignsystems");
+    // The gaps a regular face writes still produce spaces.
+    expect(run([-260, -295, -300, -260])).toBe("Standardized modular UI design systems");
+  });
+
   it("maps WinAnsi bytes (smart quotes, bullet, en dash)", () => {
     const fonts = new Map([["F1", { cmap: null, twoByte: false, widths: null, defaultWidth: 500 }]]);
     const text = extractTextFromContentStream("BT /F1 10 Tf (\\223Hi\\224 \\225 2019 \\226 2021) Tj ET", fonts as any);

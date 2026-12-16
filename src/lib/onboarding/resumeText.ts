@@ -611,6 +611,26 @@ function tokenize(src: string): Token[] {
   return result;
 }
 
+/**
+ * A gap inside a TJ array is a word gap when the pen moves right by at least this much, in thousandths of an em.
+ *
+ * Owner report 16 Dec, measured on the two live documents. The bullet bodies of the careermonke resume came out with
+ * their words fused ("StandardizedmodularUIdesignsystemsutilizingReactandTailwindCSS") while the skills lines came out
+ * clean. Both are one TJ array per line; the difference is the font. Those bullets are Noto Sans Bold, whose word gap
+ * the producer wrote as -172 to -198, and the threshold here was 200 - so every gap in the bold runs was read as
+ * kerning and no space was inserted. Noto Sans Regular in the same document writes -260, which passed.
+ *
+ * Measured across both documents: the smallest offset the producer used for a word is 172, and there is no offset at
+ * all between 0 and 172 in either file - every other small number is a positive tightening or a zero. Kerning pairs in
+ * the fonts a resume is set in sit under 110. 130 is inside that empty band, with room on both sides rather than a
+ * value chosen to just fit these two files: a document whose word gaps are slightly narrower than this one's still
+ * gets its spaces, and a document that kerns tightly still does not get spaces inside words.
+ *
+ * The offset is in thousandths of an em, so this needs no font size and no font metrics - which matters here because
+ * both documents embed subset Type0 fonts with no usable /Widths, so there is no space advance to compare against.
+ */
+const TJ_WORD_GAP = 130;
+
 /** Extracts text from one content stream given its font resources. */
 export function extractTextFromContentStream(src: string, fonts: Map<string, PdfFont>): string {
   let out = "";
@@ -660,7 +680,7 @@ export function extractTextFromContentStream(src: string, fonts: Map<string, Pdf
           for (const el of arr.v) {
             if (el.t === "str") emitText(el.v);
             else if (el.t === "num") {
-              if (el.v < -200) space();
+              if (-el.v >= TJ_WORD_GAP) space();
               shownSinceOrigin -= (el.v / 1000) * fontSize;
             }
           }
