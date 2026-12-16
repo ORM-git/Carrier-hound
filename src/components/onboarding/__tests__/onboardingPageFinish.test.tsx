@@ -187,3 +187,54 @@ describe("Onboarding page finish", () => {
     await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
   });
 });
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+describe("Onboarding finish does not wait on the completion marker", () => {
+  it("sends the reader to the feed while the marker write is still in flight", async () => {
+    const d = deferred();
+    vi.mocked(markAccountOnboardingCompleted).mockImplementationOnce(() => d.promise as never);
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    // the marker is still pending at this point, and it was still asked for
+    expect(markAccountOnboardingCompleted).toHaveBeenCalledTimes(1);
+    expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID);
+    d.resolve();
+  });
+
+  it("still writes the marker on the happy path", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID));
+  });
+
+  it("does not strand the reader when the marker write fails, and still reports it", async () => {
+    vi.mocked(markAccountOnboardingCompleted).mockImplementationOnce(async () => {
+      throw new Error("marker write failed");
+    });
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    const finish = await reachFinish();
+    fireEvent.click(finish);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() =>
+      expect(errSpy).toHaveBeenCalledWith("[onboarding] completion marker failed after Finish", expect.anything())
+    );
+    errSpy.mockRestore();
+  });
+});
