@@ -217,6 +217,12 @@ describe("a stored list joins a broken word before it is cleaned", () => {
     expect(joinBrokenSkillItems(["React", "Node.js"])).toEqual(["React", "Node.js"]);
   });
 
+  it("joins the halves of a bracketed list the line splitter cut at a comma", () => {
+    expect(joinBrokenSkillItems(["SQL (PostgreSQL", "MySQL)"])).toEqual(["SQL (PostgreSQL, MySQL)"]);
+    expect(joinBrokenSkillItems(["Git [GitHub", "GitLab]", "Docker"])).toEqual(["Git [GitHub, GitLab]", "Docker"]);
+    expect(joinBrokenSkillItems(["SQL (PostgreSQL, MySQL)", "Redis"])).toEqual(["SQL (PostgreSQL, MySQL)", "Redis"]);
+  });
+
   it("does not join when the next item does not continue the word", () => {
     expect(joinBrokenSkillItems(["Tools-", "Python"])).toEqual(["Tools-", "Python"]);
     expect(joinBrokenSkillItems(["Sys-"])).toEqual(["Sys-"]);
@@ -236,5 +242,20 @@ describe("a stored list joins a broken word before it is cleaned", () => {
     expect(p.skills).toContain("System Design Basics");
     expect(p.skills.some((s) => s.startsWith("form (GCP"))).toBe(false);
     expect(p.skills.some((s) => s.endsWith("-"))).toBe(false);
+  });
+
+  it("stores a bracketed list whole instead of two halves", () => {
+    const stored = {
+      jobTitles: [],
+      skills: ["Languages: Java", "Python", "SQL (PostgreSQL", "MySQL)", "HTML5/CSS3.", "React"],
+      yearsOfExperience: null,
+      education: [],
+      location: null,
+      preferredRoles: [],
+    };
+    const p = normalizeStoredProfile(stored)!;
+    expect(p.skills).toContain("SQL (PostgreSQL, MySQL)");
+    expect(p.skills.some((s) => s === "SQL (PostgreSQL")).toBe(false);
+    expect(p.skills.some((s) => s === "MySQL)")).toBe(false);
   });
 });

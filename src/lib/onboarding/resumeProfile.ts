@@ -251,13 +251,36 @@ export function joinBrokenSkillItems(items: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < items.length; i++) {
     let item = items[i];
-    while (i + 1 < items.length && /[A-Za-z]-$/.test(item.trim()) && /^[a-z]/.test(items[i + 1].trim())) {
-      item = item.trim().slice(0, -1) + items[i + 1].trim();
-      i++;
+    while (i + 1 < items.length) {
+      const next = items[i + 1].trim();
+      // A word broken at a hyphen: the hyphen was the break, so it goes.
+      if (/[A-Za-z]-$/.test(item.trim()) && /^[a-z]/.test(next)) {
+        item = item.trim().slice(0, -1) + next;
+        i++;
+        continue;
+      }
+      // A bracketed list broken at a comma ("SQL (PostgreSQL" / "MySQL)"): the comma was the separator, so it comes
+      // back - the two halves were one skill the line splitter cut in the middle of its brackets.
+      if (unclosedBrackets(item) > 0) {
+        item = item.trim() + ", " + next;
+        i++;
+        continue;
+      }
+      break;
     }
     out.push(item);
   }
   return out;
+}
+
+/** How many brackets an item opens and never closes. */
+function unclosedBrackets(item: string): number {
+  let depth = 0;
+  for (const ch of item) {
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
+  }
+  return depth;
 }
 
 /**
