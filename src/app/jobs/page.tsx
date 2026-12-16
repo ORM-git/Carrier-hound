@@ -3782,7 +3782,7 @@ function JobsPageInner() {
 
   return (
     <DemoFunnelProvider flags={demoFlags}>
-    <div className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
+    <div data-demo={demo ? "1" : undefined} className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
       {demo && demoResolved && demoPhase !== "post_pricing" && demoNotice && (
         // Owner, 15 Dec: with no category step there is nowhere else for the demo's own failure line to live, so it
         // sits over the tour with the retry on it. Same copy and same colours the step used.

@@ -78,5 +78,8 @@
 }
 @media (max-width: 639px) {
   .cm-jobs-reference [data-mobile-list-apply] { display: none; }
+  /* Owner, 16 Dec 2026: the phone demo card has to reach signup, so the demo keeps its Apply on the card face. Outside
+     the demo the phone card still opens the job instead, and its duplicate Apply stays hidden. */
+  .cm-jobs-reference[data-demo="1"] [data-mobile-list-apply] { display: inline-flex; }
   .cm-jobs-reference [data-testid="mobile-reference-card"] > div:last-child > div > div { order: 2; }
 }
