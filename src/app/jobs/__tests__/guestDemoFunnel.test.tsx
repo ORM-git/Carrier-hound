@@ -145,33 +145,68 @@ describe("the demo's entry", () => {
 });
 
 describe("the controls around the tour", () => {
-  // Owner, 16 Dec 2026, from a photo of his own screen: the tour popup opened over the first demo card and covered its
-  // score. A guest coming from the landing gets the demo and its scores clean; the tour belongs to a reader who has
-  // made a choice. So the guest path never opens it by itself, and this asserts the absence rather than a popup.
-  it("does not auto-open the tour for a guest, so the cards and scores are unobstructed", async () => {
+  // Owner, 16 Dec 2026: "the tour should sit after the Sign up / View demo choice". A reader who picks View demo and
+  // lands in the demo gets the tour; a reader who has not chosen a category yet gets the chooser with no popup over it;
+  // the landing is not the demo, so it never opens there. One rule for a guest and for a signed-in reader: the choice
+  // earns the tour, not the session. Each case below is bound to one part of that rule.
+  const TOUR = { name: /Guided Product Tour/i };
+
+  it("opens the tour for a guest who chose a category and is in the demo", { timeout: 15000 }, async () => {
     render(<JobsPage />);
+    expect(await screen.findByTestId("demo-category-step")).toBeTruthy();
     await pickCategory();
-    // The demo's own rows are on screen - the tour is absent, not the page.
-    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
-    // The tour only mounts after its own anchor wait (up to 2500ms in JobsProductTour), so an absence check that runs
-    // now passes even when the popup is about to appear - which is exactly how this case stayed green while the
-    // guest popup was live on 16 Dec. Wait past that window, then assert on the tour's own dialog.
+    // The tour mounts after its own anchor wait (up to 2500ms in JobsProductTour), so this waits past that window.
+    expect(await screen.findByRole("dialog", TOUR, { timeout: 4000 })).toBeTruthy();
+    expect(await screen.findByText(/QUICK TOUR/i)).toBeTruthy();
+  });
+
+  it("does not open the tour before a category is chosen", { timeout: 15000 }, async () => {
+    render(<JobsPage />);
+    expect(await screen.findByTestId("demo-category-step")).toBeTruthy();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 3200));
     });
-    expect(screen.queryByRole("dialog", { name: /Guided Product Tour/i })).toBeNull();
+    expect(screen.queryByRole("dialog", TOUR)).toBeNull();
     expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
   });
 
-  it("still opens the tour for a reader with a session, and Exit closes it without navigating", async () => {
-    // Owner, 15 Dec: a control labelled Exit that navigates is not an exit. The post-pricing state belongs to the
-    // funnel's own path (Done, or a tap on a card), not to this button. Kept for the case the tour still serves: a
-    // signed-in reader, which is also the /start "View demo" entry.
+  it("does not open the tour outside the demo, where nobody has made the choice", { timeout: 15000 }, async () => {
+    // The landing hands a guest to /demo; the tour is the demo's, so the jobs page without a demo phase - the shape
+    // the landing and every non-demo entry render - must never raise it.
+    window.history.replaceState({}, "", "/jobs");
+    h.transport = async () => page([fixtureJob(7, { id: "feed-7", title: "Plain Feed Role", category: "engineering" })], false);
+    render(<JobsPage />);
+    await flush();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3200));
+    });
+    expect(screen.queryByRole("dialog", TOUR)).toBeNull();
+    expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
+  });
+
+  it("keeps the tour closed once the reader dismisses it", { timeout: 15000 }, async () => {
+    render(<JobsPage />);
+    await pickCategory();
+    // The tour renders two exit controls (the header's icon and the footer's labelled button); either one exits.
+    const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    fireEvent.click(exits[0]);
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    // A re-render must not reopen it: the dismissal belongs to the reader, not to the render.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 3200));
+    });
+    expect(screen.queryByRole("dialog", TOUR)).toBeNull();
+  });
+
+  it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {
+    // Same rule for a session: the choice earns the tour. Exit must not navigate - a control labelled Exit that moves
+    // the reader is not an exit.
     h.user = { id: "user-tour", email: "reader@example.com" } as never;
     render(<JobsPage />);
     await pickCategory();
-    const exit = await screen.findByRole("button", { name: /^Exit$/i }, { timeout: 4000 });
-    fireEvent.click(exit);
+    // The tour renders two exit controls (the header's icon and the footer's labelled button); either one exits.
+    const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    fireEvent.click(exits[0]);
     await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
     expect(window.location.pathname).toBe("/demo");
     expect(window.location.search).not.toContain("post_pricing");
