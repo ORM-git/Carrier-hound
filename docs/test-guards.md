@@ -40,3 +40,30 @@ policy guard - and neither was a behaviour break.
 
 5. **Read the source before concluding behaviour broke.** An index of -1 and an index on the wrong
    side of the comparison both fail the same assertion. They mean different things.
+## Signals that look like evidence, and are not
+
+The rules above are about a guard's own text. These are about the shortcuts used to *find* work, which fail
+the same way: they measure something adjacent to the fact and then get read as the fact. Each of these has
+already cost a session.
+
+1. **A line-shaped match misses a reformat.** The N+1 scan looked for `await ... .from(` on one line, so a
+   branch that pressed Enter inside the call left the scan's scope without changing a single statement
+   (#1704). The scan went green and the N+1 stayed. If the property is about structure - which calls are
+   awaited, which query feeds which loop - read the parsed source, not the lines. Line shape is a naming
+   choice, exactly like a variable name.
+
+2. **A similarity percentage over a large rewrite measures the rewrite.** A near-duplicate pass reported
+   50-95% overlap across dozens of PR pairs and looked like a rich seam of duplicates. It was an artifact:
+   when two branches both rewrite a big file, the untouched remainder is most of the file, so the overlap
+   is large whether or not the changes have anything to do with each other. Overlap only means something
+   between small diffs, and even then it is a lead, not a verdict.
+
+3. **"This file is gone from main" is only staleness if the branch modified it.** A sweep for dead branches
+   flagged thirty PRs whose changed files no longer existed on main, which read as thirty cheap closes. Every
+   one of them was an addition - a new test, a new fixture, a new module - and a new file is trivially
+   "missing" from the base. The signal that works is: of the files the branch **modified** (present at its
+   merge base), how many are gone from main now? If none of the modified files are gone, the branch is not
+   dead by that test, whatever its added files say.
+
+The pattern in all three: the measurement has to distinguish the case you are looking for from the case that
+merely resembles it. If it cannot, it is a way to choose what to read next, not a finding to act on.
