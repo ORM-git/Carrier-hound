@@ -52,6 +52,7 @@ import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCou
 import { mergePoolArms } from "@/lib/jobs/poolArms";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
 import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
@@ -576,9 +577,18 @@ async function getHandler(
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
     const hasResume = hasResumeSignals(answers.resumeProfile);
+    // Owner, 16 Dec: description is the expensive column and it rides in the pool only for a reader with a resume,
+    // because the score needs it to extract the skills a posting evidences. Those inputs are derived once per job at
+    // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
+    // backfill is still filling the column, and the per-row fallback below is what makes a partial corpus safe.
+    const leanScoringInputsOn = /^(1|true|on|yes)$/i.test((getRuntimeEnv("RECOMMENDED_LEAN_SCORING_INPUTS", cfEnv) || "").trim());
     const selectColsBase = hasServiceKey
       ? "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code" +
-        (hasResume ? ", description, skills" : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
+        (hasResume
+          ? leanScoringInputsOn
+            ? ", scoring_inputs, skills" // the derived inputs, not the text they were derived from
+            : ", description, skills"
+          : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
       : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
@@ -1453,14 +1463,16 @@ async function getHandler(
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         )
       : null;
-    const readStrictPool = () => {
+    // withDescription: the non-lean select, used only by the lean-inputs error path to re-read the pool exactly as the
+    // flag-off path reads it. Everywhere else it is false, which is what the steady state has always used.
+    const readStrictPool = (withDescription = false) => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
         // A read cut off by the strict budget never reaches the .then, so before this a timed-out pool left no trace
         // of which arm was running (measured 14 Dec: seven cut-offs at strict;dur=2754ms and no arm entry at all,
         // which is why the natural cost of the signed-in pool could not be attributed).
         serverTiming.push(`soloArmStart;dur=${soloStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, dbPaging, false, undefined, strictFilters, false, undefined, undefined, poolIntent))
+        return Promise.resolve(buildPoolQuery(answers, dbPaging, withDescription, undefined, strictFilters, false, undefined, undefined, poolIntent))
           .then((res: any) => {
             serverTiming.push(`soloArm;dur=${Date.now() - soloStart}`);
             return res;
@@ -1469,7 +1481,7 @@ async function getHandler(
       const readArm = (arm: "country" | "remote") => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, false, false, undefined, strictFilters, false, undefined, arm, poolIntent))
+        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent))
           .then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
             serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);
@@ -1554,6 +1566,74 @@ async function getHandler(
     if (!abandoned.value && poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
       && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
       await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, 45);
+    }
+    // Owner, 16 Dec: a row that carries stored scoring inputs is scored from them and never from its text; a row that
+    // does not is scored from its text exactly as today. That fallback is PER ROW on purpose - the backfill is running
+    // in chunks, so a page is normally a mix, and a per-request fallback would score the whole page one way or the other
+    // and turn a partial rollout into a mixed-quality page. Rows without a stored value have no description in this
+    // select, so their text is fetched by id, once, for exactly those rows.
+    // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
+    // transform never runs on it and the existing timeout path below is untouched.
+    if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
+      const okPool = poolOutcome;
+      const poolRows: any[] = okPool.result.data;
+      const stored = poolRows.map((row) => readScoringInputs(row.scoring_inputs));
+      const missingIds = poolRows.filter((row, i) => !stored[i]).map((row) => row.id).filter(Boolean);
+      const textById = new Map<string, any>();
+      // Chunked at 100, the same size the backfill script uses for the same reason: the id list becomes a query string,
+      // and that script hit the URL edge at 500 ids. EVERY missing id has to be fetched - fetching a prefix and scoring
+      // the rest from no text at all is exactly the mixed-quality page this fallback exists to prevent, just larger.
+      const LEAN_TEXT_CHUNK = 100;
+      let textReadFailed = false;
+      for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK) {
+        const chunk = missingIds.slice(i, i + LEAN_TEXT_CHUNK);
+        const { data: textRows, error } = await supabaseAdmin
+          .from(targetTable)
+          .select("id, description")
+          .or(VISIBLE_SOURCE_FILTER)
+          .in("id", chunk);
+        if (error) {
+          // A chunk that cannot be read is not a chunk that can be scored. Record the failure and stop: the rows whose
+          // text never arrived are left out of this answer rather than scored from nothing, and the warning says so.
+          textReadFailed = true;
+          log.warn("Lean scoring inputs: text fallback read failed; omitting the rows it could not read", {
+            chunk: chunk.length,
+            code: (error as any)?.code ?? null,
+          });
+          break;
+        }
+        for (const r of textRows || []) textById.set(r.id, r.description);
+      }
+      const transformed = poolRows.map((row, i) => {
+        if (stored[i]) return leanScoringRow(row, row.scoring_inputs) ?? row;
+        // No stored value: give the row back its text and score it the way it has always been scored.
+        return textById.has(row.id) ? { ...row, description: textById.get(row.id) } : row;
+      });
+      if (!textReadFailed) {
+        poolOutcome = { kind: "ok", result: { ...okPool.result, data: transformed } };
+      } else {
+        // A text read failed, so this request is answered the non-lean way rather than with a short page: the pool is
+        // re-read with description and scored exactly as the flag-off path scores it. A second pool query on an error
+        // path is the price of the rule that a failed read must never render as nothing - the same call this route has
+        // made on every degraded read this week.
+        const retryStart = Date.now();
+        const retry = await withQueryBudget(readStrictPool(true), undefined, tierDeadline);
+        serverTiming.push(`leanpoolretry;dur=${Date.now() - retryStart}`);
+        if (retry.kind === "ok" && !retry.result?.error && Array.isArray(retry.result?.data) && retry.result.data.length > 0) {
+          poolOutcome = { kind: "ok", result: retry.result };
+        } else {
+          // Even the non-lean re-read failed. Serve the rows already in hand rather than nothing: the ones with a stored
+          // value score from it, the rest score from their title, which is what a row with no description does today.
+          // Nothing is dropped, and the warning above has already said the fallback read failed.
+          poolOutcome = {
+            kind: "ok",
+            result: {
+              ...okPool.result,
+              data: poolRows.map((row, i) => (stored[i] ? (leanScoringRow(row, row.scoring_inputs) ?? row) : row)),
+            },
+          };
+        }
+      }
     }
     if (abandoned.value) {
       // The deadline answered this request already. Stop here rather than rank, score, hydrate and compose a page
