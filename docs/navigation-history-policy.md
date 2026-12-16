@@ -95,6 +95,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/start/page.tsx` | 46 | No session on the sign-in branch -> `/login?returnTo=<the reader's own next>` | `router.replace(`/login?returnTo=${...}`)` | `replace` | Compliant (carries the destination) |
 | `src/app/start/page.tsx` | 57 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
 | `src/app/start/page.tsx` | 63 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 81 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(`/onboarding?next=${...}`)` | `replace` | Compliant |
 
 ### 2D. Appendix: Direct `window.location.*` Navigations (Informational)
 

@@ -5,7 +5,7 @@ import { isVerifiedAdminUser } from "@/lib/admin/allowList.server";
 import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
-import { evaluatePaidGate, pricingRedirectFor, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
+import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import { DEMO_ROUTE, demoRetiredTarget, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
@@ -30,6 +30,11 @@ export const PROTECTED_ROUTES: readonly string[] = [
   "/settings",
   "/applications",
   "/onboarding",
+  // The sign-in branch. It renders nothing a stranger may see - two buttons and a heading - but it is a page for a
+  // signed-in reader, so it belongs here rather than being served 200 and then sending them to /login from the
+  // client. Protected means the server answers first: a session-less request for /start lands on the login door
+  // without the page ever rendering.
+  "/start",
 ];
 
 /**
@@ -781,9 +786,15 @@ async function middlewareImpl(request: NextRequest) {
           // "signup ke baad payment karna uske baad hi onboarding and resume". Only a definite "unpaid"
           // answer sends a reader to pricing; a failed entitlement read falls through to onboarding, the
           // same fail-open rule the profile gate below already follows.
+          // Owner, 16 Dec 2026: an unfinished account lands on the choice - Sign up or View demo - rather than
+          // straight on a payment page, because the demo now comes before payment and a reader who wants to look
+          // first must be able to say so. "Sign up" is what continues to pricing, and /start decides that for a
+          // reader who has already paid. The destination travels with the reader: it is carried as /start's own
+          // `next`, so a reader gated on /settings comes back to /settings after paying and onboarding, not to the
+          // feed. It is validated here, once, the same way every other return path in this file validates one.
           destination =
             paidGate === "unpaid"
-              ? pricingRedirectFor(destination)
+              ? `/start?next=${encodeURIComponent(getValidReturnUrl(destination))}`
               : `/onboarding?next=${encodeURIComponent(destination)}`;
         }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
@@ -820,7 +831,7 @@ async function middlewareImpl(request: NextRequest) {
           const paidGate = await evaluatePaidGate(adminClient, userId);
           const gateDestination =
             paidGate === "unpaid"
-              ? pricingRedirectFor(`${pathname}${search}`)
+              ? `/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`
               : onboardingRedirectFor(`${pathname}${search}`);
           const redirect = NextResponse.redirect(new URL(gateDestination, request.url));
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
@@ -890,7 +901,7 @@ async function middlewareImpl(request: NextRequest) {
             const paidGate = await evaluatePaidGate(adminClient, userId);
             if (paidGate === "unpaid") {
               const redirect = NextResponse.redirect(
-                new URL(pricingRedirectFor(`${pathname}${search}`), request.url)
+                new URL(`/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`, request.url)
               );
               for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
               return redirect;

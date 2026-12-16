@@ -53,11 +53,12 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // deletion goes to the settings state that explains it, and a finished account goes straight to the feed.
   {
     file: "src/app/start/page.tsx",
-    expectedCount: 3,
+    expectedCount: 4,
     requiredSnippets: [
       "router.replace(`/login?returnTo=",
       'router.replace("/settings?tab=privacy&state=deletion_pending")',
       'router.replace("/jobs")',
+      "router.replace(`/onboarding?next=",
     ],
   },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop

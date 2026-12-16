@@ -12,36 +12,44 @@
  *   Sign up     continue the signup they started: payment comes next, then onboarding and the resume.
  *   View demo   open the demo, which runs before payment now, with the placeholder score.
  *
- * The two destinations are the ones the flow already uses - /pricing carries the rest of the chain in its own `next`,
- * and /demo is the demo's own entry - so this page adds a choice, not a route.
+ * The destination travels. /start is reached with the reader's own next= - the middleware puts it there - and every
+ * branch carries it on: the login door, onboarding after payment, and the Sign up button. A reader gated on /settings
+ * comes back to /settings, not to the feed.
  */
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getProAccessStatus } from "@/lib/billing/subscription";
 
 type Phase = "checking" | "choose" | "complete";
+
+/** A same-site absolute path, validated the way every other return path in the app validates one. */
+function safeReturnPath(raw: string | null): string {
+  const requested = raw || "";
+  if (!requested.startsWith("/") || requested.startsWith("//") || requested.includes("\\")) return "/jobs";
+  return requested;
+}
 
 export default function StartPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("checking");
+  // Where the reader was actually going. Held in state because both the effect's redirects and the Sign up button
+  // need it, and the button renders outside the effect.
+  const [nextPath, setNextPath] = useState("/jobs");
 
   useEffect(() => {
     let cancelled = false;
-    // The destination this reader arrived with, validated the way every other return path in the app validates it:
-    // a same-site absolute path, never a protocol-relative one. /jobs is only the fallback.
-    const requested = new URLSearchParams(window.location.search).get("next") || "";
-    const returnTo =
-      requested.startsWith("/") && !requested.startsWith("//") && !requested.includes("\\") ? requested : "/jobs";
+    const returnTo = safeReturnPath(new URLSearchParams(window.location.search).get("next"));
+    setNextPath(returnTo);
     (async () => {
       try {
         const supabase = createClient();
         const { data } = await supabase.auth.getSession();
         const token = data?.session?.access_token;
         if (!token) {
-          // No session: the login door is the only place to be - and it carries where this reader was actually
-          // going, not a hardcoded /jobs. /start can be reached with its own next= (the hand-off sets one), and
-          // replacing it with /jobs would drop the reader somewhere they did not ask for once they sign in.
+          // No session: the login door is the only place to be, and it carries where this reader was actually going
+          // rather than a hardcoded /jobs.
           router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
           return;
         }
@@ -62,6 +70,17 @@ export default function StartPage() {
           router.replace("/jobs");
           return;
         }
+        // Payment comes before onboarding now (owner, 16 Dec 2026), so an account that has already paid is not being
+        // asked to choose anything - it is halfway through the signup it started, and the next step is the resume.
+        // Asking it to "Sign up" again would send a paying reader back to the pricing page they just left. The
+        // destination travels on, so they finish where they were going.
+        const plan = await getProAccessStatus();
+        if (cancelled) return;
+        if (plan?.isPro) {
+          setPhase("complete");
+          router.replace(`/onboarding?next=${encodeURIComponent(returnTo)}`);
+          return;
+        }
         setPhase("choose");
       } catch {
         if (!cancelled) setPhase("choose");
@@ -74,6 +93,10 @@ export default function StartPage() {
 
   if (phase === "complete") return null;
 
+  // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,
+  // so the button and the paid branch cannot disagree about the destination.
+  const signupHref = `/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(nextPath)}`)}`;
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
       <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
@@ -85,7 +108,7 @@ export default function StartPage() {
           <button
             type="button"
             data-testid="start-signup"
-            onClick={() => router.push("/pricing?next=%2Fonboarding%3Fnext%3D%2Fjobs")}
+            onClick={() => router.push(signupHref)}
             className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
           >
             Sign up
