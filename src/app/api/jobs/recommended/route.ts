@@ -9,7 +9,7 @@ import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { applyRequiredYears, parseExcludedSkillParams, parseIndustryParams, industryFilterRpcReady, INDUSTRY_FILTER_RPC, requiredYearsFromParams } from "@/lib/preferences/advancedFilters";
 import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceExclusionsActive, PREFERENCE_EXCLUSIONS_FLAG } from "@/lib/jobs/preferenceExclusions";
-import { applyLocationPoolFilter, locationMatchesFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, filterRowsByLocation, locationMatchesFilter } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
@@ -1831,17 +1831,26 @@ async function getHandler(
       needsSkillsForExclusion
         ? (rows || []).filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
         : (rows || []);
+    // The location filter's authority, for the same reason the eligibility filter has one: the pool clause is
+    // `location.ilike.%sf%`, a substring match, so it also returns rows from other places whose text contains the
+    // pattern (a Sales Advisor in Mansfield, MA, for a reader filtering San Francisco - live on 14 Dec, and it survived
+    // on this route because only the deadline fallback ran the row predicate). The clause stays as the index-friendly
+    // prefilter; this decides what the reader is actually served. A row the ladder relaxed on "place" is kept.
+    const applyLocationRows = (rows: any[] | null | undefined): any[] =>
+      locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"
+        ? filterRowsByLocation(rows || [], locationParam)
+        : (rows || []);
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
-    const eligibility = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive });
+    const eligibility = applyEligibilityFilter(applyLocationRows(applySkillExclusion(rawPoolRows)), eligibilityCountries, { filterEnabled: isEligibilityActive });
     let rawJobs = eligibility.eligibleJobs;
     const appliedEligibility = eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
     const admitRows = (rows: any[] | null | undefined): any[] =>
-      applyEligibilityFilter(applySkillExclusion(rows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      applyEligibilityFilter(applyLocationRows(applySkillExclusion(rows)), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
     // The cheap fallback reads the newest rows corpus-wide, and the authority above can drop every one of them: a
     // reader in India, twelve newest rows on-site in the United States, and the answer was a 503 while admissible
     // older rows sat in the table (measured in the test harness, 15 Dec). This tops up from the eligibility-NARROWED
