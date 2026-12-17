@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { LogOut, Settings, User as UserIcon } from "lucide-react";
 import { prefetchFor } from "./AppIconRail";
@@ -34,7 +34,25 @@ export default function AccountMenu({
   wrapperTestId,
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
   const toggle = () => setOpen((prev) => !prev);
+
+  // Escape closes the menu, the way every other popover in the shell already closes (JobFilterBar,
+  // AppNavDrawer, AllFiltersDrawer, MobileFilterSheet). The backdrop handled a click outside, but nothing
+  // handled the keyboard, so a menu opened from the avatar could only be dismissed with the mouse - and
+  // on /jobs a click on the filter bar did not dismiss it either, because the bar painted over the backdrop.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
+      // The trigger is the caller's button; focus goes back to it so the keyboard is where it started.
+      wrapperRef.current?.querySelector<HTMLElement>("button")?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [open]);
 
   const rawName =
     (user?.user_metadata?.full_name as string) ||
@@ -44,7 +62,7 @@ export default function AccountMenu({
   const displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
 
   return (
-    <div className={`relative ${className}`.trim()} data-testid={wrapperTestId}>
+    <div ref={wrapperRef} className={`relative ${className}`.trim()} data-testid={wrapperTestId}>
       {trigger({ open, toggle })}
 
       {open && (
