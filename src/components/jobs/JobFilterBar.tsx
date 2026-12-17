@@ -97,6 +97,12 @@ interface JobFilterBarProps {
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
    */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  /**
+   * The currency the salary floor is kept in (the reader's saved currency, else their country's default). The chip
+   * and the popover's readout are labels for a number that is stored in this currency, so a rupee floor must not be
+   * printed with a dollar sign. Absent keeps the old dollar label.
+   */
+  salaryCurrency?: string | null;
 }
 
 // Format multi-select label with (+N) extra count
@@ -127,6 +133,7 @@ export default function JobFilterBar({
   planUnknown = false,
   onLockedFilterTap,
   savedDisplay,
+  salaryCurrency = null,
 }: JobFilterBarProps) {
   // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
   // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
@@ -1062,7 +1069,7 @@ export default function JobFilterBar({
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.salaryMin ? salaryFloorLabel(filters.salaryMin, null).replace("/year", "") : "Min Salary"}</span>
+              <span className="whitespace-nowrap">{filters.salaryMin ? salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "") : "Min Salary"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1529,7 +1536,7 @@ export default function JobFilterBar({
 
                     {filters.salaryMin && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Min Salary: ${parseInt(String(filters.salaryMin), 10) / 1000}k+</span>
+              <span>Min Salary: {salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "")}</span>
               <button
                 type="button"
                 onClick={() => onChange({ salaryMin: "" })}

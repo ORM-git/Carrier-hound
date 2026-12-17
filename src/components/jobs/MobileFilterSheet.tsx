@@ -17,6 +17,7 @@ import {
 import { JobFilterValues } from "./JobFilterBar";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { filtersLocked } from "@/lib/jobs/filterLock";
+import { readerSalaryCurrency, salaryFloorBands, salaryFloorOptionLabel } from "@/lib/salary/bands";
 
 interface MobileFilterSheetProps {
   isOpen: boolean;
@@ -34,6 +35,10 @@ interface MobileFilterSheetProps {
   planUnknown?: boolean;
   /** A tap on a locked field calls this with the field's name; the page opens the paywall. Absent = nothing locked. */
   onLockedFilterTap?: (label: string) => void;
+  /** The currency the reader's salary floor is kept in (their saved salaryCurrency). Null = take the country default. */
+  salaryCurrency?: string | null;
+  /** The reader's saved country, so a reader who never picked a currency still gets their own bands rather than dollars. */
+  readerCountryCode?: string | null;
 }
 
 export default function MobileFilterSheet({
@@ -49,7 +54,13 @@ export default function MobileFilterSheet({
   isPro = true,
   planUnknown = false,
   onLockedFilterTap,
+  salaryCurrency = null,
+  readerCountryCode = null,
 }: MobileFilterSheetProps) {
+  // The floor this reader picks is a number in THEIR money, and that number is stored and sent in the same currency
+  // the label says. The six buttons used to be dollars for everyone, so an Indian reader's cheapest floor was $50k+
+  // (about 42 lakh rupees) and every Indian listing left the page the moment they used it.
+  const salaryBands = salaryFloorBands(readerSalaryCurrency({ salaryCurrency, countryCode: readerCountryCode }));
   const { present, exiting } = useSheetPresence(isOpen);
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // The same locked row the other sheets draw: the field's own label, a lock, and a tap that opens the paywall.
@@ -598,12 +609,10 @@ export default function MobileFilterSheet({
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       { val: "", label: "Any" },
-                      { val: "50000", label: "$50k+" },
-                      { val: "80000", label: "$80k+" },
-                      { val: "100000", label: "$100k+" },
-                      { val: "120000", label: "$120k+" },
-                      { val: "150000", label: "$150k+" },
-                      { val: "200000", label: "$200k+" },
+                      ...salaryBands.amounts.map((amount) => ({
+                        val: String(amount),
+                        label: salaryFloorOptionLabel(amount, salaryBands.currency),
+                      })),
                     ].map((item) => (
                       <button
                         key={item.val || "any-salary"}

@@ -87,6 +87,7 @@ import {
 } from "@/lib/jobs/filterValueLabels";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
+import { readerSalaryCurrency } from "@/lib/salary/bands";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
 import { locationAdmitsRow } from "@/lib/jobs/locationFilter";
@@ -513,6 +514,11 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  // The currency the salary floor is kept in, decided once for every request and every label that reads it: the
+  // reader's saved currency, else the default their country gives. The number and this code travel together, because
+  // the server converts the floor to USD with the code it is handed - a floor picked in rupees must not be sent as
+  // dollars, and a floor labelled in rupees must not be printed with a dollar sign.
+  const salaryFloorCurrency = readerSalaryCurrency(preferences);
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.
   const accountFilterDisplay = savedControlDisplay(preferences);
@@ -1802,7 +1808,7 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-      salaryCurrency: preferences?.salaryCurrency ?? null,
+      salaryCurrency: salaryFloorCurrency,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1951,7 +1957,7 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-      salaryCurrency: preferences?.salaryCurrency ?? null,
+      salaryCurrency: salaryFloorCurrency,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -2113,7 +2119,7 @@ function JobsPageInner() {
             salaryMin: selectedSalaryMin,
       belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-            salaryCurrency: preferences?.salaryCurrency ?? null,
+            salaryCurrency: salaryFloorCurrency,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2253,7 +2259,7 @@ function JobsPageInner() {
             salaryMin: selectedSalaryMin,
       belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-            salaryCurrency: preferences?.salaryCurrency ?? null,
+            salaryCurrency: salaryFloorCurrency,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -3534,7 +3540,7 @@ function JobsPageInner() {
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
     { label: "Posted", value: selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : "" },
     { label: "Experience", value: selectedExperience },
-    { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency) },
+    { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, salaryFloorCurrency) },
     { label: "Source", value: selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : "" },
     { label: "Excluded titles", value: selectedExcludedTitles.join(", ") },
     {
@@ -3660,7 +3666,7 @@ function JobsPageInner() {
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
     // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-    salaryCurrency: preferences?.salaryCurrency ?? null,
+    salaryCurrency: salaryFloorCurrency,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
@@ -4070,6 +4076,7 @@ function JobsPageInner() {
                   isPro={isPro}
                   planUnknown={planUnknown}
                   onLockedFilterTap={handleLockedFilterTap}
+                  salaryCurrency={salaryFloorCurrency}
                 />
 
                 <AllFiltersDrawer
@@ -4146,6 +4153,8 @@ function JobsPageInner() {
                   isPro={isPro}
                   planUnknown={planUnknown}
                   onLockedFilterTap={handleLockedFilterTap}
+                  salaryCurrency={preferences?.salaryCurrency ?? null}
+                  readerCountryCode={preferences?.countryCode ?? null}
                 />
               </div>
 
