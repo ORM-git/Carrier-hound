@@ -27,6 +27,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
+import { SEARCH_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -2182,11 +2183,47 @@ const isStatementTimeout = (e: any) =>
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
 export async function GET(req: Request) {
-  const response = await handleSearch(req);
+  const response = await withSearchDeadline(req, () => handleSearch(req));
   if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
+}
+
+/**
+ * One wall-clock deadline around the whole handler, the rule this route was missing (17 Dec).
+ *
+ * Every stage inside has its own budget, and budgets add up: the query budget alone is SEARCH_QUERY_BUDGET_MS
+ * (8000), the ladder adds its own, and the reads above the query (auth.getUser, entitlement, preferences, resume)
+ * have none at all. A measured page load ran 36,951ms and the platform answered 502 - a failure the client reads as
+ * a network error, with no card and no notice. The recommended feed has been wrapped this way since 10-11 Dec; this
+ * is the same wrapper, the same default ceiling, and the same answer shape the query budget already returns.
+ *
+ * The work is not cancelled on expiry (a Response cannot be un-sent); the losing branch is detached inside
+ * withResponseDeadline so a late rejection cannot surface after the response went out.
+ */
+// Module-local on purpose (17 Dec): a route module may export only Next's own entry points, and an extra export is a
+// build-time failure that a typecheck never sees. The recommended feed's wrapper is imported from the lib; this one
+// needs nothing from the lib but the deadline, so it stays here and the test exercises it through GET.
+async function withSearchDeadline(req: Request, work: () => Promise<Response>): Promise<Response> {
+  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV));
+  const outcome = await withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired" }>(
+    async () => ({ kind: "handler", res: await work() }),
+    deadlineMs,
+    () => ({ kind: "expired" }),
+  );
+  return outcome.kind === "handler" ? outcome.res : deadlineResponse();
+}
+
+/**
+ * The answer a request past its ceiling gets: byte-identical to the query budget's own 503 (degradedTimeoutPage) so
+ * the page draws the card and the notice it already draws, instead of an unexplained failure.
+ */
+function deadlineResponse() {
+  return NextResponse.json(
+    { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+    { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
+  );
 }
 
 /** Same signal the handler itself uses to decide the answer is reader-specific: a Bearer session was presented. */

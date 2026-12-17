@@ -1,3 +1,4 @@
+import "./lib/search-deadline-env";
 import assert from "assert";
 import { spawnSync } from "child_process";
 import Module from "module";

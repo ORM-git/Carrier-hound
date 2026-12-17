@@ -23,6 +23,7 @@
  *    - Flags exit non-zero on assertion errors.
  */
 
+import "./lib/search-deadline-env";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import path from "node:path";

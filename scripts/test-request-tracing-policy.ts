@@ -16,6 +16,7 @@
 //   5. Wider adoption: the hot public/user routes report their
 //      unexpected-error path through the request-scoped reporter.
 
+import "./lib/search-deadline-env";
 import { readFileSync } from "node:fs";
 
 const middleware = readFileSync("src/middleware.ts", "utf8");

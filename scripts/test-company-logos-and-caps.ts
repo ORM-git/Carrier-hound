@@ -1,3 +1,4 @@
+import "./lib/search-deadline-env";
 import assert from "assert";
 import fs from "fs";
 import path from "path";

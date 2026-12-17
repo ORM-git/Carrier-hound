@@ -13,6 +13,7 @@
  * Supports --negative-control to verify non-zero exit on corrupted expectations.
  */
 
+import "./lib/search-deadline-env";
 import { verifyDateGuard } from "./lib/date-guard-contract";
 import * as fs from "fs";
 import * as path from "path";

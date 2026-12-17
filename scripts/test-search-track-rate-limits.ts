@@ -11,6 +11,7 @@
  *    injected client instead of being left to whichever environment the suite happens to run in
  */
 
+import "./lib/search-deadline-env";
 import assert from "node:assert";
 import path from "node:path";
 import { spawnSync } from "node:child_process";

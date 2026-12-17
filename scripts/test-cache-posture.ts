@@ -21,6 +21,7 @@
  * Run: npx tsx scripts/test-cache-posture.ts
  */
 
+import "./lib/search-deadline-env";
 import * as fs from "fs";
 import * as path from "path";
 

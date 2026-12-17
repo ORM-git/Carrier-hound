@@ -20,6 +20,7 @@ process.env.NODE_ENV = "test";
   }),
 };
 
+import "./lib/search-deadline-env";
 import http from "http";
 import fs from "fs";
 import path from "path";

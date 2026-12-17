@@ -32,6 +32,7 @@
  *    - When executed with --negative-control, runs the mutation directly against validation, exiting with code 1.
  */
 
+import "./lib/search-deadline-env";
 import * as fs from "fs";
 import * as path from "path";
 import {
