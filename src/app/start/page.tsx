@@ -113,10 +113,13 @@ export default function StartPage() {
   // about them for as long as that read took. The checking phase now shows the same neutral load screen /login,
   // /auth/callback and /onboarding hand off with, and the chooser is only rendered for a reader who is actually being
   // asked (phase "choose"). The label asserts nothing about the reader on purpose.
-  if (phase === "checking") {
-    return <AppLoadScreen label="One moment" detail="Checking where you left off." />;
-  }
-  if (phase === "complete") return null;
+  // One shell for both in-flight states. "complete" means this page already knows where the reader is going and the
+  // destination has not painted yet: returning null there left a blank screen for as long as that navigation took
+  // (about two seconds on the live build, measured 17 Dec 2026), which is worse than the false copy it replaced.
+  // The label is the same one, and it asserts nothing about the reader in either state.
+  const inFlight = <AppLoadScreen label="One moment" detail="Checking where you left off." />;
+  if (phase === "checking") return inFlight;
+  if (phase === "complete") return inFlight;
 
   // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,
   // so the button and the paid branch cannot disagree about the destination.
