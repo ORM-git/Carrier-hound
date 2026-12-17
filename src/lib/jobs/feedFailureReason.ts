@@ -18,6 +18,21 @@
  */
 export type FeedFailureReason = "company-preferences" | "experience-years" | "rate-limited";
 
+/**
+ * The one degraded answer whose card cannot be honest with a Retry (17 Dec).
+ *
+ * `pool-timeout-empty` means the feed's pool ran out of budget and every fallback under it composed to zero rows, so
+ * the request was answered 503 with nothing. The card used to say "a temporary issue querying the jobs directory" and
+ * offer Retry: there was no fault in that sense, and the retry spends the same budget on the same filters and fails
+ * the same way. Measured live 17 Dec on build 0c0f80fb9524: /jobs?location=San Francisco&country=US with a saved
+ * full-time preference answered 503 pool-timeout-empty, while the same filter with no job type answered 25 rows.
+ */
+export const isPoolTimeoutEmpty = (reason: string | null | undefined): boolean => reason === "pool-timeout-empty";
+
+/** What that card says instead: the truth about the wait, and the one control that can change the answer. */
+export const POOL_TIMEOUT_EMPTY_SENTENCE =
+  "This filter set is taking too long to search. Clearing a filter will make it faster.";
+
 /** The route's error string, mapped to the read it names. Null when the route did not name one. */
 export function feedFailureReasonFromServerError(error: unknown): FeedFailureReason | null {
   if (typeof error !== "string") return null;

@@ -84,9 +84,24 @@ export function activeFilterLabels(values: ActiveFilterValues, opts: { yearsOn?:
   return labels;
 }
 
-/** The empty state's advice, naming every filter that is actually narrowing the list. */
-export function emptyStateAdvice(labels: readonly string[]): string {
-  const parts = labels.filter((label) => Boolean(label && label.trim()));
+/**
+ * The empty state's advice, naming every filter that is actually narrowing the list.
+ *
+ * `names` lets a group say what it was set to (17 Dec): "location" alone left a reader to work out which city had
+ * emptied the list when the answer is right there in the chip. A named group reads "location (San Francisco)"; a group
+ * with no name reads exactly as it did before.
+ */
+export function emptyStateAdvice(
+  labels: readonly string[],
+  opts: { names?: Record<string, string | null | undefined> } = {}
+): string {
+  const names = opts.names ?? {};
+  const parts = labels
+    .filter((label) => Boolean(label && label.trim()))
+    .map((label) => {
+      const name = String(names[label] ?? "").trim();
+      return name ? `${label} (${name})` : label;
+    });
   const tail = "to view more opportunities.";
   if (parts.length === 0) return `Try adjusting your filters ${tail}`;
   if (parts.length === 1) return `Try adjusting your ${parts[0]} filter ${tail}`;

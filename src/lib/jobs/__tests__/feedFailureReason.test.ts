@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   feedFailureReasonFromServerError,
   feedFailureSentence,
+  isPoolTimeoutEmpty,
+  POOL_TIMEOUT_EMPTY_SENTENCE,
 } from "@/lib/jobs/feedFailureReason";
 
 /**
@@ -40,6 +42,19 @@ describe("the sentence a named failure says", () => {
     expect(sentence).toContain("experience filter");
     expect(sentence).toContain("next page did not load");
     expect(sentence).toContain("Try again");
+  });
+
+  it("recognises the pool timeout with nothing to serve, and only that reason", () => {
+    // 17 Dec: this is the answer whose card must not offer a Retry.
+    expect(isPoolTimeoutEmpty("pool-timeout-empty")).toBe(true);
+    for (const other of ["pool-timeout-fallback", "deadline-fallback", "query-timeout", null, undefined, ""]) {
+      expect(isPoolTimeoutEmpty(other)).toBe(false);
+    }
+  });
+
+  it("says the filter set is taking too long, and offers no retry in the sentence", () => {
+    expect(POOL_TIMEOUT_EMPTY_SENTENCE).toContain("taking too long to search");
+    expect(POOL_TIMEOUT_EMPTY_SENTENCE).not.toMatch(/temporary issue|try again|jobs directory/i);
   });
 
   it("says nothing specific when there is no name", () => {

@@ -102,7 +102,12 @@ import { useRequiredYearsCapability } from "@/lib/jobs/useRequiredYearsCapabilit
 import { INHERIT_YEARS, explicitYearsKey, normalizeExplicitYears, yearsFromUrlParam, yearsToUrlParam, type ExplicitYears } from "@/lib/jobs/requiredYears";
 import { showsDegradedFeedState } from "@/lib/jobs/degradedVisibility";
 import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
-import { feedFailureSentence, type FeedFailureReason } from "@/lib/jobs/feedFailureReason";
+import {
+  feedFailureSentence,
+  isPoolTimeoutEmpty,
+  POOL_TIMEOUT_EMPTY_SENTENCE,
+  type FeedFailureReason,
+} from "@/lib/jobs/feedFailureReason";
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
@@ -3715,6 +3720,19 @@ function JobsPageInner() {
     countryCode: filterValues.countryCode || (queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "")),
   };
 
+  /* The city the reader typed, so the empty-state advice can name the filter that emptied the list instead of
+     leaving them to work out which one it was. Only location is named: it is the group whose value the reader chose
+     and cannot see once the list is empty. */
+  const emptyStateFilterNames = {
+    location: (badgeFilterValues.location || "").trim() || undefined,
+  };
+
+  /* A pool timeout that composed to nothing is not a fault, and a Retry cannot fix it: the same filters spend the same
+     budget and fail the same way. It gets the truthful sentence and the control that changes the answer - but only
+     while there is a filter to clear. With nothing set, re-asking is the only action left and the card keeps its Retry
+     rather than showing a Reset that would do nothing. */
+  const poolTimeoutNoRetry = isPoolTimeoutEmpty(feedDegradedReason) && (hasActiveFilters || savedNarrowingActive);
+
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
     trackFilterChanged("/jobs");
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
@@ -4228,23 +4246,41 @@ function JobsPageInner() {
                       </div>
                       <h3 className="text-base font-bold text-[#0F172A]">Couldn&apos;t load jobs</h3>
                       <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-failure-copy">
-                        {feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
-                          "We encountered a temporary issue querying the jobs directory. Please try again."}
+                        {/* A pool timeout with nothing to serve is not a fault and a retry cannot fix it: the same
+                            filters spend the same budget and fail the same way. Say what is true, and offer the one
+                            control that changes the answer. Every other failure keeps its sentence and its Retry. */}
+                        {poolTimeoutNoRetry
+                          ? POOL_TIMEOUT_EMPTY_SENTENCE
+                          : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
+                            "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
                       <div className="pt-2">
-                        <button
-                          type="button"
-                          disabled={feedRetryWaitSeconds > 0}
-                          onClick={() => {
-                            setIsDegraded(false);
-                            setLoadingJobs(true);
-                            setRetryNonce((n) => n + 1);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-default"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>{feedRetryWaitSeconds > 0 ? `Retry in ${feedRetryWaitSeconds}s` : "Retry"}</span>
-                        </button>
+                        {poolTimeoutNoRetry ? (
+                          /* The empty state's own Reset control, unchanged, in the slot the Retry would have used:
+                             retrying this filter set is the one thing that cannot help. */
+                          <button
+                            type="button"
+                            onClick={resetSessionFilters}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 text-[#2563EB]" />
+                            <span>Reset active filters</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={feedRetryWaitSeconds > 0}
+                            onClick={() => {
+                              setIsDegraded(false);
+                              setLoadingJobs(true);
+                              setRetryNonce((n) => n + 1);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold transition cursor-pointer min-h-[44px] disabled:opacity-60 disabled:cursor-default"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>{feedRetryWaitSeconds > 0 ? `Retry in ${feedRetryWaitSeconds}s` : "Retry"}</span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused)) ? (
@@ -4294,7 +4330,7 @@ function JobsPageInner() {
                               // The keyword is not a filter group the count sees, so it is named here.
                               ...(debouncedSearch.trim() ? ["search keyword"] : []),
                               ...activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }),
-                            ])
+                            ], { names: emptyStateFilterNames })
                           : savedNarrowingActive
                           ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
                           : "We refresh verified career site postings regularly. Try checking back shortly."}

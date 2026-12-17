@@ -102,6 +102,47 @@ describe("a failure that names the read it could not complete", () => {
   }, 20000);
 });
 
+describe("a pool timeout with nothing to serve says so instead of asking for a retry (17 Dec)", () => {
+  const poolEmpty = {
+    jobs: [],
+    totalCount: null,
+    nextCursor: null,
+    hasNextPage: false,
+    isDegraded: true,
+    error: "degraded",
+    degradedReason: "pool-timeout-empty",
+  };
+
+  it("replaces the temporary-issue sentence and the Retry with the truthful one and Reset", async () => {
+    // Measured live 17 Dec: /jobs?location=San Francisco&country=US with a saved full-time preference answered 503
+    // pool-timeout-empty, and the card blamed "a temporary issue querying the jobs directory" and offered a retry
+    // that spends the same budget on the same filters.
+    window.history.replaceState(null, "", "/jobs?location=San%20Francisco&country=US");
+    h.transport = async () => poolEmpty;
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    const copy = screen.getByTestId("feed-failure-copy").textContent || "";
+    expect(copy).toContain("taking too long to search");
+    expect(copy).not.toContain("temporary issue");
+    expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reset active filters/ })).not.toBeNull();
+  }, 20000);
+
+  it("keeps the Retry when there is no filter to clear", async () => {
+    // With nothing set, re-asking is the only action left; a Reset here would be a dead control.
+    window.history.replaceState(null, "", "/jobs");
+    h.transport = async () => poolEmpty;
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(screen.queryByTestId("search-degraded-state")).toBeTruthy(), { timeout: 8000 });
+    expect(screen.queryByRole("button", { name: /Retry/ })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Reset active filters/ })).toBeNull();
+  }, 20000);
+});
+
 describe("a caller error still takes the card it always took", () => {
   it("a 400 the page sent by mistake keeps the card, its generic sentence and its Retry", async () => {
     // The route answers 400 for a malformed param; the service answers it once, without a retry (see
