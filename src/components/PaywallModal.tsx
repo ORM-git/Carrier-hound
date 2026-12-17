@@ -213,7 +213,7 @@ export default function PaywallModal({
               </Link>
 
               {currentUser ? (
-                <div className="p-2.5 rounded-tk-lg bg-surface-subtle border border-line flex items-center justify-between text-xs">
+                <div className="p-2.5 rounded-tk-lg bg-surface-subtle border border-line flex items-center justify-between text-xs" data-ph-mask="">
                   <span className="text-ink-muted">Signed in:</span>
                   <span className="font-semibold text-ink font-mono truncate max-w-[200px]">
                     {email || "Authenticated User"}

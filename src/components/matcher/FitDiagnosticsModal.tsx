@@ -94,7 +94,9 @@ export default function FitDiagnosticsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0F172A]/60 backdrop-blur-xs animate-fadeIn">
+    // Session replay: the diagnostics quote the reader's confirmed resume facts (skills, roles), so the modal is
+    // masked (data-ph-mask) rather than left readable.
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-[#0F172A]/60 backdrop-blur-xs animate-fadeIn" data-ph-mask="">
       <div
         className="relative w-full max-w-2xl bg-white rounded-[20px] shadow-popover border border-[#E2E8F0] overflow-hidden flex flex-col max-h-[92dvh] animate-scaleUp"
         onClick={(e) => e.stopPropagation()}

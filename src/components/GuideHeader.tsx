@@ -292,7 +292,7 @@ export default function GuideHeader() {
 
                 {accountOpen && (
                   <div className="absolute right-0 mt-2 w-60 bg-white border border-[#E2E8F0] rounded-[16px] shadow-lg p-2 z-50 divide-y divide-[#E2E8F0]">
-                    <div className="px-3 py-2">
+                    <div className="px-3 py-2" data-ph-mask="">
                       <p className="text-[11px] text-[#94A3B8] uppercase font-bold tracking-wider">Signed in as</p>
                       <p className="text-sm font-semibold text-[#0F172A] truncate">{user.email}</p>
                     </div>
@@ -473,7 +473,7 @@ export default function GuideHeader() {
         <div className="pt-6 border-t border-[#E2E8F0] space-y-2">
           {user ? (
             <div className="space-y-2">
-              <div className="px-2 py-1 text-xs text-[#94A3B8] truncate">
+              <div className="px-2 py-1 text-xs text-[#94A3B8] truncate" data-ph-mask="">
                 Signed in as <span className="font-semibold text-[#0F172A]">{user.email}</span>
               </div>
               <button

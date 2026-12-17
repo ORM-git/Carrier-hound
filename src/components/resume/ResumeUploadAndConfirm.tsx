@@ -1158,7 +1158,9 @@ export default function ResumeUploadAndConfirm({
   </div>;
 
   return (
-    <div className="space-y-8">
+    // Session replay: the fact review renders the parsed resume line by line (name, contact, roles), so the whole
+    // component is masked (data-ph-mask); inputs inside stay masked as inputs on top of that.
+    <div className="space-y-8" data-ph-mask="">
       {/* If confirmed facts exist, render Fact Review FIRST */}
       {hasConfirmedFacts ? (
         <>

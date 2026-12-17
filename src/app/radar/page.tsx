@@ -162,6 +162,9 @@ export default function RadarPage() {
       // so the bar stays and the page still has exactly one.
       hideTopBar={CM_GLOBE_DESIGN}
       mainClassName="flex-1 w-full relative bg-[#f2f3f5] overflow-hidden flex flex-col"
+      // Replay text masking: the globe renders public city/role labels and the visitor's own match badges; no
+      // personal text is drawn here, and the fit-diagnostics modal it can open masks itself. Readable labels win.
+      maskContent={false}
     >
       {/* The bar used to carry this page's only h1. It stays in the document, out of sight, so the page
           still has a heading for screen readers. */}

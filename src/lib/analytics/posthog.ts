@@ -39,6 +39,37 @@ let pendingRegister: Record<string, unknown> | null = null;
  */
 const SESSION_RECORDING_ENABLED = true;
 
+/**
+ * Session-replay masking policy (17 Dec).
+ *
+ * Replays are kept 30 days and cannot be recalled or redacted, so anything recorded unmasked is exposed for good.
+ * The product renders personal data as page TEXT, not only in inputs (resume lines, profile fields, the signed-in
+ * email and phone), so text masking cannot be dropped - it has to name the surfaces that carry that text.
+ *
+ * The rule is opt-in by container: an element marked `data-ph-mask` and everything under it is masked. Surfaces that
+ * render personal text carry the marker at their root, so one attribute covers every field inside, and the text
+ * that makes a replay worth watching (headings, filter names, button labels, job cards) stays readable.
+ *
+ * Where the marker is, and why:
+ * - The app shell masks a page's whole content by default (LoggedInAppShell `maskContent`), and the two shell pages
+ *   that carry no personal text (/pricing, /radar) opt out explicitly. A new page is masked until it says otherwise.
+ * - Non-shell personal surfaces carry it at the page root: /onboarding, and /admin is blocked outright (below).
+ * - Shared chrome that shows the account (top bar name, account menu, nav drawer, guide header, paywall) is marked
+ *   element by element, because the same bar renders the readable nav on every page.
+ * - Components that quote resume or preference text on an otherwise public page (fit diagnostics, resume confirm,
+ *   tailor/cover letter, why-match, the preferences sheet) are marked at their root, portals included.
+ *
+ * Anything that cannot be shown to carry no personal data stays masked.
+ */
+export const REPLAY_MASK_TEXT_SELECTOR = "[data-ph-mask]";
+
+/**
+ * Elements that are not recorded at all (no DOM, no text). The password/payment fields are the original list; the
+ * admin panel is added here because it renders other people's accounts - a replay of it can only be a liability.
+ */
+export const REPLAY_BLOCK_SELECTOR =
+  'input[type="password"], [data-ph-block], .ph-block, [id*="razorpay"], [class*="razorpay"], [id*="stripe"], [class*="stripe"]';
+
 export function getPostHogKey(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_KEY || "").trim();
 }
@@ -116,16 +147,16 @@ async function loadAndInit(): Promise<PostHog | null> {
       capture_pageview: false,
       capture_pageleave: true,
       // Session replay (owner, 2 Dec): ON, consent-gated by init timing. Console logs are never
-      // recorded. Masking is maximum by default: every input value and ALL text (resumes, profile
-      // and payment fields hold free text) is masked; the most sensitive elements are blocked
-      // outright. Elements can opt into blocking with the ph-block class or data-ph-block.
+      // recorded. Every input value stays masked (maskAllInputs) and text is masked per container:
+      // personal surfaces carry data-ph-mask, so resume/profile/contact text is masked while labels,
+      // filters and buttons stay readable (owner, 17 Dec). See REPLAY_MASK_TEXT_SELECTOR for the
+      // policy and the exact surfaces. Elements can opt into blocking with ph-block/data-ph-block.
       disable_session_recording: !SESSION_RECORDING_ENABLED,
       enable_recording_console_log: false,
       session_recording: {
         maskAllInputs: true,
-        maskTextSelector: "*",
-        blockSelector:
-          'input[type="password"], [data-ph-block], .ph-block, [id*="razorpay"], [class*="razorpay"], [id*="stripe"], [class*="stripe"]',
+        maskTextSelector: REPLAY_MASK_TEXT_SELECTOR,
+        blockSelector: REPLAY_BLOCK_SELECTOR,
       },
       __extensionClasses: {
         autocapture: AnalyticsExtensions.autocapture,

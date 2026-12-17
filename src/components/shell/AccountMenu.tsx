@@ -72,7 +72,8 @@ export default function AccountMenu({
             data-testid="avatar-menu-dropdown"
             className="absolute right-0 top-full mt-2 w-56 bg-white border border-[#E2E8F0] rounded-xl shadow-xl z-50 overflow-hidden text-left py-1.5 animate-fadeIn"
           >
-            <div className="px-4 py-2.5 border-b border-[#F1F5F9]">
+            {/* Signed-in identity: masked in session replays (data-ph-mask), because the email is page text here. */}
+            <div className="px-4 py-2.5 border-b border-[#F1F5F9]" data-ph-mask="">
               <p className="text-[11px] font-semibold text-[#475569] uppercase tracking-wider">Signed in as</p>
               <p className="text-[13px] font-bold text-[#0F172A] truncate mt-0.5">{displayName}</p>
               <p className="text-[11px] text-[#475569] truncate">{user?.email}</p>

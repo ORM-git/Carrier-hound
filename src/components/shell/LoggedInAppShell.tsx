@@ -22,6 +22,12 @@ interface LoggedInAppShellProps {
   /** The page renders its own <h1>; the bar's label then stops being a heading. */
   hasOwnPageHeading?: boolean;
   /**
+   * Mask every text node under <main> in session replays (17 Dec). Default true: a page is masked until it opts
+   * out, so a new page cannot start recording text by accident. Opt out only for a page that carries no personal
+   * text (pricing, radar) - the marker is what keeps resume, profile and contact text out of replays.
+   */
+  maskContent?: boolean;
+  /**
    * The page draws its own header and must not get the white app bar above it. Radar only: the globe's dark
    * header carries the same hamburger, account menu and plan link, so leaving the bar in place stacked two
    * navbars on top of each other (owner, 14 Dec). Nothing else about the shell changes: the icon rail, main and
@@ -42,6 +48,7 @@ export default function LoggedInAppShell({
   mainClassName,
   hideFooter = false,
   hasOwnPageHeading = false,
+  maskContent = true,
   hideTopBar = false,
   children,
 }: LoggedInAppShellProps) {
@@ -85,7 +92,12 @@ export default function LoggedInAppShell({
             hasOwnPageHeading={hasOwnPageHeading}
           />
         )}
-        <main id="main-content" className={mainClassName || "flex-1 min-w-0"}>
+        <main
+          id="main-content"
+          className={mainClassName || "flex-1 min-w-0"}
+          // Session-replay text masking: see REPLAY_MASK_TEXT_SELECTOR in src/lib/analytics/posthog.ts.
+          data-ph-mask={maskContent ? "" : undefined}
+        >
           {children}
         </main>
       </div>

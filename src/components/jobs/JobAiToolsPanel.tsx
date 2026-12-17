@@ -192,6 +192,7 @@ export default function JobAiToolsPanel({
         {hasConfirmedResume && diagnostics && printedScore !== null && (
           <div
             data-testid="ai-tools-match-breakdown"
+            data-ph-mask=""
             className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3.5 space-y-3"
           >
             {/* Breakdown Header with Match Score */}
