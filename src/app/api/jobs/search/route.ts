@@ -5,7 +5,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
-import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -213,6 +213,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // so and the card renders the honest state instead of telling a paying reader they are not Pro.
     let entitlementUnknown = false;
     let userId: string | null = null;
+    // The reader's preferences row, read once here and handed to the answers builder below. It used to be read twice:
+    // once for the eligibility filter and currency, then again inside loadDisplayScoreAnswers for the score inputs. Two
+    // sequential round trips to the same table, in a request whose fixed per-reader cost (1853-2704ms at pageSize=1,
+    // 1835-1843ms at pageSize=50, measured on ac2a81ec61c1) is what makes the signed-in feed slow.
+    let prefsRow: any = null;
+    let prefsUsableForScore = false;
     let userLocations: string[] = [];
     let userSalaryCurrency: string | undefined;
     let userEligibilityPref = true;
@@ -227,12 +233,22 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           const entitlement = await getServerEntitlement(user.id);
           isPro = Boolean(entitlement.isPro);
 
-          // Fetch user preferences for eligibility filter and preferred currency
-          const { data: prefs } = await supabaseAdmin
+          // Fetch user preferences for eligibility filter and preferred currency, and for the score's own inputs, in one
+          // read. The column set is the union of what this block needs and what loadDisplayScoreAnswers used to read for
+          // itself; preferred_skills joins it only when its gate is on, because a column that does not exist answers
+          // 42703 and would take the whole read down.
+          const prefsSelect = "locations, eligibility_filter, salary_currency, roles, experience_level, "
+            + "remote_preference, employment_types, categories, min_salary"
+            + (preferredSkillsRankingOn(cfEnv) ? ", preferred_skills" : "");
+          const { data: prefs, error: prefsErr } = await supabaseAdmin
             .from("user_preferences")
-            .select("locations, eligibility_filter, salary_currency")
+            .select(prefsSelect)
             .eq("user_id", user.id)
             .maybeSingle();
+          // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
+          // builder makes its own attempt, rather than being papered over with an empty row.
+          prefsRow = prefs ?? null;
+          prefsUsableForScore = !prefsErr && Boolean(prefs);
 
           if (prefs) {
             userLocations = Array.isArray(prefs.locations) ? prefs.locations : [];
@@ -287,7 +303,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
 
-    const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv);
+    // preloaded: the row read above, so the builder issues no user_preferences read of its own. The builder's contract
+    // says that row must carry the display columns plus preferred_skills; prefsSelect above is exactly that union, and
+    // prefsUsableForScore is false whenever the read failed or found nothing, which keeps the old path intact.
+    const displayAnswers = await loadDisplayScoreAnswers(
+      supabaseAdmin, userId, cfEnv, prefsUsableForScore ? { row: prefsRow } : undefined,
+    );
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const idParam = searchParams.get("id");
