@@ -6,6 +6,8 @@ import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMo
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
 import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
+import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -219,6 +221,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // 1835-1843ms at pageSize=50, measured on ac2a81ec61c1) is what makes the signed-in feed slow.
     let prefsRow: any = null;
     let prefsUsableForScore = false;
+    let preloadedAnswers: { row: any; resumeProfile?: any } | undefined;
     let userLocations: string[] = [];
     let userSalaryCurrency: string | undefined;
     let userEligibilityPref = true;
@@ -230,25 +233,44 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
         if (user) {
           userId = user.id;
-          const entitlement = await getServerEntitlement(user.id);
-          isPro = Boolean(entitlement.isPro);
 
-          // Fetch user preferences for eligibility filter and preferred currency, and for the score's own inputs, in one
-          // read. The column set is the union of what this block needs and what loadDisplayScoreAnswers used to read for
-          // itself; preferred_skills joins it only when its gate is on, because a column that does not exist answers
-          // 42703 and would take the whole read down.
+          // Entitlement, the preferences row and the resume profile are three independent reads about the same reader,
+          // and they used to run one after another: entitlement, then preferences, then the resume inside the answers
+          // builder. Running them together is the whole of this change. The search query itself stays where it is,
+          // because its shape depends on the reader (eligibility, currency, salary floor, countries).
           const prefsSelect = "locations, eligibility_filter, salary_currency, roles, experience_level, "
             + "remote_preference, employment_types, categories, min_salary"
             + (preferredSkillsRankingOn(cfEnv) ? ", preferred_skills" : "");
-          const { data: prefs, error: prefsErr } = await supabaseAdmin
-            .from("user_preferences")
-            .select(prefsSelect)
-            .eq("user_id", user.id)
-            .maybeSingle();
+          const step2On = isOnboardingStep2EnabledServer(cfEnv);
+          // The resume read swallows its own failure, exactly as the answers builder did: it sits inside the builder's
+          // try/catch today, so a throwing resume read has never been able to drop the reader to the safe preview and
+          // must not start doing so now that it runs out here.
+          const resumePromise = step2On
+            ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null)
+            : Promise.resolve(null);
+          // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
+          // the catch below and marks the entitlement unknown, while one that resolves with an error object is
+          // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
+          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
+            getServerEntitlement(user.id),
+            supabaseAdmin
+              .from("user_preferences")
+              .select(prefsSelect)
+              .eq("user_id", user.id)
+              .maybeSingle(),
+            resumePromise,
+          ]);
+          isPro = Boolean(entitlement?.isPro);
+          const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
           // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
           // builder makes its own attempt, rather than being papered over with an empty row.
           prefsRow = prefs ?? null;
           prefsUsableForScore = !prefsErr && Boolean(prefs);
+          // The resume travels with it, so the builder issues no read of its own. The key is present only when the
+          // step-2 gate is on, which is the same condition the builder applies when it reads the profile itself.
+          preloadedAnswers = prefsUsableForScore
+            ? (step2On ? { row: prefsRow, resumeProfile: resumeProfile ?? null } : { row: prefsRow })
+            : undefined;
 
           if (prefs) {
             userLocations = Array.isArray(prefs.locations) ? prefs.locations : [];
@@ -306,9 +328,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // preloaded: the row read above, so the builder issues no user_preferences read of its own. The builder's contract
     // says that row must carry the display columns plus preferred_skills; prefsSelect above is exactly that union, and
     // prefsUsableForScore is false whenever the read failed or found nothing, which keeps the old path intact.
-    const displayAnswers = await loadDisplayScoreAnswers(
-      supabaseAdmin, userId, cfEnv, prefsUsableForScore ? { row: prefsRow } : undefined,
-    );
+    const displayAnswers = await loadDisplayScoreAnswers(supabaseAdmin, userId, cfEnv, preloadedAnswers);
     // One reference instant per response: every score and revision below is computed at it.
     const scoredAt = Date.now();
     const idParam = searchParams.get("id");
