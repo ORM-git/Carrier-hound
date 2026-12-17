@@ -738,8 +738,22 @@ async function middlewareImpl(request: NextRequest) {
       pathname === "/auth/callback" &&
       request.nextUrl.searchParams.has("code") &&
       request.nextUrl.searchParams.get("returnTo") === "/auth/reset-password";
+    // /signup joins the two auth routes that already answer here, and the reason is the owner's own report (17 Dec
+    // 2026, app chat, with a screen recording): a signed-in reader tapped a landing CTA, which carries
+    // VIEW_JOBS_SIGNUP_HREF for anyone with a session (src/lib/landing/viewJobsHref.ts), and was shown the "Join
+    // Career Monke" sheet. /signup was the only auth page with no server-side answer - its one signed-in check is a
+    // client effect (src/app/signup/page.tsx) that runs AFTER the sheet has painted, so the sheet was up for a whole
+    // session round trip and then replaced to the feed. The sheet has to be answered before it renders, which is what
+    // this block already does for /login, so /signup is handled here rather than growing a second, slower copy of the
+    // same rule.
+    //
+    // The cookie test is what keeps a guest's visit to this page exactly as it was: no cookie means no session to
+    // answer for, so a guest never pays for a session verification on a marketing page. A cookie the server cannot
+    // validate falls through to NextResponse.next() below and the page is served, which is also what keeps the
+    // expired-session reader (and the client-side refresh that follows) working - a redirect there would be a loop.
+    const isSignupForSessionHolder = pathname === "/signup" && hasSupabaseAuthCookie(request);
     if (
-      (pathname === "/login" || pathname === "/auth/callback") &&
+      (pathname === "/login" || pathname === "/auth/callback" || isSignupForSessionHolder) &&
       !isPasswordRecoveryCallback
     ) {
       const { hasValidSession, signedOutNonAllowedUser, response: authResponse, userId } =
