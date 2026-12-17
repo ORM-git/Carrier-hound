@@ -461,6 +461,33 @@ async function run() {
     check(built[1]?.scoring_inputs === null, 'and carries an absent value as absent, not as undefined');
   }
 
+  // End to end through both halves: the builder's rows into the write path. The keeper found by hand that mutating
+  // the builder to drop scoring_inputs left "a row that already carries a value gets no scoring write" green, because
+  // that case hand-builds its row. This one cannot pass unless the two halves agree.
+  {
+    const store = createDescriptionStore([
+      { job_id: 'job-with-value', description_text: null },
+      { job_id: 'job-no-value', description_text: null },
+    ]);
+    const stored = new Map<string, any>([
+      ['src-with-value', { id: 'job-with-value', title: 'Support Worker', posted_at: null, description: null, hasDescriptionRow: true, scoring_inputs: { v: 1, skills: ['spanish'], requiredYearsMin: 3 }, category: 'other' }],
+      ['src-no-value', { id: 'job-no-value', title: 'Internships', posted_at: null, description: null, hasDescriptionRow: true, scoring_inputs: null, category: 'other' }],
+    ]);
+    const updates = descriptionUpdatesFor(
+      [
+        { source_job_id: 'src-with-value', description: LONG_BODY },
+        { source_job_id: 'src-no-value', description: LONG_BODY },
+      ],
+      stored
+    );
+    const wrote = await writeDescriptions(store.client as any, updates);
+    check(wrote === 2, `both rows take a body (actual: ${wrote})`);
+    check(
+      store.log.scoringFor.join(',') === 'job-no-value',
+      `exactly one scoring write, on the row that had none (actual: ${store.log.scoringFor.join(',') || 'none'})`
+    );
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }

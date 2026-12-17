@@ -331,7 +331,7 @@ export async function writeDescriptions(
         description: u.description,
         skills,
         category: u.category ?? undefined,
-      } as never);
+      });
       if (late.scoring_inputs) {
         const { error: siErr } = await supabase.from('jobs').update({ scoring_inputs: late.scoring_inputs }).eq('id', u.id);
         if (siErr) console.error(`   scoring_inputs fill failed for ${u.id}: ${siErr.message}`);

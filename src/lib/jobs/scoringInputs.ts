@@ -56,7 +56,9 @@ export function deriveScoringInputs(row: ScoringInputSource): ScoringInputs {
  * known row the adapter skips, the description backfill - lands with a body in job_descriptions and no value here.
  * Measured 17 Dec: 2 of 228 new paylocity rows in one window, both with bodies of 1,634 and 3,722 characters.
  *
- * Two guards keep this free on the common path, because ingest cost is already an open question:
+ * Two guards keep it free on the common path of the INGEST fill, which is where the cost was measured. The backfill
+ * loop does not claim that: writeDescriptions calls rowSkillsForIngest first for the pre-existing skills column,
+ * whatever this decides.
  * - a row that already carries a value is not re-derived, whatever its body says, so the ordinary rewrite of a known
  *   row does no extra work;
  * - a body under SCORING_INPUTS_MIN_BODY cannot state a requirement, and a value derived from it would freeze the
