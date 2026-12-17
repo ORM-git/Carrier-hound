@@ -120,12 +120,16 @@ function run() {
   const hasEffectiveSortBy = code.includes("effectiveSortBy");
   const hasHandleSaveJob = code.includes("handleSaveJob");
   const hasHandleLockedAction = code.includes("handleLockedAction");
-  const hasPaywallModal = code.includes("PaywallModal");
+  // The gating path is the pricing handoff, not a modal: since 17 Dec 2026 a locked tap sends the reader to
+  // /pricing with the way back in next=, so the page holds no PaywallModal of its own. The check is the same check -
+  // that the page still carries a gating handler rather than a control that ignores the tap - pinned to what the page
+  // now does, which is the push the reader's tap earns.
+  const hasPricingHandoff = code.includes("/pricing?next=");
 
-  if (!hasEffectiveCandidate || !hasEffectiveSortBy || !hasHandleSaveJob || !hasHandleLockedAction || !hasPaywallModal) {
+  if (!hasEffectiveCandidate || !hasEffectiveSortBy || !hasHandleSaveJob || !hasHandleLockedAction || !hasPricingHandoff) {
     failures.push("INTEGRITY FAIL: Core logic or gating handlers missing in src/app/jobs/page.tsx.");
   } else {
-    console.log("  [PASS] business logic: effective candidate, sorting, save, and paywall handlers intact");
+    console.log("  [PASS] business logic: effective candidate, sorting, save, and the locked-tap pricing handoff intact");
   }
 
   // #1474 moved the score gates into one shared function, so the contract below is pinned against the file that now

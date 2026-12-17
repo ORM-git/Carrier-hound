@@ -68,11 +68,14 @@ describe("a reader without Pro never gets the job detail page", () => {
     });
     await flush();
 
-    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    // Owner, 17 Dec 2026: a locked job tap goes to the pricing page with the job as next, not to a screen drawn
+    // over the feed.
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
+    expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
   });
 
-  it("a known-Free signed-in reader's tap opens the upgrade screen and never navigates to pricing", async () => {
+  it("a known-Free signed-in reader's tap goes to the pricing page with that job as the way back", async () => {
     // Moved here on 15 Dec from src/lib/jobs/__tests__/tapEntitlement.test.ts, which asserted this on the source text
     // of the tap handler. The handler changed shape (it goes through openTapUpgrade behind canOpenJobDetail), so the
     // rule is asserted on the rendered page: the same full-page upgrade screen the Radar/Tracker nav taps show
@@ -88,9 +91,9 @@ describe("a reader without Pro never gets the job detail page", () => {
     });
     await flush();
 
-    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
-    expect(h.router.push).not.toHaveBeenCalledWith("/pricing");
+    expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
   });
 
   it("a deep link carrying ?id= opens the paywall instead of the listing", async () => {
@@ -101,7 +104,9 @@ describe("a reader without Pro never gets the job detail page", () => {
     render(<JobsPage />);
     await flush();
 
-    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+    await waitFor(() =>
+      expect(h.router.push).toHaveBeenCalledWith(`/pricing?next=${encodeURIComponent(`/jobs?id=${target.id}`)}`),
+    );
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
   });
 
@@ -122,7 +127,17 @@ describe("a reader without Pro never gets the job detail page", () => {
     });
     await flush();
 
-    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    // The feed's own params travel with the job; the demo's markers do not, so a reader who pays from the demo comes
+    // back to the feed with the job open, not into the demo's post-pricing phase.
+    const pushed = (h.router.push as any).mock.calls
+      .map((c: any[]) => String(c[0]))
+      .find((u: string) => u.startsWith("/pricing?next="));
+    expect(pushed).toBeTruthy();
+    const next = new URLSearchParams(pushed.split("?")[1]).get("next")!;
+    expect(next.startsWith("/jobs?")).toBe(true);
+    expect(next).toContain("id=demo-1");
+    expect(next).toContain("category=engineering");
+    expect(next).not.toContain("phase=");
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
     // The tour is over: the demo is marked as taken, so a return visit opens the one-open state.
     expect(localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");

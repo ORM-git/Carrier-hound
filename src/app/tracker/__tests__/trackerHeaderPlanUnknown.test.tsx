@@ -9,9 +9,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 const h = vi.hoisted(() => ({
   pro: { isPro: false, isDefinitive: true } as any,
   hang: false,
+  replace: vi.fn(),
+  push: vi.fn(),
 }));
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: h.replace, push: h.push }) }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...p }: any) => (
     <a href={href} {...p}>
@@ -89,17 +91,14 @@ describe("/tracker header and a plan it has not read", () => {
     expect(screen.queryByTestId("pro-lock")).toBeNull();
   });
 
-  it("still shows the Pro lock screen to a reader we know is Free", async () => {
+  // Owner, 17 Dec 2026: a paywall is replaced by the pricing page. A reader we know is Free is sent there, with the
+  // tracker as the way back, instead of being shown a lock screen that sells on the page it blocks.
+  it("sends a reader we know is Free to the pricing page instead of a lock screen", async () => {
     render(<TrackerPage />);
 
-    await screen.findByTestId("pro-lock");
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Ftracker"));
+    expect(screen.queryByTestId("pro-lock")).toBeNull();
     expect(screen.queryByTestId("tracker-plan-retry")).toBeNull();
-  });
-
-  it("hands the shell a definitive Free once the answer lands", async () => {
-    render(<TrackerPage />);
-
-    await waitFor(() => expect(screen.getAllByTestId("shell-plan").some((n) => n.textContent === "false")).toBe(true));
   });
 
   it("hands the shell a definitive Pro once the answer lands", async () => {

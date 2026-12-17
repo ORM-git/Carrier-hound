@@ -165,18 +165,17 @@ describe("integrated jobs masking: guest and free (locked) vs Pro", () => {
     expect(leaks(accessibleText(body))).toEqual([]);
     expect(imgSrcRequests.filter((u) => leaks(u).length)).toEqual([]);
 
-    // Tap a locked job: for guest/free the tap shows the upgrade screen (owner, 5 Dec) instead of
-    // the detail. The upgrade surface exposes nothing either.
+    // Tap a locked job: for guest/free the tap leaves for the pricing page (owner, 17 Dec 2026: a paywall is
+    // replaced by the pricing page) instead of opening the detail. Nothing on this page leaks in the meantime.
     fireEvent.click(screen.getAllByText("Fixture Locked Role 1")[0]);
     await flush();
-    expect(screen.getByTestId("upgrade")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/));
+    expect(screen.queryByTestId("upgrade")).toBeNull();
     expect(leaks(everything(body))).toEqual([]);
     expect(leaks(accessibleText(body))).toEqual([]);
     expect(imgSrcRequests.filter((u) => leaks(u).length)).toEqual([]);
 
-    // Back to the feed for the card-menu checks below.
-    fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" }));
-    await flush();
+    // The feed is still on screen underneath, so the card-menu checks below run where they did before.
 
     // Card menu actions that leave the page (share sheet, report email) do not carry the employer either.
     const shared: any[] = [];
