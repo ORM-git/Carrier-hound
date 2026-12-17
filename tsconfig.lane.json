@@ -15,7 +15,11 @@
     "src/app/api/jobs/recommended/__tests__/tierContinuation.test.ts",
     "src/lib/pagination/feedTailCursor.ts",
     "src/lib/pagination/feedTailCursorSigning.ts",
-    "src/lib/pagination/__tests__/cursorAdvances.test.ts"
+    "src/lib/pagination/__tests__/cursorAdvances.test.ts",
+    "src/app/api/jobs/search/route.ts",
+    "src/lib/jobs/proSearchSelect.ts",
+    "src/app/api/jobs/search/__tests__/proSelectCoversPayload.test.ts",
+    "src/app/api/jobs/search/__tests__/listSelectCompaniesJoin.test.ts"
   ],
   "exclude": ["node_modules", ".next"]
 }
