@@ -59,11 +59,9 @@ vi.mock("@supabase/supabase-js", () => {
             // The first window spends the budget and then times out.
             return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: statementTimeout }), state.firstDelayMs)).then(res);
           }
-          if (state.calls === 2) {
-            // The count fallback above the ladder re-asks with an estimated count; it times out too, which is what puts
-            // the request on the ladder in the first place.
-            return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: statementTimeout }), 50)).then(res);
-          }
+          // Call two is the ladder's narrowed read, not the estimated-count retry: that retry re-runs the same scan for
+          // a count a cut page never reports, so the route now skips it once the scan's budget is spent (18 Dec), which
+          // is the case this fixture sets up. The first window's 57014 is what puts the request on the ladder.
           const rows = Array.from({ length: state.narrowedRows }, (_, i) => row(i + 1));
           return new Promise((resolve) => setTimeout(() => resolve({ data: rows, count: rows.length, error: null }), state.narrowedDelayMs)).then(res);
         };
