@@ -198,7 +198,7 @@ export default function AppTopBar({
       </div>
       <header
         data-testid="app-top-bar"
-        className={`sticky top-0 z-30 h-14 bg-white border-b border-[#E2E8F0] w-full ${keepSecondRow ? "" : "max-md:hidden"}`}
+        className={`sticky top-0 z-tk-header h-14 bg-white border-b border-[#E2E8F0] w-full ${keepSecondRow ? "" : "max-md:hidden"}`}
       >
         <div className="h-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-4">
           {/* =================================================================== */}
