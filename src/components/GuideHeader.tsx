@@ -279,7 +279,7 @@ export default function GuideHeader() {
                   aria-label="Account menu"
                   className="flex items-center gap-2 pl-1 pr-2.5 h-10 rounded-full border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] transition-colors duration-200 cursor-pointer shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
                 >
-                  <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center" data-ph-mask="">
                     {userInitials}
                   </div>
                   {isPro && (

@@ -158,7 +158,7 @@ export default function UserMenu({
         aria-expanded={open}
         aria-label="User account menu"
       >
-        <span className={avatarCircleClass}>{initial}</span>
+        <span className={avatarCircleClass} data-ph-mask="">{initial}</span>
         <span className="hidden sm:inline max-w-[100px] truncate">{shortEmail}</span>
         {isPro && (
           <span className="hidden sm:inline bg-amber-400 text-amber-950 font-black text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider shadow-2xs">
