@@ -6,7 +6,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
+import { flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
