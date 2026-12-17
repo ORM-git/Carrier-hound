@@ -797,6 +797,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let verifiedOrderDropped = false;
     // Statement-timeout ladder: the number of days the retry window used, or null when no retry happened.
     let windowDaysApplied: number | null = null;
+    // Set when the windowed branch ran out of budget with rows already accumulated: the page is real rows from the
+    // reader's own filter, cut short. It answers as a short page with a cursor, never as an empty failure (17 Dec).
+    let budgetCutPage = false;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -1190,6 +1193,19 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         if (budgetExpired()) {
+          // Rows already accumulated are a real page of the reader's own filter, cut short by the budget. Answering 503
+          // with an empty array there is the lie this closes (17 Dec): a sparse city's page 3 walks past the dated
+          // rows, the next window costs seconds, and the reader was told there was nothing more when the query had
+          // only run out of time. A short page with a cursor says what exists and keeps the way forward. Zero rows
+          // stays the honest 503 below: a short page with nothing on it is worse than the failure.
+          if (accumulatedEligible.length > 0) {
+            budgetCutPage = true;
+            log.warn("search window budget expired with rows accumulated; serving them as a partial page", {
+              rows: accumulatedEligible.length,
+              windows: windowCount,
+            });
+            break;
+          }
           log.warn("search window budget expired; serving the degraded body instead of waiting");
           return NextResponse.json(
             { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -1240,6 +1256,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
           for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
             if (budgetExpired()) {
+              // No partial exit here: the ladder only runs on the first window, where nothing has accumulated yet, so a
+              // rows-in-hand exit is unreachable. Removed rather than left looking protective (17 Dec; see the PR note).
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -1329,6 +1347,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
 
+      if (budgetCutPage) {
+        // A cut page always has more: the scan stopped before the filter ran out, so the cursor is a real position in
+        // the same order and the next request continues from it. It must never claim a total it did not compute.
+        hasNextPage = rows.length > 0;
+        const cutCursor = curCursor ?? null;
+        if (cutCursor) nextCursor = encodeCursor(cursorTs(cutCursor.posted_at), cutCursor.id, cursorKeyOpts(cutCursor));
+        // Null here rather than relying on the flag: with FEED_NO_COUNT off the initial value is 0, and a cut page that
+        // reports a total of 0 alongside real rows is the same lie as the empty 503 (17 Dec).
+        approximateTotalCount = null;
+      }
+
       if (isEligibilityFilterActive) {
         appliedEligibility = {
           countries: normalizedUserCountries.names,
@@ -1337,7 +1366,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
-      if (!feedNoCount) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount && !budgetCutPage) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
@@ -2133,9 +2162,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       totalCountScope,
       // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client
       // offers "show jobs below my floor", and that is the only thing that ever sets belowFloor=1.
-      ...(salaryFloorActive && !belowFloor && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
+      ...(salaryFloorActive && !belowFloor && !budgetCutPage && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
+      // A page the budget cut short: real rows, more behind them, and no total. Named so the client can tell it from
+      // a complete page the way the degraded card is told from an empty result (17 Dec).
+      ...(budgetCutPage ? { partial: true, partialReason: "budget" } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
