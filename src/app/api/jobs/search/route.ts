@@ -30,7 +30,7 @@ import { measureRouteBudget } from "@/lib/api/routeBudget";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
-import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
+import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
@@ -2182,9 +2182,14 @@ async function handleSearch(req: Request) {
   // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
   const stopApp = startTiming();
   const stopFlagRead = startTiming();
-  const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
+  // Which of the three the read paid for, carried into the `flags` mark's desc below (17 Dec). Diagnostic only: the
+  // mark keeps its name and its duration, and nothing branches on this.
+  let flagSource: FlagReadSource | undefined;
+  const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED", {
+    onSource: (source) => { flagSource = source; },
+  });
   const flagMs = stopFlagRead();
-  if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs);
+  if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
   const timing = { dbMs: 0 };
@@ -2200,5 +2205,5 @@ async function handleSearch(req: Request) {
   const middlewareMs = middlewareTimingFrom(req.headers);
   if (middlewareMs !== null) appendServerTiming(res, "middleware", middlewareMs, "pre-handler");
   appendServerTiming(res, "app", stopApp());
-  return appendServerTiming(res, "flags", flagMs);
+  return appendServerTiming(res, "flags", flagMs, flagSource);
 }
