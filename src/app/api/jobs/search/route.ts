@@ -1149,7 +1149,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       ({ hasNextPage, nextCursor, approximateTotalCount } = rowsCache.hit);
       if (feedNoCount) approximateTotalCount = null;
       totalCountScope = rowsCache.hit.totalCountScope as typeof totalCountScope;
-    } else if ((isEligibilityFilterActive || needsSkillsForExclusion) && !isMultiWord) {
+    // A location filter joins this branch (17 Dec): its row match is a real in-memory filter, so it needs the same
+    // over-fetch the eligibility and skill filters get. Without it the row match ran after the page was cut, and a
+    // San Francisco page of 25 came back as the handful of rows that survived "Mansfield" being dropped - the reader
+    // pushed into the relaxation ladder for a reason that was never theirs. The rows are decided by locationAdmitsRow
+    // in the accumulation loop below, the same authority the post-page filter uses.
+    } else if ((isEligibilityFilterActive || needsSkillsForExclusion || locationFilterActive()) && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
       let accumulatedEligible: any[] = [];
       let totalFilteredOut = 0;
@@ -1161,7 +1166,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       // Bounded scan: each window reads at least 100 raw rows (not just pageSize), 5 windows max.
       // A small page after many ineligible rows no longer comes back empty.
-      const scanSize = isEligibilityFilterActive || needsSkillsForExclusion ? Math.max(pageSize, 100) : pageSize; // this branch only runs when an in-memory filter is active; the guard keeps any other caller at pageSize
+      // One window reads at least 100 raw rows and the loop runs to five (500 raw). San Francisco's measured survival
+      // under the boundary match is 298 of 1,328 rows, about one in 4.5, so a 25-row page needs roughly 113 raw rows
+      // and a 100-row page about 450: both fit inside the existing five-window cap, which is the ceiling. A bounded
+      // multiplier, never an unbounded scan.
+      const scanSize = isEligibilityFilterActive || needsSkillsForExclusion || locationFilterActive() ? Math.max(pageSize, 100) : pageSize; // this branch only runs when an in-memory filter is active; the guard keeps any other caller at pageSize
       // A total budget for this branch, not a per-query one. The window loop below can stack a first window, an
       // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
       // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
@@ -1184,7 +1193,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           log.warn("search window budget expired; serving the degraded body instead of waiting");
           return NextResponse.json(
             { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-            { status: 503 }
+            // The header every other 503 on this route carries (17 Dec): without it the page sees a failure it has
+            // no reason for, which is the unexplained failure the request deadline was added to remove.
+            { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
           );
         }
         windowCount++;
@@ -1232,7 +1243,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-                { status: 503 }
+                { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
               );
             }
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
@@ -1247,7 +1258,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
             return NextResponse.json(
               { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-              { status: 503 }
+              { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
             );
           }
           break;
