@@ -886,7 +886,14 @@ function JobsPageInner() {
   const goToDemoPricing = useCallback(
     (jobId?: string) => {
       if (jobId) {
-        router.push(`/pricing?next=${encodeURIComponent(`/jobs?id=${encodeURIComponent(jobId)}`)}&demo=1`);
+        // The return state keeps the category the reader was touring: paying from the demo has to come back to the
+        // feed they were looking at, not a different one. demoReturnHref carries it for the no-job exit; this branch
+        // opens one job instead, so it carries the same category beside the id.
+        const category = demoCategory.trim();
+        const next = category
+          ? `/jobs?category=${encodeURIComponent(category)}&id=${encodeURIComponent(jobId)}`
+          : `/jobs?id=${encodeURIComponent(jobId)}`;
+        router.push(`/pricing?next=${encodeURIComponent(next)}&demo=1`);
         return;
       }
       router.push(demoPricingHref(demoCategory));

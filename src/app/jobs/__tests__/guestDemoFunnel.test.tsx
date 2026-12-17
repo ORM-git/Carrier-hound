@@ -270,6 +270,23 @@ describe("the controls around the tour", () => {
   });
 });
 
+describe("the demo's exit to pricing", () => {
+  it("carries the category in the return state when a job card opens pricing", { timeout: 25000 }, async () => {
+    // Owner, 17 Dec 2026: paying from the demo has to come back to the feed the reader was touring. The job exit
+    // used to build its own next=/jobs?id=... and drop the category demoReturnHref carries for the other exit.
+    h.user = { id: "user-tour", email: "reader@example.com" } as never;
+    render(<JobsPage />);
+    await pickCategory();
+    const cards = await screen.findAllByText("Demo Role 1", undefined, { timeout: 8000 });
+    fireEvent.click(cards[0]);
+    await flush();
+    const pushed = h.router.push.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith("/pricing?"));
+    expect(pushed.length, "the demo's exit goes to pricing").toBeGreaterThan(0);
+    const next = new URL(pushed[pushed.length - 1], "http://t").searchParams.get("next") || "";
+    expect(next, "the return state keeps the category the reader was touring").toContain("category=engineering");
+  });
+});
+
 describe("the state the pricing return leaves", () => {
   it("keeps one row open and the rest of the page on the masked guest feed", async () => {
     window.history.replaceState({}, "", "/demo?category=engineering&phase=post_pricing");
