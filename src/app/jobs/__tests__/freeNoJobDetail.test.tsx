@@ -141,7 +141,10 @@ describe("a reader without Pro never gets the job detail page", () => {
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
     // The tour is over: the demo is marked as taken, so a return visit opens the one-open state.
     expect(localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
-  });
+  }, 20000);
+  // Row 94: this case runs in 1.4s here but took 5,421ms on CI shard 154191772361 and failed on the 5,000ms default,
+  // blocking merges on PRs that do not touch it. The ceiling above is headroom, not a measurement: the case renders
+  // the whole jobs page and walks the demo tour, and it says nothing about how fast the page should be.
 });
 
 describe("a signed-in reader is never asked to sign up", () => {
