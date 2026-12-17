@@ -132,10 +132,39 @@ class UpstashRestRedis implements RedisAdapter {
  */
 let memo: { url: string; token: string; adapter: RedisAdapter } | null = null;
 
+/**
+ * The Noop fallback is silent by design (a missing cache must never break a request), and that silence has cost real
+ * time: measured live 17 Dec, five cold flag reads at 245-369ms inside 26 seconds while a 300s shared TTL was
+ * deployed, because nothing anywhere said the shared cache was off. One line per process is enough to stop that
+ * happening again without turning an optional dependency into an error.
+ */
+let warnedNoop = false;
+
+function warnNoopOnce(): void {
+  if (warnedNoop) return;
+  warnedNoop = true;
+  try {
+    console.warn(
+      "[cache] UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN are not both set: the shared caches "
+      + "(flag overrides, stats, ranking pool, shared responses) are OFF and every read takes its miss path.",
+    );
+  } catch {
+    /* a log must never break a cache lookup */
+  }
+}
+
+/** Test helper: allow the one-time warning to fire again in the next case. */
+export function _resetRedisNoopWarningForTests(): void {
+  warnedNoop = false;
+}
+
 export function getRedis(opts: RedisOptions = {}): RedisAdapter {
   const url = opts.url ?? process.env.UPSTASH_REDIS_REST_URL;
   const token = opts.token ?? process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return new NoopRedis();
+  if (!url || !token) {
+    warnNoopOnce();
+    return new NoopRedis();
+  }
   if (!opts.fetchImpl && !opts.onError && memo && memo.url === url && memo.token === token) {
     return memo.adapter;
   }
