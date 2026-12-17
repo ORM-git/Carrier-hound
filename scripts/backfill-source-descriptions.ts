@@ -31,6 +31,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 
 dotenv.config();
@@ -120,6 +121,8 @@ interface StoredRow {
   title: string;
   /** The row's current posting date, so a fill can be counted and guarded before it is written. */
   posted_at: string | null;
+  /** The derived value already stored, if any. A row that has one is never re-derived by a body fill. */
+  scoring_inputs?: unknown;
 }
 
 /**
@@ -151,7 +154,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, posted_at')
+      .select('id, source_job_id, title, posted_at, scoring_inputs')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -261,6 +264,18 @@ export async function writeDescriptions(
       const skills = rowSkillsForIngest({ title: u.title, description: u.description });
       const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
       if (skillErr) console.error(`   skills update failed for ${u.id}: ${skillErr.message}`);
+      // The score's inputs are derived from the body too, and a row whose body only arrives here kept a body and no
+      // value: the scorer then fell back to the text forever. Derive only for a row that has none (17 Dec).
+      const late = scoringInputsForLateBody(u.scoring_inputs, {
+        title: u.title,
+        description: u.description,
+        skills,
+        category: u.category ?? undefined,
+      } as never);
+      if (late.scoring_inputs) {
+        const { error: siErr } = await supabase.from('jobs').update({ scoring_inputs: late.scoring_inputs }).eq('id', u.id);
+        if (siErr) console.error(`   scoring_inputs fill failed for ${u.id}: ${siErr.message}`);
+      }
     }
     written += wrote.size;
   }

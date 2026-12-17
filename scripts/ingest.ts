@@ -57,7 +57,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
-import { scoringInputsForIngestRow } from '../src/lib/jobs/scoringInputs';
+import { scoringInputsForIngestRow, scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
@@ -1720,6 +1720,32 @@ export async function touchUnchangedLastSeen(
  * shard that budget exists to protect. If the retry times out too, the fallback does what it is for: isolate the
  * rows that really are bad, each judged against the source's budget.
  */
+/**
+ * Derive `scoring_inputs` for rows whose body is already written but whose value is absent.
+ *
+ * One update per affected row, and only for rows the caller could not derive at row-write time: a row that already
+ * carries a value is skipped here without a write, so the ordinary path costs nothing. A body under the floor is
+ * skipped too - see scoringInputsForLateBody.
+ */
+async function fillMissingScoringInputs(
+  supabase: any,
+  candidates: Array<{ id: string; existing: unknown; original?: NormalizedJob | undefined }>
+): Promise<void> {
+  for (const c of candidates) {
+    const original = c.original;
+    if (!original) continue;
+    const write = scoringInputsForLateBody(c.existing, {
+      title: original.title,
+      description: original.description ?? undefined,
+      skills: rowSkillsForIngest(original),
+      category: original.category ?? undefined,
+    });
+    if (!write.scoring_inputs) continue;
+    const { error } = await supabase.from('jobs').update({ scoring_inputs: write.scoring_inputs }).eq('id', c.id);
+    if (error) console.error(`   scoring_inputs fill failed for ${c.id}: ${error.message}`);
+  }
+}
+
 export async function insertNewJobs(
   supabase: any,
   toInsert: any[],
@@ -1748,7 +1774,7 @@ export async function insertNewJobs(
             supabase
               .from('jobs')
               .insert(toInsert)
-              .select('id, source_job_id');
+              .select('id, source_job_id, scoring_inputs');
           let { data: insertedRows, error: insErr } = await doInsert();
           // One retry before the row-by-row fallback, for the same reason the update path retries: a statement
           // timeout on a batch of N rows otherwise falls straight into the fallback, where every row that also
@@ -1779,6 +1805,17 @@ export async function insertNewJobs(
 
               if (descBatch.length > 0) {
                 await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
+                // A row can be written with its body already in hand and still carry no value - the batch write only
+                // derives from the in-memory row, and an insert that reached this branch through the retry or the
+                // fallback may not have. Derive for those rows alone; a row with a value is skipped without work.
+                await fillMissingScoringInputs(
+                  supabase,
+                  (insertedRows as any[]).map((r: any) => ({
+                    id: r.id as string,
+                    existing: r.scoring_inputs,
+                    original: batchChunk.find((b) => b.source_job_id === r.source_job_id),
+                  }))
+                );
               }
             }
           } else {
@@ -1787,7 +1824,7 @@ export async function insertNewJobs(
               const { data: singleRow, error: singleErr } = await supabase
                 .from('jobs')
                 .insert([singleItem])
-                .select('id, source_job_id')
+                .select('id, source_job_id, scoring_inputs')
                 .maybeSingle();
 
               if (!singleErr && singleRow) {
@@ -1801,6 +1838,9 @@ export async function insertNewJobs(
                       updated_at: new Date().toISOString(),
                       ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
                     });
+                    await fillMissingScoringInputs(supabase, [
+                      { id: singleRow.id as string, existing: (singleRow as any).scoring_inputs, original },
+                    ]);
                   }
                 }
               } else {
