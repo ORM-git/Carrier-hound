@@ -1724,7 +1724,14 @@ async function getHandler(
       // RECOMMENDED_POOL_SIZE (1000) rows and then scored every one of them on the edge worker: the scoring pass, not
       // the query, was the expensive half of a degraded request. The extra row is the hasNextPage probe.
       let fallbackOutcome: { kind: "ok"; result: any } | { kind: "timeout" } = { kind: "timeout" };
-      for (const days of ADAPTIVE_FALLBACK_WINDOW_DAYS) {
+      // A rung asks for pageSize + 1 rows from the TOP of a recent window, so it can only ever hold list indexes
+      // 0..pageSize. Once the requested window starts at or past pageSize + 1, no rung can put a single row in it:
+      // running the ladder only spends the tier budget the cheap window read below needs, and that read is the only
+      // one that ranges from the offset this window asks for. Measured live 17 Dec on build e939a67b1edb:
+      // /api/jobs/recommended?page=5000 answered 503 pool-timeout-empty after 4.0-5.2s on eight of eight attempts,
+      // while the same depth on /api/jobs/search answered 200 empty in 1.2s.
+      const rungCanReachWindow = from < pageSize + 1;
+      for (const days of rungCanReachWindow ? ADAPTIVE_FALLBACK_WINDOW_DAYS : []) {
         const postedAfter = new Date(Date.now() - days * 86_400_000).toISOString();
         log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: days });
         const windowedStart = Date.now();
@@ -1803,6 +1810,25 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
+          if (from >= RECOMMENDED_POOL_SIZE) {
+            // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
+            // so this depth is not something a retry can reach: the same offset costs the same budget on every
+            // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
+            // something that might work next time"), so answer the end of the list instead - no degraded reason, no
+            // Retry-After, no 503. A first-page window keeps the 503 below, where a retry can genuinely help.
+            log.warn("Window starts past the ranked pool and the cheap read could not serve it; answering the end of the list", { from, page, pageSize, personalized: isPersonalized });
+            return respond({
+              jobs: [],
+              totalCount: null,
+              nextCursor: null,
+              hasNextPage: false,
+              personalized: isPersonalized || hasResume,
+              isPro,
+              page,
+              pageSize,
+              referenceInstant: new Date().toISOString(),
+            }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
+          }
           log.error("Recommended pool, windowed pool and cheap recent read all failed; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
           degradedReason = "pool-timeout-empty";
 
@@ -2948,6 +2974,23 @@ async function getHandler(
     // own eligibility filter AFTER the "we served something" decision was made on the raw query rows. Emptiness is
     // judged here, on the page that is actually going out, so every later stage (tail, continuation, ladder) still
     // gets its chance to fill it first. A healthy empty page (no degraded reason) is untouched.
+    if (formattedJobs.length === 0 && degradedReason && from >= RECOMMENDED_POOL_SIZE) {
+      // Same rule as the cheap-read branch above: a window that starts past the ranked pool cannot be reached by
+      // retrying, so the answer is the end of the list rather than a retry prompt the caller can never satisfy.
+      log.warn("Degraded answer composed to zero rows past the ranked pool; answering the end of the list", { reason: degradedReason, from, page, pageSize });
+      serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
+      return respond({
+        jobs: [],
+        totalCount: null,
+        nextCursor: null,
+        hasNextPage: false,
+        personalized: isPersonalized || hasResume,
+        isPro,
+        page,
+        pageSize,
+        referenceInstant: new Date(scoredAt).toISOString(),
+      }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
+    }
     if (formattedJobs.length === 0 && degradedReason) {
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);

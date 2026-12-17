@@ -1407,6 +1407,63 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a window past the ranked pool answers the end of the list, and does not spend the ladder on it", async () => {
+      // Live 17 Dec, build e939a67b1edb: page=5000 answered 503 pool-timeout-empty after 4.0-5.2s on eight of eight
+      // attempts, asking for a retry that could never succeed. Page 41 at 25 rows starts at index 1000, the first
+      // index past the ranked pool (RECOMMENDED_POOL_SIZE), so no pool row and no rung can fill that window.
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=41&pageSize=25", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.jobs).toEqual([]);
+        expect(body.hasNextPage).toBe(false);
+        expect(body.degraded).toBeFalsy();
+        expect(res.headers.get("x-cm-degraded")).toBeNull();
+        expect(res.headers.get("Retry-After")).toBeNull();
+        // The ladder is not run for a window it cannot fill. Without that, the budget goes to reads that can only
+        // ever hold indexes 0..pageSize and the cheap window read - the only one that ranges from this offset - is
+        // left with nothing.
+        expect(res.headers.get("Server-Timing") || "").not.toMatch(/window\d+d/);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("an ordinary page and a cursor page still answer a retryable 503 when every read fails", async () => {
+      // 503 + Retry-After is right for a window a retry can reach. This pins that the deep-page rule did not take it
+      // away from them.
+      const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+      const cursor = (await first.json()).nextCursor;
+      expect(typeof cursor).toBe("string");
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      let restore = await hangFirstJobsQueries(4);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
+      } finally {
+        restore();
+      }
+      restore = await hangFirstJobsQueries(4);
+      try {
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=2&pageSize=5&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        );
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 30000);
+
     // Owner, 11 Dec: the second empty-page path - the whole handler outliving its response deadline (#1678's
     // wrapper). Same rule: real masked cards, and a non-2xx only when the cheap read finds nothing.
     it("the timing header carries the pre-pool phase, which the client was waiting on invisibly", async () => {
