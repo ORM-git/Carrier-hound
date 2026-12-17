@@ -1240,6 +1240,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           hasNextPage: false,
           error: "bad-request",
         };
+      } else if (res.status === 503 && res.headers?.get?.("x-cm-degraded")) {
+        // A 503 that names itself degraded on the route's own header is not a mystery to be re-asked: the route has
+        // already told us why. Falling through to the preview list below spends the reader's time twice on the slowest
+        // path - the preview query is a second round trip, measured live at 17 Dec as a page still on skeletons 14.6s
+        // after a 6.7s 503 - and then answers a wider list they did not ask for. The route's own statement is the
+        // honest answer, and it is the same one the retry branch above returns when its retry also 503s.
+        await res.json().catch(() => ({}));
+        return DEGRADED_JOBS_RESULT;
       } else {
         // Any other status is the server failing to answer the search (a 5xx, a gateway error). The preview list below
         // is a defensible answer - an error page is worse - but it is not the list the reader asked for, so it is
