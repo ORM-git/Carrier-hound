@@ -27,7 +27,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -81,6 +81,14 @@ import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
+/**
+ * The single place this route derives a request-scoped logger, so every log line for one request carries the same
+ * x-request-id as its Sentry tag and its response header. The correlation guard
+ * (src/lib/__tests__/structuredLoggingRequestId.test.ts) requires exactly one derivation per handler: the deadline
+ * machinery below added two more at its call sites, which the guard caught on #2687 (18 Dec). Call this, never
+ * baseLog.child, anywhere else in the file.
+ */
+const requestLog = (req: Request | undefined) => baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
 
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
@@ -110,7 +118,9 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number } = {}) {
+  // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
+  const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
@@ -123,7 +133,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
   };
   const tStart = Date.now();
-  const log = baseLog.child({ requestId: req?.headers.get("x-request-id") ?? "unknown" });
+  const log = requestLog(req);
   try {
     const isLegacy =
       process.env.NODE_ENV === "test" &&
@@ -800,6 +810,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // Set when the windowed branch ran out of budget with rows already accumulated: the page is real rows from the
     // reader's own filter, cut short. It answers as a short page with a cursor, never as an empty failure (17 Dec).
     let budgetCutPage = false;
+    // A page the handler's own deadline cut short, as opposed to the scan's budget (18 Dec). Separate because the two
+    // mean different things to a reader and to whoever reads the header: the budget ran out inside the scan, the
+    // deadline ran out around the whole request.
+    let deadlineCutPage = false;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
     const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
@@ -1195,7 +1209,38 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // so the query is cancelled rather than abandoned.
       const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
       const budgetExpired = () => Date.now() >= searchDeadline;
-      const budgetQuery = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+      // Every query this branch issues is bounded twice: by the scan's budget (the abort signal, which stops the
+      // statement) and by the handler's own deadline, which resolves as a synthetic error rather than a response. The
+      // second bound is what makes the loop able to answer before the wrapper does: the wrapper's response carries no
+      // Server-Timing and no rows, and a single statement can outlive any budget checked only between statements.
+      const HANDLER_DEADLINE_CODE = "CM_HANDLER_DEADLINE";
+      // A scan window's deadline, held back from the request deadline by the send reserve: the loop has to stop early
+      // enough to format and send the rows it already has. This is not cosmetic. With both bounds on the same instant
+      // the outer race in handleSearch always won the same tick and answered an empty 503 while the loop was holding
+      // three of the reader's rows - measured on this tree, which is what made the rows path dead code (18 Dec).
+      // A ceiling shorter than the reserve leaves no room for a cut page at all (MIN_RESPONSE_DEADLINE_MS is 500, the
+      // reserve 2,200): there the outer race at the deadline is the answer and the scan's own budget stays the loop's
+      // only bound, which is exactly what a 600ms ceiling did before this and must keep doing.
+      const loopDeadlineAt = opts.handlerDeadlineAt === undefined ? undefined : opts.handlerDeadlineAt - SEARCH_SEND_RESERVE_MS;
+      const handlerDeadlineAt = loopDeadlineAt !== undefined && loopDeadlineAt > Date.now() ? loopDeadlineAt : undefined;
+      const deadlineHit = (e: any) => e?.code === HANDLER_DEADLINE_CODE;
+      const deadlineError = () => ({ data: null, count: null, error: { code: HANDLER_DEADLINE_CODE, message: "handler deadline" } });
+      // The scan's own bound, without the handler deadline: the ladder floor below runs on this one. The floor is the
+      // last read that can answer with the reader's own rows and it is already bounded by SEARCH_LADDER_FLOOR_MS, which
+      // ends at the same instant this loop's deadline does (budget expiry + floor = deadline - send). Holding it to the
+      // loop's deadline as well would put the two on one instant again and the floor could never finish.
+      const withScanSignal = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+      const budgetQuery = (q: any) => {
+        const withSignal = withScanSignal(q);
+        if (handlerDeadlineAt === undefined) return withSignal;
+        const left = handlerDeadlineAt - Date.now();
+        if (left <= 0) return Promise.resolve(deadlineError());
+        // The module's own bound, not a hand-rolled race. A `finally` around a returned race runs as this function
+        // returns, before the race has settled at all, so it cancelled the deadline on the spot and the loop's bound
+        // never fired once: every slow window fell through to the outer race in handleSearch (18 Dec, found by the rows
+        // test). withResponseDeadline clears its timer when the race settles and detaches the losing branch.
+        return withResponseDeadline<any>(() => Promise.resolve(withSignal as any), left, () => deadlineError());
+      };
 
       while (windowCount < 5 && accumulatedEligible.length < pageSize) {
         if (budgetExpired()) {
@@ -1272,7 +1317,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               // The floor's timer is cleared in a finally, on the success path too: a race that leaves its timer armed
               // holds this scope open for the rest of the floor after the narrowed read has already answered, on a
               // route that serves thousands of requests. Same shape as withQueryBudget above, and the same reason.
-              const narrowedQuery = Promise.resolve(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
+              const narrowedQuery = Promise.resolve(withScanSignal(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
               narrowedQuery.catch(() => undefined); // a late rejection after the floor won must not surface unhandled
               let floorTimer: ReturnType<typeof setTimeout> | undefined;
               let narrowed: { kind: "ok"; value: any } | { kind: "timeout" };
@@ -1303,6 +1348,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             if (!queryResult.error) { windowDaysApplied = days; break; }
             if (!isStatementTimeout(queryResult.error)) break;
           }
+        }
+        if (queryResult.error && deadlineHit(queryResult.error)) {
+          // The handler's deadline arrived while this window was in flight. Rows already accumulated are a real page of
+          // the reader's own filter: serve them and say why the page stops here. With nothing accumulated there is
+          // nothing honest to serve, so the answer names the handler deadline instead of pretending the search ran.
+          if (accumulatedEligible.length > 0) {
+            deadlineCutPage = true;
+            log.warn("search handler deadline reached with rows accumulated; serving them as a partial page", {
+              rows: accumulatedEligible.length,
+              windows: windowCount,
+              searchBudgetMs,
+              handlerDeadlineAt,
+            });
+            break;
+          }
+          log.warn("search handler deadline reached with nothing accumulated; answering the handler deadline", {
+            windows: windowCount,
+            searchBudgetMs,
+            handlerDeadlineAt,
+          });
+          return handlerDeadlineResponse(Date.now() - handlerStartedAt);
         }
         if (queryResult.error) {
           if (isFirst) {
@@ -1380,9 +1446,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
 
-      if (budgetCutPage) {
+      if (budgetCutPage || deadlineCutPage) {
         // A cut page always has more: the scan stopped before the filter ran out, so the cursor is a real position in
-        // the same order and the next request continues from it. It must never claim a total it did not compute.
+        // the same order and the next request continues from it. It must never claim a total it did not compute. The two
+        // cuts are the scan's budget and the handler's deadline (18 Dec), and they leave the page in the same state: a
+        // short page of the reader's own rows with a cursor.
         hasNextPage = rows.length > 0;
         const cutCursor = curCursor ?? null;
         if (cutCursor) nextCursor = encodeCursor(cursorTs(cutCursor.posted_at), cutCursor.id, cursorKeyOpts(cutCursor));
@@ -1399,7 +1467,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       // Never show an exact total when filtered; use estimated count from PostgreSQL
-      if (!feedNoCount && !budgetCutPage) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
+      if (!feedNoCount && !budgetCutPage && !deadlineCutPage) approximateTotalCount = estimatedCountVal ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // The DB count ignores the country filter, so say so instead of presenting it as the filtered total.
       totalCountScope = "unfiltered_estimate";
     } else {
@@ -1424,7 +1492,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // branch above already carries a budget; these three did not, so one cause answered a 503 there and an unbounded
       // wait here. One deadline now covers the first attempt and every retry, and expiry answers the same degraded body
       // the windowed branch ships - the page the client renders with its Retry card - with x-cm-degraded naming why.
-      const queryBudgetMs = Math.max(1000, parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+      // Derived from the request deadline like the windowed branch's budget (18 Dec): configured 8,000 sits above the
+      // 6,500 deadline, so this path's own timer could never fire before the wrapper answered for it.
+      const queryBudgetMs = resolveWindowedBudgetMs(
+        Math.max(1000, parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000),
+        opts.deadlineAt,
+      );
       const queryDeadline = Date.now() + queryBudgetMs;
       const withQueryBudget = async (p: any): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
         const left = queryDeadline - Date.now();
@@ -1737,7 +1810,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // from turning into repeats; nothing is lost, because a short strict page means there is no unserved strict row left.
     if (startRung > 0 && !rowsCache.hit && sessionServed === null) rows = [];
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
-      && !industryActive && rows.length < pageSize) {
+      // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
+      // nothing to widen and no time to widen it. Stepping a rung here is what lost the rows on the first honest run of
+      // this path - the cut page was built, then one unbounded rung query hung and the outer race answered 503 with
+      // nothing (18 Dec). The budget cut keeps its ladder: it still has the floor and the send left to spend.
+      && !deadlineCutPage && !industryActive && rows.length < pageSize) {
       const rungs = plannedRungs;
       if (rungs.length > 0) {
         const baseProvenance = new Map<string, { tier: number; relaxations: Relaxation[] }>(
@@ -2195,12 +2272,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       totalCountScope,
       // There is room on this page and a floor is still applied: rows below it may be the rest of the feed. The client
       // offers "show jobs below my floor", and that is the only thing that ever sets belowFloor=1.
-      ...(salaryFloorActive && !belowFloor && !budgetCutPage && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
+      ...(salaryFloorActive && !belowFloor && !budgetCutPage && !deadlineCutPage && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
       // A page the budget cut short: real rows, more behind them, and no total. Named so the client can tell it from
       // a complete page the way the degraded card is told from an empty result (17 Dec).
       ...(budgetCutPage ? { partial: true, partialReason: "budget" } : {}),
+      // A page the handler's deadline cut short is the same kind of page as the budget's: real rows from the reader's own
+      // filter, more behind them, and no total (18 Dec). Both the total above and the floor's affordance below are held
+      // back for it, because a page that stopped early cannot say how many rows there are or that the floor is what
+      // shortened it.
+      ...(deadlineCutPage ? { partial: true, partialReason: "deadline" } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
@@ -2281,27 +2363,46 @@ export async function GET(req: Request) {
 // Module-local on purpose (17 Dec): a route module may export only Next's own entry points, and an extra export is a
 // build-time failure that a typecheck never sees. The recommended feed's wrapper is imported from the lib; this one
 // needs nothing from the lib but the deadline, so it stays here and the test exercises it through GET.
+const SEARCH_WRAPPER_GRACE_MS = 500;
+
 async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Promise<Response>): Promise<Response> {
   const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV));
   // The instant, not just the length: a stage inside the handler has to stop before this, or its own degraded answer
   // never gets a chance to be sent (17 Dec).
   const deadlineAt = Date.now() + deadlineMs;
+  // The handler answers its own deadline now, so this timer is a backstop and must not compete with it: a 500ms grace
+  // means the handler always wins its own deadline and this only fires when the handler failed outright (18 Dec).
   const outcome = await withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired" }>(
     async () => ({ kind: "handler", res: await work(deadlineAt) }),
-    deadlineMs,
+    deadlineMs + SEARCH_WRAPPER_GRACE_MS,
     () => ({ kind: "expired" }),
   );
-  return outcome.kind === "handler" ? outcome.res : deadlineResponse();
+  if (outcome.kind === "handler") return outcome.res;
+  // A backstop that fires is a bug, so it says so in the log and in the response rather than looking like a query timeout.
+  requestLog(req).error("search wrapper deadline fired: the handler failed to answer its own deadline", { deadlineMs });
+  return deadlineResponse(Date.now() - deadlineAt + deadlineMs);
 }
 
 /**
  * The answer a request past its ceiling gets: byte-identical to the query budget's own 503 (degradedTimeoutPage) so
  * the page draws the card and the notice it already draws, instead of an unexplained failure.
  */
-function deadlineResponse() {
+function deadlineResponse(elapsedMs: number) {
   return NextResponse.json(
     { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-    { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
+    { status: 503, headers: { "x-cm-degraded": "wrapper-deadline", "Server-Timing": `wrapper-deadline;dur=${elapsedMs};desc="search wrapper backstop"` } }
+  );
+}
+
+/**
+ * The answer when the handler's own deadline arrives with nothing to serve (18 Dec). Distinct from the wrapper's
+ * deadlineResponse and from the scan's query-timeout: it carries a Server-Timing mark and a reason that says which
+ * bound fired, so the next person reading a 503 can tell the three apart without a deploy.
+ */
+function handlerDeadlineResponse(elapsedMs: number) {
+  return NextResponse.json(
+    { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+    { status: 503, headers: { "x-cm-degraded": "handler-deadline", "Server-Timing": `handler-deadline;dur=${elapsedMs};desc="search handler deadline"` } }
   );
 }
 
@@ -2316,6 +2417,7 @@ async function handleSearch(req: Request, deadlineAt?: number) {
   //
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
   // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
+  const startedAt = Date.now();
   const stopApp = startTiming();
   const stopFlagRead = startTiming();
   // Which of the three the read paid for, carried into the `flags` mark's desc below (17 Dec). Diagnostic only: the
@@ -2332,9 +2434,42 @@ async function handleSearch(req: Request, deadlineAt?: number) {
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
-  const res = await withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt }))
+  // The handler answers its own deadline, held back by the send reserve so the response has time to go out. The
+  // wrapper's timer stays as the backstop, and it firing is now a bug worth an alert rather than the normal answer on
+  // the slow path (18 Dec): every bound inside the handler could be outlived by a single statement or by an await above
+  // the scan, and the wrapper's answer carries neither Server-Timing nor rows.
+  // At the deadline itself, and that is what makes this the outermost bound rather than the answer: the scan's windows
+  // stop one send reserve earlier (5,800 with the production numbers) so the rows the scan already holds get formatted
+  // and sent here, and the ladder floor keeps its own SEARCH_LADDER_FLOOR_MS bound instead of this one. This race is what
+  // answers when nothing inside the handler returned at all - an await above the scan, or a statement that outlived every
+  // bound the branch applies (18 Dec).
+  const handlerDeadlineAt = deadlineAt;
+  const work = withRouteSpan("/api/jobs/search", req, () =>
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt }))
   );
+  let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
+  let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
+  try {
+    outcome = await Promise.race([
+      work.then((res) => ({ kind: "handler" as const, res })),
+      new Promise<{ kind: "deadline" }>((resolve) => {
+        if (handlerDeadlineAt === undefined) return;
+        handlerRaceTimer = setTimeout(() => resolve({ kind: "deadline" }), Math.max(0, handlerDeadlineAt - Date.now()));
+      }),
+    ]);
+  } finally {
+    if (handlerRaceTimer !== undefined) clearTimeout(handlerRaceTimer);
+  }
+  if (outcome.kind === "deadline") {
+    // Nothing inside the handler answered in time, so the reason here is the handler's own bound. Whatever was being
+    // waited on - a scan window, an entitlement read, a preferences read - this is the observable answer for it.
+    requestLog(req).warn("search handler failed to answer its own deadline; the wrapper backstop did not have to fire", {
+      handlerDeadlineAt,
+      elapsedMs: Date.now() - startedAt,
+    });
+    return handlerDeadlineResponse(Date.now() - startedAt);
+  }
+  const res = outcome.res;
   appendServerTiming(res, "db", timing.dbMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());

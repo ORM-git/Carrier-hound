@@ -58,16 +58,25 @@ afterEach(() => {
 });
 
 describe("the search route answers inside a wall-clock ceiling", () => {
-  it("answers the query budget's own degraded 503 when the handler outlives the deadline", async () => {
-    // The wiring, not just the helper: with no wrapper around handleSearch this request never settles.
+  it("answers its own deadline when the handler outlives it, and the wrapper stays a backstop", async () => {
+    // Contract change (18 Dec), stated so it can be checked against the diff rather than read as a bent assertion.
+    // OLD: when the handler outlived the deadline, the WRAPPER's timer answered with x-cm-degraded: query-timeout, a
+    // response with no Server-Timing and no rows. That was the normal answer on the slow path in production - every
+    // 503 at 6.6s tonight was that response - so the failure was indistinguishable from a slow query.
+    // NEW: the handler races its whole body against the same deadline and answers first, with x-cm-degraded:
+    // handler-deadline and its own Server-Timing mark. The wrapper's timer keeps a 500ms grace and only fires if the
+    // handler failed outright, in which case it now says wrapper-deadline. Why the new one is right: a bound that
+    // cannot pre-empt a single statement must still produce an observable answer, and the answer has to say which
+    // bound fired. The reason stays a 503 with the degraded body, so the page draws the same card it already draws.
     state.hang = true;
     const started = Date.now();
     const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=San+Francisco&jobType=full-time"));
     const elapsed = Date.now() - started;
     expect(elapsed).toBeLessThan(5000);
     expect(res.status).toBe(503);
-    // The header the page already reads to draw its honest card: an unexplained 502 is the bug, not the fix.
-    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    expect(res.headers.get("x-cm-degraded")).toBe("handler-deadline");
+    // The mark that told us nothing at 6.6s is now present on both the handler's answer and the backstop.
+    expect(res.headers.get("server-timing")).toContain("handler-deadline");
     const body = await res.json();
     expect(body.degraded).toBe(true);
     expect(body.jobs).toEqual([]);
