@@ -27,7 +27,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { SEARCH_DEADLINE_ENV, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -1261,16 +1261,43 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // query times out: one narrower window before giving up, flagged in the payload.
         if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
           for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
+            const after = new Date(Date.now() - days * 86_400_000).toISOString();
             if (budgetExpired()) {
-              // No partial exit here: the ladder only runs on the first window, where nothing has accumulated yet, so a
-              // rows-in-hand exit is unreachable. Removed rather than left looking protective (17 Dec; see the PR note).
+              // Nothing has accumulated and the budget is spent: the narrowed window is the last read that can answer
+              // with the reader's own rows, so it runs on its own floor rather than inheriting an exhausted budget. If
+              // it comes back empty the 503 below stands unchanged - a short page with nothing on it reads as "no jobs",
+              // which is the lie this is here to avoid. The floor itself lives in @/lib/api/responseDeadline, next to
+              // the windowed reserve that has to cover it plus the send.
+              log.warn("search window budget expired inside the timeout ladder; one narrowed attempt on its own floor", { days, overBudgetMs: Date.now() - searchDeadline, floorMs: SEARCH_LADDER_FLOOR_MS });
+              // The floor's timer is cleared in a finally, on the success path too: a race that leaves its timer armed
+              // holds this scope open for the rest of the floor after the narrowed read has already answered, on a
+              // route that serves thousands of requests. Same shape as withQueryBudget above, and the same reason.
+              const narrowedQuery = Promise.resolve(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
+              narrowedQuery.catch(() => undefined); // a late rejection after the floor won must not surface unhandled
+              let floorTimer: ReturnType<typeof setTimeout> | undefined;
+              let narrowed: { kind: "ok"; value: any } | { kind: "timeout" };
+              try {
+                narrowed = await Promise.race([
+                  narrowedQuery.then((value: any) => ({ kind: "ok" as const, value })),
+                  new Promise<{ kind: "timeout" }>((resolve) => { floorTimer = setTimeout(() => resolve({ kind: "timeout" }), SEARCH_LADDER_FLOOR_MS); }),
+                ]);
+              } finally {
+                if (floorTimer !== undefined) clearTimeout(floorTimer);
+              }
+              if (narrowed.kind === "ok" && !narrowed.value?.error && (narrowed.value.data || []).length > 0) {
+                queryResult = narrowed.value;
+                windowDaysApplied = days;
+                // A page from a narrower time slice is a real page and it says so: partial, with the reason and the
+                // window on it, so neither the reader nor the client can mistake it for the whole feed.
+                budgetCutPage = true;
+                break;
+              }
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
                 { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
               );
             }
-            const after = new Date(Date.now() - days * 86_400_000).toISOString();
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
             queryResult = await withDbTiming(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
             if (!queryResult.error) { windowDaysApplied = days; break; }
