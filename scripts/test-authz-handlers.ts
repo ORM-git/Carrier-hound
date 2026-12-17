@@ -20,6 +20,10 @@ process.env.EARLY_ACCESS_ALLOWED_EMAILS = "pro@example.com,free@example.com";
 // In-memory quota store for mock quota tests
 let mockAiQuotaStore: { [key: string]: { count: number; total_tokens: number } } = {};
 
+// The last body actually sent upstream to Groq, so a size assertion can look at what left the
+// building rather than at a flag the handler sets about itself.
+let lastGroqRequestBody: any = null;
+
 // Setup mock global.fetch
 const originalFetch = global.fetch;
 global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -144,6 +148,34 @@ global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     );
   }
 
+  // 3b. Supabase RPC: shared rate limiter (check_rate_limit)
+  //     The ai handler calls executeAiCore, which asks the shared limiter first. With no RPC
+  //     answer the limiter fails closed (503) before the token is ever checked, so every
+  //     authorization case below would report 503 instead of its expected 401/403/200/400.
+  // 3a. Supabase RPCs on the AI path: the shared limiter, the global daily budget and the
+  //     concurrency lease all run before the token is checked in the ai handler. Left unmocked
+  //     they answer with the generic [] below, the handler fails closed (503) and every
+  //     authorization case reports 503 instead of its expected 401/403/200/400.
+  if (urlStr.includes("/rest/v1/rpc/ai_global_budget_reserve")) {
+    return new Response(
+      JSON.stringify({ allowed: true, reserved_tokens: 0, used_tokens: 0, cap_tokens: 50000000 }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }
+  if (urlStr.includes("/rest/v1/rpc/ai_concurrency_acquire")) {
+    return new Response(JSON.stringify(true), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+  if (urlStr.includes("/rest/v1/rpc/check_rate_limit")) {
+    return new Response(
+      JSON.stringify({ allowed: true, retry_after: 0, current_count: 1 }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  }
+
+  if (urlStr.includes("/rest/v1/rpc/")) {
+    return new Response(JSON.stringify(null), { status: 200, headers: { "Content-Type": "application/json" } });
+  }
+
   // 4. Supabase DB: /rest/v1/ai_usage_quotas
   if (urlStr.includes("/rest/v1/ai_usage_quotas")) {
     const key = urlStr;
@@ -164,6 +196,11 @@ global.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
 
   // 5. Upstream Groq API: api.groq.com
   if (urlStr.includes("api.groq.com")) {
+    try {
+      lastGroqRequestBody = JSON.parse(String(init?.body ?? "{}"));
+    } catch {
+      lastGroqRequestBody = null;
+    }
     return new Response(
       JSON.stringify({
         id: "chatcmpl-mock-12345",
@@ -390,8 +427,15 @@ async function runTestSuite() {
     actualStatus: resAiProToken.statusCode,
   });
 
-  // 2e. Oversized payload
-  const hugeText = "A".repeat(25000); // Exceeds 3000 token limit
+  // 2e. Oversized payload: trimmed to the field cap and served, not rejected.
+  //     Until 131ca20b (12 Nov 2026) job_fit returned 400 as soon as the prompt passed 3000
+  //     tokens. It now trims jobDescription to AI_FIELD_LENGTH_CAPS.jobDescription (6000 chars)
+  //     and only rejects what is still over budget after trimming. So the contract to pin is
+  //     "200, flagged as shortened, and the upstream body really carries the shortened text" -
+  //     a test that only accepted 200 would pass on a handler that had stopped trimming at all.
+  const JOB_DESC_CAP = 6000;
+  const hugeText = "A".repeat(25000);
+  lastGroqRequestBody = null;
   const resAiOversized = await aiHandler({
     httpMethod: "POST",
     headers: { authorization: "Bearer mock-token-pro" },
@@ -406,9 +450,28 @@ async function runTestSuite() {
   recordCase({
     endpoint: "netlify/ai (POST)",
     role: "pro-user",
-    scenario: "Oversized payload exceeding token cap rejected",
-    expectedStatus: 400,
+    scenario: "Oversized payload trimmed to the field cap, served with the flag",
+    expectedStatus: 200,
     actualStatus: resAiOversized.statusCode,
+  });
+
+  const oversizedBody =
+    typeof resAiOversized.body === "string" ? JSON.parse(resAiOversized.body) : resAiOversized.body || {};
+  const oversizedFlag = oversizedBody.jobDescriptionShortened === true;
+  const upstreamMessages: Array<{ role: string; content: string }> = lastGroqRequestBody?.messages || [];
+  const upstreamUserContent = upstreamMessages
+    .filter((m) => m.role === "user")
+    .map((m) => m.content)
+    .join("\n");
+  const upstreamRunLength = (upstreamUserContent.match(/A+/g) || []).reduce((max, run) => Math.max(max, run.length), 0);
+  const trimmedToCap = upstreamRunLength > 0 && upstreamRunLength <= JOB_DESC_CAP;
+  const notWholePayload = upstreamRunLength < hugeText.length;
+  recordCase({
+    endpoint: "netlify/ai (POST)",
+    role: "pro-user",
+    scenario: `Upstream body carries at most ${JOB_DESC_CAP} chars of the description (saw ${upstreamRunLength} of ${hugeText.length})`,
+    expectedStatus: 200,
+    actualStatus: oversizedFlag && trimmedToCap && notWholePayload ? 200 : 500,
   });
 
   // 2f. Malformed JSON

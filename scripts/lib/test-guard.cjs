@@ -154,6 +154,7 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
   "scripts/test-razorpay-pricing-about.ts": "offline",
   "scripts/test-query-indexes.ts": "offline",
   "scripts/test-seniority-ts.ts": "offline",
+  "scripts/test-authz-handlers.ts": "offline",
 });
 
 const CREDENTIAL_ENV_VARS = Object.freeze([
