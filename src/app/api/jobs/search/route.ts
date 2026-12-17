@@ -812,6 +812,58 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // Set when the windowed branch ran out of budget with rows already accumulated: the page is real rows from the
     // reader's own filter, cut short. It answers as a short page with a cursor, never as an empty failure (17 Dec).
     let budgetCutPage = false;
+    // The scan's own deadline and signal, captured so the relaxation ladder below runs under the SAME budget as the scan
+    // instead of a fresh one (18 Dec). A rung clears the reader's location filter at the deep anchor, which is exactly
+    // where the unfiltered read costs seconds, and the only bound was a between-rungs check that a single query never
+    // returns to.
+    let scanDeadlineAt: number | null = null;
+    let scanAbortSignal: AbortSignal | undefined;
+    // Set when a rung or the tail was dropped because the scan's budget was spent. A short page from that is not the end
+    // of the feed, and hasNextPage has to say so.
+    let ladderBudgetDropped = false;
+    // The last raw row the scan read, kept for one reason: a page whose rows were all filtered out can still carry a real
+    // position to continue from, and the cursor for it is this row. Without it a dropped rung would either end the walk or
+    // claim a next page with no cursor to ask for (18 Dec).
+    let scanLastRawCursor: { posted_at: string | null; id: string | number; verified?: boolean | null } | null = null;
+    const ladderBudgetLeftMs = () =>
+      scanDeadlineAt !== null
+        ? scanDeadlineAt - Date.now()
+        : typeof opts.handlerDeadlineAt === "number"
+          ? opts.handlerDeadlineAt - Date.now() - SEARCH_SEND_RESERVE_MS
+          : Number.POSITIVE_INFINITY;
+    /**
+     * A ladder query - one rung, or the tail - under the scan's abort signal and whatever is left of the scan's budget.
+     * No timeout number of its own: a second number to tune is how this went wrong. If the budget is spent the query is
+     * not attempted at all, and a query that does not answer in the time left is abandoned rather than awaited, because an
+     * abort cancels the request but does not necessarily settle the promise waiting on it.
+     */
+    const boundedLadderQuery = async (q: any, label: string): Promise<{ ok: boolean; value?: any }> => {
+      const left = ladderBudgetLeftMs();
+      if (left <= 0) {
+        debugMark(opts.debug, `${label}_skipped_budget`);
+        return { ok: false };
+      }
+      const withSignal = scanAbortSignal && typeof q?.abortSignal === "function" ? q.abortSignal(scanAbortSignal) : q;
+      const settled = Promise.resolve(withSignal);
+      settled.catch(() => undefined);
+      debugMark(opts.debug, `${label}_issued`);
+      const started = Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const raced = await Promise.race([
+          settled.then((value: any) => ({ kind: "settled" as const, value })),
+          new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), left); }),
+        ]);
+        if (raced.kind === "timeout") {
+          debugMark(opts.debug, `${label}_unresolved`);
+          return { ok: false };
+        }
+        debugMark(opts.debug, `${label}_resolved`, Date.now() - started);
+        return { ok: true, value: raced.value };
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
+    };
     // A page the handler's own deadline cut short, as opposed to the scan's budget (18 Dec). Separate because the two
     // mean different things to a reader and to whoever reads the header: the budget ran out inside the scan, the
     // deadline ran out around the whole request.
@@ -1210,6 +1262,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // holding a connection that everything else shares. AbortSignal.timeout fires the abort at the same moment,
       // so the query is cancelled rather than abandoned.
       const searchBudgetSignal = AbortSignal.timeout(searchBudgetMs);
+      // Hand the same deadline and signal to the relaxation ladder below: a rung must not get a fresh budget of its own.
+      scanDeadlineAt = searchDeadline;
+      scanAbortSignal = searchBudgetSignal;
       const budgetExpired = () => Date.now() >= searchDeadline;
       // Every query this branch issues is bounded twice: by the scan's budget (the abort signal, which stops the
       // statement) and by the handler's own deadline, which resolves as a synthetic error rather than a response. The
@@ -1481,6 +1536,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
 
+      scanLastRawCursor = curCursor ?? null;
       if (budgetCutPage || deadlineCutPage) {
         // A cut page always has more: the scan stopped before the filter ran out, so the cursor is a real position in
         // the same order and the next request continues from it. It must never claim a total it did not compute. The two
@@ -1886,7 +1942,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           try {
             const need = pageSize - rows.length;
             const rungQuery: any = buildSearchQuery(null, rungAnchor, 0, need + 1);
-            const rungResult: any = await rungQuery;
+            // The scan's budget, not a new one: a rung that cannot answer in the time left is dropped and the page keeps
+            // what the strict scan found (18 Dec).
+            const rungOutcome = await boundedLadderQuery(rungQuery, `rung${i + 1}`);
+            if (!rungOutcome.ok) {
+              ladderBudgetDropped = true;
+              log.warn("search rung dropped: the scan budget is spent", { rung });
+              break;
+            }
+            const rungResult: any = rungOutcome.value;
             if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
             const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
             // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
@@ -1989,7 +2053,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (isEligibilityFilterActive) {
           tailQuery = tailQuery.or(eligibilityOrFilter(normalizedUserCountries.codes, normalizedUserCountries.names));
         }
-        const tailResult: any = await tailQuery;
+        const tailOutcome = await boundedLadderQuery(tailQuery, "tail");
+        if (!tailOutcome.ok) ladderBudgetDropped = true;
+        const tailResult: any = tailOutcome.ok ? tailOutcome.value : { error: { message: "scan budget spent" } };
         if (tailResult?.error || !Array.isArray(tailResult?.data)) {
           log.warn("search tail query failed; the page ends where the rungs ended", { error: tailResult?.error?.message });
         } else {
@@ -2292,6 +2358,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const ordered = orderByExactCategory(formattedJobs as any[], categoryResolution.key);
       formattedJobs.length = 0;
       formattedJobs.push(...ordered);
+    }
+
+    // A rung or the tail dropped for budget leaves the page short, and that is not the end of the feed: the reader ran
+    // out of what we could afford this time, not out of rows. hasNextPage false there is the "feed ends" lie, so it stays
+    // true and the cursor the page already carries continues the walk (18 Dec).
+    if (ladderBudgetDropped && rows.length < pageSize) {
+      // Claim more only when there is somewhere to continue from. The page may hold no rows because the scan's raw rows
+      // were all filtered out - the cursor for the position it reached still exists, it was just never encoded - so encode
+      // it and the walk moves past them instead of ending. With no position at all there is nothing to ask for, and
+      // hasNextPage true would send the page back for the same request forever (18 Dec).
+      if (!nextCursor && scanLastRawCursor) {
+        nextCursor = encodeCursor(cursorTs(scanLastRawCursor.posted_at), String(scanLastRawCursor.id), cursorKeyOpts(scanLastRawCursor));
+      }
+      hasNextPage = Boolean(nextCursor);
     }
 
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
