@@ -1,6 +1,6 @@
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
-import { applyLocationPoolFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow } from "@/lib/jobs/locationFilter";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
@@ -746,6 +746,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const belowFloor = salaryFloorActive && belowFloorRequested(searchParams.get(BELOW_FLOOR_PARAM));
     if (belowFloor) strictFilterBar.salaryMin = "";
     let filterBar: FilterBar = strictFilterBar;
+    // One question for every place this route has to apply the location authority: the scan below, and the single guard
+    // before the payload is built. The clause is a prefilter, not the answer (see locationFilter.ts). It reads
+    // `filterBar` at the moment it is asked, because a relaxed rung may clear the place - a flag computed before the
+    // ladder would say "filter on" for a page the ladder deliberately widened.
+    const locationFilterActive = () => Boolean(filterBar.location && filterBar.location.trim() && filterBar.location.toLowerCase() !== "all");
 
     // Keyset cursor decoding
     const cursor = decodeCursor(cursorParam);
@@ -1248,6 +1253,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             batchFiltered++;
             continue;
           }
+          // The pool clause is a substring prefilter, so it also returns rows from other places whose text contains
+          // the pattern. Counted as filtered, so the scan keeps reading rather than answering a short page.
+          if (locationFilterActive() && !locationAdmitsRow(item, filterBar.location)) {
+            batchFiltered++;
+            continue;
+          }
           if (isEligibilityFilterActive && !isJobEligible(item, normalizedUserCountries.codes, { filterEnabled: true })) {
             batchFiltered++;
             continue;
@@ -1560,6 +1571,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       if (!feedNoCount) approximateTotalCount = count ?? (rows.length > 0 ? (page ? Math.max(rows.length, page * pageSize) : 100000) : 0);
       // A topped-up short page: the total is what we show, never the exact-match estimate.
       if (relatedAppended && !feedNoCount) approximateTotalCount = rows.length;
+    }
+
+    // The location authority, for every branch above: the SQL clause is a substring prefilter, so an "sf" filter also
+    // returns "Mansfield" unless the rows are decided here. It sits BEFORE the ladder, deliberately: the ladder is an
+    // addition after the page, and a rung that gives way on place is a decision the ladder made - re-deciding place
+    // after it would drop the rows it just widened to. A page the ladder fills is left to the ladder.
+    if (locationFilterActive()) {
+      rows = filterRowsByLocation(rows, filterBar.location);
+      // The count came from the clause, not the predicate, so it includes the rows this just dropped. Claiming it as
+      // the matched total would put "2 jobs" over a page of one; the country filter gets the same treatment.
+      totalCountScope = "unfiltered_estimate";
     }
 
     // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").

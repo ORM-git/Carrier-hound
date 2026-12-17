@@ -552,6 +552,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111"); // Top match
     });
 
+    it("a San Francisco filter does not serve a Sales Advisor in Mansfield: the row predicate decides, not the clause", async () => {
+      // The pool clause for this term is a bare substring - the San Francisco entry's "sf" alias reaches it as
+      // location.ilike.%sf% - so "Mansfield" satisfies the clause and came back on 14 Dec. The healthy pool path had
+      // no row predicate at all, so the substring was the answer there; the deadline fallback had the predicate.
+      // Revert the applyLocationRows step in the route and the Mansfield row is served again.
+      const base = generateTestCorpus(1)[0];
+      const mansfield = {
+        ...base,
+        id: "55555555-5555-4555-8555-555555555555",
+        title: "Sales Advisor",
+        company: "Mansfield Motors",
+        company_id: "co_mansfield",
+        location: "Mansfield, MA, United States",
+        category: "sales",
+        country_code: "US",
+        remote: false,
+        is_remote: false,
+        remote_scope: "onsite",
+      };
+      // A row the filter really does name, so a passing run proves the predicate admits rows and does not just drop
+      // everything the clause returned.
+      const sf = {
+        ...base,
+        id: "66666666-6666-4666-8666-666666666666",
+        title: "Frontend Developer",
+        company: "Bay Bridge Labs",
+        company_id: "co_baybridge",
+        location: "SF, CA, United States",
+        category: "engineering",
+        country_code: "US",
+        remote: false,
+        is_remote: false,
+        remote_scope: "onsite",
+      };
+      for (const row of [mansfield, sf]) {
+        state.tables.jobs.push(row);
+        state.tables.jobs_public.push(row);
+      }
+
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=50&location=sf&country_code=US", "tok-free-with-answers")
+      );
+      const raw = await res.clone().text();
+      expect(res.status, raw.slice(0, 400)).toBe(200);
+      const ids = (JSON.parse(raw).jobs || []).map((j: any) => j.id);
+      expect(ids, "Mansfield is not a San Francisco row").not.toContain(mansfield.id);
+      expect(ids, "the row the filter does name is still served").toContain(sf.id);
+    });
+
     it("Server-Timing names the phases to a resolved reader and gives everyone else one coarse total", async () => {
       // The phase names (strict, windowed, cheapprobe, poolcache, app, flags) describe how the route is built. A
       // resolved reader keeps them, because the perf lane measures through them walking as the QA account; an
@@ -1282,6 +1331,44 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
+    it("the deadline answer keeps a remote job whose location names a city, the same rule the pool applies", async () => {
+      // The cheap recent read is its own path with its own location filter, and it called the text predicate directly.
+      // That dropped a remote-flagged row whose location reads "Berlin, Germany" for a "remote" filter - the clause's
+      // remote.eq.true arm - which is the same defect the pool had, on the answer a reader gets when the pool is slow.
+      // Revert the fallback to locationMatchesFilter and this fails.
+      const berlin = {
+        ...generateTestCorpus(1)[0],
+        id: "77777777-7777-4777-8777-777777777777",
+        title: "Staff Data Engineer",
+        company: "Spree Labs",
+        company_id: "co_spree",
+        location: "Berlin, Germany",
+        remote: true,
+        is_remote: true,
+        remote_scope: "remote",
+        country_code: "DE",
+        posted_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      state.tables.jobs.push(berlin);
+      state.tables.jobs_public.push(berlin);
+      // The deadline path, not the pool-timeout one: the strict pool hangs, the response deadline fires, and the cheap
+      // recent read answers. That read is the one with its own location filter.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=remote", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const body = await res.json();
+        expect((body.jobs || []).map((j: any) => j.id), "the remote Berlin row is what the filter asked for").toContain(berlin.id);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
       }
     }, 25000);
 
