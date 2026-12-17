@@ -30,7 +30,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A missing secret is a setup gap, not a broken build. Skipping with a notice keeps the
       # board honest: a red X on every push to this path would train people to ignore red.
@@ -50,7 +50,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: steps.secrets.outputs.present == 'true'
         with:
           node-version: "22"

@@ -64,7 +64,7 @@ jobs:
       # silently hand new code both.
       - name: Run Claude Code
         id: claude
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23
         with:
           # Runs on the owner's existing Claude plan. The alternative is
           # anthropic_api_key, which bills a separate API account.

@@ -107,7 +107,7 @@ jobs:
 
       - name: Upload the audit CSV
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: company-industry-${{ inputs.mode }}
           path: company-industry-*.csv
