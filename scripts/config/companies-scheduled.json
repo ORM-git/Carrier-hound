@@ -6958,13 +6958,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-vest81",
-    "name": "Vest",
-    "type": "greenhouse",
-    "target": "vest81",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-wonderschool",
     "name": "Wonderschool",
     "type": "greenhouse",
@@ -62181,13 +62174,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-cloud-chamber-montreal",
-    "name": "Cloud Chamber Montreal",
-    "type": "greenhouse",
-    "target": "cloudchamberfr",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-dfm-development-services",
     "name": "DFM Development Services",
     "type": "greenhouse",
@@ -76976,13 +76962,6 @@
     "name": "Impinj",
     "type": "greenhouse",
     "target": "impinjexternal",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-extenteam-client-roles",
-    "name": "Extenteam Client Roles",
-    "type": "greenhouse",
-    "target": "extenteam",
     "enabled": true
   },
   {
@@ -109851,13 +109830,6 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-speechmatics",
-    "name": "Speechmatics",
-    "type": "greenhouse",
-    "target": "speechmatics",
-    "enabled": true
-  },
-  {
     "id": "greenhouse-taxrise",
     "name": "TaxRise",
     "type": "greenhouse",
@@ -112144,13 +112116,6 @@
     "name": "Orcrist Technologies",
     "type": "greenhouse",
     "target": "orcristtechnologies",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-ocrolus",
-    "name": "Ocrolus",
-    "type": "greenhouse",
-    "target": "ocrolusinc",
     "enabled": true
   },
   {
@@ -140158,13 +140123,6 @@
     "name": "Westernacher Consulting",
     "type": "greenhouse",
     "target": "westernacherconsulting",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-whitespace",
-    "name": "Whitespace",
-    "type": "greenhouse",
-    "target": "whitespace",
     "enabled": true
   },
   {
