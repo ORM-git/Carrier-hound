@@ -52,6 +52,47 @@ export const SEARCH_DEADLINE_ENV = "JOBS_SEARCH_RESPONSE_DEADLINE_MS";
 export const DEFAULT_RESPONSE_DEADLINE_MS = 6500;
 export const MIN_RESPONSE_DEADLINE_MS = 500;
 
+/**
+ * What it costs to format a page's rows and send the response, once the scan has stopped. Held back from the request
+ * deadline so a windowed scan that runs out of budget can still answer what it found instead of losing it to the
+ * wrapper's empty 503 (17 Dec, measured: the rows were found and thrown away at 6.6s).
+ */
+export const SEARCH_SEND_RESERVE_MS = 700;
+
+/**
+ * Query time the post-budget ladder's floor needs AFTER the windowed budget expires. Measured by the ladder work on
+ * 17-18 Dec; it is a separate number from the send cost because the floor will be tuned and the send will not.
+ */
+export const SEARCH_LADDER_FLOOR_MS = 1500;
+
+/**
+ * Held back from the request deadline for a windowed scan, in two named parts: the ladder's floor, then the send.
+ * Never one hardcoded total - a change to either part has to move the arithmetic with it, which is what the test pins.
+ */
+export const SEARCH_POST_BUDGET_RESERVE_MS = SEARCH_LADDER_FLOOR_MS;
+export const SEARCH_WINDOWED_RESERVE_MS = SEARCH_SEND_RESERVE_MS + SEARCH_POST_BUDGET_RESERVE_MS;
+
+/** Below this a windowed scan cannot do useful work, so a nearly-expired request keeps a floor and lets the wrapper answer. */
+export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
+
+/**
+ * The windowed search branch's budget: the configured budget, or whatever is left before the request deadline once the
+ * ladder floor and the send are held back - whichever is smaller. With the production numbers (configured 8000,
+ * deadline 6500) that is 6500 - 2200 = 4300ms, so the budget expires at 4.3s, the floor gets its 1.5s, the send gets
+ * its 0.7s, and the request still lands inside the deadline.
+ *
+ * A caller that passes no deadline (anything that is not the wrapped route) keeps the configured budget unchanged.
+ */
+export function resolveWindowedBudgetMs(
+  configuredBudgetMs: number,
+  deadlineAt: number | undefined,
+  now: number = Date.now(),
+): number {
+  if (typeof deadlineAt !== "number" || !Number.isFinite(deadlineAt)) return configuredBudgetMs;
+  const remaining = deadlineAt - now - SEARCH_WINDOWED_RESERVE_MS;
+  return Math.min(configuredBudgetMs, Math.max(SEARCH_WINDOWED_MIN_BUDGET_MS, remaining));
+}
+
 /** An unset, empty or unparsable override keeps the default: a bad env value must not remove the bound. */
 export function resolveResponseDeadlineMs(raw: string | undefined | null): number {
   const parsed = Number.parseInt(raw ?? "", 10);
