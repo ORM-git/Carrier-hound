@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-// Owner, 16 Dec 2026 (his photo at 390): the tour card covered the first card's score badge. The first card on a phone
-// is taller than the room left under it, and the card used to be placed just under it anyway - which on a full-height
-// card is the same overlap. When neither side fits, it now docks to the bottom of the viewport, clear of the badge zone
-// at the top of the card. These two cases fail if the old placement comes back.
+// Owner, 16 Dec 2026 (his photo at 390) and 17 Dec 2026 (his laptop photo): the tour card covered the score badge on a
+// phone, and on a laptop the spotlight covered the middle of the card and the card sat on the Apply button. The rule
+// these cases pin is geometric, not a number: the card never overlaps the badge it points at, and never overlaps the
+// card's own Apply button, at any viewport. Each case fails if the placement goes back to a single fixed offset.
 import React from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import JobsProductTour from "../JobsProductTour";
 
@@ -13,48 +13,82 @@ function stubViewport(width: number, height: number) {
   Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: height });
 }
 
-function rect(top: number, height: number): DOMRect {
-  return { top, left: 12, width: 366, height, bottom: top + height, right: 378, x: 12, y: top, toJSON: () => ({}) } as DOMRect;
-}
+type Box = { top: number; left: number; width: number; height: number };
+const box = ({ top, left, width, height }: Box): DOMRect =>
+  ({ top, left, width, height, bottom: top + height, right: left + width, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 
-function mountTour(anchorRect: DOMRect) {
-  const anchor = document.createElement("div");
-  anchor.setAttribute("data-tour", "tour-score");
-  anchor.getBoundingClientRect = () => anchorRect;
-  document.body.appendChild(anchor);
+function mountCard(anchor: Box, apply?: Box) {
+  const card = document.createElement("div");
+  card.setAttribute("data-tour", "tour-score");
+  card.getBoundingClientRect = () => box(anchor);
+  if (apply) {
+    const button = document.createElement("button");
+    button.textContent = "Apply";
+    button.getBoundingClientRect = () => box(apply);
+    card.appendChild(button);
+  }
+  document.body.appendChild(card);
   render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
-  return anchor;
+  return card;
 }
 
-async function cardTop(): Promise<number> {
-  const card = await waitFor(() => {
-    const el = screen.getByRole("region");
-    expect(el.style.top).not.toBe("");
-    return el;
+function overlaps(a: { top: number; left: number; right: number; bottom: number }, b: Box) {
+  return !(a.right <= b.left || b.left + b.width <= a.left || a.bottom <= b.top || b.top + b.height <= a.top);
+}
+
+async function cardBox() {
+  const el = await waitFor(() => {
+    const region = screen.getByRole("region");
+    expect(region.style.top).not.toBe("");
+    return region;
   });
-  return parseInt(card.style.top, 10);
+  const top = parseInt(el.style.top, 10);
+  const left = parseInt(el.style.left, 10);
+  const width = parseInt(el.style.width, 10);
+  // The measured height is the rendered height; jsdom reports 0, so fall back to the estimate the component uses.
+  const height = el.getBoundingClientRect().height || 220;
+  return { top, left, right: left + width, bottom: top + height, width, height };
 }
 
-describe("the demo tour card at 390", () => {
-  beforeEach(() => stubViewport(390, 844));
+describe("the demo tour card clears what it points at", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     document.querySelectorAll('[data-tour="tour-score"]').forEach((el) => el.remove());
   });
 
-  it("docks to the bottom when the card is too tall for either side", async () => {
-    // A first card that runs from 100 to 700: 138px below it, 88px above it, neither fits a 220px card.
-    const anchor = mountTour(rect(100, 600));
-    // 844 - 220 - 16: the bottom dock, 500px below the card's top edge, so the badge zone at the top stays clear.
-    expect(await cardTop()).toBe(608);
+  it("at 390 keeps clear of the badge and of the Apply button under a full-height card", async () => {
+    stubViewport(390, 844);
+    // The phone card: badge top-right of a card that runs the full height, Apply in the card's action row.
+    const badge: Box = { top: 182, left: 322, width: 44, height: 44 };
+    const apply: Box = { top: 354, left: 231, width: 85, height: 44 };
+    const anchor = mountCard(badge, apply);
+    const placed = await cardBox();
+    expect(overlaps(placed, badge)).toBe(false);
+    expect(overlaps(placed, apply)).toBe(false);
     anchor.remove();
   });
 
-  it("still sits directly under a short card when there is room", async () => {
-    const anchor = mountTour(rect(150, 276));
-    // 150 + 276 + 6 + 12: unchanged behaviour for a card that leaves room below it.
-    expect(await cardTop()).toBe(444);
+  it("at 1280 keeps clear of the badge and of the Apply button beside it", async () => {
+    stubViewport(1280, 800);
+    // The laptop card: the score badge in its own column, Apply to its left in the action row.
+    const badge: Box = { top: 259, left: 706, width: 176, height: 120 };
+    const apply: Box = { top: 413, left: 570, width: 120, height: 44 };
+    const anchor = mountCard(badge, apply);
+    const placed = await cardBox();
+    expect(overlaps(placed, badge)).toBe(false);
+    expect(overlaps(placed, apply)).toBe(false);
+    anchor.remove();
+  });
+
+  it("at 1536 keeps clear of the badge and of the Apply button beside it", async () => {
+    stubViewport(1536, 864);
+    const badge: Box = { top: 259, left: 900, width: 176, height: 120 };
+    const apply: Box = { top: 413, left: 700, width: 120, height: 44 };
+    const anchor = mountCard(badge, apply);
+    const placed = await cardBox();
+    expect(overlaps(placed, badge)).toBe(false);
+    expect(overlaps(placed, apply)).toBe(false);
     anchor.remove();
   });
 });

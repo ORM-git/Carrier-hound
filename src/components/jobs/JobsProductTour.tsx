@@ -92,6 +92,9 @@ export default function JobsProductTour({
   const onStepChangeRef = useRef<JobsProductTourProps["onStepChange"]>(onStepChange);
   onStepChangeRef.current = onStepChange;
   const [targetRect, setTargetRect] = useState<TargetRect | null>(null);
+  // The real height of the card, measured once it is on screen. Placement needs it: an estimate that is short by 40px
+  // puts the card on top of the thing it points at.
+  const [measuredCardHeight, setMeasuredCardHeight] = useState(0);
   const cardRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   /**
@@ -292,6 +295,15 @@ export default function JobsProductTour({
     };
   }, [isActive, updateTargetPosition]);
 
+  // Measure the rendered card so the placement below uses its height rather than an estimate.
+  useEffect(() => {
+    if (!isActive) return;
+    const el = cardRef.current;
+    if (!el) return;
+    const height = Math.round(el.getBoundingClientRect().height);
+    if (height > 0 && height !== measuredCardHeight) setMeasuredCardHeight(height);
+  }, [isActive, currentStepIndex, targetRect, measuredCardHeight, availableSteps.length]);
+
   // Keyboard navigation
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -332,9 +344,31 @@ export default function JobsProductTour({
   const padding = 6;
   const centred = Boolean(unanchoredStep);
 
+  // The card's own Apply button: the first step must never cover it. Found by walking up from the anchor to the nearest
+  // container that holds a visible "Apply", so the card needs no extra markup and a second Apply control anywhere else
+  // on the page is never treated as a blocker.
+  const avoidRects = (() => {
+    const anchorEl = findVisibleTarget(activeStep.anchorSelector);
+    if (!anchorEl) return [] as { top: number; left: number; right: number; bottom: number }[];
+    let scope: HTMLElement | null = anchorEl;
+    for (let depth = 0; depth < 6 && scope; depth += 1) {
+      const action = Array.from(scope.querySelectorAll("button, a")).find(
+        (el) => /^apply$/i.test((el.textContent || "").trim()) && isElementVisible(el)
+      );
+      if (action) {
+        const box = action.getBoundingClientRect();
+        return [{ top: box.top, left: box.left, right: box.right, bottom: box.bottom }];
+      }
+      scope = scope.parentElement;
+    }
+    return [];
+  })();
+
   // Viewport-aware card position calculation
   const cardWidth = Math.min(360, window.innerWidth - 32);
-  const cardHeight = 220; // approximate estimate
+  // The measured height when we have it: the estimate was 220 while the real card runs 219-260 depending on the
+  // step's copy, and a card placed with an estimate that is too small lands on the thing it is pointing at.
+  const cardHeight = measuredCardHeight || 220;
 
   let cardTop: number;
   let cardLeft: number;
@@ -343,24 +377,45 @@ export default function JobsProductTour({
     cardTop = Math.max(16, Math.round((window.innerHeight - cardHeight) / 2));
     cardLeft = Math.max(16, Math.round((window.innerWidth - cardWidth) / 2));
   } else {
-    const spaceBelow = window.innerHeight - (targetRect.top + targetRect.height + padding);
-    const spaceAbove = targetRect.top - 12;
-    const placeAbove = spaceBelow < cardHeight && spaceAbove >= cardHeight;
-    if (placeAbove) {
-      cardTop = Math.max(16, targetRect.top - cardHeight - 12);
-    } else if (spaceBelow >= cardHeight) {
-      cardTop = targetRect.top + targetRect.height + padding + 12;
-    } else {
-      // Owner, 16 Dec 2026 (his photo, at 390): the first card is taller than the room left under it, and the tour card
-      // used to land on top of that card - straight over the score badge the step is talking about. When neither side
-      // has room, dock the card to the bottom of the viewport, clear of the anchor, so the badge stays readable.
-      cardTop = Math.max(16, window.innerHeight - cardHeight - 16);
-    }
-    cardLeft = targetRect.left;
-    if (cardLeft + cardWidth > window.innerWidth - 16) {
-      cardLeft = window.innerWidth - cardWidth - 16;
-    }
-    if (cardLeft < 16) cardLeft = 16;
+    // Owner, 17 Dec 2026 (his laptop photo): the first step pointed at the score badge but the card sat on the Apply
+    // button, and on the widths where the card stacks the spotlight covered the middle of the card too. Both come from
+    // placing against one axis with a fixed offset. So the placement now walks a list of candidate spots around the
+    // anchor and takes the first that is inside the viewport AND clear of both the anchor and the card's Apply button.
+    // The anchor moves with the viewport, so a narrower or wider window moves the card rather than the target.
+    const margin = 16;
+    const gap = 12;
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const anchorBox = {
+      top: targetRect.top - padding,
+      left: targetRect.left - padding,
+      right: targetRect.left + targetRect.width + padding,
+      bottom: targetRect.top + targetRect.height + padding,
+    };
+    const blockers = [anchorBox, ...avoidRects];
+    const intersects = (a: typeof anchorBox, b: typeof anchorBox) =>
+      !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+    const clampLeft = (left: number) => Math.max(margin, Math.min(left, viewportWidth - cardWidth - margin));
+    const insideViewport = (top: number, left: number) =>
+      top >= margin && left >= margin && top + cardHeight <= viewportHeight - margin && left + cardWidth <= viewportWidth - margin;
+    const clearOf = (top: number, left: number) => {
+      const box = { top, left, right: left + cardWidth, bottom: top + cardHeight };
+      return !blockers.some((blocker) => intersects(box, blocker));
+    };
+    const candidates = [
+      { top: anchorBox.bottom + gap, left: clampLeft(targetRect.left) }, // under the anchor, its left edge
+      { top: anchorBox.top - cardHeight - gap, left: clampLeft(targetRect.left) }, // over it
+      { top: anchorBox.top, left: clampLeft(anchorBox.right + gap) }, // beside it, right
+      { top: anchorBox.top, left: clampLeft(anchorBox.left - cardWidth - gap) }, // beside it, left
+      { top: viewportHeight - cardHeight - margin, left: clampLeft(targetRect.left) }, // docked to the bottom
+      { top: margin, left: clampLeft(targetRect.left) }, // docked to the top
+    ];
+    const chosen =
+      candidates.find((candidate) => insideViewport(candidate.top, candidate.left) && clearOf(candidate.top, candidate.left)) ??
+      candidates.find((candidate) => insideViewport(candidate.top, candidate.left)) ??
+      { top: margin, left: clampLeft(targetRect.left) };
+    cardTop = Math.round(chosen.top);
+    cardLeft = Math.round(chosen.left);
   }
 
   return (
