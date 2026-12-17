@@ -247,3 +247,47 @@ describe("a list that has honestly ended", () => {
     expect(screen.queryByRole("button", { name: /Load More/i })).toBeNull();
   }, 60000);
 });
+
+
+// Owner, 17 Dec, via main: the server's half of "a page that served nothing hands back no cursor" is only
+// actionable because the client keeps the last cursor that produced rows and restores it before the next ask
+// (page.tsx: `if (!cursorRef.current && lastGoodCursorRef.current)`, with every server-issued cursor stored as
+// last-good). If that restore ever goes away, a rows-free answer that still promises more becomes the 16 Dec bug
+// again - a promise with nothing to ask with - and the route tests would not notice, because the route is behaving
+// correctly. This pins the client half.
+describe("a rows-free answer that still promises more", () => {
+  it("asks again with the last cursor that produced rows, not with none and not from page one", async () => {
+    const sent: Array<string | undefined> = [];
+    let call = 0;
+    h.transport = async ({ cursor }: any) => {
+      call += 1;
+      sent.push(cursor);
+      if (call === 1) return { ...page(jobs(range(1, 25)), true), nextCursor: "c1" };
+      // A read that served nothing and handed no cursor: the page's own cursor is cleared, and the client has to fall
+      // back on the last cursor that produced rows rather than restarting from page one.
+      return { jobs: [], totalCount: null, hasNextPage: false, nextCursor: null };
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    expect(cards()).toBeGreaterThan(0);
+
+    // One gesture spends the rows-free page; the page now holds no cursor of its own.
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    await flush(20);
+    await idle();
+    expect(sent.length).toBeGreaterThanOrEqual(2);
+
+    // The reader asks again. The ask has to carry the cursor that produced rows.
+    const control = screen.getByRole("button", { name: /Load More|Retry/i });
+    await act(async () => { fireEvent.click(control); });
+    await flush(20);
+    await idle();
+
+    expect(sent[sent.length - 1], "the next ask must reuse the last cursor that produced rows").toBe("c1");
+  }, 60000);
+});

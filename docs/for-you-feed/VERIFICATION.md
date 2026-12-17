@@ -38,3 +38,16 @@ The 17:08 correction supersedes the ellipse interpretation. Direct inspection of
 Attached side-by-side comparisons normalize the original and fixture crops for inspection. Fixture-only 38% matches the source screenshot for the comparison, not a production score. Full viewport evidence is 390 and 1440 CSS px. Reference color intentionally changed from green to blue as requested. Screenshot font rasterization is not pixel-identical across source and fixture devices.
 
 Typecheck and 2 ring tests pass. Native fresh-input/no-normal-button checks repeat at 360/390/768/1440. No merge performed.
+
+## Live walk, 17 Dec (build 32a3acfe9ca4, commit 1aa1e8e7)
+
+How to measure the feed without measuring the harness, because one wrong method cost a day:
+
+- Read the build first, with a cache-buster: `/api/version?cb=<epoch>`. Plain `/api/version` caches and gives two readers different answers.
+- Sign in with a test account, never the owner's.
+- A gesture is a real input event: an `End` / `PageDown` key press or a wheel turn. A programmatic scroll-to-bottom produces no wheel or key event, so it reads exactly like a stuck feed: cards frozen, `hasNextPage` true, a live cursor, zero requests. Two walks on 17 Dec disagreed only because of this.
+- Record per response: page, rows, `hasNextPage`, cursor present, `degraded`, `degradedRead`, `relaxed`.
+
+Measured that way on the Mumbai filter, Free signed-in, desktop 1280x720: 417 cards over 19 responses, pages 4-22, every response HTTP 200. Pages 4-15 served 25 rows each with `hasNextPage` true and a cursor; page 16 served 6; the rung gave way from page 17 (`other_countries`); page 22 served 17 rows with `hasNextPage` false and no cursor. An honest end, and the first this surface has had.
+
+Two shapes to watch for, both seen in the same session: a response that serves nothing while promising more (fixed: a page that served nothing hands back no cursor), and a tail control still offered after the list has ended (fixed: no Load More once an answer served rows and said there is no next page).
