@@ -784,7 +784,7 @@ describe("owner 15 Dec: one rung per batch, and the rung rides in the cursor", (
 // This coverage moved here from route.test.ts, whose Supabase stand-in does not apply a keyset, so a cursor page there
 // cannot show whether the walk advanced.
 describe("a rung read that does not answer", () => {
-  it("says which read did not answer, and hands back the position it was given so the press can be a retry", async () => {
+  it("says which read did not answer, and hands back no cursor so the press retries the position it already holds", async () => {
     // Owner, 14 Dec: the chain must not shorten because a read was slow - but owner, 15 Dec, a page that served nothing
     // is the end of the list, not a cursor the client cannot tell from a new one. The rung read is what decides whether
     // the list goes on now that the all-filters-dropped fill is gone, so its failure is tested here: the body says the
@@ -817,13 +817,12 @@ describe("a rung read that does not answer", () => {
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
-    const handedBack = parseFeedTailCursor(failed.nextCursor)!;
-    const given = parseFeedTailCursor(cursor)!;
-    expect(handedBack.rung).toBe("category");
-    expect({ at: handedBack.at, id: handedBack.id }).toEqual({ at: given.at, id: given.id });
-    // And that position is usable: the same cursor, once the read answers, serves the rung.
-    const withHandedBack = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(failed.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
-    expect(withHandedBack.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
+    // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand back the cursor it was
+    // given - the same rung at the same anchor, byte for byte - and following it re-served 25 rows the reader already
+    // had while promising more. A cursor the caller cannot tell from the one it sent is not a way forward, so a page
+    // that served nothing hands back no cursor at all. Nothing is lost: the client keeps the cursor it sent and its
+    // Retry asks again from that position, and the answer still names the read that failed.
+    expect(failed.nextCursor).toBeUndefined();
     // The rows are still there for the next load: a fresh request from the first cursor serves the rung.
     const again = await (await GET(new Request(`${url}&cursor=${encodeURIComponent(cursor)}`, { headers: { Authorization: "Bearer tok-free" } }))).json();
     expect(again.jobs.map((j: any) => j.id)).toEqual([UID(3), UID(4)]);
@@ -1007,10 +1006,13 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs).toHaveLength(0);
     // A read that did not answer is not evidence of the end.
     expect(body.hasNextPage).toBe(true);
-    // This page already hands the reader's cursor back, which is the pre-existing treatment for a failed filling read
-    // (tailFailed is in the same exemption). Pinned so the 16 Dec change is visibly a widening of an existing rule rather
-    // than a new one: before it, a continuation timeout was the only failed read that LOST the cursor.
-    expect(body.nextCursor).toBeTruthy();
+    // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand the reader's own cursor
+    // back, on the 16 Dec reasoning that a retry at the same position is not a repeat. The live walk showed what that
+    // costs - the client read the handed-back cursor as the next page, got 25 rows it already had, deduped them to
+    // nothing and re-issued the same anchor. A cursor the caller cannot tell from the one it sent is not a way forward,
+    // so a page that served nothing hands back none; the client keeps the cursor it sent and its Retry asks from there.
+    // hasNextPage stays true above: the promise is about the list, the cursor is about this page.
+    expect(body.nextCursor).toBeUndefined();
   });
 
   it("a genuinely exhausted pool still ends cleanly, with the end state the page already has", async () => {
@@ -1053,12 +1055,8 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
-    // Owner, 17 Dec: a page that served nothing hands its own position back, so the promise hasNextPage makes can be
-    // acted on. It is the same rung at the same anchor, which is a retry and not a repeat - nothing was served.
-    const given = parseFeedTailCursor(cursor)!;
-    const back = parseFeedTailCursor(failed.nextCursor)!;
-    expect(back.rung).toBe(given.rung ?? "category");
-    expect({ at: back.at, id: back.id }).toEqual({ at: given.at, id: given.id });
+    // Same rule as the case above: a page that served nothing hands back no cursor.
+    expect(failed.nextCursor).toBeUndefined();
   });
 
 

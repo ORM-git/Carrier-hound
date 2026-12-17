@@ -3048,26 +3048,18 @@ async function getHandler(
               // list, with the same answer the working case gives when the pool runs out: no cursor, hasNextPage false.
               const lastServedHere = paginatedJobs[paginatedJobs.length - 1];
               const last = lastServedHere;
-              // Owner, 17 Dec, via main: a rung read that did not answer served nothing, so there is no row to anchor a
-              // cursor on - but the position the next request needs is the one THIS request was given, and handing it
-              // back is a retry, not the echo the 15 Dec note rejects. That objection was to echoing after SERVING rows,
-              // where the client cannot tell "same position" from "next page"; here nothing was served, and the answer
-              // already promises hasNextPage true, which without a cursor is a promise the caller cannot act on.
-              if (!last && rungReadFailed && rungWalkNext && feedCursor) {
-                return {
-                  nextCursor: await signFeedTailCursor(
-                    {
-                      at: feedCursor.at,
-                      id: String(feedCursor.id),
-                      rung: rungWalkNext,
-                      // The anchor belongs to the rung it was minted for: the walk may have stepped past dry rungs before
-                      // the one that failed, and a rung that has not been entered starts at its top.
-                      rungAnchor: rungWalkNext === cursorRung ? cursorRungAnchor : null,
-                    },
-                    cursorSecret,
-                  ),
-                };
-              }
+              // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: a rung read that did not answer served
+              // nothing, and the position it handed back was the one it was given - the same rung at the same anchor,
+              // byte for byte. Following it re-served 25 rows the reader already had and re-issued the same anchor, so
+              // the promise "there is more" came with nothing to make progress with. A cursor the caller cannot tell
+              // from the one it sent is not a retry, whatever the branch intends.
+              //
+              // The rule this file already applies twice (the terminal branch above, and the tail branch above that) is
+              // the one that holds: a page that served nothing hands back no cursor. Nothing is lost - the client keeps
+              // the cursor it sent (page.tsx lastGoodCursorRef) and its Retry asks again from that position, which is
+              // the same retry this branch wanted, made by the reader instead of by an indistinguishable echo. The
+              // answer still names the read that failed (degraded + degradedRead) and still says hasNextPage true,
+              // because a read that did not answer is not evidence that the list ended (owner, 15 Dec).
               if (!last) return {};
               // Owner, 16 Dec, via main: a page served by a rung advances the RUNG's own anchor, not the reader's. A
               // relaxed batch can be newer than the last strict row, so judging it by the strict rule would call a
