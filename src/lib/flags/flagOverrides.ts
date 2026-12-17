@@ -56,6 +56,31 @@ export function _resetFlagOverridesCache(): void {
   sharedClient = undefined;
 }
 
+/**
+ * Called by the admin write path after a row changes, so the shared copy cannot outlive the change.
+ *
+ * Deletes the shared key rather than writing the new map into it: the next reader then goes to the table, which is the
+ * only copy that cannot be wrong, and a malformed or partial write cannot be cached as truth.
+ *
+ * Returns what happened rather than swallowing it. `enabled: false` means no shared backend is configured (the Noop
+ * adapter), so there is nothing to invalidate and nothing can be stale. `ok: false` with `enabled: true` means the
+ * delete failed: the stale shared copy can then serve for up to FLAG_OVERRIDES_REDIS_TTL_S, which for a PAUSE is the
+ * unsafe direction, so the admin response reports it instead of letting the operator believe the switch landed.
+ */
+export async function invalidateFlagOverridesShared(): Promise<{ ok: boolean; enabled: boolean }> {
+  // The writing isolate drops its own copy first, so a local read right after the write cannot serve the old value.
+  cache = null;
+  inflight = null;
+  const redis = getRedis();
+  if (!redis.isEnabled()) return { ok: true, enabled: false };
+  try {
+    const deleted = await redis.del(FLAG_OVERRIDES_REDIS_KEY);
+    return { ok: deleted, enabled: true };
+  } catch {
+    return { ok: false, enabled: true };
+  }
+}
+
 export function isRuntimeFlag(flag: string): boolean {
   return RUNTIME_FLAG_NAMES.includes(flag);
 }
@@ -116,12 +141,18 @@ function defaultClient(): any {
  * not one the Cache API reliably stores. A separate store with an explicit key has neither problem, and a test that
  * measured "the first entry in the cache" is what made the collision visible.
  *
- * The 30s TTL is the ceiling the per-isolate cache already had, so a kill switch still takes effect inside the same
- * window it always did. A miss, a malformed entry, a disabled adapter or any error falls through to the database
- * read: this is a shortcut, never an assumption, and it can never report "not paused" for rows nobody read.
+ * The 300s TTL is NOT the staleness ceiling: the per-isolate cache (FLAG_OVERRIDES_CACHE_MS = 30s) is, and it is
+ * unchanged. The shared copy exists only to keep a COLD isolate off the database, so its TTL should be long, and the
+ * admin write path deletes it on every change (invalidateFlagOverridesShared below). The old 30s TTL made the shared
+ * copy expire as often as the local one, so a cold isolate paid a Redis miss plus a database read plus a SET for a
+ * value that changes almost never: measured live 17 Dec, 9 of 30 requests paid 247-1152ms in the `flags` mark.
+ * If the delete on the write path fails, the stale shared copy can serve for up to this TTL, so the admin answer says
+ * whether the invalidation landed instead of assuming it.
+ * A miss, a malformed entry, a disabled adapter or any error falls through to the database read: this is a shortcut,
+ * never an assumption, and it can never report "not paused" for rows nobody read.
  */
 export const FLAG_OVERRIDES_REDIS_KEY = "cm:flags:overrides:v1";
-const FLAG_OVERRIDES_REDIS_TTL_S = 30;
+export const FLAG_OVERRIDES_REDIS_TTL_S = 300;
 
 async function readOverridesFromSharedCache(): Promise<Map<string, boolean> | null> {
   try {
