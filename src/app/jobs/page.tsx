@@ -2889,8 +2889,11 @@ function JobsPageInner() {
       waited_ms: Math.max(0, Date.now() - feedRequestStartedAt),
     });
   }, [isDegraded, noticeReason, feedFailureReason, feedRequestStartedAt]);
+  // The skeleton stands in for a page that has not arrived, not for a continuation: with zero rows and a continuation
+  // in flight the empty state renders with its sentence and Reset, because "we are fetching more" is not an answer to
+  // a column that is empty (17 Dec). Loading the first page still shows the skeleton.
   const awaitingFirstRows =
-    displayedJobs.length === 0 && !isDegraded && canLoadMore && (loadingJobs || loadingMore);
+    displayedJobs.length === 0 && !isDegraded && canLoadMore && loadingJobs;
   // A stall the gate deadlines cannot see: the page-1 call can hang, and a hung fetch leaves no resource-timing
   // entry, so the page looks exactly like one that is still loading. Measured on a signed-in profile 11 Dec, the
   // first card landed at 10.4s and at 22.0s, so the ceiling sits above that band and a slow page still paints.
@@ -3726,6 +3729,17 @@ function JobsPageInner() {
   const emptyStateFilterNames = {
     location: (badgeFilterValues.location || "").trim() || undefined,
   };
+  /* The one sentence both zero-row surfaces say about the filters. The degraded card needs it too (17 Dec): "we could
+     not read your city" must never be dressed as "your city has no jobs", so it states the filters and the way out
+     alongside its own failure sentence. */
+  const emptyStateAdviceText = emptyStateAdvice(
+    [
+      // The keyword is not a filter group the count sees, so it is named here.
+      ...(debouncedSearch.trim() ? ["search keyword"] : []),
+      ...activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }),
+    ],
+    { names: emptyStateFilterNames }
+  );
 
   /* A pool timeout that composed to nothing is not a fault, and a Retry cannot fix it: the same filters spend the same
      budget and fail the same way. It gets the truthful sentence and the control that changes the answer - but only
@@ -4254,6 +4268,13 @@ function JobsPageInner() {
                           : feedFailureSentence(feedFailureReason, "card", { retryInSeconds: feedRetryWaitSeconds }) ??
                             "We encountered a temporary issue querying the jobs directory. Please try again."}
                       </p>
+                      {hasActiveFilters && (
+                        /* What the reader's own filters are, beside the failure: a degraded answer is not evidence that
+                           the city has no jobs, and the two must not read as one claim. */
+                        <p className="text-xs text-[#475569] max-w-sm mx-auto" data-testid="feed-degraded-advice">
+                          {emptyStateAdviceText}
+                        </p>
+                      )}
                       <div className="pt-2">
                         {poolTimeoutNoRetry ? (
                           /* The empty state's own Reset control, unchanged, in the slot the Retry would have used:
@@ -4283,9 +4304,13 @@ function JobsPageInner() {
                         )}
                       </div>
                     </div>
-                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadingMore || loadMoreError || autoLoadPaused)) ? (
-                    /* With zero cards but a running, failed or paused continuation, the list branch below renders
-                       its tail (loading, Retry or Load More) instead of an empty state that would hide recovery. */
+                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadMoreError || autoLoadPaused)) ? (
+                    /* Zero rows says something in every state where nothing else does (17 Dec). The old suppression
+                       covered every continuation, including one merely in flight - and the tail renders under cards,
+                       so a column with no cards and a continuation running showed nothing at all: no sentence, no
+                       control. It now covers only the states where the tail really does render recovery, a failed or
+                       paused continuation, because there the reason there are no rows is the failure or the pause and
+                       "no positions match your active filters" would be false. */
                     /* Empty state distinguishing no saved vs filtered vs no applied */
                     <div className="bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-6 sm:p-14 text-center space-y-3 shadow-none">
                       <div className="w-12 h-12 rounded-full bg-[#F1F5F9] text-[#475569] flex items-center justify-center mx-auto">
@@ -4326,11 +4351,7 @@ function JobsPageInner() {
                             ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
-                          ? emptyStateAdvice([
-                              // The keyword is not a filter group the count sees, so it is named here.
-                              ...(debouncedSearch.trim() ? ["search keyword"] : []),
-                              ...activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }),
-                            ], { names: emptyStateFilterNames })
+                          ? emptyStateAdviceText
                           : savedNarrowingActive
                           ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
                           : "We refresh verified career site postings regularly. Try checking back shortly."}
