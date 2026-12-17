@@ -1829,10 +1829,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // One read of job_descriptions for the ids on this page, before anything reads a row: the payload's description
     // field, the experience chip, the Pro keywords and the score all derive from the same row object, so hydrating it
-    // once here is what makes search answer the way the pro route answers. Pro only, for the same reason as the single
-    // branch: a non-Pro payload masks description to "", so the read would be cost without benefit. Free search keeps
-    // exactly today's speed.
-    if (isPro && Array.isArray(rows) && rows.length > 0) {
+    // once here is what makes search answer the way the pro route answers.
+    // Pro and any reader whose card prints a number (scoreReadsSkills), the same population the single-id branch
+    // hydrates for at its readsScoreInputs gate: the score reads the posting's text, jobs.description is empty for
+    // almost every row, and without this a Free reader with a resume was scored over an empty description on the card
+    // and over the real text in the detail. Measured before this line: 2 of 50 rows still disagreed after the skills
+    // column landed (build ac2a81ec61c1), and the two score revisions differed in the description value.
+    // Guests and readers with no resume signals still skip it: their payload masks the description and their card
+    // prints no number, so the read would be cost without benefit.
+    if ((isPro || scoreReadsSkills) && Array.isArray(rows) && rows.length > 0) {
       const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
       for (const r of rows as any[]) {
         r.description = resolveDescription(r.description, pageDescMap.get(r.id));
