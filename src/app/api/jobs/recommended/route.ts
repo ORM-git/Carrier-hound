@@ -1405,6 +1405,12 @@ async function getHandler(
     const timingHeaderValue = (builderMs: number) =>
       timingReader ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ") : `total;dur=${Math.round(builderMs)}`;
     let poolDegraded = false;
+    // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
+    // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
+    // reason is that request's. The answer states which, in a header of its own rather than in Server-Timing, because
+    // Server-Timing is coarse for a reader whose session did not resolve and the report has to work for that reader
+    // too. `fresh` is the default for any reason this request decided, so only the cached serve sets anything.
+    let degradedSource: "cache" | "fresh" | null = null;
     // Owner, 11 Dec: which path served the rows, or null for a healthy answer. This is the value the response
     // repeats in `degraded` and in x-cm-degraded, so how often each fallback runs is measurable from logs.
     let degradedReason: string | null = null;
@@ -1597,6 +1603,7 @@ async function getHandler(
       poolCacheState = "hit";
       poolDegraded = true;
       degradedReason = "pool-timeout";
+      degradedSource = "cache";
       serverTiming.push(`pooldegradedcache;dur=${Date.now() - poolCacheStart}`);
       poolOutcome = { kind: "ok", result: { data: cachedDegradedRows, error: null } };
     } else {
@@ -3252,6 +3259,10 @@ async function getHandler(
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
+      // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
+      // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
+      // to be able to say the degradation was not its own.
+      ...(degradedReason ? { "x-cm-degraded-source": degradedSource ?? "fresh" } : {}),
       ...(fallbackWindowDays ? { "x-cm-windowed": String(fallbackWindowDays) } : {}),
       "Server-Timing": timingHeaderValue(Date.now() - strictStart),
     } });

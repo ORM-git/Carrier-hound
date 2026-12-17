@@ -10,6 +10,8 @@ export function reportNonDeadlineDegradedAnswer(res: {
   jobs?: unknown[];
   degradedReason?: string | null;
   serverTiming?: string | null;
+  /** The server's own statement of which serve this was, from `x-cm-degraded-source`. */
+  degradedSource?: "cache" | "fresh" | null;
 }) {
   const rows = res.jobs?.length ?? 0;
   if (!res.isDegraded || rows === 0) return;
@@ -35,7 +37,11 @@ export function reportNonDeadlineDegradedAnswer(res: {
   const timing = res.serverTiming ?? "";
   const poolCache = /(?:^|,\s*)poolcache;dur=\d+;desc="([^"]+)"/.exec(timing)?.[1] ?? "?";
   const servedFromDegradedCache = /(?:^|,\s*)pooldegradedcache;dur=\d+/.test(timing);
-  const src = servedFromDegradedCache ? "cache" : poolCache === "?" ? "?" : "fresh";
+  // The answer's own statement wins (owner, 17 Dec). It is the only signal that survives for a reader whose session did
+  // not resolve, because that reader's Server-Timing is one coarse total and carries no phase marks at all - so the
+  // marks below could only ever say "?" for exactly the guests who get served from the cached degraded pool.
+  const stated = res.degradedSource === "cache" || res.degradedSource === "fresh" ? res.degradedSource : null;
+  const src = stated ?? (servedFromDegradedCache ? "cache" : poolCache === "?" ? "?" : "fresh");
   // A cached serve is not a new condition: the overrun it reports already happened, on another request, and firing
   // again here is what made one real timeout look like a repeating one. Only a serve that read the pool reports.
   if (src === "cache") return;

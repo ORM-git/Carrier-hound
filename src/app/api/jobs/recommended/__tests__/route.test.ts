@@ -21,6 +21,10 @@ vi.mock("@/lib/jobs/ladderTailRead", () => ({
   readLadderTail: (run: () => Promise<unknown>) => { tailRead.calls += 1; return tailRead.fail ? Promise.resolve({ kind: "timeout" }) : run(); },
 }));
 
+// The degraded-serve report is exercised end to end in the cached-degraded case at the end of this file; the reporter
+// is a spy so that case asserts on the report rather than on telemetry.
+vi.mock("@/components/monitoring/GlobalErrorReporter", () => ({ reportClientError: vi.fn() }));
+
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
   tables: {} as Record<string, any[]>,
@@ -5085,3 +5089,133 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     vi.useRealTimers();
   }
 }, 30000);
+
+// Owner, 17 Dec: a cached degraded pool is served back for up to a minute, so one real overrun was reported once per
+// serve, each naming a fresh pool timeout with the cost of a cache read. The answer now says which serve it was in a
+// header of its own, because the Server-Timing marks that used to carry that fact never reach a reader whose session
+// did not resolve - so the guest served from that entry, which is most of the traffic, could only ever say "unknown".
+// This is the whole test: the same cached degraded entry answered to a guest and to a signed-in reader, and neither
+// reports.
+describe("a cached degraded pool, for a guest and for a signed-in reader", () => {
+  const entries = new Map<string, string>();
+  const fakeCache = {
+    match: async (r: Request) => {
+      const body = entries.get(r.url);
+      return body === undefined ? undefined : new Response(body, { headers: { "content-type": "application/json" } });
+    },
+    put: async (r: Request, res: Response) => { entries.set(r.url, await res.text()); },
+  };
+
+  beforeEach(() => {
+    entries.clear();
+    (globalThis as any).caches = { default: fakeCache };
+  });
+  afterEach(() => {
+    delete (globalThis as any).caches;
+  });
+
+  /** Leave exactly this reader's `:degraded` pool entry in the cache, so the next request with this reader's key takes
+   *  the cached-degraded branch. A request that degrades writes that entry itself; a healthy one is moved to its
+   *  `:degraded` twin. Either way the entry is the one a real timed-out request would have written. */
+  async function seedCachedDegradedEntry(url: string, token?: string) {
+    await recommendedRoute(token ? req(url, token) : new Request(url));
+    const isDegradedKey = (k: string) => decodeURIComponent(k).includes(":degraded");
+    const poolKeys = [...entries.keys()].filter((k) => decodeURIComponent(k).includes("feedpool"));
+    for (const k of poolKeys) if (isDegradedKey(k)) return; // this request degraded and wrote the entry itself
+    const healthy = poolKeys[0];
+    expect(healthy, `a pool entry was written for this reader; wrote: ${[...entries.keys()].join(" | ")}`).toBeTruthy();
+    const u = new URL(healthy!);
+    const name = decodeURIComponent(u.pathname.replace("/__edge-cache/", ""));
+    entries.set(`${u.origin}/__edge-cache/${encodeURIComponent(name + ":degraded")}`, entries.get(healthy!)!);
+    entries.delete(healthy!);
+  }
+
+  /** What the page does with an answer: the service reads the header, the report decides from it. */
+  async function answerAndReport(res: Response) {
+    const body: any = await res.json();
+    const { degradedSourceFromHeader } = await import("@/lib/jobs/service");
+    const { reportNonDeadlineDegradedAnswer } = await import("@/app/jobs/degradedServeReport");
+    const { reportClientError } = await import("@/components/monitoring/GlobalErrorReporter");
+    vi.mocked(reportClientError).mockClear();
+    reportNonDeadlineDegradedAnswer({
+      isDegraded: Boolean(body.degraded),
+      jobs: body.jobs,
+      degradedReason: body.degraded,
+      serverTiming: res.headers.get("server-timing"),
+      degradedSource: degradedSourceFromHeader(res.headers.get("x-cm-degraded-source")),
+    });
+    return { body, reported: vi.mocked(reportClientError).mock.calls.length };
+  }
+
+  it("tells both readers the degradation came from the cache, and neither reports", async () => {
+    const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+
+    // Guest: no Authorization at all, so the answer's Server-Timing is one coarse total and carries no phase marks.
+    await seedCachedDegradedEntry(url);
+    const guest = await recommendedRoute(new Request(url));
+    expect(guest.status).toBe(200);
+    expect(guest.headers.get("x-cm-degraded")).toBe("pool-timeout");
+    expect(guest.headers.get("x-cm-degraded-source")).toBe("cache");
+    expect(guest.headers.get("server-timing") || "").toMatch(/^total;dur=\d+$/);
+    const guestAnswer = await answerAndReport(guest);
+    expect(guestAnswer.body.jobs.length).toBeGreaterThan(0);
+    expect(guestAnswer.body.degraded).toBe("pool-timeout");
+    expect(guestAnswer.reported, "a cached serve is not a new condition, for a guest either").toBe(0);
+
+    // Signed in: the same entry, the same answer, and the same statement, with the phase marks present.
+    await seedCachedDegradedEntry(url, "tok-user-no-answers");
+    const signedIn = await recommendedRoute(req(url, "tok-user-no-answers"));
+    expect(signedIn.status).toBe(200);
+    expect(signedIn.headers.get("x-cm-degraded")).toBe("pool-timeout");
+    expect(signedIn.headers.get("x-cm-degraded-source")).toBe("cache");
+    expect(signedIn.headers.get("server-timing") || "").toContain("pooldegradedcache;dur=");
+    const signedInAnswer = await answerAndReport(signedIn);
+    expect(signedInAnswer.body.jobs.length).toBeGreaterThan(0);
+    expect(signedInAnswer.reported, "a cached serve is not a new condition").toBe(0);
+  }, 30000);
+
+  it("trusts only the two values the route writes, and treats anything else as not stated", async () => {
+    const { degradedSourceFromHeader } = await import("@/lib/jobs/service");
+    expect(degradedSourceFromHeader("cache")).toBe("cache");
+    expect(degradedSourceFromHeader("fresh")).toBe("fresh");
+    expect(degradedSourceFromHeader("CACHE")).toBeNull();
+    expect(degradedSourceFromHeader("")).toBeNull();
+    expect(degradedSourceFromHeader(null)).toBeNull();
+  });
+
+  it("the service carries the answer's own statement through to the report", async () => {
+    // The header is only useful if it survives the parse a reader's browser does, and that parse is what the report
+    // reads. A canned degraded answer is enough: this asserts the carry, not the route.
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn(async () => new Response(
+      JSON.stringify({ jobs: [{ id: "j1", title: "Marketing Manager", company: "Acme" }], degraded: "pool-timeout", totalCount: null }),
+      { status: 200, headers: { "content-type": "application/json", "x-cm-degraded": "pool-timeout", "x-cm-degraded-source": "cache", "server-timing": "total;dur=6" } },
+    ));
+    try {
+      const { getLiveJobs } = await import("@/lib/jobs/service");
+      const res: any = await getLiveJobs({ baseUrl: "http://localhost", sortBy: "match", page: 1, pageSize: 25, candidate: null, preferences: null } as any);
+      expect(res.isDegraded).toBe(true);
+      expect(res.degradedSource).toBe("cache");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  it("still reports a degraded answer this request decided for itself", async () => {
+    // The same two readers, a pool entry that is NOT degraded: a real timeout path reports, so the silence above is
+    // the cached serve and not a report that never fires.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
+    try {
+      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+      let seen = 0;
+      state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
+      const res = await recommendedRoute(new Request(url));
+      const answer = await answerAndReport(res);
+      expect(res.headers.get("x-cm-degraded-source") ?? "fresh").not.toBe("cache");
+      expect(answer.reported, "a fresh degradation still reports").toBe(1);
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      state.hangWhen = null;
+    }
+  }, 30000);
+});

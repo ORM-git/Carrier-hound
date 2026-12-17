@@ -264,6 +264,13 @@ export interface GetJobsResult {
    * the header itself is; absent on healthy answers.
    */
   serverTiming?: string | null;
+  /**
+   * Whether this answer's degradation was decided by this request or inherited from a cached degraded pool
+   * (`x-cm-degraded-source`, owner 17 Dec). A cached serve reports nothing: the overrun it names already happened, on
+   * another request. The answer states it, rather than the client inferring it from Server-Timing marks that a reader
+   * without a resolved session never receives.
+   */
+  degradedSource?: "cache" | "fresh" | null;
   error?: string | null;
   /**
    * Why the request failed, when the route named the read that failed: the company constraints and the
@@ -499,6 +506,15 @@ async function readErrorField(res: Response): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The server's own statement of which serve a degraded answer was (`x-cm-degraded-source`, owner 17 Dec). Only the two
+ * values the route writes are accepted: anything else - an older answer that predates the header, a proxy that dropped
+ * it - is null, which the report treats as "not stated" rather than as either answer.
+ */
+export function degradedSourceFromHeader(raw: string | null | undefined): "cache" | "fresh" | null {
+  return raw === "cache" || raw === "fresh" ? raw : null;
 }
 
 /** `Retry-After` as milliseconds, in either of its two legal forms (delta-seconds, or an HTTP-date). */
@@ -961,6 +977,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   degradedReason: typeof json.degraded === "string" ? json.degraded : degradedHeader || null,
                   // The marks ride along with the state they explain, and only with it.
                   serverTiming: recRes.headers.get("server-timing"),
+                  // And the server's own statement of which serve this was, which survives for a reader whose answer
+                  // carries no marks at all.
+                  degradedSource: degradedSourceFromHeader(recRes.headers.get("x-cm-degraded-source")),
                 }
               : {}),
             // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
