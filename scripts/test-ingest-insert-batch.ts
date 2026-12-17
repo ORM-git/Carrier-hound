@@ -56,6 +56,42 @@ function fakeClient(opts: { batch: Reply[]; single: (item: any) => Reply }) {
   return { client, log };
 }
 
+/**
+ * The same fake, plus the two writes the late-body fill makes: a `jobs.update` per row that needs a value, and the
+ * job_descriptions upsert. It records how many scoring_inputs writes happened and what the last one carried, so a
+ * test can tell "no write" from "a write of nothing".
+ */
+function fakeWithWrites(opts: { batch: Reply[]; single: () => Reply }) {
+  const log: any = { batchCalls: 0, singleCalls: 0, descriptions: 0, scoringWrites: 0, lastScoring: null as any };
+  const client = {
+    from(table: string) {
+      if (table === 'job_descriptions') {
+        return { upsert: async () => { log.descriptions++; return { error: null }; } };
+      }
+      return {
+        select: (_cols: string) => ({ in: async () => ({ data: [], error: null }) }),
+        update: (values: any) => ({
+          eq: async () => {
+            if (values && values.scoring_inputs) { log.scoringWrites++; log.lastScoring = values.scoring_inputs; }
+            return { error: null };
+          },
+        }),
+        insert: (_rows: any[]) => ({
+          select: (_cols: string) => ({
+            maybeSingle: async () => { log.singleCalls++; return opts.single(); },
+            then: (resolve: any, reject: any) => {
+              const reply = opts.batch[Math.min(log.batchCalls, opts.batch.length - 1)];
+              log.batchCalls++;
+              return Promise.resolve(reply).then(resolve, reject);
+            },
+          }),
+        }),
+      };
+    },
+  };
+  return { client, log };
+}
+
 const stats = (): any => ({ sourceName: 'fixture', inserted: 0, updated: 0, failed: 0, skipped: 0 });
 const items = (n: number) => Array.from({ length: n }, (_, i) => ({ source_job_id: `j${i + 1}`, title: 'Engineer' }));
 const stored = (n: number) => items(n).map((it, i) => ({ id: `id-${i + 1}`, source_job_id: it.source_job_id }));
@@ -103,6 +139,66 @@ async function main() {
   const noneStats = stats();
   await run(none.client, [], noneStats);
   check('an empty chunk issues no statement at all', none.log.batchCalls === 0 && none.log.singleCalls === 0, none.log);
+
+  // ---- 6. A body that arrives with the row but no value: derived at the description write ------------
+  // Owner, 17 Dec: two paylocity rows landed with bodies of 1,634 and 3,722 characters and scoring_inputs null,
+  // because the value is derived from the in-memory row and the gate refuses to derive from nothing. The row write
+  // is unchanged; the fill happens beside the description write, and only for rows that came back without a value.
+  const BODY = 'We are seeking a Bilingual Family Support Worker. The role requires a bachelor degree and at least ' +
+    '3 years of experience supporting families in a community setting, including intake and home visits.';
+  const shortBody = 'Short summary.';
+
+  const late = fakeWithWrites({
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: null }] }],
+    single: () => ({ data: { id: 'id-1', source_job_id: 'j1', scoring_inputs: null } }),
+  });
+  await insertNewJobs(
+    late.client,
+    [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, apply_url: 'u1' }],
+    stats(),
+    { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
+  );
+  check('a row with a body and no value gets one at the description write', late.log.scoringWrites === 1, late.log);
+  check('and the value it writes is the derived shape, not an empty object', !!late.log.lastScoring?.skills, late.log.lastScoring);
+
+  // ---- 7. A row that already has a value is not written again -----------------------------------------
+  const already = fakeWithWrites({
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: { v: 1, skills: ['x'], requiredYearsMin: 3 } }] }],
+    single: () => ({ error: null }),
+  });
+  await insertNewJobs(
+    already.client,
+    [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, apply_url: 'u2' }],
+    stats(),
+    { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j1', title: 'Bilingual Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
+  );
+  check('the common path - a row that already has a value - does no extra write at all', already.log.scoringWrites === 0, already.log);
+
+  // ---- 8. A body under the floor gets nothing: the gate is not loosened by this patch ------------------
+  const under = fakeWithWrites({
+    batch: [{ data: [{ id: 'id-1', source_job_id: 'j1', scoring_inputs: null }] }],
+    single: () => ({ error: null }),
+  });
+  await insertNewJobs(
+    under.client,
+    [{ source_job_id: 'j1', title: 'Internships', description: shortBody, apply_url: 'u3' }],
+    stats(),
+    { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j1', title: 'Internships', description: shortBody, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
+  );
+  check('a body under the 60-character floor is never derived from', under.log.scoringWrites === 0, under.log);
+
+  // ---- 9. The same fill on the single-row fallback path ------------------------------------------------
+  const single = fakeWithWrites({
+    batch: [{ error: TIMEOUT }, { error: TIMEOUT }],
+    single: () => ({ data: { id: 'id-9', source_job_id: 'j9', scoring_inputs: null } }),
+  });
+  await insertNewJobs(
+    single.client,
+    [{ source_job_id: 'j9', title: 'Family Support Worker', description: BODY, apply_url: 'u9' }],
+    stats(),
+    { hasJobDescriptionsTable: true, batchChunk: [{ source_job_id: 'j9', title: 'Family Support Worker', description: BODY, source: 'paylocity', category: 'other' } as any], retryDelayMs: 0 }
+  );
+  check('the row-by-row fallback fills the value too, not only the batch', single.log.scoringWrites === 1, single.log);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
