@@ -118,7 +118,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -212,7 +212,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const tAfterCache = Date.now();
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
+    const clientStartedAt = Date.now();
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
     const hasServiceKey = Boolean(
       getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
@@ -1232,6 +1234,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // the keeper). The floor has its own bound below, and it is not held to the loop's deadline either: at production
       // numbers the floor ends on exactly that instant (budget expiry + floor = deadline - send).
       const withScanSignal = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+      // Each statement in this branch, timed and recorded in order when the debug header asked for it. Without the header
+      // this is withDbTiming and nothing else (18 Dec).
+      let debugWindowSeq = 0;
+      const timedWindow = async (q: any) => {
+        if (!opts.debug) return withDbTiming(q);
+        const name = `window${++debugWindowSeq}`;
+        debugMark(opts.debug, `${name}_issued`);
+        const started = Date.now();
+        const value = await withDbTiming(q);
+        debugMark(opts.debug, `${name}_resolved`, Date.now() - started);
+        return value;
+      };
       // The floor read's own signal, started when the floor starts, so it is a bound on that read rather than a bound
       // that expired before the read existed. It is a controller rather than AbortSignal.timeout because it has to be
       // abortable: a read left running past the answer keeps the isolate busy, and that is the gap between an answer the
@@ -1277,7 +1291,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const countMode = isFirst ? initialCountMode : null;
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
-        let queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
+        let queryResult = await timedWindow(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
         // A named column the table does not have is the one way this select can be wrong, and it must not reach a
         // reader as an error. It runs before the FTS retry on purpose: isFtsUnsupportedError also matches an
         // undefined-column message, so letting that branch go first would spend the retry on the wrong hypothesis and
@@ -1287,12 +1301,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             error: queryResult.error.message || queryResult.error,
           });
           proSelectFellBack = true;
-          queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
+          queryResult = await timedWindow(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
         }
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
-          queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
+          queryResult = await timedWindow(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
         }
         if (
           isFirst &&
@@ -1306,7 +1320,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
         ) {
           log.warn("count query timed out (57014); falling back to estimated");
-          queryResult = await withDbTiming(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit)));
+          queryResult = await timedWindow(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit)));
         }
 
         if (queryResult.error && isRangePastEndError(queryResult.error)) {
@@ -1364,7 +1378,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               );
             }
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });
-            queryResult = await withDbTiming(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
+            queryResult = await timedWindow(budgetQuery(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
             if (!queryResult.error) { windowDaysApplied = days; break; }
             if (!isStatementTimeout(queryResult.error)) break;
           }
@@ -1388,6 +1402,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             searchBudgetMs,
             handlerDeadlineAt,
           });
+          debugMark(opts.debug, "handler_deadline");
           return handlerDeadlineResponse(Date.now() - handlerStartedAt);
         }
         if (queryResult.error) {
@@ -2361,7 +2376,7 @@ const isStatementTimeout = (e: any) =>
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
 export async function GET(req: Request) {
-  const response = await withSearchDeadline(req, (deadlineAt) => handleSearch(req, deadlineAt));
+  const response = await withSearchDeadline(req, (deadlineAt, debug) => handleSearch(req, deadlineAt, debug));
   if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
@@ -2385,7 +2400,78 @@ export async function GET(req: Request) {
 // needs nothing from the lib but the deadline, so it stays here and the test exercises it through GET.
 const SEARCH_WRAPPER_GRACE_MS = 500;
 
-async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Promise<Response>): Promise<Response> {
+/**
+ * Per-request timing trace, off unless the request asks for it (18 Dec).
+ *
+ * Why it exists: at the failing page-3 position every statement the route issues costs 1.5ms in the database and about
+ * 190ms round trip when it is issued alone, yet the same request answers at the 6.5s handler deadline. So the seconds are
+ * somewhere between two statements, and the only place the sequence is visible is inside one request. This records, in
+ * order, when each statement was issued, how long it took, the gap before the next one, and - the point of the whole
+ * thing - whether a statement was issued and never came back before the answer went out. That last fact separates a
+ * hanging fetch from a slow query, and it is the one nothing else in the response can say.
+ *
+ * A reader sees nothing: with no debug header the trace is null, no work is done, and no header is set.
+ */
+const DEBUG_TIMING_HEADER = "x-cm-debug-timing";
+type DebugMark = { name: string; at: number; durMs?: number };
+type DebugTrace = { t0: number; marks: DebugMark[] };
+
+function wantsDebugTiming(req: Request): boolean {
+  const raw = req.headers.get(DEBUG_TIMING_HEADER);
+  return raw === "1" || raw === "true";
+}
+
+function debugMark(trace: DebugTrace | null | undefined, name: string, durMs?: number) {
+  if (!trace) return;
+  trace.marks.push({ name, at: Date.now() - trace.t0, durMs });
+}
+
+/**
+ * The trace as one header value: each mark in the order it happened, its own duration where it has one, the gap between a
+ * statement resolving and the next being issued, and an explicit `unresolved` for a statement that was issued and never
+ * came back. Names are stable so a log line and a header can be read side by side.
+ */
+function debugTimingHeaderValue(trace: DebugTrace): string {
+  const resolved = new Set(
+    trace.marks.filter((m) => m.durMs !== undefined).map((m) => m.name.replace(/_resolved$/, "")),
+  );
+  const parts: string[] = [];
+  let lastResolvedAt: number | null = null;
+  for (const m of trace.marks) {
+    if (m.durMs !== undefined) {
+      parts.push(`${m.name}=${m.durMs}`);
+      lastResolvedAt = m.at;
+      continue;
+    }
+    if (m.name.endsWith("_issued")) {
+      const base = m.name.slice(0, -"_issued".length);
+      if (lastResolvedAt !== null) parts.push(`gap_to_${base}=${Math.max(0, m.at - lastResolvedAt)}`);
+      parts.push(`${base}_issued_at=${m.at}`);
+      if (!resolved.has(base)) parts.push(`${base}_unresolved`);
+      continue;
+    }
+    parts.push(`${m.name}_at=${m.at}`);
+  }
+  parts.push(`trace_total=${Date.now() - trace.t0}`);
+  return parts.join("; ");
+}
+
+/** Attach the trace to whatever answer went out, including the ones the handler never produced itself. */
+function withDebugTiming(res: Response, trace: DebugTrace | null): Response {
+  if (!trace) return res;
+  try {
+    res.headers.set("x-cm-timing", debugTimingHeaderValue(trace));
+  } catch {
+    // Immutable headers on a response we do not own: the trace is diagnostic, never a reason to fail the answer.
+  }
+  return res;
+}
+
+async function withSearchDeadline(
+  req: Request,
+  work: (deadlineAt: number, debug: DebugTrace | null) => Promise<Response>,
+): Promise<Response> {
+  const debug = wantsDebugTiming(req) ? { t0: Date.now(), marks: [] as DebugMark[] } : null;
   const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV));
   // The instant, not just the length: a stage inside the handler has to stop before this, or its own degraded answer
   // never gets a chance to be sent (17 Dec).
@@ -2394,7 +2480,7 @@ async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Pr
   // means the handler always wins its own deadline and this only fires when the handler failed outright (18 Dec).
   const requestStartedAt = Date.now();
   const outcome = await withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired" }>(
-    async () => ({ kind: "handler", res: await work(deadlineAt) }),
+    async () => ({ kind: "handler", res: await work(deadlineAt, debug) }),
     deadlineMs + SEARCH_WRAPPER_GRACE_MS,
     () => ({ kind: "expired" }),
   );
@@ -2403,11 +2489,12 @@ async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Pr
   // us. Paired with the `serialized` Server-Timing mark, which is when the body existed (18 Dec).
   if (outcome.kind === "handler") {
     requestLog(req).info("search response handed back", { path: "handler", elapsedMs: Date.now() - requestStartedAt, deadlineMs });
-    return outcome.res;
+    return withDebugTiming(outcome.res, debug);
   }
   // A backstop that fires is a bug, so it says so in the log and in the response rather than looking like a query timeout.
   requestLog(req).error("search wrapper deadline fired: the handler failed to answer its own deadline", { deadlineMs, elapsedMs: Date.now() - requestStartedAt });
-  return deadlineResponse(Date.now() - deadlineAt + deadlineMs);
+  debugMark(debug, "wrapper_expired");
+  return withDebugTiming(deadlineResponse(Date.now() - deadlineAt + deadlineMs), debug);
 }
 
 /**
@@ -2439,7 +2526,7 @@ function carriesReaderSession(req: Request) {
   return Boolean(auth && auth.startsWith("Bearer "));
 }
 
-async function handleSearch(req: Request, deadlineAt?: number) {
+async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace | null = null) {
   // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
   //
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
@@ -2476,7 +2563,7 @@ async function handleSearch(req: Request, deadlineAt?: number) {
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
