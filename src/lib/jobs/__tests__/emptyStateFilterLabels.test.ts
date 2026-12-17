@@ -61,6 +61,23 @@ describe('emptyStateAdvice', () => {
     );
   });
 
+  it('names the city the location filter was set to (17 Dec)', () => {
+    // The chip says San Francisco; the empty advice said only "location", leaving the reader to work out which filter
+    // emptied the list. The name belongs in the sentence.
+    expect(
+      emptyStateAdvice(['location', 'country'], { names: { location: 'San Francisco' } }),
+    ).toBe('Try adjusting your location (San Francisco) or country filters to view more opportunities.');
+  });
+
+  it('leaves a group bare when no name is given for it', () => {
+    expect(emptyStateAdvice(['location', 'country'], { names: { location: '  ' } })).toBe(
+      'Try adjusting your location or country filters to view more opportunities.',
+    );
+    expect(emptyStateAdvice(['location', 'country'])).toBe(
+      'Try adjusting your location or country filters to view more opportunities.',
+    );
+  });
+
   it('still says something true with no labels at all', () => {
     expect(emptyStateAdvice([])).toBe('Try adjusting your filters to view more opportunities.');
   });

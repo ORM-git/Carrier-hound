@@ -63,6 +63,16 @@ describe("the empty state names the filters that are actually narrowing", () => 
     expect(advice.textContent).toContain("minimum salary");
   });
 
+  it("names the city the location filter was set to (17 Dec)", async () => {
+    // Measured live 17 Dec: /jobs?location=Port Blair&country=US rendered "Try adjusting your location or country
+    // filters" with the city sitting in the chip. The sentence names it now.
+    h.transport = async () => page([], false, 0);
+    await mount("/jobs?location=Port%20Blair&country=US");
+
+    const advice = screen.getByText(/Try adjusting your/);
+    expect(advice.textContent).toContain("location (Port Blair)");
+  });
+
   it("names a work model when that is what is set", async () => {
     h.transport = async () => page([], false, 0);
     await mount("/jobs?workModel=hybrid");
