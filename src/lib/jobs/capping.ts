@@ -65,6 +65,69 @@ export function capJobsPerCompany<
   return [...topItems, ...deferredItems];
 }
 
+/**
+ * The cap key a row is counted under, or "" when the row has none.
+ *
+ * Priority: companyGroupId (the opaque keyed hash guests and Free readers get instead of the real company_id), then
+ * company_id/companyId, then the company name when a real one is revealed. A row with no key at all is never counted
+ * and never dropped - it is served exactly as it is today.
+ */
+export function companyCapKey(job: {
+  company?: string | null;
+  company_id?: string | null;
+  companyId?: string | null;
+  companyGroupId?: string | null;
+}): string {
+  const rawCompanyId = (job.companyGroupId || job.company_id || job.companyId || "").trim();
+  if (rawCompanyId) return rawCompanyId.toLowerCase();
+  const rawCompanyName = (job.company || "").trim();
+  if (
+    rawCompanyName &&
+    rawCompanyName.toLowerCase() !== "verified employer" &&
+    rawCompanyName.toLowerCase() !== "confidential employer"
+  ) {
+    return rawCompanyName.toLowerCase();
+  }
+  return "";
+}
+
+/**
+ * The cap as a FILTER over one page, with backfill, instead of a reorder of a window.
+ *
+ * capJobsPerCompany keeps the first `maxPerCompany` rows of a company and moves the rest to the back of the list,
+ * which holds a page of 25 under the cap only because its topWindow (30) is wider than the page. A page composed
+ * further down a walk - a keyset continuation, a rung, a tail - was never passed through it at all, and measured live
+ * on build 31d12b88 one employer's bulk import took 17 of 25 rows on page 3.
+ *
+ * So: walk the composed rows in their own order, keep a running count per company key, and drop a row whose company
+ * has already taken its share. Rows with no key are always kept. The page is the first `pageSize` survivors, and
+ * `hasMore` says whether the capped set continues past them - which is what hasNextPage has to answer, because a
+ * promise of another page has to be a promise about rows that will be served.
+ *
+ * The rows this drops are not deferred to a later page: the cap's promise is "at most maxPerCompany of this employer
+ * on a page", and a walk that served them later would just be the flood one page down.
+ */
+export function capJobsPerCompanyPage<T extends {
+  company?: string | null;
+  company_id?: string | null;
+  companyId?: string | null;
+  companyGroupId?: string | null;
+}>(jobs: T[], maxPerCompany: number = 3, pageSize: number = 25): { page: T[]; hasMore: boolean } {
+  if (!Array.isArray(jobs) || jobs.length === 0) return { page: [], hasMore: false };
+  const survivors: T[] = [];
+  const counts = new Map<string, number>();
+  for (const job of jobs) {
+    const key = companyCapKey(job);
+    if (key) {
+      const used = counts.get(key) ?? 0;
+      if (used >= maxPerCompany) continue;
+      counts.set(key, used + 1);
+    }
+    survivors.push(job);
+  }
+  return { page: survivors.slice(0, pageSize), hasMore: survivors.length > pageSize };
+}
+
 /** Server-only env var holding the HMAC key for companyGroupId. Never use a NEXT_PUBLIC_ name. */
 export const COMPANY_GROUP_SECRET_ENV = "COMPANY_GROUP_ID_SECRET";
 

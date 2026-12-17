@@ -45,7 +45,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
-import { capJobsPerCompany, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { capJobsPerCompany, capJobsPerCompanyPage, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
@@ -98,6 +98,10 @@ type PoolIntent = {
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+// The per-company cap the feed serves under (capJobsPerCompany's own default, named once), and how far a cursor page
+// may read on to fill itself after the cap has removed rows from the window it was given.
+const COMPANY_CAP_PER_PAGE = 3;
+const STRICT_CAP_BACKFILL_ROUNDS = 3;
 
 /**
  * The Experience facet as ONE PostgREST tree.
@@ -2132,30 +2136,70 @@ async function getHandler(
           // more", which made a full continuation read indistinguishable from an exhausted set.
           const windowFull = rawStrict.length >= window.take;
           strictContinuationHasNext = windowFull;
-          const admitted = admitRows(rawStrict);
+          let admitted = admitRows(rawStrict);
+          // The per-company cap is a filter over the page, not a reorder of a window, and one window is not enough
+          // material for it: a single employer's bulk import can take most of the 26 rows the read returns (measured
+          // live on build 31d12b88, 17 Dec: page 3 served 17 of its 25 rows from one company, 18 across the walk, the
+          // first four being four different titles stamped inside three seconds). So a cursor page keeps reading below
+          // what it already has until the capped page is full or the reads run dry, and it fills with the next rows in
+          // the composed order rather than with anything from deeper down.
+          let strictReadsFull = windowFull;
+          let backfillAnchor: any = admitted.length > 0 ? admitted[admitted.length - 1] : anchorRow;
+          for (let round = 0; feedCursor && round < STRICT_CAP_BACKFILL_ROUNDS && strictReadsFull; round++) {
+            const cappedSoFar = capJobsPerCompanyPage(admitted, COMPANY_CAP_PER_PAGE, window.need);
+            if (cappedSoFar.page.length >= window.need || cappedSoFar.hasMore) break;
+            // Read on only to replace rows the CAP removed. A short page the cap did not cause is the case the walk
+            // already answers deliberately (a full read whose rows were filtered afterwards stays a short page, and the
+            // ladder takes it from there) - reading on for that would change a decision that is not this change's.
+            if (cappedSoFar.page.length === admitted.length) break;
+            const backfillTake = window.need * 2;
+            const moreOutcome = await withQueryBudget(
+              buildPoolQuery(
+                answers, false, false,
+                { cursor: { postedAt: ((backfillAnchor as any)?.posted_at as string | null) ?? null, id: String((backfillAnchor as any)?.id) }, from: 0, to: backfillTake - 1, keyset: true },
+                strictFilters,
+              ),
+              Math.min(1200, TIER_QUERY_CAP_MS),
+            );
+            if (!(moreOutcome.kind === "ok" && !moreOutcome.result?.error)) break;
+            const moreRaw: any[] = moreOutcome.result?.data || [];
+            strictReadsFull = moreRaw.length >= backfillTake;
+            const more = admitRows(moreRaw);
+            if (more.length === 0) { strictReadsFull = false; break; }
+            admitted = [...admitted, ...more];
+            backfillAnchor = more[more.length - 1];
+          }
+          // Capped here, once, over everything this page read: the page is the first `need` survivors in order, and
+          // whether the capped set continues is what hasNextPage has to answer.
+          const cappedStrict = feedCursor ? capJobsPerCompanyPage(admitted, COMPANY_CAP_PER_PAGE, window.need) : null;
+          const servedStrict: any[] = cappedStrict ? cappedStrict.page : admitted;
+          if (cappedStrict) strictContinuationHasNext = cappedStrict.hasMore || strictReadsFull;
           // A read that fills the page is rows the reader asked for, and no rung runs. A read that comes up short is
           // the proof those filters are finished, and the page is composed exactly as it was before this change: the
           // ladder relaxes from there, and every row it adds says which filter gave way. Serving a partial strict read
           // as well would put rows the reader asked for next to rows we widened to, in an order neither of them
           // earned, for the one page where the two meet.
-          if (strictContinuationCovers(admitted.length, window.need)) {
-            strictContinuationRows = admitted.slice(0, window.need);
+          if (strictContinuationCovers(servedStrict.length, window.need)) {
+            strictContinuationRows = servedStrict.slice(0, window.need);
             strictContinuationCovered = true;
             skipTierContinuation = true;
             // A cursor page IS these rows: without this the page-number slice also runs and the page comes back with
             // the keyset rows appended to a window the anchor never named - measured live on 54c5f138 as 50 rows per
             // cursor page instead of 25, each one starting at the same row.
             if (feedCursor) cursorPageServed = true;
-          } else if (feedCursor && admitted.length > 0) {
+          } else if (feedCursor && servedStrict.length > 0) {
             // A cursor page serves exactly what the anchor found, even when that is a short page: repeating the last
             // window to fill it is the defect this exists to remove.
-            strictContinuationRows = admitted;
+            strictContinuationRows = servedStrict;
             strictContinuationCovered = true;
             cursorPageServed = true;
             // Owner, 15 Dec: the strict filters are finished below this anchor, and a page that underfills ends short.
             // It does not borrow the next rung to fill itself; the rung it hands on rides in the cursor this page
             // returns, and the next request walks that rung from the last row served here.
-            strictContinuationHasNext = true;
+            // Owner, 17 Dec, via main: the promise follows the capped set. When the cap is what shortened this page and
+            // nothing more is below the anchor, there is no next page to promise - the read returned rows and the cap
+            // removed them, which is an end, not a retry.
+            strictContinuationHasNext = cappedStrict ? (cappedStrict.hasMore || strictReadsFull) : true;
             // Owner, 16 Dec, via main: a SHORT page only means the reader's filters are finished when the read itself
             // came back short. A full read whose rows were filtered afterwards (an excluded skill, the eligibility
             // authority) is a short page for a different reason, and treating it as the end minted a rung and abandoned
@@ -2324,8 +2368,13 @@ async function getHandler(
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           const admittedRung = admitRows(rawRung).filter((j: any) => !spec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
           if (admittedRung.length > 0) {
-            more = admittedRung.length > pageSize;
-            served = admittedRung.slice(0, pageSize);
+            // The same cap the page keeps everywhere else. A rung is exactly where one employer's bulk import arrives
+            // unshared - a relaxed read is the one that admits rows the strict filters dropped - so it takes its share
+            // of the page like any other producer, and a rung whose capped set ends hands on to the next rung instead
+            // of promising another page of the same rows.
+            const cappedRung = capJobsPerCompanyPage(admittedRung, COMPANY_CAP_PER_PAGE, pageSize);
+            more = cappedRung.hasMore;
+            served = cappedRung.page;
             servedRung = rung;
             for (const row of served) rowsById.set(String(row.id), row);
           } else {
