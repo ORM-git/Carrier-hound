@@ -1,0 +1,226 @@
+// 18 Dec: page 3 of a guest cursor walk on Nashik answered 503 at 6,620ms with zero rows and no cursor, on a build
+// that carried the partial-page fix (build b8cf46838c09, request 7918ca57). That page is a first window that hits the
+// statement timeout with nothing accumulated, and the narrowed posted_at ladder was the only read that could still
+// answer it - but it gave up the moment the search budget was spent. These tests pin the two halves: the narrowed
+// window's rows are served as a partial page, and a narrowed window that returns nothing stays the honest 503.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_RESPONSE_DEADLINE_MS,
+  SEARCH_LADDER_FLOOR_MS,
+  SEARCH_SEND_RESERVE_MS,
+  SEARCH_WINDOWED_RESERVE_MS,
+  resolveWindowedBudgetMs,
+} from "@/lib/api/responseDeadline";
+
+const state = vi.hoisted(() => ({ calls: 0, narrowedRows: 0, narrowedDelayMs: 80, firstDelayMs: 1200 }));
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@supabase/supabase-js", () => {
+  const row = (i: number) => ({
+    id: `row-${i}`,
+    title: `Engineer ${i}`,
+    company: "Acme",
+    company_id: null,
+    location: "Nashik, Maharashtra",
+    remote: false,
+    remote_scope: null,
+    remote_eligibility: null,
+    job_type: "full-time",
+    salary_text: null,
+    salary_min: null,
+    salary_max: null,
+    salary_period: null,
+    currency: null,
+    first_seen_at: "2026-12-17T10:00:00.000Z",
+    last_seen_at: "2026-12-17T10:00:00.000Z",
+    posted_at: "2026-12-17T10:00:00.000Z",
+    created_at: "2026-12-17T10:00:00.000Z",
+    status: "active",
+    is_active: true,
+    category: "engineering",
+    country: "India",
+    country_code: "IN",
+    verified: true,
+    apply_url: "https://example.invalid/apply",
+    logo_url: null,
+    description: "Build things.",
+    skills: [],
+  });
+  const statementTimeout = { code: "57014", message: "canceling statement due to statement timeout" };
+  function from(table: string) {
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any) => {
+          if (!table.startsWith("jobs")) return Promise.resolve({ data: [], count: 0, error: null }).then(res);
+          state.calls++;
+          // The first window runs past the search budget and then hits the statement timeout with nothing in hand.
+          // The narrowed posted_at window is the next read, and what it returns is the variable under test.
+          if (state.calls === 1) {
+            // The first window spends the budget and then times out.
+            return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: statementTimeout }), state.firstDelayMs)).then(res);
+          }
+          if (state.calls === 2) {
+            // The count fallback above the ladder re-asks with an estimated count; it times out too, which is what puts
+            // the request on the ladder in the first place.
+            return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: statementTimeout }), 50)).then(res);
+          }
+          const rows = Array.from({ length: state.narrowedRows }, (_, i) => row(i + 1));
+          return new Promise((resolve) => setTimeout(() => resolve({ data: rows, count: rows.length, error: null }), state.narrowedDelayMs)).then(res);
+        };
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+
+let GET: (r: Request) => Promise<Response>;
+const URL_NASHIK = "http://localhost/api/jobs/search?page=3&pageSize=25&location=Nashik&country_code=IN";
+
+/**
+ * Track the floor's own timer while a request runs: which handle it armed, whether that handle was cleared, and
+ * whether anything armed with the floor's delay is still pending afterwards. The route is allowed to arm other
+ * timers (the mock's query delays), so this looks only at the delay the floor uses.
+ */
+async function withFloorTimerTracking<T>(run: () => Promise<T>) {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const armed = new Map<any, number>();
+  const cleared: any[] = [];
+  let floorHandle: any = undefined;
+  const setSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: any, ms?: number, ...rest: any[]) => {
+    const handle = realSetTimeout(fn as any, ms as any, ...rest);
+    armed.set(handle, ms ?? 0);
+    if (ms === SEARCH_LADDER_FLOOR_MS) floorHandle = handle;
+    return handle;
+  }) as any);
+  const clearSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(((handle: any) => {
+    cleared.push(handle);
+    armed.delete(handle);
+    return realClearTimeout(handle);
+  }) as any);
+  try {
+    const result = await run();
+    return {
+      result,
+      floorHandle,
+      floorCleared: floorHandle !== undefined && cleared.includes(floorHandle),
+      floorTimersLeftArmed: [...armed.values()].filter((ms) => ms === SEARCH_LADDER_FLOOR_MS).length,
+    };
+  } finally {
+    setSpy.mockRestore();
+    clearSpy.mockRestore();
+  }
+}
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    NEXT_PUBLIC_BILLING_ENABLED: "true",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    // "Budget spent" is driven by the deadline now, not by a pinned budget: the route derives the windowed budget as
+    // min(configured, deadline - now - SEARCH_WINDOWED_RESERVE_MS). A configured budget far above the deadline's slice
+    // means the derived value is what expires, so the test never restates the number the budget change replaced.
+    // 2,600 leaves 400ms of derived budget (the clamp), which the first window's 1,200ms read always outlives, and still
+    // leaves the 1,500ms floor and the 700ms send room inside the deadline.
+    SEARCH_QUERY_BUDGET_MS: "60000",
+    JOBS_SEARCH_RESPONSE_DEADLINE_MS: "2600",
+  });
+  GET = (await import("@/app/api/jobs/search/route")).GET;
+}, 30000);
+
+beforeEach(() => {
+  state.calls = 0;
+  state.narrowedRows = 0;
+  state.narrowedDelayMs = 80;
+  state.firstDelayMs = 1200;
+});
+afterAll(() => {
+  delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
+  delete process.env.SEARCH_QUERY_BUDGET_MS;
+});
+
+describe("a first window that times out with nothing in hand still gets one narrowed read", () => {
+  it("serves the narrowed window's rows as a partial page with its window, not an empty 503", async () => {
+    state.narrowedRows = 25;
+    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK)));
+    const res = tracked.result;
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBe(25);
+    // It says what it is: a page from a narrower time slice, not the whole feed.
+    expect(body.partial).toBe(true);
+    expect(body.partialReason).toBe("budget");
+    expect(body.windowed).toBe(true);
+    expect(body.windowDays).toBe(30);
+    expect(res.headers.get("x-cm-windowed")).toBe("30");
+    expect(body.nextCursor).toBeTruthy();
+    expect(body.totalCount).toBeNull();
+    // Not the deadline's answer, and not the degraded card's.
+    expect(res.headers.get("x-cm-degraded")).toBeNull();
+    expect(body.degraded).toBeUndefined();
+    // The floor's timer is released on the success path too, which is the path that was leaking: the narrowed read
+    // answered, so nothing may stay armed for the rest of the floor holding this scope open.
+    expect(tracked.floorHandle).toBeDefined();
+    expect(tracked.floorCleared).toBe(true);
+    expect(tracked.floorTimersLeftArmed).toBe(0);
+  }, 20000);
+
+  it("stays the honest 503 when the narrowed window has nothing either", async () => {
+    // A short page with no rows on it reads as "no jobs", which is worse than saying the search could not be answered.
+    state.narrowedRows = 0;
+    const res = await GET(new Request(URL_NASHIK));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    const body = await res.json();
+    expect(body.degraded).toBe(true);
+    expect(body.jobs).toEqual([]);
+  }, 20000);
+  it("gives up at the floor when the narrowed read runs past it, instead of serving it late", async () => {
+    // The floor is a bound, not a wish: a narrowed read slower than the floor must not hold the response past the
+    // deadline. The first window here is quick (500ms) so the ladder starts right after the 400ms budget expires and
+    // the floor genuinely has its 1,500ms inside the 2,600ms deadline; the narrowed read then takes 2,000ms.
+    state.narrowedRows = 25;
+    state.narrowedDelayMs = 2000;
+    state.firstDelayMs = 500;
+    const started = Date.now();
+    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK)));
+    const res = tracked.result;
+    const elapsed = Date.now() - started;
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // It waited the floor, and answered at it rather than when the slow read finally came back.
+    expect(elapsed).toBeGreaterThan(1300);
+    expect(elapsed).toBeLessThan(2400);
+    // The floor's timer fired and is still released: no handle left armed after the answer went out.
+    expect(tracked.floorHandle).toBeDefined();
+    expect(tracked.floorCleared).toBe(true);
+    expect(tracked.floorTimersLeftArmed).toBe(0);
+  }, 20000);
+});
+
+describe("the floor fits inside the reserve the windowed budget holds back", () => {
+  it("expires the budget with room for the floor and the send, and fails loudly if the floor outgrows the reserve", () => {
+    // Production numbers: a configured budget above the deadline, so the deadline-derived budget is what applies.
+    const now = 1_000_000;
+    const budget = resolveWindowedBudgetMs(8000, now + DEFAULT_RESPONSE_DEADLINE_MS, now);
+
+    // The budget expires exactly one reserve before the deadline...
+    expect(budget).toBe(DEFAULT_RESPONSE_DEADLINE_MS - SEARCH_WINDOWED_RESERVE_MS);
+    expect(DEFAULT_RESPONSE_DEADLINE_MS - budget).toBe(SEARCH_WINDOWED_RESERVE_MS);
+    // ...and that reserve pays for the floor first and the send after it, in that order.
+    expect(SEARCH_WINDOWED_RESERVE_MS - SEARCH_LADDER_FLOOR_MS).toBeGreaterThanOrEqual(SEARCH_SEND_RESERVE_MS);
+    // If the floor ever grows past what is held back, this fails here instead of throwing the rows away at 6.6s.
+    expect(SEARCH_LADDER_FLOOR_MS + SEARCH_SEND_RESERVE_MS).toBeLessThanOrEqual(SEARCH_WINDOWED_RESERVE_MS);
+  });
+});
