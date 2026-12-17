@@ -1338,6 +1338,35 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a chosen country does not inherit the saved country name into eligibility", async () => {
+      // The keeper's residual: the client stopped sending the saved locations and the route stopped reading them, but
+      // answers.country still fell back to the saved row (dbAnswers.country is DERIVED from the saved locations), so
+      // eligibilityCountries became ["India","United States"] and isJobEligible - an ANY-match - let Indian jobs back
+      // in under a Country: US bar. Revert the `countryNamed ? null :` guard and this fails on the countries list.
+      state.users["tok-geo"] = { id: "u_geo", email: "geo@example.com", user_metadata: {} };
+      state.tables.user_preferences.push({
+        user_id: "u_geo",
+        roles: ["Backend Engineer"],
+        experience_level: "senior",
+        remote_preference: "any",
+        locations: ["India"],
+        employment_types: ["full-time"],
+        categories: ["engineering"],
+        min_salary: null,
+        salary_currency: null,
+        eligibility_filter: true,
+        onboarding_completed: true,
+      });
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5&countryCode=US&country_code=US", "tok-geo")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      const countries = (body.appliedEligibility?.countries ?? []).join(",");
+      expect(countries, "the saved country must not widen a chosen one").not.toMatch(/india/i);
+      expect(countries).toMatch(/united states|\bus\b/i);
+    });
+
     it("the deadline answer keeps a remote job whose location names a city, the same rule the pool applies", async () => {
       // The cheap recent read is its own path with its own location filter, and it called the text predicate directly.
       // That dropped a remote-flagged row whose location reads "Berlin, Germany" for a "remote" filter - the clause's

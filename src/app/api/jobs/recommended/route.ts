@@ -558,17 +558,31 @@ async function getHandler(
     // An explicit clear ("all"/"any", what the filter bar sends when a saved chip is removed) beats the saved
     // row: without this the saved country or job type came straight back and the chip could not be dismissed.
     const countryCleared = isExplicitClear(queryCountryCode);
+    // A country the request names (present, not all/any). It owns the eligibility scope for this request, the same rule
+    // the client and the search route follow.
+    const countryNamed = Boolean(queryCountryCode && queryCountryCode.trim()) && !countryCleared;
     const employmentCleared = isExplicitClear(queryEmployment);
     const answers: OnboardingAnswers = {
       roles: queryRoles ? queryRoles.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.roles || []),
       experienceLevel: queryExperience ? queryExperience.trim() : (dbAnswers.experienceLevel || null),
       remotePreference: queryRemote ? queryRemote.trim() : (dbAnswers.remotePreference || null),
-      locations: countryCleared ? [] : (queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.locations || [])),
+      // A country the request names beats the saved locations, the same rule the client now follows: sending
+      // countryCode=US and no locations used to fall back to the saved India here, so the pool stayed India-scoped
+      // under a bar that said Country: US and the answer was an empty list. The saved row is untouched - it comes back
+      // the moment the reader clears the country - it is just not the scope of a request that names one.
+      locations: countryCleared ? []
+        : queryLocations ? queryLocations.split(",").map((s) => s.trim()).filter(Boolean)
+        : (queryCountryCode ? [] : (dbAnswers.locations || [])),
       employmentTypes: employmentCleared ? [] : (queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || [])),
       categories: dbAnswers.categories || [],
       minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
       salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
-      country: countryCleared ? null : (queryCountry || dbAnswers.country || null),
+      // The saved country NAME is derived from the saved locations (see the prefs read above), so a request that
+      // names a country must not inherit it: with `countryCode=US` and saved locations India this line answered
+      // "India", eligibilityCountries became ["India","US"], and isJobEligible is an ANY-match - so a Country: US
+      // reader was scoped to the union and Indian jobs still came through. The saved row is untouched; it comes back
+      // with the clear.
+      country: countryCleared ? null : (queryCountry || (countryNamed ? null : (dbAnswers.country || null))),
       countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
       preferredSkills: dbAnswers.preferredSkills ?? [],

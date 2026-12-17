@@ -193,6 +193,16 @@ export interface GetJobsOptions {
   workModel?: string;
   datePosted?: string;
   countryCode?: string;
+  /**
+   * True when the reader picked a country (the bar, or a country in the URL) rather than inheriting their saved one.
+   *
+   * A chosen country has to win for that request. Until this existed the saved locations always rode along
+   * (`locations=India` beside `country_code=US`), the route read the saved country first, and a reader who changed
+   * country was shown an empty list under a bar that still said Country: US - a filter that reported success while
+   * doing nothing. The saved values are not deleted or rewritten: they are simply not sent for the request that
+   * carries an explicit choice, and they resume the moment the reader clears it.
+   */
+  countryChosen?: boolean;
   experience?: string;
   salaryMin?: number | string | null;
   /** The reader asked to see jobs below their salary floor. Only a reader's own control ever sets this. */
@@ -665,6 +675,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     workModel,
     datePosted,
     countryCode,
+    countryChosen: countryChosenFlag,
     experience,
     salaryMin,
     salaryCurrency,
@@ -798,7 +809,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // no clause to drop - but it is a RANKING input, and a chip you can dismiss that still reorders the list
         // is the same lie as one that still filters. If they removed it, it stops being used.
         if (preferences?.remotePreference && !isExplicitClear(workModel)) recParams.set("remotePreference", preferences.remotePreference);
-        if (preferences?.locations?.length) recParams.set("locations", preferences.locations.join(","));
+        // A chosen country wins: the saved locations are a place preference, and sending them beside an explicit
+        // country answers the saved place instead of the chosen one. Not sent, not deleted.
+        const countryChosen = Boolean(countryChosenFlag && countryCode && countryCode !== "all");
+        if (preferences?.locations?.length && !countryChosen) recParams.set("locations", preferences.locations.join(","));
         // One job-type value per request. jobType === "all" is the reader clearing a saved Job type chip: the
         // saved list must not ride along. An explicit choice ("internship" on the bar) must not ride along either:
         // the route reads employmentTypes BEFORE jobType (recommended/route.ts), so sending both answered the
@@ -812,7 +826,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // answered the saved country and the dismissal never applied: a reader who picked San Francisco on the
         // globe still got their saved Country=IN and an empty feed. With the clear sent alone, the route's own
         // countryCleared branch (recommended/route.ts) drops the saved country for that request.
-        if (!isExplicitClear(countryCode)) {
+        if (countryChosen) {
+          // The reader's choice, not the saved row: `preferences.country` used to win here, which is how a Country: US
+          // bar sent countryCode=India. The route reads countryCode before country_code, so this is the one that counts.
+          recParams.set("countryCode", String(countryCode));
+        } else if (!isExplicitClear(countryCode)) {
           const prefCountry = (preferences as any)?.country ?? (preferences as any)?.countryCode ?? countryCode;
           if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
         }

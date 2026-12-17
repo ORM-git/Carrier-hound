@@ -315,7 +315,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     const preferredCurrency = searchParams.get("currency") || userSalaryCurrency || undefined;
-    const normalizedUserCountries = normalizeUserCountries(userLocations);
+    // A country the request names beats the saved locations. They used to narrow eligibility regardless, so a reader
+    // who picked United States on the bar was still scoped to their saved India and got an empty list under a bar that
+    // said US - the filter reported success while doing nothing. The saved row is untouched; it is simply not the
+    // scope of a request that says which country it means.
+    // Only when there is a saved scope to override: a request that names a country and has no saved locations behaves
+    // exactly as it did, which is what keeps this a fix for the conflict rather than a change to eligibility.
+    const explicitCountryScope = countryCodeParam && !/^(all|any)$/i.test(countryCodeParam.trim()) && userLocations.length > 0
+      ? [countryCodeParam.trim()]
+      : null;
+    const normalizedUserCountries = normalizeUserCountries(explicitCountryScope ?? userLocations);
 
     // The non-Pro list mapper hardcodes company "Verified Employer" and logoUrl null, so it never reads the companies join: only Pro selects it.
     // description is selected server-side only, to derive the card's experience chip from the job's own text
