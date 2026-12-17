@@ -175,7 +175,7 @@ export default function AppTopBar({
             className="inline-flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] rounded-full text-[#0F172A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
             {user ? (
-              <span className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+              <span className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs" data-ph-mask="">
                 {userInitial}
               </span>
             ) : !authResolved ? (
@@ -364,7 +364,7 @@ export default function AppTopBar({
                     aria-expanded={open}
                     className="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] rounded-full cursor-pointer"
                   >
-                    <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
+                    <div className="w-8 h-8 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs" data-ph-mask="">
                       {userInitial}
                     </div>
                     {pathname !== "/jobs" && (

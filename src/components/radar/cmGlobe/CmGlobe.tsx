@@ -134,6 +134,7 @@ export default function CmGlobe({ user = null, isPro, onSignOut }: CmGlobeProps)
                       aria-haspopup="true"
                       aria-expanded={open}
                       data-testid="radar-header-avatar"
+                      data-ph-mask=""
                       className="av"
                       style={{ border: 0, padding: 0, cursor: "pointer", font: "700 15px Sora, sans-serif" }}
                     >
