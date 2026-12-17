@@ -39,3 +39,17 @@ exchange carrying a category filter became stale, and the harness failed on all 
   Administrator" were engineering). They were in the category=ai and category=data results only because the old title
   fallback said so. Their stored categories are now the ones the filters ask for, so the fixture looks like the data
   instead of like the fallback's output.
+
+## Provenance of the current recording (a location filter over-fetches, 17 Dec)
+
+Re-recorded because `src/app/api/jobs/search/route.ts` now sends a location filter down the same bounded
+over-fetch branch the eligibility and skill filters already use: `locationAdmitsRow` is an in-memory row match, so
+reading only `pageSize + 1` raw rows let the page be cut before the match ran. The list request for
+`category=data&location=remote&pageSize=50` therefore asks for `limit=101` instead of `limit=51`. One exchange was
+re-keyed and no recorded body changed; the id-list order in two hydration keys is the harness's own canonical form.
+
+- Stack and sequence: the manual workflow `.github/workflows/postgrest-fixture-record.yml` (Postgres 17 service,
+  PostgREST 16.6 static binary pinned by sha256, `schema.sql` loaded into a fresh cluster, `TZ=UTC`), run
+  50085604502 on head `6ccb91cd`: RECORD=1, then a LIVE run, then the REPLAY run CI uses. 9/9 tests passed in each
+  mode. Production was not contacted.
+- The scenario reads one window, not five: the seed holds two rows for it, so the first window ends the loop.
