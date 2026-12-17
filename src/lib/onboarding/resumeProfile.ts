@@ -343,6 +343,32 @@ function sectionLines(lines: string[], heading: RegExp, maxLines = 30): string[]
  * carries its list on the same line ("Skills: Java, Python") is read as well - until now that line matched no
  * heading, so a resume written that way had its whole skills list dropped.
  */
+/**
+ * Splits a skills line on its separators, but never inside brackets.
+ *
+ * Owner report 16 Dec, measured on the live profile: "SQL (PostgreSQL, MySQL)" arrived as two skills, "SQL (PostgreSQL"
+ * and "MySQL)", because every comma was a separator - including the one inside the parentheses that names the two
+ * databases. The bracket depth is the whole rule: at depth 0 a comma, pipe, bullet or semicolon starts a new item, and
+ * inside brackets nothing does.
+ */
+export function splitSkillList(line: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const ch of line) {
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if ((ch === ")" || ch === "]" || ch === "}") && depth > 0) depth--;
+    if (depth === 0 && (ch === "," || ch === "|" || ch === "\u2022" || ch === "\u00b7" || ch === ";")) {
+      out.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  out.push(current);
+  return out;
+}
+
 export function extractSectionSkills(lines: string[]): string[] {
   const joined = joinBrokenLines(lines);
   const inline = joined
@@ -356,12 +382,27 @@ export function extractSectionSkills(lines: string[]): string[] {
     ...sectionLines(joined, /^(skills|technical skills|key skills|core skills)\s*:?$/i, 15),
     ...inline,
   ];
+  const usable = (parts: string[]): string[] => {
+    const out: string[] = [];
+    for (const part of parts) {
+      const s = cleanSkillItem(cleanField(part, PROFILE_LIMITS.skillChars));
+      if (s && s.length <= 40 && s.split(/\s+/).length <= 4 && !DATE_RANGE.test(s)) out.push(s);
+    }
+    return out;
+  };
   const items: string[] = [];
   for (const line of raw) {
-    for (const part of line.split(/[,|\u2022\u00b7;]/)) {
-      const s = cleanSkillItem(cleanField(part, PROFILE_LIMITS.skillChars));
-      if (s && s.length <= 40 && s.split(/\s+/).length <= 4 && !DATE_RANGE.test(s)) items.push(s);
+    const bracketed = usable(splitSkillList(line));
+    if (bracketed.length > 0) {
+      items.push(...bracketed);
+      continue;
     }
+    // An unclosed bracket leaves the depth above zero to the end of the line, so the depth-aware split
+    // yields one over-long item and the filter drops it: a line like "Java (Spring Boot, Python, Go,
+    // Rust, Docker" would lose all five skills, where it used to lose one and keep four. When nothing
+    // survives, split the line the plain way - the short unclosed case ("SQL (PostgreSQL, MySQL") still
+    // comes back whole, because there its single item survives.
+    items.push(...usable(line.split(/[,|\u2022\u00b7;]/)));
   }
   return items;
 }
