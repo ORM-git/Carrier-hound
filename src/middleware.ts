@@ -1052,5 +1052,36 @@ export async function middleware(request: NextRequest) {
   }
 
   response.headers.set(REQUEST_ID_HEADER, requestId);
+  return withInternalSessionMarker(request, response);
+}
+
+/**
+ * Internal-traffic marker (owner, 17 Dec). Our QA lanes browse signed out - landing, /pricing, the paywall,
+ * /signup, /demo - where nothing identifies them to PostHog, so their traffic was counted as customers'.
+ * A lane opens any page once with `?cm_internal=1` and this sets a first-party cookie the client reads
+ * (src/lib/analytics/internalSession.ts) to flag the whole session.
+ *
+ * Exactly one thing: no parameter, the response is the one this middleware already built, untouched - no cookie,
+ * no header, no redirect changed. The parameter itself is not stripped from the URL.
+ */
+export const INTERNAL_SESSION_COOKIE = "cm_internal";
+
+export function withInternalSessionMarker(
+  request: NextRequest,
+  response: NextResponse
+): NextResponse {
+  try {
+    if (new URL(request.url).searchParams.get(INTERNAL_SESSION_COOKIE) !== "1") return response;
+    response.cookies.set(INTERNAL_SESSION_COOKIE, "1", {
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+      sameSite: "lax",
+      // Readable by the browser on purpose: it carries no secret, and the client has to see it to flag the session.
+      httpOnly: false,
+      secure: true,
+    });
+  } catch {
+    // A marker must never change or break a response.
+  }
   return response;
 }
