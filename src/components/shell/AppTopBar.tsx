@@ -368,7 +368,8 @@ export default function AppTopBar({
                       {userInitial}
                     </div>
                     {pathname !== "/jobs" && (
-                      <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]">
+                      // The display name falls back to the email's local part: masked in replays (data-ph-mask).
+                      <span className="font-bold text-[13px] text-[#0F172A] hidden lg:inline truncate max-w-[120px]" data-ph-mask="">
                         {displayName}
                       </span>
                     )}

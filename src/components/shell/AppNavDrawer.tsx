@@ -218,7 +218,7 @@ export default function AppNavDrawer({
         <div className="pt-3 border-t border-[#E2E8F0] space-y-2 shrink-0">
           {user ? (
             <>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3" data-ph-mask="">
                 <div className="w-9 h-9 rounded-full bg-[#2563EB] text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
                   {userInitial}
                 </div>

@@ -583,7 +583,7 @@ export default function PreferencesSheet({
   // account's saved row is still being read.
   if (loading) {
     return createPortal(
-      <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-sheet-state={exiting ? "closing" : "open"} data-loading="true" ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
+      <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-ph-mask="" data-sheet-state={exiting ? "closing" : "open"} data-loading="true" ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
         <button type="button" tabIndex={-1} aria-label="Close preferences" className="cm-sheet-backdrop absolute inset-0 border-0 bg-[rgba(11,20,55,0.5)]" onClick={close} />
         <div
           role="dialog"
@@ -860,7 +860,7 @@ export default function PreferencesSheet({
 
   // Portalled so a transformed/animated feed ancestor can't offset the fixed overlay.
   return createPortal(
-    <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-sheet-state={exiting ? "closing" : "open"} ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
+    <div className="cm-sheet-preferences fixed inset-0 z-[80]" data-ph-mask="" data-sheet-state={exiting ? "closing" : "open"} ref={(element) => { if (element) element.inert = exiting; }} aria-hidden={exiting || undefined} data-testid="preferences-sheet">
       <button type="button" tabIndex={-1} aria-label="Close preferences" className="cm-sheet-backdrop absolute inset-0 border-0 bg-[rgba(11,20,55,0.5)]" onClick={close} />
       <div
         ref={panelRef}

@@ -85,7 +85,9 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans">
+    // Session replay: the admin console renders other people's accounts (emails, payments, journeys), so the whole
+    // surface is blocked rather than masked - a replay of it can only ever be a liability. See REPLAY_BLOCK_SELECTOR.
+    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans" data-ph-block="">
       {/* Admin Top Navigation Header */}
       <AdminNav adminEmail={adminEmail} />
 

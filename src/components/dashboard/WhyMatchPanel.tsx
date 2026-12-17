@@ -468,8 +468,10 @@ export default function WhyMatchPanel({
   };
 
   return (
+    // Session replay: the panel's explanation and sub-scores are computed from the reader's resume, so it is masked.
     <div
       data-testid={`why-match-panel-${job.id}`}
+      data-ph-mask=""
       className={`w-full rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white flex flex-col md:flex-row items-stretch transition-all ${className}`}
     >
       {/* =================================================================== */}

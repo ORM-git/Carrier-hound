@@ -295,6 +295,7 @@ export default function LoginPage() {
               {mode === "resetSent" ? (
                 <div
                   data-testid="auth-email-sent"
+                  data-ph-mask=""
                   className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-[16px] p-6 text-center space-y-4"
                 >
                   <div className="w-12 h-12 rounded-full bg-[#DCFCE7] text-[#16A34A] flex items-center justify-center mx-auto">

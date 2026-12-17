@@ -3,6 +3,7 @@
 // critical path (slim build via dynamic import, init only after window load + idle).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COOKIE_CONSENT_KEY } from "@/components/CookieNotice";
+import { REPLAY_BLOCK_SELECTOR, REPLAY_MASK_TEXT_SELECTOR } from "../posthog";
 
 const posthogMock = { init: vi.fn(), capture: vi.fn(), identify: vi.fn(), reset: vi.fn(), register: vi.fn() };
 vi.mock("posthog-js/dist/module.slim", () => ({ default: posthogMock }));
@@ -71,12 +72,21 @@ describe("posthog facade", () => {
     expect(config.__extensionClasses.historyAutocapture).toBeUndefined();
     // The slim build creates the recorder only when the extension class is passed explicitly.
     expect(config.__extensionClasses.sessionRecording).toBeDefined();
-    // Session replay: enabled but consent-gated by init timing, console logs off, maximum masking.
+    // Session replay: enabled but consent-gated by init timing, console logs off, every input masked, and text
+    // masked per container (17 Dec) instead of page-wide: personal surfaces carry data-ph-mask, so resume/profile
+    // text stays masked while headings, filter names and button labels stay readable.
     expect(config.disable_session_recording).toBe(false);
     expect(config.enable_recording_console_log).toBe(false);
     expect(config.session_recording.maskAllInputs).toBe(true);
-    expect(config.session_recording.maskTextSelector).toBe("*");
+    expect(config.session_recording.maskTextSelector).toBe(REPLAY_MASK_TEXT_SELECTOR);
+    expect(config.session_recording.maskTextSelector).toContain("[data-ph-mask]");
+    // The old page-wide mask is what made replays unreadable; it must not come back by accident.
+    expect(config.session_recording.maskTextSelector).not.toBe("*");
+    expect(config.session_recording.blockSelector).toBe(REPLAY_BLOCK_SELECTOR);
     expect(config.session_recording.blockSelector).toContain('input[type="password"]');
+    expect(config.session_recording.blockSelector).toContain("[data-ph-block]");
+    expect(config.session_recording.blockSelector).toContain("razorpay");
+    expect(config.session_recording.blockSelector).toContain("stripe");
     expect(await ph.initPostHog()).toBe(first);
     expect(posthogMock.init).toHaveBeenCalledTimes(1);
     ph.phCapture("job_viewed", { jobId: "j1" });
