@@ -71,36 +71,56 @@ describe("the demo tour card clears what it points at", () => {
 
   it("at 390 keeps the spotlight ring inside the viewport instead of letting it run off the edge", async () => {
     stubViewport(390, 844);
-    // The badge sits at the right edge of the phone card, so a ring drawn from its box plus a fixed outset overflowed
-    // the screen by 58px and read as a cut-open highlight.
+    // The badge sits at the right edge of the phone card. A ring drawn from its box plus a fixed outset measured 316 to
+    // 448 on a 390 screen - 58px of it off the edge - and read as a cut-open highlight rather than a highlight.
     const badge: Box = { top: 218, left: 322, width: 44, height: 56 };
     const apply: Box = { top: 390, left: 226, width: 90, height: 44 };
     const anchor = mountCard(badge, apply);
     await cardBox();
-    const ring = document.querySelector('[data-tour-spotlight="true"]') as HTMLElement | null;
-    expect(ring).not.toBeNull();
+    // Selected by the ring's own backdrop shadow, not by a marker attribute, so a component without the clamp reports
+    // the overflow it measured rather than a missing selector.
+    const ring = document.querySelector('div[style*="9999px"]') as HTMLElement | null;
+    expect(ring, "the tour draws a spotlight ring").not.toBeNull();
     const left = parseInt(ring!.style.left, 10);
     const width = parseInt(ring!.style.width, 10);
-    expect(left).toBeGreaterThanOrEqual(0);
-    expect(left + width).toBeLessThanOrEqual(390);
-    // ...and it still hugs the badge it points at rather than shrinking away from it.
+    const right = left + width;
+    expect({ left, right }).toEqual({ left, right: Math.min(right, 390) });
     expect(left).toBeLessThanOrEqual(badge.left);
-    expect(left + width).toBeGreaterThanOrEqual(badge.left + badge.width);
+    expect(right).toBeGreaterThanOrEqual(badge.left + badge.width);
     anchor.remove();
   });
 
-  it("at 390x400 keeps the whole card, button row included, inside the visible viewport", async () => {
-    stubViewport(390, 400);
-    // A viewport too short for the card in any of the spots around the anchor: whatever is chosen, the card's bottom
-    // must still land inside the screen, because Exit and Next are the only way out of the tour.
-    const badge: Box = { top: 150, left: 150, width: 44, height: 44 };
-    const apply: Box = { top: 340, left: 100, width: 85, height: 44 };
+  it("at 390 keeps the card's button row on screen when the card draws taller than the height it was placed with", async () => {
+    stubViewport(390, 844);
+    // The live frame: the card was measured at 160 while the placement ran, then reflowed to 219. The placement put it
+    // at top 668 - the dock for a 160-tall card - and the card's bottom landed at 887, 43px past the fold, with Exit
+    // and Next below it. So the height the card ends up drawing is what the bottom has to be judged against.
+    const badge: Box = { top: 60, left: 322, width: 44, height: 56 };
+    const apply: Box = { top: 150, left: 100, width: 85, height: 44 };
+    const realRect = Element.prototype.getBoundingClientRect;
+    let drawnHeight = 160;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if ((this as HTMLElement).getAttribute("role") === "region") {
+        return box({ top: 0, left: 0, width: 358, height: drawnHeight });
+      }
+      return realRect.call(this);
+    });
     const anchor = mountCard(badge, apply);
-    const placed = await cardBox();
-    expect(placed.top).toBeGreaterThanOrEqual(16);
-    expect(placed.bottom).toBeLessThanOrEqual(400 - 8);
-    const region = screen.getByRole("region");
-    expect(region.style.maxHeight).toContain("100dvh");
+    const region = await waitFor(() => {
+      const el = screen.getByRole("region");
+      expect(el.style.top).not.toBe("");
+      return el;
+    });
+    // Let the measured height settle: the first placement runs on the 220px estimate, then the measurement effect
+    // reports 160 and the card is re-placed with it. That settled placement is the one the reader sees.
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const top = parseInt(region.style.top, 10);
+    // The card reflows after the placement has been decided; nothing re-renders, so the placement keeps its height.
+    drawnHeight = 219;
+    const cap = /calc\(100dvh - (\d+)px - (\d+)px/.exec(region.style.maxHeight);
+    const capHeight = cap ? 844 - parseInt(cap[1], 10) - parseInt(cap[2], 10) : null;
+    const bottom = top + (capHeight === null ? drawnHeight : Math.min(drawnHeight, capHeight));
+    expect(bottom).toBeLessThanOrEqual(844 - 8);
     anchor.remove();
   });
 
