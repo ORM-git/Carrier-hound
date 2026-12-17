@@ -22,6 +22,18 @@ const log = createLogger({ context: { module: "api/responseDeadline" } });
 export const RECOMMENDED_DEADLINE_ENV = "RECOMMENDED_RESPONSE_DEADLINE_MS";
 
 /**
+ * The jobs search route's own override name (17 Dec). Its default is the same DEFAULT_RESPONSE_DEADLINE_MS the
+ * recommended feed uses, on purpose: two routes serving the same page should fail at the same point, and the number
+ * lives in one place.
+ *
+ * Search had no request-level deadline at all until this. Measured on build 0c0f80fb9524: a page's own first feed
+ * load ran 36,951ms and came back 502, which is the platform killing the connection, not this app answering. Its
+ * per-stage budgets add up - the reason this module exists - and the awaits above the query budget (auth.getUser,
+ * the entitlement and preference reads) have no budget at all.
+ */
+export const SEARCH_DEADLINE_ENV = "JOBS_SEARCH_RESPONSE_DEADLINE_MS";
+
+/**
  * Route-level default: the answer time the reader actually waits for.
  *
  * This used to be 20s, chosen to sit above the route's own query budget (8s) so a slow-but-healthy answer still
