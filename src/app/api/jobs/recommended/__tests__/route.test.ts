@@ -552,6 +552,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(body.jobs[0].id).toBe("11111111-1111-4111-8111-111111111111"); // Top match
     });
 
+    it("a San Francisco filter does not serve a Sales Advisor in Mansfield: the row predicate decides, not the clause", async () => {
+      // The pool clause for this term is a bare substring - the San Francisco entry's "sf" alias reaches it as
+      // location.ilike.%sf% - so "Mansfield" satisfies the clause and came back on 14 Dec. The healthy pool path had
+      // no row predicate at all, so the substring was the answer there; the deadline fallback had the predicate.
+      // Revert the applyLocationRows step in the route and the Mansfield row is served again.
+      const base = generateTestCorpus(1)[0];
+      const mansfield = {
+        ...base,
+        id: "55555555-5555-4555-8555-555555555555",
+        title: "Sales Advisor",
+        company: "Mansfield Motors",
+        company_id: "co_mansfield",
+        location: "Mansfield, MA, United States",
+        category: "sales",
+        country_code: "US",
+        remote: false,
+        is_remote: false,
+        remote_scope: "onsite",
+      };
+      // A row the filter really does name, so a passing run proves the predicate admits rows and does not just drop
+      // everything the clause returned.
+      const sf = {
+        ...base,
+        id: "66666666-6666-4666-8666-666666666666",
+        title: "Frontend Developer",
+        company: "Bay Bridge Labs",
+        company_id: "co_baybridge",
+        location: "SF, CA, United States",
+        category: "engineering",
+        country_code: "US",
+        remote: false,
+        is_remote: false,
+        remote_scope: "onsite",
+      };
+      for (const row of [mansfield, sf]) {
+        state.tables.jobs.push(row);
+        state.tables.jobs_public.push(row);
+      }
+
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=50&location=sf&country_code=US", "tok-free-with-answers")
+      );
+      const raw = await res.clone().text();
+      expect(res.status, raw.slice(0, 400)).toBe(200);
+      const ids = (JSON.parse(raw).jobs || []).map((j: any) => j.id);
+      expect(ids, "Mansfield is not a San Francisco row").not.toContain(mansfield.id);
+      expect(ids, "the row the filter does name is still served").toContain(sf.id);
+    });
+
     it("Server-Timing names the phases to a resolved reader and gives everyone else one coarse total", async () => {
       // The phase names (strict, windowed, cheapprobe, poolcache, app, flags) describe how the route is built. A
       // resolved reader keeps them, because the perf lane measures through them walking as the QA account; an

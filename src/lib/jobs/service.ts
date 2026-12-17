@@ -1,5 +1,5 @@
 import { trackFeedImpression } from "@/lib/analytics/userEvents";
-import { locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { filterRowsByLocation, locationOrClause, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import type { WorkAuthRequirements } from "@/lib/jobs/workAuthorizationRequirements";
 import type { SupplementalJobFieldsWire } from "@/lib/jobs/supplementalJobFieldsWire";
 import { classifyApplyDestination, type ApplyDestination } from "./applyDestination";
@@ -1746,7 +1746,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         const ranked = rankedScores.get(row.id);
         return typeof ranked === "number" ? ranked : null;
       };
-      const mappedJobs: LiveJob[] = data.map((row: any) => {
+      // The pool read's clause is a substring prefilter, so it also returns rows from other places whose text contains
+      // the pattern. The same authority the routes use decides what this path serves, before anything is ranked.
+      const admittedPoolRows = filterRowsByLocation(data || [], location);
+      const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) => {
         const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
           ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
           : null;

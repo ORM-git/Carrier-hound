@@ -140,6 +140,17 @@ afterEach(() => {
 });
 
 describe("getLiveJobs resolves a picked city the way the reader means it", () => {
+  it("does not return a Mansfield row for a San Francisco filter, though the pool clause matches it", async () => {
+    // The clause is location.ilike.%sf% (San Francisco's registry aliases include "sf"), so "Mansfield" matches it.
+    // The row predicate is the authority on this path too, not only on the route's deadline fallback.
+    state.tables.jobs_public.push(
+      { ...job(11, "San Francisco, CA, United States", "San Francisco designer") },
+      { ...job(12, "Mansfield, MA, United States", "Mansfield sales advisor") }
+    );
+    const res = await getLiveJobs({ location: "San Francisco", pageSize: 50 });
+    expect(titles(res)).toEqual(["San Francisco designer"]);
+  });
+
   it("returns both spellings of Bengaluru, not one of them", async () => {
     const res = await getLiveJobs({ location: "Bengaluru, Karnataka", pageSize: 50 });
     expect(titles(res)).toEqual(["Bangalore platform", "Bengaluru backend"]);
