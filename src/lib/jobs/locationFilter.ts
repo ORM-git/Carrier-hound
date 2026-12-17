@@ -133,9 +133,56 @@ export function locationMatchesPatterns(locationText: string | null | undefined,
     if (!p) return false;
     // Escaped, then bounded by "not a letter or digit" on both sides. A hyphen or a comma is a boundary, which is what
     // makes "SF, NY, Seattle, Remote" and "San Francisco, CA" match while "Mansfield" does not.
+    //
+    // The boundary is Unicode-aware on purpose. With an ASCII class the rule only holds for ASCII neighbours, so "sf"
+    // still matched "Sfântu Gheorghe" - the same defect as "Mansfield", reached through a letter the class did not
+    // know about. \p{L} and \p{N} are what "not a letter or digit" means, so the rule now means what it says.
     const escaped = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(text);
+    return new RegExp(`(^|[^\\p{L}\\p{N}])${escaped}([^\\p{L}\\p{N}]|$)`, "iu").test(text);
   });
+}
+
+/**
+ * The one place rows are admitted for a location filter.
+ *
+ * The SQL clause (`location.ilike.%sf%`) is a prefilter, not the answer: it is a substring match, so it also returns
+ * rows from other places whose text happens to contain the pattern. Every path that serves rows for a location filter
+ * runs its rows through this function before the page is cut, so the pool, the continuation reads, the search route and
+ * the browser pool cannot disagree about what "matches San Francisco" means.
+ *
+ * A row the server explicitly relaxed on the "place" rung is kept: that row is on the page because a filter gave way,
+ * which is a decision the ladder made and not a substring accident. The client's own filter carries the same escape
+ * (`passesFilter(job, "place", ...)`), and the two have to agree or the relaxation disappears between them.
+ */
+export function filterRowsByLocation<T extends { location?: string | null; remote?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null }>(
+  rows: readonly T[] | null | undefined,
+  input: string | null | undefined
+): T[] {
+  const all = rows ?? [];
+  const normalised = normaliseLocationInput(input);
+  if (!normalised || normalised === "all") return [...all];
+  return all.filter((row) => locationAdmitsRow(row, input));
+}
+
+/**
+ * One row's verdict for a location filter - the single decision every path asks.
+ *
+ * It mirrors the pool clause it is paired with, arm for arm. `applyLocationPoolFilter` turns "remote" into
+ * `remote.eq.true,location.ilike.%remote%`, so a remote job whose location text names a city is in the pool BY DESIGN.
+ * A predicate that only read the text would drop it and quietly turn "remote" into "the word remote appears in the
+ * location" - measured on the pinned PostgREST fixture (sourceVisibility.postgrest.test.ts, the row ending ...103: a
+ * remote data role whose location reads "Berlin, Germany", remote true), which is a row a "remote" filter must keep.
+ */
+export function locationAdmitsRow(
+  row: { location?: string | null; remote?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null } | null | undefined,
+  input: string | null | undefined
+): boolean {
+  const normalised = normaliseLocationInput(input);
+  if (!normalised || normalised === "all") return true;
+  const relaxed = row?.tierProvenance?.relaxations;
+  if (relaxed && relaxed.includes("place")) return true;
+  if (REMOTE.test(normalised) && row?.remote === true) return true;
+  return locationMatchesFilter(row?.location, input ?? "");
 }
 
 /** The row predicate for a location filter value: the resolver's patterns, matched at token boundaries. */

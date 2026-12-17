@@ -88,6 +88,7 @@ import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
 import { passesFilter } from "@/lib/jobs/relaxedRow";
+import { locationAdmitsRow } from "@/lib/jobs/locationFilter";
 /** Pages a single reader gesture may pull beyond the lookahead while the feed keeps yielding rows. */
 const PAGE_GESTURE_CEILING = 6;
 // How long a loader may hold the tail control back before the reader gets a way forward anyway.
@@ -2688,8 +2689,11 @@ function JobsPageInner() {
     }
 
     if (applyReaderFilters && selectedLocation) {
+      // The same decider the server uses, imported rather than re-typed. A plain substring test here agreed with the
+      // pool clause's bug: "mansfield, ma".includes("sf") is true, so a reader filtering SF kept the Mansfield row the
+      // server should never have sent. One function, so the two sides cannot disagree about what "matches" means.
       result = result.filter((job) =>
-        passesFilter(job, "place", (j) => (j.location || "").toLowerCase().includes(selectedLocation.toLowerCase()))
+        passesFilter(job, "place", (j) => locationAdmitsRow(j, selectedLocation))
       );
     }
 
