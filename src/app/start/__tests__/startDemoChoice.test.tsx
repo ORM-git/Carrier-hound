@@ -80,6 +80,9 @@ describe("the sign-in branch after the demo", () => {
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF));
     expect(screen.queryByTestId("start-demo")).toBeNull();
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
+    // Owner, 17 Dec 2026: once this page has decided where the reader goes, it must keep the shell up until the
+    // destination paints. Returning nothing here was a blank screen for the length of that navigation.
+    expect(screen.getByTestId("app-load-screen")).toBeTruthy();
   });
 
   it("shows the neutral load screen while the status read is in flight, never the chooser copy", async () => {
