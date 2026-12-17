@@ -24,3 +24,23 @@ Read the comments in the file, the tests that pin the behaviour, and the commit 
 - Find the test that pins the current behaviour and read what it asserts.
 - Find the commit that introduced the current behaviour, so the close can name it.
 - If none of that settles it, say "not proven" and leave the PR open. A close without a named containing commit is not a close.
+
+## Excluded from the sweep: offline helpers from the November checklist work
+
+Nine open PRs are deliberately unwired offline helpers from the November checklist work. Their modules do not exist on main and nothing calls them, so they are not superseded, not contained and not dead branches: they are work that was kept offline on purpose.
+
+The decision to keep or drop them belongs to the owner and is pending, so they are excluded from the sweep:
+
+- #921 offline sponsorship, citizenship and clearance evidence contract (row 29)
+- #940 86-row verification matrix and closeout evidence
+- #1082 offline normalized required and preferred skills evaluator (row 27)
+- #1085 offline education and language requirements evaluator (row 28)
+- #1093 deterministic synthetic parity corpus generator (Pack 4 A-3)
+- #1101 static request-orchestration and CPU budget audit (row 74)
+- #782 human relevance judging package for #62, judging pending
+- #600 pre-launch security sign-off gate and its offline checker
+- #560 graphify local knowledge-graph CLI, hooks and agent rules
+
+Do not close these on containment grounds, and do not re-read them on each pass. If someone asks why the open count stays high, this list is the answer.
+
+Three PRs that were in the same November batch are NOT in this group, because they change live behaviour and belong in the normal view: #619 (early-access gate removal, touches `middleware.ts` and the approval path), #1201 (Sentry CSP and headers, touches `netlify.toml` and `public/_headers`) and #628 (rate-limit copy and AI error logging, touches `netlify/functions/ai.ts`).
