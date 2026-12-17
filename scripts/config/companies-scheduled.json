@@ -31913,13 +31913,6 @@
     "enabled": true
   },
   {
-    "id": "ashby-jinba-io",
-    "name": "Jinba.io",
-    "type": "ashby",
-    "target": "carnot-ai",
-    "enabled": true
-  },
-  {
     "id": "ashby-callosum",
     "name": "Callosum",
     "type": "ashby",
@@ -32330,13 +32323,6 @@
     "name": "Conetic Group",
     "type": "ashby",
     "target": "conetic-group",
-    "enabled": true
-  },
-  {
-    "id": "ashby-context",
-    "name": "Context",
-    "type": "ashby",
-    "target": "context",
     "enabled": true
   },
   {
@@ -47093,13 +47079,6 @@
     "name": "Expliseat",
     "type": "teamtailor",
     "target": "expliseat",
-    "enabled": true
-  },
-  {
-    "id": "teamtailor-fit-health-clubs",
-    "name": "FIT Health Clubs",
-    "type": "teamtailor",
-    "target": "fit-careers",
     "enabled": true
   },
   {
@@ -75842,13 +75821,6 @@
     "name": "Inizio Evoke",
     "type": "greenhouse",
     "target": "inizioevoke",
-    "enabled": true
-  },
-  {
-    "id": "greenhouse-wongdoody",
-    "name": "WongDoody",
-    "type": "greenhouse",
-    "target": "wongdoody",
     "enabled": true
   },
   {
