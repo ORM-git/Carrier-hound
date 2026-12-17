@@ -343,6 +343,12 @@ export default function JobsProductTour({
   const isLastStep = currentStepIndex >= availableSteps.length - 1;
   const padding = 6;
   const centred = Boolean(unanchoredStep);
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const margin = 16;
+  // The card may never end past the bottom of the visible viewport: that is the gap the phone frame showed, where the
+  // Exit / Next row sat below the fold with no way to reach it without scrolling.
+  const bottomInset = 8;
 
   // The card's own Apply button: the first step must never cover it. Found by walking up from the anchor to the nearest
   // container that holds a visible "Apply", so the card needs no extra markup and a second Apply control anywhere else
@@ -368,7 +374,10 @@ export default function JobsProductTour({
   const cardWidth = Math.min(360, window.innerWidth - 32);
   // The measured height when we have it: the estimate was 220 while the real card runs 219-260 depending on the
   // step's copy, and a card placed with an estimate that is too small lands on the thing it is pointing at.
-  const cardHeight = measuredCardHeight || 220;
+  // The measured height when we have it, and never less than what the card is actually rendering right now: a card
+  // placed with a height smaller than the one it ends up drawing is a card whose bottom lands off the screen.
+  const renderedCardHeight = Math.round(cardRef.current?.getBoundingClientRect().height || 0);
+  const cardHeight = Math.max(measuredCardHeight || 220, renderedCardHeight);
 
   let cardTop: number;
   let cardLeft: number;
@@ -382,10 +391,7 @@ export default function JobsProductTour({
     // placing against one axis with a fixed offset. So the placement now walks a list of candidate spots around the
     // anchor and takes the first that is inside the viewport AND clear of both the anchor and the card's Apply button.
     // The anchor moves with the viewport, so a narrower or wider window moves the card rather than the target.
-    const margin = 16;
     const gap = 12;
-    const viewportWidth = window.innerWidth;
-    const viewportHeight = window.innerHeight;
     const anchorBox = {
       top: targetRect.top - padding,
       left: targetRect.left - padding,
@@ -418,6 +424,32 @@ export default function JobsProductTour({
     cardLeft = Math.round(chosen.left);
   }
 
+  // Owner, 17 Dec 2026 (the 390 frame): the card's bottom landed 43px below the fold, so Exit and Next were only
+  // reachable by scrolling. The top is now clamped so the whole card - at the height it actually renders - sits inside
+  // the visible viewport, and the card below is additionally capped at the viewport bottom with its own body scrolling,
+  // so even a card taller than the space keeps its button row on screen.
+  cardTop = Math.max(margin, Math.min(cardTop, viewportHeight - bottomInset - cardHeight));
+  cardLeft = Math.max(0, Math.min(cardLeft, Math.max(0, viewportWidth - cardWidth)));
+
+  // Owner, 17 Dec 2026 (the 390 frame): the ring ran 58px past the right edge and read as a cut-open highlight rather
+  // than a highlight. Each side is clamped into the viewport, so the outset shrinks on the side that would overflow
+  // instead of leaving the screen, and it hugs the anchor's own box - targetRect carries a 120x40 floor for placement
+  // that a narrow badge does not need.
+  const spotlight = (() => {
+    if (!targetRect || centred) return null;
+    const anchorEl = findVisibleTarget(activeStep.anchorSelector);
+    const live = anchorEl ? anchorEl.getBoundingClientRect() : null;
+    const base =
+      live && live.width > 0 && live.height > 0
+        ? { top: live.top, left: live.left, width: live.width, height: live.height }
+        : { top: targetRect.top, left: targetRect.left, width: targetRect.width, height: targetRect.height };
+    const left = Math.max(0, Math.min(base.left - padding, viewportWidth));
+    const right = Math.min(viewportWidth, Math.max(base.left + base.width + padding, left + 1));
+    const top = Math.max(0, Math.min(base.top - padding, viewportHeight));
+    const bottom = Math.min(viewportHeight, Math.max(base.top + base.height + padding, top + 1));
+    return { top: Math.round(top), left: Math.round(left), width: Math.round(right - left), height: Math.round(bottom - top) };
+  })();
+
   return (
     <div
       role="dialog"
@@ -430,14 +462,15 @@ export default function JobsProductTour({
       className="fixed inset-x-0 bottom-0 top-14 z-50 pointer-events-auto"
     >
       {/* Target spotlight cutout - none when the tour had nothing to anchor on. */}
-      {targetRect && !centred && (
+      {spotlight && (
         <div
+          data-tour-spotlight="true"
           className="fixed rounded-xl transition-all duration-300 ease-out pointer-events-none"
           style={{
-            top: `${Math.max(0, targetRect.top - padding)}px`,
-            left: `${Math.max(0, targetRect.left - padding)}px`,
-            width: `${targetRect.width + padding * 2}px`,
-            height: `${targetRect.height + padding * 2}px`,
+            top: `${spotlight.top}px`,
+            left: `${spotlight.left}px`,
+            width: `${spotlight.width}px`,
+            height: `${spotlight.height}px`,
             boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.7)",
             border: "2px solid #3B82F6",
           }}
@@ -449,15 +482,18 @@ export default function JobsProductTour({
         ref={cardRef}
         role="region"
         aria-live="polite"
-        className="fixed z-50 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-5 w-full transition-all duration-300 ease-out"
+        className="fixed z-50 bg-white rounded-2xl shadow-2xl border border-slate-200/90 p-5 w-full flex flex-col transition-all duration-300 ease-out"
         style={{
           width: `${cardWidth}px`,
           top: `${cardTop}px`,
           left: `${cardLeft}px`,
+          // Hard cap on the card's bottom edge, so no placement estimate can push the button row off the screen. dvh
+          // tracks the browser chrome on a phone, and the safe-area inset keeps it off the home indicator.
+          maxHeight: `calc(100dvh - ${cardTop}px - ${bottomInset}px - env(safe-area-inset-bottom, 0px))`,
         }}
       >
         {/* Card Header */}
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between mb-3 shrink-0">
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-md bg-blue-50 border border-blue-100 flex items-center justify-center p-0.5">
               <BrandIcon className="w-4 h-4" />
@@ -477,16 +513,18 @@ export default function JobsProductTour({
           </button>
         </div>
 
-        {/* Step Title & Copy */}
-        <h3 className="text-sm font-bold text-slate-900 mb-1.5 leading-snug">
-          {activeStep.title}
-        </h3>
-        <p className="text-xs text-slate-600 leading-relaxed mb-4">
-          {filtersLocked && activeStep.id === "filters" ? FILTERS_STEP_LOCKED_DESCRIPTION : activeStep.description}
-        </p>
+        {/* Step Title & Copy - the only part that scrolls when the card is capped by the viewport */}
+        <div className="min-h-0 overflow-y-auto">
+          <h3 className="text-sm font-bold text-slate-900 mb-1.5 leading-snug">
+            {activeStep.title}
+          </h3>
+          <p className="text-xs text-slate-600 leading-relaxed mb-4">
+            {filtersLocked && activeStep.id === "filters" ? FILTERS_STEP_LOCKED_DESCRIPTION : activeStep.description}
+          </p>
+        </div>
 
         {/* Navigation Actions */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+        <div className="flex items-center justify-between pt-3 border-t border-slate-100 shrink-0">
           <button
             type="button"
             onClick={onExit}
