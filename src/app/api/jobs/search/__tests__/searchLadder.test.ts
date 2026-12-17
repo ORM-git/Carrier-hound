@@ -288,6 +288,38 @@ describe("every reader, not only the personalised ones", () => {
   });
 });
 
+describe("a display slug filters the same rows as the canonical value (owner report, 16 Dec)", () => {
+  const MKT = mk("00000000-0000-4000-8000-000000000021", { category: "marketing", title: "Growth Marketer" });
+  const MKT2 = mk("00000000-0000-4000-8000-000000000022", { category: "marketing", title: "SEO Lead" });
+  const ENG = mk("00000000-0000-4000-8000-000000000023", { category: "engineering", title: "Backend Engineer" });
+  const strictIds = (body: any) => (body.jobs || [])
+    .filter((j: any) => (j.tierProvenance?.tier ?? 0) === 0)
+    .map((j: any) => j.id);
+
+  beforeEach(() => {
+    process.env.JOB_FUNCTION_FILTER_V2_ENABLED = "true";
+    state.tables.jobs = [MKT, MKT2, ENG];
+    state.tables.jobs_public = state.tables.jobs;
+  });
+  afterEach(() => { delete process.env.JOB_FUNCTION_FILTER_V2_ENABLED; });
+
+  it("marketing-and-growth returns the same STRICT rows as marketing, and that set is not empty", async () => {
+    // Live on 0fb57db2, same filters: category=marketing gave 50 strict rows, category=marketing-and-growth gave 0 -
+    // because the job-function expression was built from the raw value, "marketing-and-growth" is one unknown token to
+    // the tokenizer, and a non-null expression REPLACES the category filter. The reader picked a category and was shown
+    // every category. Equality alone would pass with two empty sets, which is exactly the broken state, so the count is
+    // asserted first.
+    const canonical = await (await get("category=marketing&sortBy=newest&pageSize=50&page=1")).json();
+    const display = await (await get("category=marketing-and-growth&sortBy=newest&pageSize=50&page=1")).json();
+    expect(strictIds(canonical).length).toBeGreaterThan(0);
+    expect(strictIds(display).length).toBeGreaterThan(0);
+    expect(strictIds(display)).toEqual(strictIds(canonical));
+    // And the filter is still applied: a row outside the category is never a strict match for either spelling.
+    expect(strictIds(display)).not.toContain(ENG.id);
+    expect(strictIds(canonical)).not.toContain(ENG.id);
+  });
+});
+
 describe("a page that needed no widening is untouched", () => {
   it("a full strict page is byte-identical with the ladder on and off", async () => {
     state.tables.jobs = [STRICT, PART_TIME];
