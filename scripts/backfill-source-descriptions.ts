@@ -31,6 +31,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
+import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
 
 dotenv.config();
@@ -120,6 +121,10 @@ interface StoredRow {
   title: string;
   /** The row's current posting date, so a fill can be counted and guarded before it is written. */
   posted_at: string | null;
+  /** The derived value already stored, if any. A row that has one is never re-derived by a body fill. */
+  scoring_inputs?: unknown;
+  /** The row's category, read by the derivation. */
+  category?: string | null;
 }
 
 /**
@@ -151,7 +156,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, posted_at')
+      .select('id, source_job_id, title, posted_at, scoring_inputs, category')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -197,9 +202,66 @@ async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string
   return written;
 }
 
+/**
+ * The update list a board's fetched postings produce, built in one place so it can be tested.
+ *
+ * It exists because a field dropped here is invisible: the first cut of the late-body fill built these rows from five
+ * fields and dropped `scoring_inputs`, so the fill's guard read undefined in every real run and re-derived a value for
+ * rows that already had one. A test that hands writeDescriptions a hand-built row cannot see that; this can.
+ */
+export function descriptionUpdatesFor(
+  jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null }>,
+  stored: Map<string, StoredRow>
+): Array<{
+  id: string;
+  title: string;
+  description: string;
+  hasDescriptionRow: boolean;
+  storedText: string | null;
+  scoring_inputs?: unknown;
+  category?: string | null;
+}> {
+  const updates: Array<{
+    id: string;
+    title: string;
+    description: string;
+    hasDescriptionRow: boolean;
+    storedText: string | null;
+    scoring_inputs?: unknown;
+    category?: string | null;
+  }> = [];
+  for (const job of jobs) {
+    if (hasNoBodyAtAll(job.description)) continue;
+    const row = stored.get(job.source_job_id ?? '');
+    if (!row) continue; // not stored (new posting): the hourly ingest will insert it
+    if (!hasNoBodyAtAll(row.description)) continue; // already has a description: never replaced
+    updates.push({
+      id: row.id,
+      title: row.title,
+      description: job.description as string,
+      hasDescriptionRow: row.hasDescriptionRow,
+      storedText: row.description,
+      // Carried, not rebuilt: the fill's guard reads this, and an undefined here made the guard a no-op in a real run.
+      scoring_inputs: row.scoring_inputs,
+      category: row.category,
+    });
+  }
+  return updates;
+}
+
 export async function writeDescriptions(
   supabase: SupabaseClient,
-  updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean; storedText: string | null }>
+  updates: Array<{
+    id: string;
+    title: string;
+    description: string;
+    hasDescriptionRow: boolean;
+    storedText: string | null;
+    /** The value already stored, so the late-body fill can skip a row that has one instead of re-deriving it. */
+    scoring_inputs?: unknown;
+    /** The row's category, which the derivation reads; dropped before this, so the fill always saw undefined. */
+    category?: string | null;
+  }>
 ): Promise<number> {
   let written = 0;
   // One row per job_id: a board can return the same posting twice (two locations under one requisition
@@ -261,6 +323,19 @@ export async function writeDescriptions(
       const skills = rowSkillsForIngest({ title: u.title, description: u.description });
       const { error: skillErr } = await supabase.from('jobs').update({ skills }).eq('id', u.id);
       if (skillErr) console.error(`   skills update failed for ${u.id}: ${skillErr.message}`);
+      // The score's inputs are derived from the body too, and a row whose body only arrives here kept a body and no
+      // value: the scorer then fell back to the text forever. Derive only for a row that has none (17 Dec), and ask
+      // that question before doing any extraction: the guard has to come first or the ordinary path pays for it.
+      const late = scoringInputsForLateBody(u.scoring_inputs, {
+        title: u.title,
+        description: u.description,
+        skills,
+        category: u.category ?? undefined,
+      });
+      if (late.scoring_inputs) {
+        const { error: siErr } = await supabase.from('jobs').update({ scoring_inputs: late.scoring_inputs }).eq('id', u.id);
+        if (siErr) console.error(`   scoring_inputs fill failed for ${u.id}: ${siErr.message}`);
+      }
     }
     written += wrote.size;
   }
@@ -375,20 +450,7 @@ async function main() {
       // the request count understates what the backfill costs per row it actually fills.
       stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
 
-      const updates: Array<{ id: string; title: string; description: string; hasDescriptionRow: boolean; storedText: string | null }> = [];
-      for (const job of jobs) {
-        if (hasNoBodyAtAll(job.description)) continue;
-        const row = stored.get(job.source_job_id);
-        if (!row) continue; // not stored (new posting): the hourly ingest will insert it
-        if (!hasNoBodyAtAll(row.description)) continue; // already has a description: never replaced
-        updates.push({
-          id: row.id,
-          title: row.title,
-          description: job.description as string,
-          hasDescriptionRow: row.hasDescriptionRow,
-          storedText: row.description,
-        });
-      }
+      const updates = descriptionUpdatesFor(jobs, stored);
       stats.attempted += updates.length;
       stats.still_missing += missing - updates.length;
 

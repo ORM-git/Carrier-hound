@@ -50,6 +50,31 @@ export function deriveScoringInputs(row: ScoringInputSource): ScoringInputs {
 }
 
 /**
+ * The write shape for a body that arrives AFTER the row was written.
+ *
+ * The ingest derives from the in-memory row, so a posting whose body is fetched later - a deferred detail read, a
+ * known row the adapter skips, the description backfill - lands with a body in job_descriptions and no value here.
+ * Measured 17 Dec: 2 of 228 new paylocity rows in one window, both with bodies of 1,634 and 3,722 characters.
+ *
+ * Two guards keep it free on the common path of the INGEST fill, which is where the cost was measured. The backfill
+ * loop does not claim that: writeDescriptions calls rowSkillsForIngest first for the pre-existing skills column,
+ * whatever this decides.
+ * - a row that already carries a value is not re-derived, whatever its body says, so the ordinary rewrite of a known
+ *   row does no extra work;
+ * - a body under SCORING_INPUTS_MIN_BODY cannot state a requirement, and a value derived from it would freeze the
+ *   row at "no requirement stated" (the reason the ingest gate exists at all).
+ */
+export function scoringInputsForLateBody(
+  existing: unknown,
+  row: ScoringInputSource
+): { scoring_inputs?: ScoringInputs } {
+  if (readScoringInputs(existing)) return {};
+  const body = (row.description || "").trim();
+  if (body.length < SCORING_INPUTS_MIN_BODY) return {};
+  return { scoring_inputs: deriveScoringInputs({ ...row, description: body }) };
+}
+
+/**
  * Read a stored value, or null when it cannot be trusted.
  *
  * Anything that is not this version, or not the shape, reads as absent and the row falls back to its text. That is
