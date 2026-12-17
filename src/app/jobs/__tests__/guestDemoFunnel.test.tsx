@@ -229,18 +229,30 @@ describe("the controls around the tour", () => {
     expect(reads.some((call) => call.url.includes("id="))).toBe(false);
   });
 
-  it("still records the marker when the funnel completes", { timeout: 25000 }, async () => {
-    // The completion path owns its own write; this pins it so the Exit change cannot quietly replace it.
+  it("step five completes the tour where it stands: no redirect, and the rows stay", { timeout: 25000 }, async () => {
+    // Owner, 17 Dec 2026 (her list, part 2): "after step five, stay on the same page. No timed or automatic
+    // redirect." Completion used to mark the funnel and send the reader to pricing; it now closes the tour and
+    // leaves them on the ten open rows.
     render(<JobsPage />);
     await pickCategory();
-    for (let step = 0; step < 5; step += 1) {
-      const control = await screen.findByRole("button", { name: /^(Next|Done)/i }, { timeout: 6000 });
+    // The tour only mounts once its rows are on screen, so wait for it before walking it.
+    await screen.findByText(/QUICK TOUR/i, undefined, { timeout: 8000 });
+    const before = window.location.pathname + window.location.search;
+    // Walk to the end. Completion now closes the tour where it stands, so the loop stops when the tour is gone
+    // rather than assuming a fixed number of clicks.
+    for (let step = 0; step < 8; step += 1) {
+      const control = screen.queryByRole("button", { name: /^(Next|Done)/i });
+      if (!control) break;
       fireEvent.click(control);
       await flush();
     }
-    await waitFor(() => expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1"));
-    // The completion path marks the funnel, not a dismissal: the two must not be the same write.
-    expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    expect(window.location.pathname + window.location.search).toBe(before);
+    expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
+    // Completing the tour is not running the funnel: the funnel's own marker stays unset, so a reload comes back
+    // to the same open rows rather than to the masked one-open state.
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBeNull();
+    expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBe("1");
   });
 
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {
