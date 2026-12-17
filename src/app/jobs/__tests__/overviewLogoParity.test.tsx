@@ -129,11 +129,15 @@ describe("locked viewers", () => {
     await mount("/jobs?jobId=fx-1");
     await flush();
     expect(screen.queryByTestId("overview-logo-row")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+    // Owner, 17 Dec 2026: the detail is replaced by the pricing page, not by a paywall drawn in the feed's place.
+    await waitFor(() =>
+      expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/)),
+    );
+    expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
 
-    // Back to the list they came from: the card that is still theirs carries the neutral silhouette too.
-    fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" }));
-    await flush();
+    // The card that is still theirs carries the neutral silhouette too.
+    cleanup();
+    await mount("/jobs");
     const card = (await screen.findAllByTestId("job-card", undefined, { timeout: 10000 }))[0];
     expect(within(card).getAllByTestId("company-logo-locked").length).toBeGreaterThan(0);
     expect(within(card).queryByRole("img")).toBeNull();

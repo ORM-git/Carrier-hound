@@ -52,7 +52,9 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("guest Back from a card tap (row 69)", () => {
-  it("tap shows the upgrade screen, Back to all jobs returns to the same rows and scroll offset and asks the server for nothing", async () => {
+  it("tap goes to the pricing page with the feed as the way back, and asks the server for nothing", async () => {
+    // Owner, 17 Dec 2026: a locked card tap leaves /jobs for the pricing page instead of opening the upgrade screen
+    // in place. The feed is still the way back, through next=, so a confirmed payment returns the reader to it.
     await visit();
     const before = cardTitles();
     expect(before.length).toBeGreaterThanOrEqual(50);
@@ -60,25 +62,16 @@ describe("guest Back from a card tap (row 69)", () => {
 
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
-    // Owner, 5 Dec: the guest tap no longer leaves /jobs; the upgrade screen opens in place.
-    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
-    expect(h.router.push).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem("cm_feed_back_v1")).toBeNull();
-
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Back to all jobs" })); });
-    await flush();
-    expect(h.calls.length).toBe(callsBefore); // no page-1 reload
-    expect(cardTitles()).toEqual(before);
-    await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(0, 4000));
-    // the feed still continues from where it was
-    expect(h.calls.every((c) => c.page <= 3)).toBe(true);
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
+    expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
+    expect(h.calls.length).toBe(callsBefore); // the tap itself asks the server for nothing
   });
 
   it("a fresh visit (new history entry, no tag) loads page 1 and does not restore an old list", async () => {
     await visit();
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
-    expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
     cleanup();
     window.history.replaceState(null, "", "/jobs"); // a new navigation to /jobs: no tag on the entry
     h.calls = [];

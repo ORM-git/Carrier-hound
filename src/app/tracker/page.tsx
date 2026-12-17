@@ -38,7 +38,6 @@ import {
 } from "@/lib/tracker/storage";
 import { toast } from "react-toastify";
 import TrackerMatchBadge from "@/components/matcher/TrackerMatchBadge";
-import ProLockScreen from "@/components/billing/ProLockScreen";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
 import { getLiveJobsByIds, type LiveJob } from "@/lib/jobs/service";
@@ -51,6 +50,19 @@ import type { User } from "@supabase/supabase-js";
  * deliberate ceiling, not a bug, and raising it raises the request count one for one.
  */
 const TRACKER_BADGE_JOB_LIMIT = 60;
+
+/**
+ * Owner, 17 Dec 2026: a paywall is not a place to sell any more. The reader is sent to the pricing page, which is
+ * the one screen where a plan is actually bought, and carries the page they asked for as the way back once the
+ * payment is confirmed.
+ */
+function RedirectToPricing({ next }: { next: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace(`/pricing?next=${encodeURIComponent(next)}`);
+  }, [router, next]);
+  return null;
+}
 
 export default function TrackerPage() {
   const router = useRouter();
@@ -329,13 +341,11 @@ export default function TrackerPage() {
     );
   }
 
-  // Definitively non-Pro
+  // Definitively non-Pro. Owner, 17 Dec 2026: "wherever a paywall appears, take them to the pricing page".
+  // The tracker used to sell on the page it blocked; it now hands the reader to the one screen where a plan is
+  // actually bought, with the tracker as the way back once the payment is confirmed.
   if (!isPro) {
-    return (
-      <LoggedInAppShell pageLabel="TRACKER" user={user} isPro={false}>
-        <ProLockScreen kind="tracker" />
-              </LoggedInAppShell>
-    );
+    return <RedirectToPricing next="/tracker" />;
   }
 
   return (

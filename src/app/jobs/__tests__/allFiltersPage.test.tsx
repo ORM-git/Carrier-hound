@@ -124,9 +124,10 @@ describe("independent AllFilters page integration", () => {
     expect(last().company).toBe("");
   });
 
-  it("free: the All Filters button is a locked control that opens the paywall, and no filter is sent", async () => {
+  it("free: the All Filters button is a locked control that goes to the pricing page, and no filter is sent", async () => {
     // Owner, 14 Dec: every filter except category is locked for a Free reader, and the All Filters drawer is a Pro
     // surface, so its trigger is a lock rather than a door. A locked control that ignored the tap was the bug.
+    // Owner, 17 Dec 2026: the lock now sends the reader to the pricing page instead of drawing a paywall over the feed.
     h.isPro = false;
     h.proDefinitive = true;
     await mount("/jobs");
@@ -136,8 +137,9 @@ describe("independent AllFilters page integration", () => {
     fireEvent.click(all);
     await flush();
     expect(screen.queryByRole("dialog", { name: "All Filters" })).toBeNull();
-    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
-    // The tap opened the paywall and changed no filter: the feed was not re-requested.
+    expect(h.router.push).toHaveBeenCalledWith("/pricing?next=%2Fjobs");
+    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
+    // The tap went to the pricing page and changed no filter: the feed was not re-requested.
     expect(h.calls.length).toBe(before);
     expect(last().company ?? "").toBe("");
   });

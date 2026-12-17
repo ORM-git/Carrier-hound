@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // Owner, 14 Dec (guest demo funnel): a guest or Free reader may use the category filter and nothing else. Every
-// other filter is locked, the lock is a button rather than a dead control, and its tap opens the paywall the page
-// already shows for a locked job (ProUpgradeScreen). The same tap has to land the same way on every width: the
-// desktop bar, the phone sheet and the 640-767px sheet.
+// other filter is locked, and the lock is a button rather than a dead control.
+//
+// Owner, 17 Dec 2026: "wherever a paywall appears, take them to the pricing page". So a locked tap no longer draws
+// the upgrade screen over the feed; it sends the reader to /pricing with this feed as the way back. The lock is
+// still tappable, the category filter is still the one free filter, and the tap still filters nothing.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -36,6 +38,8 @@ const LOCKED_CHIPS = [
   "All filters: Pro feature",
 ];
 
+const PRICING_FOR_THE_FEED = "/pricing?next=%2Fjobs";
+
 async function mount(url = "/jobs") {
   window.history.replaceState(null, "", url);
   const view = render(<JobsPage />);
@@ -58,7 +62,7 @@ afterEach(() => {
   window.history.replaceState(null, "", "/jobs");
 });
 
-describe("a Free reader's filters: category only, every other tap opens the paywall", () => {
+describe("a Free reader's filters: category only, every other tap goes to the pricing page", () => {
   it("desktop: each other filter is a lock that can be tapped, not a disabled control", async () => {
     await mount();
     for (const name of LOCKED_CHIPS) {
@@ -70,44 +74,35 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     expect(category.disabled).toBe(false);
   });
 
-  it("desktop: a locked filter tap opens the paywall and filters nothing; Back returns to the feed", async () => {
+  it("desktop: a locked filter tap goes to the pricing page, filters nothing, and draws no paywall over the feed", async () => {
     await mount();
     const before = h.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Country filter: Pro feature" }));
     await flush();
-    const paywall = screen.getByTestId("locked-filter-paywall");
-    expect(within(paywall).getByText("Unlock all filters")).toBeTruthy();
-    // The paywall names the filter that was tapped, and says category stays free.
-    expect(within(paywall).getByText(/Category is free\. Country/)).toBeTruthy();
-    // Opening the paywall is not a filter: the feed was not re-requested.
-    expect(h.calls.length).toBe(before);
-    fireEvent.click(within(paywall).getByRole("button", { name: "Back to all jobs" }));
-    await flush();
+    // The feed itself is the way back once a plan is confirmed.
+    expect(h.router.push).toHaveBeenCalledWith(PRICING_FOR_THE_FEED);
+    // The old in-place upgrade screen is gone, not merely hidden behind the navigation.
     expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Job category filter:/ })).toBeTruthy();
+    // Opening the pricing page is not a filter: the feed was not re-requested.
+    expect(h.calls.length).toBe(before);
   });
 
-  it("desktop: the paywall's own Back to jobs closes it, because the page it points at is the page it is drawn on", async () => {
-    await mount();
+  it("desktop: the return path keeps the filters the reader had set", async () => {
+    await mount("/jobs?search=designer&remote=true");
     fireEvent.click(screen.getByRole("button", { name: "Country filter: Pro feature" }));
     await flush();
-    const paywall = screen.getByTestId("locked-filter-paywall");
-    // Live 15 Dec: this control was a link to /jobs while the reader was already on /jobs, so the click replaced the
-    // history entry with the same URL and the paywall stayed exactly where it was. The card also covers the
-    // "Back to all jobs" button above it, so the dead link was the only way out a reader could reach.
-    fireEvent.click(within(paywall).getByRole("button", { name: "Back to jobs" }));
-    await flush();
-    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
-    expect(screen.getByRole("button", { name: /^Job category filter:/ })).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(
+      `/pricing?next=${encodeURIComponent("/jobs?search=designer&remote=true")}`,
+    );
   });
 
   it("desktop: the category chip is the one filter that still opens its own control", async () => {
     await mount();
     fireEvent.click(screen.getByRole("button", { name: /^Job category filter:/ }));
-    // The picker opens on the chip itself: no paywall, no lock. (Choosing a category and the request it sends is
+    // The picker opens on the chip itself: no lock, no navigation. (Choosing a category and the request it sends is
     // already pinned by jobFilterBar.test.tsx and jobFunctionPicker.test.tsx; this case is about the lock.)
     expect(screen.getByRole("dialog", { name: "Filter by Job Category" })).toBeTruthy();
-    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
+    expect(h.router.push).not.toHaveBeenCalled();
   });
 
   it("phone, signed in: the same sheet and the same locks, not the preferences editor", async () => {
@@ -123,10 +118,11 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     expect(screen.getByRole("button", { name: "Job type: Pro feature" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Job type: Pro feature" }));
     await flush();
-    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(PRICING_FOR_THE_FEED);
+    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
   });
 
-  it("phone: the sheet opens with the category live and every other field a lock that opens the paywall", async () => {
+  it("phone: the sheet opens with the category live and every other field a lock that goes to the pricing page", async () => {
     h.desktop = false;
     await mount();
     fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
@@ -151,7 +147,7 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     const before = h.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Job type: Pro feature" }));
     await flush();
-    expect(screen.getByTestId("locked-filter-paywall")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(PRICING_FOR_THE_FEED);
     expect(h.calls.length).toBe(before);
   });
 
@@ -163,12 +159,12 @@ describe("a Free reader's filters: category only, every other tap opens the payw
     expect((screen.getByRole("button", { name: /^Location filter:/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("a Pro reader keeps every filter, with no lock and no paywall", async () => {
+  it("a Pro reader keeps every filter, with no lock and no navigation", async () => {
     h.isPro = true;
     await mount();
     for (const name of LOCKED_CHIPS) expect(screen.queryByRole("button", { name })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /^Country|^Location filter:/ }));
     await flush();
-    expect(screen.queryByTestId("locked-filter-paywall")).toBeNull();
+    expect(h.router.push).not.toHaveBeenCalled();
   });
 });

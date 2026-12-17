@@ -18,7 +18,6 @@ import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
 import { getTrackedApplications } from "@/lib/tracker/storage";
 import PaymentHistory from "@/components/billing/PaymentHistory";
-import PaywallModal from "@/components/PaywallModal";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import {
@@ -94,7 +93,6 @@ function SettingsPageInner() {
   // this account really has none; "error" means nothing is known, so the plan block must
   // stay neutral instead of telling a paying user they are on the Free plan.
   const [subscriptionRead, setSubscriptionRead] = useState<"loading" | "ready" | "error">("loading");
-  const [isPaywallOpen, setIsPaywallOpen] = useState(false);
   const [isCancellingAutoRenew, setIsCancellingAutoRenew] = useState(false);
 
   const loadSubscription = React.useCallback(() => {
@@ -741,7 +739,7 @@ function SettingsPageInner() {
                 {planKnown && !isPro && (
                   <button
                     type="button"
-                    onClick={() => setIsPaywallOpen(true)}
+                    onClick={() => router.push(`/pricing?next=${encodeURIComponent("/settings")}`)}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
                   >
                     Upgrade to Pro
@@ -891,14 +889,6 @@ function SettingsPageInner() {
           </div>
         )}
       </div>
-
-      
-      <PaywallModal
-        open={isPaywallOpen}
-        onOpenChange={setIsPaywallOpen}
-        user={user}
-        featureTitle="Upgrade to Career Monke Pro"
-      />
     </LoggedInAppShell>
   );
 }

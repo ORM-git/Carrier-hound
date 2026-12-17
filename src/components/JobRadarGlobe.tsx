@@ -15,7 +15,6 @@ import { CANONICAL_CATEGORIES } from "@/lib/taxonomy";
 import { createClient } from "@/lib/supabase/client";
 import type { User } from "@supabase/supabase-js";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
-import PaywallModal from "@/components/PaywallModal";
 import CompanyLogo from "@/components/CompanyLogo";
 import {
   RotateCw,
@@ -323,7 +322,6 @@ export default function JobRadarGlobe({
   // apply link. The page shows its retry screen instead of the globe while the answer is unknown, so in
   // practice this receives a definite true or false; undefined stays locked.
   const pro = isPro === true;
-  const [isPaywallOpen, setIsPaywallOpen] = useState<boolean>(false);
 
   // Selection & UI State
   const [selectedCity, setSelectedCity] = useState<ActiveSelection | null>(null);
@@ -742,7 +740,11 @@ export default function JobRadarGlobe({
           : "/radar";
       router.push(`/login?returnTo=${encodeURIComponent(currentPath)}`);
     } else {
-      setIsPaywallOpen(true);
+      // Owner, 17 Dec 2026: a locked radar tap goes to the pricing page, with the radar as the way back, instead of
+      // opening the upsell modal over the globe.
+      const currentPath =
+        typeof window !== "undefined" ? window.location.pathname + window.location.search : "/radar";
+      router.push(`/pricing?next=${encodeURIComponent(currentPath)}`);
     }
   };
 
@@ -2700,11 +2702,7 @@ export default function JobRadarGlobe({
       {/* ========================================================================= */}
       {/* PRO UPGRADE MODAL                                                         */}
       {/* ========================================================================= */}
-      <PaywallModal
-        open={isPaywallOpen}
-        onOpenChange={setIsPaywallOpen}
-        user={user}
-      />
+      {/* Owner, 17 Dec 2026: the upsell modal is gone. A locked tap goes to the pricing page above. */}
     </div>
   );
 }

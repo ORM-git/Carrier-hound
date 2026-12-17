@@ -65,17 +65,25 @@ async function openDetail() {
   await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
   fireEvent.click(screen.getAllByRole("heading", { name: "Fixture Analyst 1" })[0]);
   await flush();
-  await waitFor(() => expect(screen.queryByTestId("detail-dom") ?? screen.queryByTestId("upgrade-screen")).toBeTruthy());
+  // Owner, 17 Dec 2026: a locked tap leaves for the pricing page, so the settled state is the push, not a screen.
+  await waitFor(() =>
+    expect(
+      screen.queryByTestId("detail-dom") ??
+        screen.queryByTestId("upgrade-screen") ??
+        (h.router.push.mock.calls.length ? "pushed" : null),
+    ).toBeTruthy(),
+  );
 }
 
 describe("the requirement checklist is Pro-gated at the page, where the gate now lives", () => {
   it("a Free viewer's page hands the detail view no checklist, even with a profile and a requirements list", async () => {
     h.isPro = false;
     await openDetail();
-    // A Free detail is replaced by the upgrade screen, so no detail view is rendered at all - and if one
-    // ever is, it must still get no checklist. The mutation-proof half of this gate lives in
+    // A Free detail is replaced by the pricing page (owner, 17 Dec 2026), so no detail view is rendered at all - and
+    // if one ever is, it must still get no checklist. The mutation-proof half of this gate lives in
     // src/lib/matcher/__tests__/detailRequirementChecks.test.ts, which calls the page's own function.
-    expect(screen.queryByTestId("upgrade-screen")).toBeTruthy();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/));
+    expect(screen.queryByTestId("upgrade-screen")).toBeNull();
     for (const p of seen) {
       // The mutation this guards: delete !proFieldsVisible from computeDetailRequirementChecks and this fails.
       expect(p.requirementChecks ?? null).toBeNull();

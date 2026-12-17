@@ -37,7 +37,11 @@ describe("independent page memo entitlement", () => {
     h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
     h.byId = async () => fixtureJob(1, { matchScore: 87 });
     window.history.replaceState(null, "", "/jobs?jobId=fx-1"); render(<JobsPage />); await flush();
-    await waitFor(() => expect(screen.getByTestId("job-tap-upgrade-screen")).toBeTruthy());
+    // Owner, 17 Dec 2026: the detail is replaced by the pricing page, not by a paywall drawn in the feed's place.
+    await waitFor(() =>
+      expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/)),
+    );
+    expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
     expect(screen.queryByTestId("review-detail")).toBeNull();
   });
 
