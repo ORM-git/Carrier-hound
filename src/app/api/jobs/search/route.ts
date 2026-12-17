@@ -118,7 +118,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1225,11 +1225,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const handlerDeadlineAt = loopDeadlineAt !== undefined && loopDeadlineAt > Date.now() ? loopDeadlineAt : undefined;
       const deadlineHit = (e: any) => e?.code === HANDLER_DEADLINE_CODE;
       const deadlineError = () => ({ data: null, count: null, error: { code: HANDLER_DEADLINE_CODE, message: "handler deadline" } });
-      // The scan's own bound, without the handler deadline: the ladder floor below runs on this one. The floor is the
-      // last read that can answer with the reader's own rows and it is already bounded by SEARCH_LADDER_FLOOR_MS, which
-      // ends at the same instant this loop's deadline does (budget expiry + floor = deadline - send). Holding it to the
-      // loop's deadline as well would put the two on one instant again and the floor could never finish.
+      // The scan's own bound, without the handler deadline: every window in the loop below runs on this one. The floor
+      // read does NOT, and could not: this signal is created once at branch entry for the scan's budget, and the floor
+      // only runs once that budget is spent, so by then it has already fired and fetch rejects at once on an aborted
+      // signal. A mock that ignores abortSignal kept the serve green while it was dead in production (18 Dec, found by
+      // the keeper). The floor has its own bound below, and it is not held to the loop's deadline either: at production
+      // numbers the floor ends on exactly that instant (budget expiry + floor = deadline - send).
       const withScanSignal = (q: any) => (typeof q?.abortSignal === "function" ? q.abortSignal(searchBudgetSignal) : q);
+      // The floor read's own signal, started when the floor starts, so it is a bound on that read rather than a bound
+      // that expired before the read existed. It is a controller rather than AbortSignal.timeout because it has to be
+      // abortable: a read left running past the answer keeps the isolate busy, and that is the gap between an answer the
+      // server built at 6,500ms and a browser that received it at 9.3-9.7s (18 Dec).
+      const withFloorSignal = (q: any, signal: AbortSignal) => (typeof q?.abortSignal === "function" ? q.abortSignal(signal) : q);
       const budgetQuery = (q: any) => {
         const withSignal = withScanSignal(q);
         if (handlerDeadlineAt === undefined) return withSignal;
@@ -1290,6 +1297,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (
           isFirst &&
           queryResult.error &&
+          // Only while the scan's budget is live (18 Dec): this retry re-runs the same scan for a count, and once the
+          // budget is spent it would either be refused outright by the spent signal or spend the ladder's floor on a
+          // count a cut page never reports. Past the budget the ladder below is the read that can still answer.
+          !budgetExpired() &&
           (queryResult.error.code === "57014" ||
             String(queryResult.error.code) === "57014" ||
             (typeof queryResult.error.message === "string" && queryResult.error.message.includes("57014")))
@@ -1317,17 +1328,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               // The floor's timer is cleared in a finally, on the success path too: a race that leaves its timer armed
               // holds this scope open for the rest of the floor after the narrowed read has already answered, on a
               // route that serves thousands of requests. Same shape as withQueryBudget above, and the same reason.
-              const narrowedQuery = Promise.resolve(withScanSignal(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after)));
+              // One controller for this read, aborted by whichever bound wins: its own floor, or the handler's deadline
+              // when that answers first. Aborting is the point - the answer is already built, and a read still running
+              // behind it holds the isolate and delays the response (18 Dec).
+              const floorAbort = new AbortController();
+              const abortFloor = () => floorAbort.abort();
+              opts.abortSignal?.addEventListener("abort", abortFloor, { once: true });
+              const narrowedQuery = Promise.resolve(withFloorSignal(buildSearchQuery("estimated", curCursor, curFrom, winLimit, undefined, undefined, after), floorAbort.signal));
               narrowedQuery.catch(() => undefined); // a late rejection after the floor won must not surface unhandled
               let floorTimer: ReturnType<typeof setTimeout> | undefined;
               let narrowed: { kind: "ok"; value: any } | { kind: "timeout" };
               try {
                 narrowed = await Promise.race([
                   narrowedQuery.then((value: any) => ({ kind: "ok" as const, value })),
-                  new Promise<{ kind: "timeout" }>((resolve) => { floorTimer = setTimeout(() => resolve({ kind: "timeout" }), SEARCH_LADDER_FLOOR_MS); }),
+                  // The timer aborts the read as well as resolving the race, so the database stops working on it instead
+                  // of being abandoned mid-statement.
+                  new Promise<{ kind: "timeout" }>((resolve) => { floorTimer = setTimeout(() => { abortFloor(); resolve({ kind: "timeout" }); }, SEARCH_LADDER_FLOOR_MS); }),
                 ]);
               } finally {
                 if (floorTimer !== undefined) clearTimeout(floorTimer);
+                opts.abortSignal?.removeEventListener("abort", abortFloor);
               }
               if (narrowed.kind === "ok" && !narrowed.value?.error && (narrowed.value.data || []).length > 0) {
                 queryResult = narrowed.value;
@@ -2372,14 +2392,21 @@ async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Pr
   const deadlineAt = Date.now() + deadlineMs;
   // The handler answers its own deadline now, so this timer is a backstop and must not compete with it: a 500ms grace
   // means the handler always wins its own deadline and this only fires when the handler failed outright (18 Dec).
+  const requestStartedAt = Date.now();
   const outcome = await withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired" }>(
     async () => ({ kind: "handler", res: await work(deadlineAt) }),
     deadlineMs + SEARCH_WRAPPER_GRACE_MS,
     () => ({ kind: "expired" }),
   );
-  if (outcome.kind === "handler") return outcome.res;
+  // The server's own half of the gap a reader feels: this line is written at the instant the response is handed back, so
+  // a client number far above it belongs to the platform or the connection, and a client number close to it belongs to
+  // us. Paired with the `serialized` Server-Timing mark, which is when the body existed (18 Dec).
+  if (outcome.kind === "handler") {
+    requestLog(req).info("search response handed back", { path: "handler", elapsedMs: Date.now() - requestStartedAt, deadlineMs });
+    return outcome.res;
+  }
   // A backstop that fires is a bug, so it says so in the log and in the response rather than looking like a query timeout.
-  requestLog(req).error("search wrapper deadline fired: the handler failed to answer its own deadline", { deadlineMs });
+  requestLog(req).error("search wrapper deadline fired: the handler failed to answer its own deadline", { deadlineMs, elapsedMs: Date.now() - requestStartedAt });
   return deadlineResponse(Date.now() - deadlineAt + deadlineMs);
 }
 
@@ -2444,8 +2471,12 @@ async function handleSearch(req: Request, deadlineAt?: number) {
   // answers when nothing inside the handler returned at all - an await above the scan, or a statement that outlived every
   // bound the branch applies (18 Dec).
   const handlerDeadlineAt = deadlineAt;
+  // What this handler still has in flight when its own deadline answers. Aborting it is not the same as ignoring it: a
+  // detached read keeps the isolate working after the response exists, and the reader waits for the flush. Measured on
+  // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
+  const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -2454,7 +2485,11 @@ async function handleSearch(req: Request, deadlineAt?: number) {
       work.then((res) => ({ kind: "handler" as const, res })),
       new Promise<{ kind: "deadline" }>((resolve) => {
         if (handlerDeadlineAt === undefined) return;
-        handlerRaceTimer = setTimeout(() => resolve({ kind: "deadline" }), Math.max(0, handlerDeadlineAt - Date.now()));
+        handlerRaceTimer = setTimeout(() => {
+          // Abort first, then answer: the reads behind this response must stop, not be left running.
+          handlerAbort.abort();
+          resolve({ kind: "deadline" });
+        }, Math.max(0, handlerDeadlineAt - Date.now()));
       }),
     ]);
   } finally {

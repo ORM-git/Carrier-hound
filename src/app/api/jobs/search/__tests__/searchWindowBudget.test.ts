@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SEARCH_LADDER_FLOOR_MS } from "@/lib/api/responseDeadline";
 
 // The eligibility window loop can stack a first window, an estimated-count fallback and up to three narrower
 // retries, and every one of those is a round trip to a slow query. With no total budget the worst case is
@@ -130,7 +131,8 @@ describe("the search window loop has a total budget", () => {
   });
 
   it("aborts a query that hangs past the budget instead of only abandoning it", async () => {
-    process.env.SEARCH_QUERY_BUDGET_MS = "300";
+    const BUDGET_MS = 300;
+    process.env.SEARCH_QUERY_BUDGET_MS = String(BUDGET_MS);
     state.hangJobs = true; // the salary-shaped query: never answers until it is cancelled
     const started = Date.now();
     const res = await search(req("http://localhost/api/jobs/search?page=1&pageSize=3&sortBy=newest", "tok-in"));
@@ -141,7 +143,18 @@ describe("the search window loop has a total budget", () => {
     expect(body.degraded).toBe(true);
     // The abort fired: the query was cancelled, not left running to the statement timeout.
     expect(state.aborted).toBeGreaterThan(0);
-    expect(elapsed).toBeLessThan(2000);
+    // Contract change (18 Dec), stated so it can be checked against the diff rather than read as a loosened bound.
+    // OLD: a hanging query cost the scan budget alone, about 350ms, because every read issued after the budget carried
+    // the scan's already-fired signal and was refused at once. That is also why the ladder's floor read could never run
+    // at all, and this assertion was quietly holding that failure in place.
+    // NEW: a hanging query costs the scan budget plus the ladder floor, because the floor read is the only read that can
+    // still produce rows and it now carries its own SEARCH_LADDER_FLOOR_MS bound. That total sits inside the windowed
+    // reserve by construction: at production numbers the scan budget expires at 4,300, the floor runs to 5,800, and the
+    // send has 700 to land on the 6,500 deadline. A floor that shortens itself under time pressure is not a bound.
+    // The margin is measured rather than round: three runs on this fixture answered at 2,002 / 2,004 / 2,003ms with a
+    // 300ms budget and a 1,500ms floor, so the pre-loop reads and the abort round trip cost about 200ms. 300 is that
+    // measurement plus 100ms of headroom, and it still fails if the floor starts spending a second read's worth of time.
+    expect(elapsed).toBeLessThan(BUDGET_MS + SEARCH_LADDER_FLOOR_MS + 300);
   });
 
   it("still fills the page when the budget is generous", async () => {
