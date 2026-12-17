@@ -34,7 +34,6 @@ import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
-import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -132,9 +131,8 @@ import {
   DEMO_FLAGS_OFF,
   DEMO_ROUTE,
   demoCategoryHref,
-  demoExitHref,
+  demoPricingHref,
   demoFlagsFor,
-  demoReturnHref,
   hasDemoTourDismissed,
   isDemoRoute,
   markDemoSeen,
@@ -861,17 +859,6 @@ function JobsPageInner() {
   // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". There is no step 1 any more - the demo opens on the tour
   // over the ten rows the session mints - so nothing here picks a category. The phase arrives as "tour" from the URL.
 
-  // Dismissing the tour ends the demo: the guest lands in the one-open state rather than keeping a full free feed.
-  const endDemoTour = useCallback(() => {
-    setDemoPhase("post_pricing");
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
-      } catch {}
-      window.history.replaceState({}, "", demoReturnHref(demoCategory));
-    }
-  }, [demoCategory]);
-
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
   // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. Exit records the DISMISSAL, not the funnel's
@@ -882,17 +869,37 @@ function JobsPageInner() {
     setDemoTourClosed(true);
   }, []);
 
-  const exitDemoToPricing = useCallback(() => {
-    // The demo has run: mark it before the reader leaves for pricing, so coming back opens the one-open state even
-    // if the pricing page never returns them here.
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
-      } catch {}
-    }
-    // No category any more, so nothing to guard on: the funnel's exit is the same URL with or without one.
-    router.push(demoExitHref({ category: demoCategory, signedIn: Boolean(user) }));
-  }, [demoCategory, router, user]);
+  /**
+   * Owner, 17 Dec 2026 (her list, part 2): finishing the demo must not send anyone anywhere. Step five closes the
+   * tour and leaves the reader on the ten open rows to scroll and explore; only an intentional click moves them on.
+   */
+  const completeDemoTour = useCallback(() => {
+    markDemoTourDismissed();
+    setDemoTourClosed(true);
+  }, []);
+
+  /**
+   * The demo's one exit, used by every intentional click inside it - a filter, Apply, a job card, a demo button.
+   * It lands on Plans and pricing, carrying the demo's own return state so a confirmed payment comes back to the
+   * demo rather than to a cold feed. The job, when there is one, rides along as it did before.
+   */
+  const goToDemoPricing = useCallback(
+    (jobId?: string) => {
+      if (jobId) {
+        // The return state keeps the category the reader was touring: paying from the demo has to come back to the
+        // feed they were looking at, not a different one. demoReturnHref carries it for the no-job exit; this branch
+        // opens one job instead, so it carries the same category beside the id.
+        const category = demoCategory.trim();
+        const next = category
+          ? `/jobs?category=${encodeURIComponent(category)}&id=${encodeURIComponent(jobId)}`
+          : `/jobs?id=${encodeURIComponent(jobId)}`;
+        router.push(`/pricing?next=${encodeURIComponent(next)}&demo=1`);
+        return;
+      }
+      router.push(demoPricingHref(demoCategory));
+    },
+    [demoCategory, router]
+  );
 
   // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
   // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
@@ -3272,7 +3279,11 @@ function JobsPageInner() {
         setAwaitingPlanTap(true);
         return;
       }
-      if (demo && demoPhase === "tour") endDemoTour();
+      // Owner, 17 Dec 2026: a tap on a demo card is one of the intentional clicks that leaves for pricing.
+      if (demo) {
+        goToDemoPricing(job.id);
+        return;
+      }
       openTapUpgrade(job);
       return;
     }
@@ -3385,6 +3396,15 @@ function JobsPageInner() {
   // Owner, 14 Dec: the filter half of the guest demo funnel. A tap on any locked filter (everything except
   // category) closes whatever sheet is open and sends the reader to the pricing page.
   const handleLockedFilterTap = () => {
+    // Owner, 17 Dec 2026: inside the demo a filter tap is one of the intentional clicks that leaves for pricing,
+    // rather than the upgrade prompt the signed-in feed shows.
+    if (demo) {
+      setMobileFiltersOpen(false);
+      setAllFiltersDrawerOpen(false);
+      setPreferencesOpen(false);
+      goToDemoPricing();
+      return;
+    }
     setMobileFiltersOpen(false);
     setAllFiltersDrawerOpen(false);
     setPreferencesOpen(false);
@@ -3412,7 +3432,12 @@ function JobsPageInner() {
       // validated downstream by the same gate.
       //
       // A guest is the only reader who reaches this branch, and /demo is the only public surface with cards, so this
-      // is the demo's Apply. A reader with a session keeps the branch below untouched.
+      // is the demo's Apply. Owner, 17 Dec 2026: Apply inside the demo is an intentional click, and every one of
+      // them lands on Plans and pricing rather than on a sign-up form.
+      if (demo) {
+        goToDemoPricing(jobId);
+        return;
+      }
       router.push(`/signup?next=${encodeURIComponent(target)}`);
     } else {
       // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
@@ -4398,7 +4423,6 @@ function JobsPageInner() {
                         const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const formattedJobType = formatJobType(job.type);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
@@ -4753,7 +4777,7 @@ function JobsPageInner() {
                 ? postDemoFeed.status === "ready"
                 : tourActive && !welcomeOpen
           }
-          onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
+          onComplete={demo ? completeDemoTour : postDemo === "tour" ? finishPostDemoToPricing : endTour}
           onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
