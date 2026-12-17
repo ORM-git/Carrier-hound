@@ -217,3 +217,33 @@ describe("a page that renders nothing does not take the way forward with it", ()
     expect(h.calls.length, "the chain keeps asking after the re-attempt lands").toBeGreaterThan(beforeSecondPress);
   }, 60000);
 });
+
+// Owner, 17 Dec, via main, from the live walk on build 32a3acfe: the feed ended honestly at 417 cards - hasNextPage
+// false, no cursor - and the tail still showed "Load More Verified Positions". Pressing it issued nothing, which is
+// correct and still wrong: a control offering a way forward that does not exist is the same lie as a page promising
+// more with no cursor, in a different place.
+describe("a list that has honestly ended", () => {
+  it("does not offer Load More when the answer served rows and said there is no next page", async () => {
+    let call = 0;
+    h.transport = async () => {
+      call += 1;
+      if (call === 1) return { ...page(jobs(range(1, 25)), true), nextCursor: "c1" };
+      // The end as the route says it: rows in hand, no next page, no cursor.
+      return { ...page(jobs(range(26, 35)), false), nextCursor: null };
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    await flush(20);
+    await idle();
+
+    // The rows are there and the list is longer than page one: this is an end, not an empty feed.
+    expect(cards()).toBeGreaterThan(25);
+    expect(screen.queryByRole("button", { name: /Load More/i })).toBeNull();
+  }, 60000);
+});
