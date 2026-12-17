@@ -73,6 +73,8 @@ policy guard - and neither was a behaviour break.
 
    Both cases are from 16 Dec on the globe hit test, #2579.
 
+8. **A change to what the scorer reads is a score change.** The rule, its four points and the measurement behind it are in the section at the end of this file.
+
 9. **A proof that can run somewhere other than where it claims is not a proof.** A merge gate's local-merge
    step claims to test a branch against the current tip inside a scratch worktree. On 16 Dec that step exited
    1 for two merges and the run continued, because the exit read as "the check failed" rather than "the check
