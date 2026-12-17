@@ -22,6 +22,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
+import AppLoadScreen from "@/components/auth/AppLoadScreen";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -107,6 +108,14 @@ export default function StartPage() {
     };
   }, [router, justSignedUp]);
 
+  // Owner, 17 Dec 2026: this page used to paint the chooser - "Your signup is not finished yet" and both buttons -
+  // while /api/account/status was still in flight, so a reader whose signup IS finished read a sentence that was false
+  // about them for as long as that read took. The checking phase now shows the same neutral load screen /login,
+  // /auth/callback and /onboarding hand off with, and the chooser is only rendered for a reader who is actually being
+  // asked (phase "choose"). The label asserts nothing about the reader on purpose.
+  if (phase === "checking") {
+    return <AppLoadScreen label="One moment" detail="Checking where you left off." />;
+  }
   if (phase === "complete") return null;
 
   // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,

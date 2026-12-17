@@ -82,6 +82,21 @@ describe("the sign-in branch after the demo", () => {
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
   });
 
+  it("shows the neutral load screen while the status read is in flight, never the chooser copy", async () => {
+    // Owner, 17 Dec 2026: the chooser copy - "Your signup is not finished yet" - used to paint during the status read,
+    // so a reader whose signup IS finished read a sentence that was false about them. The checking phase must show a
+    // shell that asserts nothing, and the chooser must only exist for a reader who is actually being asked.
+    let release: (value: unknown) => void = () => {};
+    globalThis.fetch = (async () => await new Promise((resolve) => { release = resolve; })) as unknown as typeof fetch;
+    render(<StartPage />);
+    expect(await screen.findByTestId("app-load-screen")).toBeTruthy();
+    expect(screen.queryByTestId("start-signup")).toBeNull();
+    expect(screen.queryByTestId("start-demo")).toBeNull();
+    expect(document.body.textContent).not.toContain("Your signup is not finished yet");
+    release({ ok: true, status: 200, json: async () => ({ onboardingCompleted: false }) });
+    expect(await screen.findByTestId("start-signup")).toBeTruthy();
+  });
+
   it("still sends a reader with no session to the login door, carrying where they were going", async () => {
     account.token = null;
     render(<StartPage />);
