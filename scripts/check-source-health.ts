@@ -46,7 +46,13 @@ const MAX_SUCCESS_GAP_HOURS = Number(process.env.SOURCE_HEALTH_MAX_GAP_HOURS) ||
 // by dispatch time. The last scheduled attempt (11 Dec) failed. The */10 refresh cron landed on main
 // around 17:50 UTC on 12 Dec; the observed cadence may change. The 6h threshold allows a missed refresh
 // against that observed cadence. It is lag versus the newest completed ingest, not wall-clock payload age.
-// This gate samples once daily at 04:30 UTC (source-health-cron.yml: 30 4 * * *), not on every refresh.
+// This gate samples once daily at 04:30 UTC (source-health-cron.yml: 30 4 * * *), not on every refresh. That line is
+// the intent, not the behaviour: GitHub's scheduler drifts on a busy repository and the drift is measured, so nobody
+// should re-derive it later or read a stale red as a fresh one. 15 Dec nominal 04:30Z produced run #35 at
+// 2026-12-16T00:39:45Z, about 20h late; 16 Dec nominal produced run #37 at 2026-12-16T15:34:56Z, about 11h late; on
+// 17 Dec the nominal fire had produced no run at all by 06:32Z. Detection latency is therefore up to about a day from
+// the schedule, and the runs that actually judge the gate are dispatches. Fix the cadence by dispatching, not by
+// editing the cron expression: the expression is not what is failing.
 const MAX_RADAR_LAG_HOURS = Number(process.env.SOURCE_HEALTH_MAX_RADAR_LAG_HOURS) || 6;
 const RADAR_URL = process.env.SOURCE_HEALTH_RADAR_URL || "https://careermonke.com/api/radar";
 
