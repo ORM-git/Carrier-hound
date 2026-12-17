@@ -8,6 +8,7 @@ import {
   computeJobHash,
 } from "./tailor";
 
+import { skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -283,6 +284,9 @@ export function saveCandidateProfileLocally(
 export async function saveConfirmedCandidateProfile(profile: CandidateProfile): Promise<void> {
   const updatedProfile: CandidateProfile = {
     ...profile,
+    // Cleaned before it is saved anywhere, so local storage and the row agree: candidate_profiles is scored as
+    // stored by the ranker's second door, which trims and dedupes but does not clean.
+    skills: skillsForStorage(profile.skills),
     confirmedAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
