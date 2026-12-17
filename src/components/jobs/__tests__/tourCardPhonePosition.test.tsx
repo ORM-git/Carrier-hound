@@ -69,6 +69,41 @@ describe("the demo tour card clears what it points at", () => {
     anchor.remove();
   });
 
+  it("at 390 keeps the spotlight ring inside the viewport instead of letting it run off the edge", async () => {
+    stubViewport(390, 844);
+    // The badge sits at the right edge of the phone card, so a ring drawn from its box plus a fixed outset overflowed
+    // the screen by 58px and read as a cut-open highlight.
+    const badge: Box = { top: 218, left: 322, width: 44, height: 56 };
+    const apply: Box = { top: 390, left: 226, width: 90, height: 44 };
+    const anchor = mountCard(badge, apply);
+    await cardBox();
+    const ring = document.querySelector('[data-tour-spotlight="true"]') as HTMLElement | null;
+    expect(ring).not.toBeNull();
+    const left = parseInt(ring!.style.left, 10);
+    const width = parseInt(ring!.style.width, 10);
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + width).toBeLessThanOrEqual(390);
+    // ...and it still hugs the badge it points at rather than shrinking away from it.
+    expect(left).toBeLessThanOrEqual(badge.left);
+    expect(left + width).toBeGreaterThanOrEqual(badge.left + badge.width);
+    anchor.remove();
+  });
+
+  it("at 390x400 keeps the whole card, button row included, inside the visible viewport", async () => {
+    stubViewport(390, 400);
+    // A viewport too short for the card in any of the spots around the anchor: whatever is chosen, the card's bottom
+    // must still land inside the screen, because Exit and Next are the only way out of the tour.
+    const badge: Box = { top: 150, left: 150, width: 44, height: 44 };
+    const apply: Box = { top: 340, left: 100, width: 85, height: 44 };
+    const anchor = mountCard(badge, apply);
+    const placed = await cardBox();
+    expect(placed.top).toBeGreaterThanOrEqual(16);
+    expect(placed.bottom).toBeLessThanOrEqual(400 - 8);
+    const region = screen.getByRole("region");
+    expect(region.style.maxHeight).toContain("100dvh");
+    anchor.remove();
+  });
+
   it("at 1280 keeps clear of the badge and of the Apply button beside it", async () => {
     stubViewport(1280, 800);
     // The laptop card: the score badge in its own column, Apply to its left in the action row.
