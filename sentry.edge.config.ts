@@ -1,4 +1,5 @@
 import * as Sentry from "@sentry/nextjs";
+import { scrubSentryEvent, scrubSentrySpan } from "./src/lib/monitoring/sentryScrub";
 
 const SENTRY_DSN = process.env.SENTRY_DSN || process.env.NEXT_PUBLIC_SENTRY_DSN;
 
@@ -8,32 +9,15 @@ Sentry.init({
   enabled: !!SENTRY_DSN,
   tracesSampleRate: process.env.NODE_ENV === "production" ? 0.05 : 1.0,
 
+  // The SDK populates user.* from instrumentation unless this is off (its default is on).
+  // That is where event.user.ip_address comes from, and where the IP headers stop being
+  // stripped from event.request.headers. Off at the source; the scrubber below is the second
+  // layer, for every copy the SDK does not attach itself. See lib/monitoring/sentryScrub.ts.
+  dataCollection: { userInfo: false },
+
   // Sanitize any potential PII or tokens before dispatching event
-  beforeSend(event) {
-    if (event.user) {
-      delete event.user.ip_address;
-      delete event.user.email;
-      delete event.user.username;
-      delete event.user.id;
-    }
-    if (event.request?.headers) {
-      delete event.request.headers["authorization"];
-      delete event.request.headers["cookie"];
-      delete event.request.headers["x-forwarded-for"];
-      delete event.request.headers["cf-connecting-ip"];
-    }
-    if (event.breadcrumbs) {
-      event.breadcrumbs = event.breadcrumbs.map((b) => {
-        if (b.data && typeof b.data === "object") {
-          for (const key of Object.keys(b.data)) {
-            if (/token|key|secret|password|auth|jwt/i.test(key)) {
-              b.data[key] = "[REDACTED]";
-            }
-          }
-        }
-        return b;
-      });
-    }
-    return event;
-  },
+  beforeSend: scrubSentryEvent,
+  // Spans carry user.ip_address, user.email, user.name and user.id as attributes, and
+  // beforeSend never sees a span. Same scrubber, one container over.
+  beforeSendSpan: scrubSentrySpan,
 });
