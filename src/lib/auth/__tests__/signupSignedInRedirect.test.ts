@@ -1,0 +1,200 @@
+// @vitest-environment node
+//
+// Owner report, 17 Dec 2026 (app chat, with a screen recording): a reader who is already signed in tapped a landing
+// CTA and was shown the "Join Career Monke" sheet. The landing sends a reader with a session to /signup on purpose
+// (VIEW_JOBS_SIGNUP_HREF), and /signup was the one auth page with no server-side answer - its only signed-in check
+// was a client effect that runs after the sheet had painted.
+//
+// These are behavioural tests: a real request goes through the middleware and the response is read. The onboarding
+// and paid-gate answers are mocked so each case decides one thing only.
+//
+// What must stay true, in both directions: a reader the server can see a session for never gets the sheet, and a
+// reader it cannot see a session for always gets the page. A redirect that fires too eagerly is a loop that locks
+// everyone out of signing up, so the signed-out and unverifiable-session cases are as load-bearing as the happy path.
+import { NextRequest } from "next/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const READER = {
+  id: "11111111-1111-4111-8111-111111111111",
+  email: "reader@example.com",
+  email_confirmed_at: "2026-01-01T00:00:00Z",
+  app_metadata: { provider: "email", providers: ["email"] },
+};
+
+/** The two answers the /signup decision turns on. Each test sets them before running. */
+const account = vi.hoisted(() => ({
+  onboardingCompleted: true,
+  paidGate: "paid" as "paid" | "unpaid" | "unknown",
+}));
+
+/** A Supabase-shaped client: every read answers "no row", which is all these cases need. */
+function emptyClient() {
+  const answer = async () => ({ data: null, error: null });
+  const chain: any = new Proxy(function () {}, {
+    get: (_t, p) => {
+      if (p === "then") return (ok: (v: unknown) => void) => ok({ data: null, error: null });
+      if (p === "maybeSingle" || p === "single") return answer;
+      return chain;
+    },
+    apply: () => chain,
+  });
+  return chain;
+}
+
+vi.mock("@supabase/supabase-js", () => ({ createClient: () => emptyClient() }));
+vi.mock("@supabase/ssr", () => ({
+  createServerClient: () => ({
+    auth: {
+      getUser: async () => ({ data: { user: READER }, error: null }),
+      signOut: async () => {},
+    },
+    from: emptyClient,
+  }),
+}));
+// The decision under test is "does /signup answer before the sheet paints", not how onboarding is computed. Those two
+// answers are held still here so each case changes exactly one thing.
+vi.mock("@/lib/auth/onboarding", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/onboarding")>();
+  return {
+    ...actual,
+    checkAccountOnboardingCompleted: async () => account.onboardingCompleted,
+    evaluateAccountOnboarding: async () => (account.onboardingCompleted ? "completed" : "incomplete"),
+  };
+});
+vi.mock("@/lib/auth/paidOnboardingGate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/paidOnboardingGate")>();
+  return { ...actual, evaluatePaidGate: async () => account.paidGate };
+});
+vi.mock("@/lib/admin/auditLog", () => ({ logAdminAction: async () => {} }));
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@/lib/security/authMonitor", () => ({ noteAdminAuthFailure: async () => {}, getRequestIp: () => "203.0.113.9" }));
+vi.mock("@/lib/security/progressiveLockout", () => ({
+  isLockedOut: async () => ({ locked: false }),
+  recordFailureAndMaybeLock: async () => ({ locked: false }),
+}));
+vi.stubGlobal("fetch", async (u: unknown) => {
+  throw new Error("network disabled in tests: " + String(u).slice(0, 40));
+});
+
+beforeEach(() => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
+  account.onboardingCompleted = true;
+  account.paidGate = "paid";
+  (globalThis as any).__mockSupabaseClient = {
+    auth: {
+      getUser: async (token: string) =>
+        token === "tok-reader"
+          ? { data: { user: READER }, error: null }
+          : { data: { user: null }, error: new Error("invalid token") },
+      signOut: async () => {},
+    },
+    from: emptyClient,
+  };
+});
+
+/** A request carrying a Supabase session cookie, as the browser sends one. */
+const withSession = (path: string, token = "tok-reader") => {
+  const request = new NextRequest("http://localhost:3000" + path, { headers: {} });
+  request.cookies.set("sb-testref-auth-token", "session");
+  request.cookies.set("sb-access-token", token);
+  return request;
+};
+
+/** A request with no session at all: what a guest's browser sends. */
+const asGuest = (path: string) => new NextRequest("http://localhost:3000" + path, { headers: {} });
+
+const run = async (request: NextRequest) => {
+  const { middleware } = await import("@/middleware");
+  return middleware(request);
+};
+
+describe("/signup: a signed-in reader never sees the sheet", () => {
+  it("answers a signed-in reader before the page renders, and sends them to the feed", async () => {
+    const res = await run(withSession("/signup"));
+    expect(res.status).toBe(307);
+    const location = res.headers.get("location") || "";
+    expect(location).not.toBeNull();
+    expect(new URL(location).pathname).toBe("/jobs");
+  });
+
+  it("carries next through to the destination the reader was going to", async () => {
+    const res = await run(withSession("/signup?next=%2Fsettings"));
+    const target = new URL(res.headers.get("location") || "");
+    expect(target.pathname).toBe("/settings");
+  });
+
+  it("carries a nested destination intact", async () => {
+    const res = await run(withSession("/signup?next=%2Fonboarding%3Fnext%3D%2Fresume"));
+    const location = decodeURIComponent(res.headers.get("location") || "");
+    expect(location).toContain("/onboarding?next=/resume");
+  });
+
+  it("applies the same paid gate /login applies, rather than inventing a second rule", async () => {
+    account.onboardingCompleted = false;
+    account.paidGate = "unpaid";
+    const res = await run(withSession("/signup"));
+    const location = decodeURIComponent(res.headers.get("location") || "");
+    expect(location).toContain("/start?next=");
+    expect(location).toContain("next=/jobs");
+  });
+
+  it("cannot redirect a reader to /signup itself when the destination names it", async () => {
+    const res = await run(withSession("/signup?next=%2Fsignup"));
+    const target = new URL(res.headers.get("location") || "");
+    expect(target.pathname).not.toBe("/signup");
+    expect(target.pathname).toBe("/jobs");
+  });
+});
+
+describe("/signup: the reader the server cannot place still gets the page", () => {
+  it("serves the page when the session cookie is present but the token is not valid", async () => {
+    const res = await run(withSession("/signup", "tok-not-a-session"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+  });
+
+  it("serves the page to a guest, unchanged", async () => {
+    const res = await run(asGuest("/signup"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+  });
+
+  it("serves the page to a guest carrying no cookie at all on a query-string arrival", async () => {
+    const res = await run(asGuest("/signup?next=%2Fjobs&reason=link_unusable"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+  });
+});
+
+describe("/signup: the redirect cannot loop", () => {
+  it("the feed it sends a finished reader to does not send them back", async () => {
+    const first = await run(withSession("/signup"));
+    const location = first.headers.get("location") || "";
+    const target = new URL(location);
+    const second = await run(withSession(target.pathname + target.search));
+    expect(second.headers.get("location")).toBeNull();
+  });
+
+  it("the choice page an unfinished reader is sent to does not send them back", async () => {
+    account.onboardingCompleted = false;
+    account.paidGate = "unpaid";
+    const first = await run(withSession("/signup"));
+    const target = new URL(first.headers.get("location") || "");
+    const second = await run(withSession(target.pathname + target.search));
+    const location = second.headers.get("location") || "";
+    expect(location).not.toContain("/signup");
+  });
+});
+
+describe("/login is unchanged by the /signup guard", () => {
+  it("still sends a signed-in finished reader to the feed", async () => {
+    const res = await run(withSession("/login"));
+    expect(new URL(res.headers.get("location") || "").pathname).toBe("/jobs");
+  });
+
+  it("still serves the form to a guest", async () => {
+    const res = await run(asGuest("/login"));
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+  });
+});
