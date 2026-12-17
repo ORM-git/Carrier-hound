@@ -15,6 +15,10 @@
  */
 import type { PostHog, PostHogConfig } from "posthog-js/dist/module.slim";
 import { readCookieConsent } from "@/lib/analytics/cookieConsent";
+import {
+  internalSessionProperties,
+  isInternalSessionMarked,
+} from "@/lib/analytics/internalSession";
 
 let client: PostHog | null = null;
 let initPromise: Promise<PostHog | null> | null = null;
@@ -137,6 +141,15 @@ async function loadAndInit(): Promise<PostHog | null> {
     } catch {
       // fail-open
     }
+    // Internal-traffic marker (owner, 17 Dec): a browser carrying cm_internal=1 is one of our QA lanes, so this
+    // session is flagged from its first event, signed out included - the signed-out surfaces (landing, /pricing,
+    // the paywall, /signup, /demo) were previously counted as customer traffic. Person property here for the
+    // project's internal/test cohort; phCapture also puts it on each event for reads that never identify.
+    try {
+      if (isInternalSessionMarked()) posthog.setPersonProperties({ $internal_or_test_user: true });
+    } catch {
+      // fail-open: an unmarked session is what we had before, never a broken page
+    }
     return posthog;
   } catch {
     return null;
@@ -200,6 +213,8 @@ function canCapture(): boolean {
 export function phCapture(event: string, properties?: Record<string, unknown>): void {
   try {
     if (!readCookieConsent()) return;
+    const marked = internalSessionProperties();
+    const payload = Object.keys(marked).length ? { ...properties, ...marked } : properties;
     if (!canCapture()) {
       // Start init if nothing has asked for it yet, then queue. Before this, an event fired before the provider
       // mounted (which waits for window load plus idle) was DROPPED rather than queued, because the queue was only
@@ -208,11 +223,11 @@ export function phCapture(event: string, properties?: Record<string, unknown>): 
       // event. Asking for init here does not put the library in the critical path: initPostHog awaits load and idle
       // itself before importing anything, so this records the intent and returns.
       if (!initPromise) void initPostHog();
-      preInitQueue.push({ event, properties });
+      preInitQueue.push({ event, properties: payload });
       if (preInitQueue.length > PRE_INIT_QUEUE_LIMIT) preInitQueue.shift();
       return;
     }
-    client!.capture(event, properties);
+    client!.capture(event, payload);
   } catch {
     // fail-open
   }
