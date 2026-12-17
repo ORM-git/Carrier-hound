@@ -27,7 +27,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { SEARCH_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { SEARCH_DEADLINE_ENV, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -110,7 +110,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number } } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number } = {}) {
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
@@ -1178,10 +1178,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // estimated-count fallback and up to three narrower retries, and each of those is a round trip to a slow
       // query. Without a deadline the worst case is unbounded and the caller gets no status code at all. 8000ms
       // and the same degraded body the recommended route already proves in production.
-      const searchBudgetMs = Math.max(
+      const configuredBudgetMs = Math.max(
         500,
         parseInt(getRuntimeEnv("SEARCH_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000
       );
+      // The request deadline is what the reader actually waits for, and it sits BELOW this branch's own budget (6500
+      // against 8000 by default), so a scan that ran to its own budget could never answer: the wrapper answered first
+      // and the rows already found were thrown away with an empty 503 - measured at 6.6s on 17 Dec, which is how the
+      // partial-page answer below stayed dead code until it was checked on the live build. The derived budget holds
+      // back the ladder's floor and the send, so what follows the expiry can still happen inside the deadline.
+      const searchBudgetMs = resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
       const searchDeadline = Date.now() + searchBudgetMs;
       // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
       // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
@@ -2226,7 +2232,7 @@ const isStatementTimeout = (e: any) =>
  * presented a session. An explicit directive already on the response (the rotation branch's no-store) is left alone.
  */
 export async function GET(req: Request) {
-  const response = await withSearchDeadline(req, () => handleSearch(req));
+  const response = await withSearchDeadline(req, (deadlineAt) => handleSearch(req, deadlineAt));
   if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
@@ -2248,10 +2254,13 @@ export async function GET(req: Request) {
 // Module-local on purpose (17 Dec): a route module may export only Next's own entry points, and an extra export is a
 // build-time failure that a typecheck never sees. The recommended feed's wrapper is imported from the lib; this one
 // needs nothing from the lib but the deadline, so it stays here and the test exercises it through GET.
-async function withSearchDeadline(req: Request, work: () => Promise<Response>): Promise<Response> {
+async function withSearchDeadline(req: Request, work: (deadlineAt: number) => Promise<Response>): Promise<Response> {
   const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV));
+  // The instant, not just the length: a stage inside the handler has to stop before this, or its own degraded answer
+  // never gets a chance to be sent (17 Dec).
+  const deadlineAt = Date.now() + deadlineMs;
   const outcome = await withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired" }>(
-    async () => ({ kind: "handler", res: await work() }),
+    async () => ({ kind: "handler", res: await work(deadlineAt) }),
     deadlineMs,
     () => ({ kind: "expired" }),
   );
@@ -2275,7 +2284,7 @@ function carriesReaderSession(req: Request) {
   return Boolean(auth && auth.startsWith("Bearer "));
 }
 
-async function handleSearch(req: Request) {
+async function handleSearch(req: Request, deadlineAt?: number) {
   // Platform kill switch (admin, runtime). Fail-open: a flag read problem leaves search serving.
   //
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
@@ -2297,7 +2306,7 @@ async function handleSearch(req: Request) {
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
   const res = await withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt }))
   );
   appendServerTiming(res, "db", timing.dbMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.

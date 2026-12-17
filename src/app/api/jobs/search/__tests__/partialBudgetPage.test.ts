@@ -4,7 +4,16 @@
 // more when there was. These tests pin the two halves of the honest answer: rows in hand come back as a short page with
 // a cursor and no total, and no rows in hand is still the 503.
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { SEARCH_DEADLINE_ENV } from "@/lib/api/responseDeadline";
+import {
+  DEFAULT_RESPONSE_DEADLINE_MS,
+  SEARCH_DEADLINE_ENV,
+  SEARCH_LADDER_FLOOR_MS,
+  SEARCH_POST_BUDGET_RESERVE_MS,
+  SEARCH_SEND_RESERVE_MS,
+  SEARCH_WINDOWED_MIN_BUDGET_MS,
+  SEARCH_WINDOWED_RESERVE_MS,
+  resolveWindowedBudgetMs,
+} from "@/lib/api/responseDeadline";
 
 const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0 }));
 
@@ -137,6 +146,61 @@ describe("a windowed search cut short by its budget", () => {
     expect(body.hasNextPage).toBe(false);
     expect(body.nextCursor).toBeNull();
   }, 20000);
+
+  it("stops before the request deadline, because its own query budget sits above it", async () => {
+    // The production shape, and the reason the first cut of this fix never fired: SEARCH_QUERY_BUDGET_MS is 8000 and the
+    // request deadline is 6500, so a scan that ran to its own budget was answered by the wrapper first - 503 at 6.6s on
+    // the live build, with the rows it had found thrown away. The branch now derives its budget from the deadline.
+    const prevBudget = process.env.SEARCH_QUERY_BUDGET_MS;
+    const prevDeadline = process.env[SEARCH_DEADLINE_ENV];
+    process.env.SEARCH_QUERY_BUDGET_MS = "30000";
+    process.env[SEARCH_DEADLINE_ENV] = "1600";
+    try {
+      state.rows = [
+        row("j1", "Nashik, Maharashtra, India"),
+        row("j2", "Nashik, Maharashtra, India"),
+        ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
+      ];
+      state.delayMs = 300;
+      const started = Date.now();
+      const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+      const elapsed = Date.now() - started;
+      const body = await res.json();
+      // Answered by the branch, inside the deadline, rather than by the wrapper's empty 503.
+      expect(res.status).toBe(200);
+      expect(body.partial).toBe(true);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(elapsed).toBeLessThan(1600);
+    } finally {
+      process.env.SEARCH_QUERY_BUDGET_MS = prevBudget;
+      process.env[SEARCH_DEADLINE_ENV] = prevDeadline;
+    }
+  }, 20000);
+});
+
+describe("the windowed reserve covers the ladder floor and the send, as two named parts", () => {
+  it("holds back the floor as well as the send, and never drops below the sane minimum", () => {
+    // Pin the relationship, not the numbers: the ladder floor will be tuned and the send cost will not, so a change to
+    // either has to move the reserve with it or fail here rather than in production, where rows are found and thrown
+    // away. The floor is query time needed AFTER the budget expires; the send is what it costs to format and answer.
+    expect(SEARCH_POST_BUDGET_RESERVE_MS).toBeGreaterThanOrEqual(SEARCH_LADDER_FLOOR_MS);
+    expect(SEARCH_WINDOWED_RESERVE_MS).toBe(SEARCH_SEND_RESERVE_MS + SEARCH_POST_BUDGET_RESERVE_MS);
+    expect(SEARCH_WINDOWED_RESERVE_MS).toBeGreaterThanOrEqual(SEARCH_LADDER_FLOOR_MS + SEARCH_SEND_RESERVE_MS);
+
+    // The production shape: configured 8000 against a 6500 deadline expires the scan at 4.3s, leaving the floor 1.5s
+    // and the send 0.7s inside the deadline.
+    const now = 1_000_000;
+    const budget = resolveWindowedBudgetMs(8000, now + DEFAULT_RESPONSE_DEADLINE_MS, now);
+    expect(budget).toBe(DEFAULT_RESPONSE_DEADLINE_MS - SEARCH_WINDOWED_RESERVE_MS);
+    expect(budget).toBe(4300);
+    expect(budget).toBeGreaterThanOrEqual(2000);
+
+    // A nearly-expired request keeps the floor rather than a negative budget, and a configured budget under the derived
+    // one still wins; a caller with no deadline is untouched.
+    expect(resolveWindowedBudgetMs(8000, now + 300, now)).toBe(SEARCH_WINDOWED_MIN_BUDGET_MS);
+    expect(resolveWindowedBudgetMs(2500, now + DEFAULT_RESPONSE_DEADLINE_MS, now)).toBe(2500);
+    expect(resolveWindowedBudgetMs(8000, undefined, now)).toBe(8000);
+  });
 });
 
 afterAll(() => {
