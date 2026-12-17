@@ -110,4 +110,36 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     expect(timing).toMatch(/db;dur=\d+/);
     expect(timing).toMatch(/app;dur=\d+/);
   });
+
+  it("labels the search flags mark with the source the read paid for", async () => {
+    // Owner, 17 Dec: the mark keeps its name and its duration, and the desc says which of three it was. Five of ten
+    // cold samples cost 261-429ms with the shared copy configured, so the duration alone cannot say whether the GET
+    // is slow, the key keeps missing, or the GET fails and falls through.
+    runtimeFlagOn.mockImplementation(async (_flag: string, opts: any) => {
+      opts?.onSource?.("cache-miss");
+      return false;
+    });
+    const res = await searchGET(req("/api/jobs/search?q=engineer"));
+    expect(res.headers.get("server-timing") || "").toMatch(/flags;dur=\d+;desc="cache-miss"/);
+  });
+
+  it("adds no desc when the read reported no source", async () => {
+    // The environment kill switch answers before any read, and a read that threw reports nothing: the mark is then
+    // exactly what it was before this diagnostic.
+    runtimeFlagOn.mockResolvedValue(false);
+    const res = await searchGET(req("/api/jobs/search?q=engineer"));
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing).toMatch(/flags;dur=\d+/);
+    expect(timing).not.toContain("desc=");
+  });
+
+  it("labels the paused answer too, so a 503 says what the read cost", async () => {
+    runtimeFlagOn.mockImplementation(async (_flag: string, opts: any) => {
+      opts?.onSource?.("db");
+      return true;
+    });
+    const res = await searchGET(req("/api/jobs/search?q=engineer"));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("server-timing") || "").toMatch(/flags;dur=\d+;desc="db"/);
+  });
 });

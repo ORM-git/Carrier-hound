@@ -46,13 +46,27 @@ export const FLAG_OVERRIDES_CACHE_MS = 30_000;
 export const FLAG_OVERRIDES_READ_TIMEOUT_MS = 800;
 export const FLAG_OVERRIDES_REASON_MAX = 300;
 
+/**
+ * Where a flag read got its rows, reported to the jobs routes so the existing `flags` mark can say which of the three
+ * it paid for (17 Dec). Three literal values and nothing else: "cache" means a cache answered with no database read,
+ * "cache-miss" means the shared copy was consulted and did not answer so the database was read, "db" means the
+ * shared copy was never consulted (no backend configured, or a caller that brought its own client).
+ *
+ * Diagnostic only. It labels a mark that already exists and is reported from the branch that was already taken, so it
+ * cannot move a read from one path to another, and a caller that ignores it is unaffected.
+ */
+export type FlagReadSource = "cache" | "cache-miss" | "db";
+
 let cache: { at: number; value: Map<string, boolean> } | null = null;
 /** One read at a time per isolate: concurrent cold requests join it instead of each issuing the query. */
 let inflight: Promise<Map<string, boolean>> | null = null;
+/** The source of the read currently inflight, so a request that joins it reports the same one. */
+let inflightSource: FlagReadSource | null = null;
 
 export function _resetFlagOverridesCache(): void {
   cache = null;
   inflight = null;
+  inflightSource = null;
   sharedClient = undefined;
 }
 
@@ -188,24 +202,48 @@ function writeOverridesToSharedCache(value: Map<string, boolean>): void {
  * before. A caller that does not goes through the shared cache first, then the database with the shared client, and
  * concurrent callers in one isolate share a single read.
  */
-export async function loadFlagOverrides(client?: any, now: number = Date.now()): Promise<Map<string, boolean>> {
-  if (cache && now - cache.at < FLAG_OVERRIDES_CACHE_MS && now >= cache.at) return cache.value;
-  if (client !== undefined) return readOverridesFromDb(client, now);
+export async function loadFlagOverrides(
+  client?: any,
+  now: number = Date.now(),
+  onSource?: (source: FlagReadSource) => void,
+): Promise<Map<string, boolean>> {
+  if (cache && now - cache.at < FLAG_OVERRIDES_CACHE_MS && now >= cache.at) {
+    onSource?.("cache");
+    return cache.value;
+  }
+  if (client !== undefined) {
+    onSource?.("db");
+    return readOverridesFromDb(client, now);
+  }
   if (!inflight) {
-    inflight = readOverridesShared(now).finally(() => {
+    inflightSource = null;
+    inflight = readOverridesShared(now, (source) => {
+      inflightSource = source;
+    }).finally(() => {
       inflight = null;
     });
   }
-  return inflight;
+  const value = await inflight;
+  // Reported after the await rather than from inside the read, so a request that joined another request's read says
+  // what that read did, which is what its own `flags` mark actually waited for.
+  onSource?.(inflightSource ?? "cache-miss");
+  return value;
 }
 
 /** The shared cache, then the database, then the cache fill. Only reached on a miss. */
-async function readOverridesShared(now: number): Promise<Map<string, boolean>> {
+async function readOverridesShared(
+  now: number,
+  onSource?: (source: FlagReadSource) => void,
+): Promise<Map<string, boolean>> {
   const local = await readOverridesFromSharedCache();
   if (local) {
     cache = { at: now, value: local };
+    onSource?.("cache");
     return local;
   }
+  // Labelled after the fact, so the fall-through itself is untouched: a configured backend that did not answer is a
+  // miss, and an unconfigured one never consulted anything.
+  onSource?.(getRedis().isEnabled() ? "cache-miss" : "db");
   return readOverridesFromDb(defaultClient(), now);
 }
 
@@ -261,12 +299,12 @@ function envFlagValue(flag: string): boolean {
  */
 export async function runtimeFlagOn(
   flag: string,
-  opts: { client?: any; envOn?: boolean; now?: number } = {},
+  opts: { client?: any; envOn?: boolean; now?: number; onSource?: (source: FlagReadSource) => void } = {},
 ): Promise<boolean> {
   const envOn = opts.envOn === undefined ? envFlagValue(flag) : opts.envOn;
   if (!isRuntimeFlag(flag)) return envOn;
   try {
-    const overrides = await loadFlagOverrides(opts.client, opts.now);
+    const overrides = await loadFlagOverrides(opts.client, opts.now, opts.onSource);
     return resolveFlag(flag, envOn, overrides);
   } catch {
     return envOn;
