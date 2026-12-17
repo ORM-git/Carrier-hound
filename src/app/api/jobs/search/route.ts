@@ -828,10 +828,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // Category filter matching getLiveJobs logic. Read from filterBar so a relaxed rung can clear it; the rung's
       // own resolution is computed here rather than reused from the strict request.
       const rungCategory = filterBar.category;
-      const rungJobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && rungCategory && rungCategory !== "all"
-        ? jobFunctionOrExpression(rungCategory)
-        : null;
       const rungCategoryResolution = resolveCategoryParam(sanitizeSearchQuery(rungCategory));
+      // The expression is built from the value the taxonomy RESOLVED, not from the raw one (owner report, 16 Dec, via
+      // main). A display slug - "marketing-and-growth", the spelling the chip's label slugifies to and the one a shared
+      // link carries - is a single unknown token to the tokenizer, so its expression was an exact-category clause no row
+      // carries plus a whole-word title phrase: it matched nothing, and because a non-null expression REPLACES the
+      // category filter below, it took the filter down with it. Measured live on 0fb57db2, same filters, same six
+      // resolved category values: category=marketing gave 50 strict rows and no relaxation, category=marketing-and-growth
+      // gave 0 strict rows and a page spread across marketing, engineering, ai, data, design, hospitality and sales.
+      // The rule is additivity: the expression may only narrow a filter that is already there, never stand in for it.
+      const exprSource = rungCategoryResolution.kind === "resolved" && rungCategoryResolution.key !== rungCategory.trim().toLowerCase()
+        ? rungCategoryResolution.key
+        : rungCategory;
+      const rungJobFunctionExpr = jobFunctionFilterEnabled(getRuntimeEnv(JOB_FUNCTION_FILTER_FLAG, cfEnv)) && rungCategory && rungCategory !== "all"
+        ? jobFunctionOrExpression(exprSource)
+        : null;
       if (rungJobFunctionExpr) {
         query = query.or(rungJobFunctionExpr);
       } else if (rungCategory && rungCategory !== "all") {
