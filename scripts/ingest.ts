@@ -57,7 +57,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
-import { scoringInputsForIngestRow, scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
+import { readScoringInputs, scoringInputsForIngestRow, scoringInputsForLateBody, SCORING_INPUTS_MIN_BODY } from '../src/lib/jobs/scoringInputs';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
@@ -1734,6 +1734,10 @@ async function fillMissingScoringInputs(
   for (const c of candidates) {
     const original = c.original;
     if (!original) continue;
+    // Ask the guard before doing any work: a row that already carries a value, or whose body cannot state a
+    // requirement, must cost nothing here - not even the title-only skills extraction.
+    if (readScoringInputs(c.existing)) continue;
+    if ((original.description || '').trim().length < SCORING_INPUTS_MIN_BODY) continue;
     const write = scoringInputsForLateBody(c.existing, {
       title: original.title,
       description: original.description ?? undefined,

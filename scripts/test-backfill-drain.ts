@@ -17,7 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome, descriptionUpdatesFor } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -140,7 +140,7 @@ function seed() {
  */
 function createDescriptionStore(initial: Array<{ job_id: string; description_text: string | null }>) {
   const rows = new Map<string, string | null>(initial.map((r) => [r.job_id, r.description_text]));
-  const log = { inserts: 0, fills: 0, replaced: 0, skillsFor: [] as string[] };
+  const log = { inserts: 0, fills: 0, replaced: 0, skillsFor: [] as string[], scoringFor: [] as string[] };
   /**
    * Runs when a fill is issued, before its conditions are evaluated - the window in which another run can land a body
    * on the same row. Without this the fake cannot reproduce the race the compare-and-set exists for, which is why
@@ -185,7 +185,7 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
           }
           return { select: () => Promise.resolve({ data: inserted, error: null }) };
         },
-        update(payload: { description_text?: string; skills?: unknown }) {
+        update(payload: { description_text?: string; skills?: unknown; scoring_inputs?: unknown }) {
           // 'or' is here because the fake models the PostgREST or-expression the write path could use; without it the
           // predicate cannot be expressed at all and the suite aborts instead of failing.
           const conditions: Array<{ column: string; kind: 'eq' | 'is' | 'or'; value: unknown }> = [];
@@ -231,6 +231,10 @@ function createDescriptionStore(initial: Array<{ job_id: string; description_tex
               if (table === 'jobs' && payload.skills !== undefined) {
                 const id = conditions.find((c) => c.column === 'id')?.value as string;
                 if (id) log.skillsFor.push(id);
+              }
+              if (table === 'jobs' && payload.scoring_inputs !== undefined) {
+                const id = conditions.find((c) => c.column === 'id')?.value as string;
+                if (id) log.scoringFor.push(id);
               }
               return Promise.resolve({ error: null }).then(resolve);
             },
@@ -396,6 +400,66 @@ async function run() {
   check(drainOutcome(false, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
   check(drainOutcome(false, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
   check(drainOutcome(false, 250, 0) === 'failed', 'an apply run that attempted writes and wrote none is a failure');
+
+  // The late-body fill, at the write path a real run uses. Keeper-measured on the first cut: the updates array was
+  // built from five fields and dropped scoring_inputs, so the guard read undefined and re-derived a value for rows that
+  // already had one. These two cases are the ones that would have caught it.
+  {
+    const valued = createDescriptionStore([{ job_id: 'job-valued', description_text: null }]);
+    await writeDescriptions(valued.client as any, [
+      {
+        id: 'job-valued',
+        title: 'Support Worker',
+        description: LONG_BODY,
+        hasDescriptionRow: true,
+        storedText: null,
+        scoring_inputs: { v: 1, skills: ['spanish'], requiredYearsMin: 3 },
+        category: 'other',
+      },
+    ]);
+    check(valued.rows.get('job-valued') === LONG_BODY, 'a row with a body arriving late still takes the body');
+    check(
+      valued.log.scoringFor.length === 0,
+      `a row that already carries a value gets no scoring write at all (actual: ${valued.log.scoringFor.join(',') || 'none'})`
+    );
+
+    const empty = createDescriptionStore([{ job_id: 'job-empty', description_text: null }]);
+    await writeDescriptions(empty.client as any, [
+      { id: 'job-empty', title: 'Support Worker', description: LONG_BODY, hasDescriptionRow: true, storedText: null, scoring_inputs: null, category: 'other' },
+    ]);
+    check(
+      empty.log.scoringFor.join(',') === 'job-empty',
+      `a row with no value and a full body gets one at the fill (actual: ${empty.log.scoringFor.join(',') || 'none'})`
+    );
+
+    const stub = createDescriptionStore([{ job_id: 'job-stub', description_text: null }]);
+    await writeDescriptions(stub.client as any, [
+      { id: 'job-stub', title: 'Internships', description: 'Short summary.', hasDescriptionRow: true, storedText: null, scoring_inputs: null, category: 'other' },
+    ]);
+    check(stub.log.scoringFor.length === 0, `a body under the floor is never derived from (actual: ${stub.log.scoringFor.join(',') || 'none'})`);
+  }
+
+  // The builder a real run uses, not a hand-built row: this is the case that would have caught the dropped field.
+  {
+    const stored = new Map<string, any>([
+      ['j-valued', { id: 'id-valued', title: 'Support Worker', posted_at: null, description: null, hasDescriptionRow: true, scoring_inputs: { v: 1, skills: ['spanish'], requiredYearsMin: 3 }, category: 'other' }],
+      ['j-empty', { id: 'id-empty', title: 'Internships', posted_at: null, description: null, hasDescriptionRow: true, scoring_inputs: null, category: 'other' }],
+    ]);
+    const built = descriptionUpdatesFor(
+      [
+        { source_job_id: 'j-valued', description: LONG_BODY },
+        { source_job_id: 'j-empty', description: LONG_BODY },
+      ],
+      stored
+    );
+    check(built.length === 2, `the builder keeps both candidates (actual: ${built.length})`);
+    check(
+      built[0]?.scoring_inputs !== undefined && built[0]?.scoring_inputs !== null,
+      'the builder carries the stored value through, so the guard can see it'
+    );
+    check(built[0]?.category === 'other', 'the builder carries the category through too');
+    check(built[1]?.scoring_inputs === null, 'and carries an absent value as absent, not as undefined');
+  }
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
