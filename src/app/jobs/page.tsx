@@ -2484,21 +2484,42 @@ function JobsPageInner() {
   // needs a fresh downward gesture (anchoring after an append is not input).
   useEffect(() => {
     const el = loadMoreSentinelRef.current;
-    if (!el || !canLoadMore || loadMoreError || autoLoadPaused || loadingJobs || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) {
-          autoLoadArmedRef.current = false;
-          reachPage(loadedPageRef.current);
-        }
-      },
-      { rootMargin: "400px 0px" }
-    );
-    observer.observe(el);
+    // Owner, 17 Dec, via main: only the PAUSE stops the reader being heard. The error state keeps its own control (Retry)
+    // and page-1 loading has no tail to ask from, so both keep the early return they always had - widening this to every
+    // non-automatic state let a gesture fire from an error page and ask without the cursor the Retry control would have
+    // carried, which broke "a retry after a 503 must be able to succeed" (retryAfterErrorGrows.test.tsx:70).
+    if (!el || !canLoadMore || loadMoreError || loadingJobs || typeof IntersectionObserver === "undefined") return;
+    // The automatic path may pause, the reader's own ask may not. This effect registers the wheel, key, touch and
+    // pointer listeners as well as the observers, and it used to return early on autoLoadPaused - so the anti-spin
+    // pause that stops the AUTOMATIC refill also stopped the reader's keys from being heard at all. Measured on build
+    // 32a3acfe at the bottom of the document: 417 cards, the sentinel 559px inside a 720px viewport, zero requests in
+    // flight, five real PageDown presses producing nothing, and then one press of the button - which calls
+    // handleLoadMore directly and never goes through this effect - producing two requests immediately.
+    //
+    // So only the observers are gated on the pause. A gesture still reaches reachPage with gestureEscapeAllowed, which
+    // nextRefillTarget bounds to one bounded refill, so a paused feed cannot be driven past what the reader asked for.
+    const automaticPaused = Boolean(autoLoadPaused);
+    // Declared, constructed and disconnected in plain statements: scripts/test-lifecycle-cleanup.ts pairs an
+    // acquisition to its cleanup by binding text, and an observer built inside a conditional expression reads to it as
+    // an acquisition with no binding at all - which is how the first cut of this change was refused.
+    let observer: IntersectionObserver | null = null;
+    if (!automaticPaused) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          if (autoLoadArmedRef.current && entries.some((e) => e.isIntersecting)) {
+            autoLoadArmedRef.current = false;
+            reachPage(loadedPageRef.current);
+          }
+        },
+        { rootMargin: "400px 0px" }
+      );
+      observer.observe(el);
+    }
     // Only cards that are actually on screen count. Initial callbacks of a recreated observer report the
     // same visible cards again, and appended/re-ranked cards land off screen (see the scroll anchor), so
     // neither adds progress; reading past a page's worth of cards does.
-    const cardObserver = new IntersectionObserver((entries) => {
+    let cardObserver: IntersectionObserver | null = null;
+    if (!automaticPaused) cardObserver = new IntersectionObserver((entries) => {
       const cardsBefore = Array.from(document.querySelectorAll<HTMLElement>("[data-job-id]"));
       let furthestSeenBefore = -1;
       cardsBefore.forEach((c, i) => {
@@ -2525,7 +2546,7 @@ function JobsPageInner() {
       const page = Math.floor((depth - 1) / FEED_PAGE_SIZE) + 1;
       if (page > reachedPageRef.current) reachPage(page);
     });
-    document.querySelectorAll("[data-job-id]").forEach((card) => cardObserver.observe(card));
+    document.querySelectorAll("[data-job-id]").forEach((card) => cardObserver?.observe(card));
     let frame = 0;
     let touchY: number | null = null;
     // A gesture near the tail during a running chain is not lost: reachPage keeps ONE pending refill.
@@ -2575,8 +2596,10 @@ function JobsPageInner() {
     window.addEventListener("touchstart", onTouchStart, { passive: true });
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     return () => {
-      observer.disconnect();
-      cardObserver.disconnect();
+      // Paired plainly: the lifecycle scanner matches an acquisition to a cleanup by the same binding text, and
+      // `observer?.disconnect()` reads to it as no cleanup at all (scripts/test-lifecycle-cleanup.ts).
+      if (observer) observer.disconnect();
+      if (cardObserver) cardObserver.disconnect();
       cancelAnimationFrame(frame);
       inputEvents.forEach((n) => window.removeEventListener(n, onReaderInput, { capture: true }));
       window.removeEventListener("scroll", onScroll);

@@ -307,16 +307,41 @@ describe("three-page warm-up and bounded look-ahead", () => {
     expect(uniqueTitles()).toEqual(names(range(1, 75)));
   });
 
-  it("a whole chain of duplicate-only pages pauses; Load More is one bounded refill", async () => {
-    h.transport = async () => page(jobs(range(1, 25)), true);
-    await mount();
-    expect(pagesRequested()).toEqual([1, 2, 3]);
-    expect(uniqueTitles()).toHaveLength(25);
-    await tail(true);
-    expect(pagesRequested()).toEqual([1, 2, 3]);
-    fireEvent.click(loadMoreButton()!);
-    await flush();
-    expect(pagesRequested()).toEqual([1, 2, 3, 4, 5, 6]);
+  it("a whole chain of duplicate-only pages pauses; the reader's own ask is one bounded refill", async () => {
+    // Owner, 17 Dec, via main: the automatic path may pause, the reader's own ask may not. Before the paused-gesture
+    // fix this case asserted that a real gesture at a paused chain bought NOTHING ([1,2,3] after tail(true)), and it
+    // passed only because the gesture's animation frame never ran inside the helper - the wheel armed the tail and
+    // the rAF that asks was still pending when the assertion fired. That is a trap, not a pin: on a slower machine it
+    // went red, and it asserted a behaviour the fix deliberately changes.
+    //
+    // The frame now runs SYNCHRONOUSLY rather than being waited for, so the assertion cannot depend on timing: the
+    // gesture's own ask is delivered before the test looks. What it pins is the boundary - the automatic path stays
+    // paused (nothing extends it without input), and one real gesture buys exactly one bounded refill.
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancel = window.cancelAnimationFrame;
+    (window as any).requestAnimationFrame = (cb: FrameRequestCallback) => { cb(0); return 0; };
+    (window as any).cancelAnimationFrame = () => {};
+    try {
+      h.transport = async () => page(jobs(range(1, 25)), true);
+      await mount();
+      // The warm-up's duplicate pages are what pause the automatic path.
+      expect(pagesRequested()).toEqual([1, 2, 3]);
+      expect(uniqueTitles()).toHaveLength(25);
+
+      // One real gesture at the tail: exactly one bounded refill, and nothing automatic after it.
+      await tail(true);
+      expect(pagesRequested()).toEqual([1, 2, 3, 4, 5, 6]);
+      await flush(20);
+      expect(pagesRequested(), "nothing extends the chain without further input").toEqual([1, 2, 3, 4, 5, 6]);
+
+      // The button is the reader asking too, and it buys the same one bounded refill.
+      fireEvent.click(loadMoreButton()!);
+      await flush();
+      expect(pagesRequested()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    } finally {
+      (window as any).requestAnimationFrame = originalRaf;
+      (window as any).cancelAnimationFrame = originalCancel;
+    }
   });
 
   it("stops at the true end: end message, no sentinel, and nothing more is requested", async () => {

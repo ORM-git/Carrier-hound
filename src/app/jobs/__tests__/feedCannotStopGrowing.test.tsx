@@ -291,3 +291,51 @@ describe("a rows-free answer that still promises more", () => {
     expect(sent[sent.length - 1], "the next ask must reuse the last cursor that produced rows").toBe("c1");
   }, 60000);
 });
+
+// Owner, 17 Dec, via main, from the instrumented walk on build 32a3acfe: at the bottom of the document, 417 cards,
+// sentinel 559px inside a 720px viewport, zero requests in flight, five real PageDown presses produced nothing - and
+// then one press of the button produced two requests immediately. Nothing was loading, so nothing was queued: the
+// effect that registers the wheel, key and touch listeners was returning early on autoLoadPaused, so the anti-spin
+// pause that stops the AUTOMATIC refill also stopped the reader's keys from being heard.
+//
+// The automatic path may pause. The reader's own ask may not.
+describe("a paused automatic path", () => {
+  it("still honours the reader's own key gesture", async () => {
+    let n = 0;
+    let serveFresh = false;
+    h.transport = async () => {
+      n += 1;
+      if (!serveFresh) return { ...page(jobs(range(1, 25)), true), nextCursor: `c${n}` };
+      return { ...page(jobs(range(200 + n * 25, 224 + n * 25)), true), nextCursor: `c${n}` };
+    };
+    window.history.replaceState(null, "", "/jobs");
+    render(<JobsPage />);
+    await flush();
+    await idle();
+    const firstCards = cards();
+    expect(firstCards).toBeGreaterThan(0);
+
+    // One gesture spends a page that renders nothing new, which is what pauses the automatic path.
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    await flush(20);
+    await idle();
+    expect(cards(), "the duplicate page rendered nothing").toBe(firstCards);
+
+    // The reader presses a key. The automatic path is paused; the reader is not.
+    serveFresh = true;
+    const before = h.calls.length;
+    await act(async () => { fireEvent.keyDown(window, { key: "PageDown" }); });
+    // The gesture path arms the tail and then reads the sentinel's rect on the next animation frame, so the test has
+    // to let a frame pass: flush() only drains microtasks, and a key press that is never given a frame looks exactly
+    // like a key press that was ignored - which is the bug this test exists for, so it must not be able to fake it.
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    await flush(20);
+    await idle();
+
+    expect(h.calls.length, "a key gesture must still reach the server while the automatic path is paused").toBeGreaterThan(before);
+    expect(cards()).toBeGreaterThan(firstCards);
+  }, 60000);
+});
