@@ -34,6 +34,7 @@
  * Run: npx tsx scripts/test-tracing-enablement.ts
  */
 
+import "./lib/search-deadline-env";
 import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";

@@ -40,6 +40,7 @@ function assert(condition: boolean, testName: string, failureMsg: string) {
   }
 }
 
+import "./lib/search-deadline-env";
 import Module from "module";
 
 // Register Node test hook for @cloudflare/next-on-pages in unit test environment

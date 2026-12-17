@@ -17,6 +17,7 @@
  * Includes negative control protocol (--negative-control) proving non-zero exit on invalid assertions / violations.
  */
 
+import "./lib/search-deadline-env";
 import { verifyDateGuard, retryWindowViolations, testDateGuardContract } from "./lib/date-guard-contract";
 import * as fs from 'fs';
 import * as path from 'path';
