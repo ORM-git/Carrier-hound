@@ -2368,8 +2368,13 @@ async function getHandler(
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
           const admittedRung = admitRows(rawRung).filter((j: any) => !spec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
           if (admittedRung.length > 0) {
-            more = admittedRung.length > pageSize;
-            served = admittedRung.slice(0, pageSize);
+            // The same cap the page keeps everywhere else. A rung is exactly where one employer's bulk import arrives
+            // unshared - a relaxed read is the one that admits rows the strict filters dropped - so it takes its share
+            // of the page like any other producer, and a rung whose capped set ends hands on to the next rung instead
+            // of promising another page of the same rows.
+            const cappedRung = capJobsPerCompanyPage(admittedRung, COMPANY_CAP_PER_PAGE, pageSize);
+            more = cappedRung.hasMore;
+            served = cappedRung.page;
             servedRung = rung;
             for (const row of served) rowsById.set(String(row.id), row);
           } else {

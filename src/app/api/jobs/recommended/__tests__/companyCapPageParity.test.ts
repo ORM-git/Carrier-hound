@@ -57,7 +57,9 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    auth: { getUser: async (t: string) => (t === "tok-free"
+      ? { data: { user: { id: "u1", email: "u1@example.com", user_metadata: {} } }, error: null }
+      : { data: { user: null }, error: { message: "invalid" } }) },
     from,
   };
   return { createClient: () => client };
@@ -83,8 +85,8 @@ const row = (i: number, company: string) => ({
 let GET: (r: Request) => Promise<Response>;
 // A guest: no session, no profile, so the route's role gate has nothing to narrow by and every row in the table is
 // eligible. That is the reader shape the live walk measured.
-const get = async (qs = "") => {
-  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=25${qs}`));
+const get = async (qs = "", token: string | null = null) => {
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=25${qs}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} }));
   return { status: res.status, body: await res.json() as any };
 };
 const cursorAt = async (i: number) => signFeedTailCursor({ at: at(i), id: UID(i + 1) }, CURSOR_SECRET);
@@ -201,6 +203,39 @@ describe("hasNextPage follows the capped set", () => {
       const next = await get(`&cursor=${encodeURIComponent(body.nextCursor)}`);
       expect(next.body.jobs.length, "a page that cannot advance serves nothing more").toBe(0);
       expect(next.body.hasNextPage, "and it ends there").toBe(false);
+    }
+  }, 60000);
+});
+
+describe("a relaxed rung is a page like any other", () => {
+  // A rung is where one employer's bulk import arrives unshared: a relaxed read is the one that admits rows the
+  // strict filters dropped. Reader: India, frontend roles. Rows 0-29 are their strict set; rows 30-69 are one US
+  // employer, which only the country rung can serve.
+  it("a rung page holds the same per-company cap", async () => {
+    const rows = [];
+    for (let i = 0; i < 30; i++) rows.push(row(i, `co_${i}`));
+    // The country rung serves only worldwide/open remote rows (row 71 T7), so the bulk employer's rows are remote
+    // worldwide - otherwise the rung would be dry and this case would pass without a rung ever being served.
+    for (let i = 30; i < 70; i++) rows.push({ ...row(i, "co_bulk_us"), country_code: "US", country: "US", location: "Remote", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide" });
+    const companyOf = load(rows);
+    state.tables.user_preferences = [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }];
+    let cursor: string | null = null;
+    const pages: Array<{ body: any }> = [];
+    for (let i = 0; i < 5; i++) {
+      const res: { status: number; body: any } = await get(cursor ? `&cursor=${encodeURIComponent(cursor)}` : "", "tok-free");
+      pages.push({ body: res.body });
+
+      cursor = res.body.nextCursor ?? null;
+      if (!cursor) break;
+    }
+    // Something has to have relaxed for this fixture to be about a rung at all, or the case would pass for the wrong
+    // reason - a clean end proves nothing until a relaxation has been seen to happen first. The proof here is a row
+    // the strict country filter cannot serve: co_bulk_us is US, and the reader is India.
+    const rungPages = pages.filter((p) => p.body.jobs.some((j: any) => companyOf.get(String(j.id)) === "co_bulk_us"));
+    expect(rungPages.length, "a rung page was served").toBeGreaterThan(0);
+    for (const [idx, p] of pages.entries()) {
+      const counts = perCompany(p.body, companyOf);
+      expect(maxPerCompany(counts), `page ${idx + 1} keeps the cap: ${JSON.stringify([...counts])}`).toBeLessThanOrEqual(3);
     }
   }, 60000);
 });
