@@ -2338,7 +2338,17 @@ function JobsPageInner() {
             loadedPageRef.current = nextPage;
           }
           cursorRef.current = continuation.cursor;
-          if (added.length > 0) {
+          if (added.length > 0 && !res.nextCursor && !res.hasNextPage) {
+            // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: the feed ended honestly at 417 cards -
+            // hasNextPage false, no cursor - and the tail still offered "Load More Verified Positions". A control that
+            // offers a way forward that does not exist is the same lie as a page promising more with no cursor.
+            //
+            // A page that SERVED rows and answered "no next page, no cursor" is the end: nothing was swallowed, so the
+            // twice-empty protection below does not apply. The held cursor stops being a way forward, and the tail
+            // stops offering one.
+            if (sentCursor) lastGoodCursorRef.current = null;
+            setTailEndProven(true);
+          } else if (added.length > 0) {
             // This cursor produced rows: it stays a way back in even if a later answer about it says otherwise.
             if (sentCursor) lastGoodCursorRef.current = sentCursor;
             emptyEndStreakRef.current = { cursor: null, count: 0 };
