@@ -2233,6 +2233,33 @@ async function loadRunHistory(
 }
 
 /**
+ * The changed-column counts a source reports, split the way the diagnosis needs them (17 Dec).
+ *
+ * The run already accumulates a count per compared column and prints the top five per source; nothing kept them, so the
+ * one figure that says whether an update write was a real payload change or an unstable field lived only in a job log
+ * that expires. This puts all of them in the artifact, biggest first - a long flat tail is a different diagnosis from
+ * one column dominating, and the printed top five cannot tell the two apart.
+ *
+ * `not-live` is a name in the same map: planExistingWrites short-circuits a row that is no longer live with
+ * changedColumns: ['not-live'], and it is counted like any other. It is reported on its own, because on a run after a
+ * cleanup it can top most sources, and if it does then the write cost is row cleanup rather than an unstable payload -
+ * a different fix entirely. Content columns are what remain.
+ */
+export function changedColumnReport(
+  counts: Record<string, number> | undefined,
+): { changed_columns?: Record<string, number>; not_live?: number } {
+  if (!counts) return {};
+  const content = Object.entries(counts)
+    .filter(([column]) => column !== 'not-live')
+    .sort((a, b) => b[1] - a[1]);
+  const notLive = counts['not-live'];
+  return {
+    ...(content.length > 0 ? { changed_columns: Object.fromEntries(content) } : {}),
+    ...(typeof notLive === 'number' && notLive > 0 ? { not_live: notLive } : {}),
+  };
+}
+
+/**
  * Write the report the run already prints into reports/, so coverage survives the log.
  *
  * The workflow uploads reports/ingest-report.* as an artifact; until this existed the upload step found no files on
@@ -2272,6 +2299,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         skipped: row.skipped,
         warnings: row.warnings || 0,
         errors: row.failed,
+        ...changedColumnReport(row.changedColumns),
       })),
     };
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
