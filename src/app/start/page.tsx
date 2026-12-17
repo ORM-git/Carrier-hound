@@ -21,7 +21,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getProAccessStatus } from "@/lib/billing/subscription";
-import { hasSeenDemo } from "@/lib/demo/demoFunnel";
+import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -38,6 +38,9 @@ export default function StartPage() {
   // Where the reader was actually going. Held in state because both the effect's redirects and the Sign up button
   // need it, and the button renders outside the effect.
   const [nextPath, setNextPath] = useState("/jobs");
+  // Read-and-clear on the first render, before the effect decides anything: the callback's marker must not survive
+  // whatever this page concludes, or the next door arrival in this tab would silently skip the chooser.
+  const [justSignedUp] = useState(() => consumeJustSignedUp());
 
   useEffect(() => {
     let cancelled = false;
@@ -82,10 +85,14 @@ export default function StartPage() {
           router.replace(`/onboarding?next=${encodeURIComponent(returnTo)}`);
           return;
         }
-        // Owner, 16 Dec 2026: after the demo, a reader goes straight to signup. The choice below is only for someone
-        // who has not been through the demo - a reader who has already seen it is continued to the same destination the
-        // Sign up button would take them to, and is never offered the demo a second time.
-        if (hasSeenDemo()) {
+        // A reader who just finished signup at /auth/callback has already answered the question this page asks, so they
+        // continue to the same destination the Sign up button would give them. A reader arriving from a door (a landing
+        // CTA, the login page, a gated page) has not, and gets both options below.
+        //
+        // Owner, 17 Dec 2026: this used to be "this browser has ever opened the demo", which swallowed the choice for a
+        // returning reader who had looked at the demo days ago - the reader the sign-in rule is about. The demo itself
+        // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
+        if (justSignedUp) {
           setPhase("complete");
           router.replace(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
           return;
@@ -98,7 +105,7 @@ export default function StartPage() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, justSignedUp]);
 
   if (phase === "complete") return null;
 

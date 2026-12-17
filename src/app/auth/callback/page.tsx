@@ -13,6 +13,7 @@ import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { Card } from "@/components/ui/card";
 import { buttonClasses } from "@/components/ui/button";
 import { claimSignIn } from "@/lib/analytics/signInOnce";
+import { markJustSignedUp } from "@/lib/auth/justSignedUp";
 
 // Hard ceiling for the whole callback: it always ends in a redirect or the error state, never a spinner.
 const CALLBACK_DEADLINE_MS = 10_000;
@@ -65,6 +66,9 @@ export default function AuthCallbackPage() {
     const navigate = (destination: string) => {
       if (cancelled || navigated) return;
       navigated = true;
+      // This reader just chose Sign up and finished it here, so /start continues them to payment instead of asking
+      // again which of its two options they want. One-shot: /start reads and clears it on its first render.
+      if (destination.startsWith("/start")) markJustSignedUp();
       clearCandidateProfileMemoryCache();
       if (typeof window !== "undefined") {
         try {
