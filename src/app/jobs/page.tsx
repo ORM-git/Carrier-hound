@@ -535,6 +535,12 @@ function JobsPageInner() {
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const filterDialogRef = useRef<HTMLDivElement | null>(null);
   const hasInitializedFromUrl = useRef(false);
+  // The URL read writes its state in one pass and marks the ref in the same one. A ref does not re-render, so the sync
+  // effect below ran in that very commit with the state the URL read had not applied yet - every param whose state was
+  // still empty was deleted from the URL, and only a later pass put it back (#1856: /jobs?category=retail lost its
+  // category between 54ms and 1.5s, and on ?category=retail&page=2 it never came back). This state flag is what makes
+  // the first sync pass happen after the restored state is committed, not before.
+  const [urlRestored, setUrlRestored] = useState(false);
   // The job the reader tapped into the upgrade screen, kept so the payment screen can bring them back to it
   // (owner, 14 Dec: applying to a job leads to the payment screen and back to that job).
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
@@ -1045,11 +1051,12 @@ function JobsPageInner() {
     }
 
     hasInitializedFromUrl.current = true;
+    setUrlRestored(true);
   }, [isPro]);
 
   // Synchronize state changes back to URL query parameters
   useEffect(() => {
-    if (!hasInitializedFromUrl.current) return;
+    if (!hasInitializedFromUrl.current || !urlRestored) return;
     if (typeof window === "undefined") return;
 
     const current = new URLSearchParams(window.location.search);
@@ -1062,7 +1069,10 @@ function JobsPageInner() {
     };
 
     syncParam("tab", activeTab === "recommended" ? null : activeTab);
-    syncParam("search", debouncedSearch);
+    // The debounced value is what the feed uses, but during the debounce window it is still empty while the URL
+    // already names a search (a cold load of ?q=engineer restores it into `search`). Writing the debounced value alone
+    // deleted the param the load had just read, which is the same strip as the category one (#1856).
+    syncParam("search", debouncedSearch || search);
     syncParam("category", selectedCategory);
     syncParam("location", selectedLocation);
     syncParam("level", selectedLevel);
@@ -1115,6 +1125,7 @@ function JobsPageInner() {
     selectedCountryCode,
     selectedJob,
     router,
+    urlRestored,
   ]);
 
   // Focus trap, keyboard escape, inert background, and scroll locking for mobile filter sheet
