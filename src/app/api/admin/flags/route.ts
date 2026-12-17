@@ -6,6 +6,7 @@ import { logAdminAction } from "@/lib/admin/auditLog";
 import {
   RUNTIME_FLAGS,
   _resetFlagOverridesCache,
+  invalidateFlagOverridesShared,
   cleanReason,
   getRuntimeFlag,
   isRuntimeFlag,
@@ -99,14 +100,21 @@ export async function PUT(req: Request) {
         );
     if (res?.error) return NextResponse.json({ error: "Could not save (is the admin_flag_overrides table applied?)" }, { status: 503, headers: NO_STORE });
     _resetFlagOverridesCache();
+    // The shared copy lives up to 300s now, so the write must delete it: otherwise every COLD instance would keep
+    // serving the previous value for five minutes. Reported in the answer rather than assumed, because a failed
+    // delete is the unsafe direction for a pause (it would stay unpaused until the TTL ran out).
+    const invalidation = await invalidateFlagOverridesShared();
     return NextResponse.json(
       {
         ok: true,
         flag,
         value,
-        note: value === true && envOn
-          ? "The environment already sets this switch on, so the row changes nothing until the environment value is cleared."
-          : "Takes effect within 30 seconds on each server instance.",
+        invalidation: invalidation.ok ? "ok" : "failed",
+        note: !invalidation.ok
+          ? "Saved, but the shared cache could not be invalidated: a cold instance may keep the previous value for up to 5 minutes. Retry the change, or clear the override again."
+          : value === true && envOn
+            ? "The environment already sets this switch on, so the row changes nothing until the environment value is cleared."
+            : "Takes effect within 30 seconds on each server instance; the shared copy was invalidated now.",
       },
       { headers: NO_STORE },
     );
