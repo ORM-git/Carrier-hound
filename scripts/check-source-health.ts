@@ -327,9 +327,23 @@ async function main() {
       // src/lib/__tests__/checkSourceHealthExit.test.ts ("a clean run exits 0 with no notice"). While the baseline
       // still holds entries, a run in which none of them failed would otherwise go red every cycle and the gate would
       // stop meaning anything. The line names what to prune; the pruning is a human step.
+      // The names go to the step summary and to a file, not into the annotation. GitHub caps an annotation message at
+      // 4096 characters, and on 17 Dec the 161-name list was cut off mid-id at exactly that limit, so the run knew what
+      // to prune and could not say it. The annotation keeps the count and points at both places that hold the list.
+      const staleFile = path.join("reports", "source-health-stale-baseline.txt");
+      fs.mkdirSync(path.dirname(staleFile), { recursive: true });
+      fs.writeFileSync(staleFile, `${stale.join("\n")}\n`);
+      const staleSummary =
+        `### Dead-target baseline: ${stale.length} stale entr${stale.length === 1 ? "y" : "ies"}\n\n` +
+        "These baseline entries are not failing in this window. Remove them from " +
+        "`scripts/config/dead-targets-baseline.json` once the board is really alive: a stale entry silences that " +
+        "board if it breaks again.\n\n" +
+        stale.map((id) => `- \`${id}\``).join("\n") +
+        "\n";
+      if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, staleSummary);
       console.log(
-        `::notice::[DEAD-TARGET-BASELINE] ${stale.length} baseline entr${stale.length === 1 ? "y is" : "ies are"} not failing in this window: ${stale.join(", ")}. ` +
-          "Remove them from scripts/config/dead-targets-baseline.json once the board is really alive: a stale entry silences that board if it breaks again."
+        `::notice::[DEAD-TARGET-BASELINE] ${stale.length} baseline entr${stale.length === 1 ? "y is" : "ies are"} not failing in this window. ` +
+          `The full list is in the run summary and ${staleFile}; a stale entry silences that board if it breaks again.`
       );
     }
     if (newDead.length) {
