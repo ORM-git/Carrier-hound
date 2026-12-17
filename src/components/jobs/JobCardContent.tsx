@@ -564,9 +564,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 }
                                 return (
                                 <div
-                                  data-tour={index === 0 ? "tour-score" : undefined}
                                   className="w-[164px] sm:w-44 shrink-0 rounded-xl sm:rounded-[16px] bg-gradient-to-b from-[#0B1630] via-[#0F2146] to-[#0A1B3D] text-white border border-blue-950/40 p-3 self-stretch my-0.5 mr-0.5 flex flex-col items-center justify-between min-h-[196px] text-center shadow-inner">
-                                  <div className="flex flex-col items-center w-full pt-1">
+                                  {/* Owner, 17 Dec 2026: the tour's first step points at the SCORE BADGE, so the anchor is
+                                      the badge itself (ring plus its label), not the whole stretched panel - the panel
+                                      spans the card's full height, which is what made the spotlight cover the card's
+                                      middle and the Apply row on the widths where the card stacks. */}
+                                  <div data-tour={index === 0 ? "tour-score" : undefined} className="flex flex-col items-center w-full pt-1">
                                     {/* Laptop only (owner, 28 Nov): full circle, track + arc driven by the real score.
                                         Arc colour (owner, 5 Dec): the exact Apply-button lime #d8ff49. */}
                                     <CircularMatchRing
