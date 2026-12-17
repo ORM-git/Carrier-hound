@@ -15,9 +15,7 @@ import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstrain
 export async function loadPreferredSkills(db: any, userId: string | null, env?: Record<string, any>): Promise<string[]> {
   if (!userId) return [];
   // Same contract as the capability: owner gate (saved constraints applied) AND the ranking flag.
-  const bound = typeof env?.CM_PREFERRED_SKILLS_RANKING === "string" && env.CM_PREFERRED_SKILLS_RANKING.trim() ? env.CM_PREFERRED_SKILLS_RANKING.trim() : undefined;
-  const flag = bound ?? process.env.CM_PREFERRED_SKILLS_RANKING;
-  if (flag !== "1" || !savedFeedConstraintsEnforcedFor(env)) return [];
+  if (!preferredSkillsRankingOn(env)) return [];
   try {
     const { data, error } = await db.from("user_preferences").select("preferred_skills").eq("user_id", userId).maybeSingle();
     if (error) return [];
@@ -28,10 +26,19 @@ export async function loadPreferredSkills(db: any, userId: string | null, env?: 
 }
 
 /** The same flag gate and normalization as loadPreferredSkills, applied to a row already in hand. */
-function preferredSkillsFromRow(row: any, env?: Record<string, any>): string[] {
+/**
+ * One gate for the preferred-skills input: owner flag AND saved constraints enforced. Exported so a caller that wants to
+ * hand a preloaded user_preferences row to loadDisplayScoreAnswers can tell whether that row also needs the
+ * preferred_skills column, instead of guessing and silently dropping the input.
+ */
+export function preferredSkillsRankingOn(env?: Record<string, any>): boolean {
   const bound = typeof env?.CM_PREFERRED_SKILLS_RANKING === "string" && env.CM_PREFERRED_SKILLS_RANKING.trim() ? env.CM_PREFERRED_SKILLS_RANKING.trim() : undefined;
   const flag = bound ?? process.env.CM_PREFERRED_SKILLS_RANKING;
-  if (flag !== "1" || !savedFeedConstraintsEnforcedFor(env)) return [];
+  return flag === "1" && savedFeedConstraintsEnforcedFor(env);
+}
+
+function preferredSkillsFromRow(row: any, env?: Record<string, any>): string[] {
+  if (!preferredSkillsRankingOn(env)) return [];
   return normalizeSkillList(row?.preferred_skills);
 }
 
