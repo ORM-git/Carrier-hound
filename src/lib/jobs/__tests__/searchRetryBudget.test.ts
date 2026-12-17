@@ -78,6 +78,29 @@ describe("the page-1 503 retry has a time budget", () => {
     expect(res.jobs).toHaveLength(25);
   });
 
+  it("a slow 503 that names itself degraded is answered at once, without the browser's own preview query", async () => {
+    // 17 Dec, live: the search route answered 503 with x-cm-degraded after 6,685ms and the page was still on its
+    // skeletons 14.6s later, because a slow 503 skips the retry above and fell through to the jobs_public preview query
+    // - a second round trip on the slowest path, and a wider list when it answers. The route has already said what
+    // happened; reading it again in the browser is not a second opinion.
+    stubFetch([
+      { elapsedMs: 3500, make: () => new Response(JSON.stringify({ degraded: true, jobs: [], totalCount: null }), { status: 503, headers: { "content-type": "application/json", "x-cm-degraded": "query-timeout" } }) },
+      { elapsedMs: 200, make: () => jsonResponse({ jobs: rows(25), totalCount: 25 }) },
+    ]);
+
+    // The preview query is a Supabase read, so the client needs a URL to build one. Without this the fallback cannot
+    // run at all and the test would pass for the wrong reason - it did, on the first attempt.
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://fake.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon";
+
+    const res = await searchCall();
+
+    expect(searchRequests(), `requests: ${seen.join(" | ")}`).toBe(1);
+    expect(seen.filter((u) => u.includes("jobs_public")).length, `preview reads: ${seen.join(" | ")}`).toBe(0);
+    expect(res.isDegraded).toBe(true);
+    expect(res.jobs).toHaveLength(0);
+  });
+
   it("a slow 503 is not retried: the reader is not made to wait twice for the same answer", async () => {
     // 3.5s then a good page. The retry would have recovered it, but the first attempt already spent the budget, so
     // the honest answer is the degraded state and one request, not two and 7s.
