@@ -1,89 +1,113 @@
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import {
+  REDACTED,
+  isSensitiveKey,
+  scrubSentryEvent,
+  scrubSentrySpan,
+} from "../src/lib/monitoring/sentryScrub";
+
+/**
+ * Sentry configuration & privacy sanitization.
+ *
+ * This suite used to carry its own copy of the beforeSend hook and assert
+ * against that copy, so it stayed green while the real hook leaked: the field
+ * it knew was cleaned, and every copy next to it (the same address under a
+ * different header name, the same four values as span attributes) was not.
+ * It now imports the module the SDK actually runs, so a change to the real
+ * scrubber changes what is tested here.
+ *
+ * Documentation-only addresses and domains throughout (RFC 5737, RFC 3849,
+ * RFC 2606): no real visitor address appears in this file.
+ */
+
+const ADDRESS_V4 = "203.0.113.77";
+const EMAIL = "candidate@example.test";
+const USERNAME = "surya-test-user";
+const USER_ID = "3f1c9e42-7a1b-4c8d-9e2f-0a1b2c3d4e5f";
 
 console.log("================================================================================");
 console.log("TEST SUITE: Sentry Configuration & Privacy Sanitization Verification");
 console.log("================================================================================\n");
 
-// 1. Verify Sentry configuration sanitization logic
-const { beforeSendSanitizer } = (() => {
-  return {
-    beforeSendSanitizer: (event: any) => {
-      if (event.user) {
-        delete event.user.ip_address;
-        delete event.user.email;
-        delete event.user.username;
-        delete event.user.id;
-      }
-      if (event.request?.headers) {
-        delete event.request.headers["authorization"];
-        delete event.request.headers["cookie"];
-        delete event.request.headers["x-forwarded-for"];
-        delete event.request.headers["cf-connecting-ip"];
-      }
-      if (event.breadcrumbs) {
-        event.breadcrumbs = event.breadcrumbs.map((b: any) => {
-          if (b.data && typeof b.data === "object") {
-            for (const key of Object.keys(b.data)) {
-              if (/token|key|secret|password|auth|jwt/i.test(key)) {
-                b.data[key] = "[REDACTED]";
-              }
-            }
-          }
-          return b;
-        });
-      }
-      return event;
-    },
-  };
-})();
+function collectStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === "string") {
+    out.push(value);
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out);
+    return out;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const item of Object.values(value as Record<string, unknown>)) collectStrings(item, out);
+  }
+  return out;
+}
+
+function assertNoSurvivor(payload: unknown, secrets: string[], where: string): void {
+  const leaves = collectStrings(payload);
+  for (const secret of secrets) {
+    const survivor = leaves.find((leaf) => leaf.includes(secret));
+    assert.strictEqual(survivor, undefined, `${where}: "${secret}" survived in ${survivor ?? ""}`);
+  }
+}
 
 // TEST 1: User PII Stripping
 {
-  const rawEvent = {
-    user: {
-      id: "usr_12345",
-      email: "candidate@example.com",
-      username: "john_doe",
-      ip_address: "192.168.1.1",
-    },
+  const event: Record<string, unknown> = {
+    user: { id: USER_ID, email: EMAIL, username: USERNAME, ip_address: ADDRESS_V4 },
     message: "Test error event",
   };
-
-  const sanitized = beforeSendSanitizer(JSON.parse(JSON.stringify(rawEvent)));
-  assert.strictEqual(sanitized.user.email, undefined, "Email must be deleted");
-  assert.strictEqual(sanitized.user.ip_address, undefined, "IP address must be deleted");
-  assert.strictEqual(sanitized.user.username, undefined, "Username must be deleted");
-  assert.strictEqual(sanitized.user.id, undefined, "User ID must be deleted");
-  console.log("  ✅ [PASS] beforeSend: Completely strips user email, IP address, username, and ID.");
+  scrubSentryEvent(event);
+  assert.strictEqual(event.user, undefined, "A user holding only PII must be dropped");
+  console.log("  [PASS] beforeSend: strips user email, IP address, username and ID.");
 }
 
-// TEST 2: Header Stripping (Authorization & Cookie)
+// TEST 2: Header Stripping, in every spelling @sentry/core recognises
 {
-  const rawEvent = {
-    request: {
-      url: "https://carrier-hound.pages.dev/api/ai",
-      headers: {
-        "content-type": "application/json",
-        authorization: "Bearer eyJhbGciOi...",
-        cookie: "sb-auth-token=xyz123",
-        "cf-connecting-ip": "203.0.113.195",
-        "x-forwarded-for": "203.0.113.195",
-      },
-    },
-  };
-
-  const sanitized = beforeSendSanitizer(JSON.parse(JSON.stringify(rawEvent)));
-  assert.strictEqual(sanitized.request.headers.authorization, undefined, "Auth header must be removed");
-  assert.strictEqual(sanitized.request.headers.cookie, undefined, "Cookie header must be removed");
-  assert.strictEqual(sanitized.request.headers["cf-connecting-ip"], undefined, "CF-Connecting-IP must be removed");
-  assert.strictEqual(sanitized.request.headers["x-forwarded-for"], undefined, "X-Forwarded-For must be removed");
-  assert.strictEqual(sanitized.request.headers["content-type"], "application/json", "Safe headers must be preserved");
-  console.log("  ✅ [PASS] beforeSend: Completely strips Authorization, Cookie, and IP headers.");
+  // ipHeaderNames from @sentry/core, plus the auth carriers the hook always removed.
+  const names = [
+    "X-Client-IP",
+    "X-Forwarded-For",
+    "Fly-Client-IP",
+    "CF-Connecting-IP",
+    "Fastly-Client-Ip",
+    "True-Client-Ip",
+    "X-Real-IP",
+    "X-Cluster-Client-IP",
+    "X-Forwarded",
+    "Forwarded-For",
+    "Forwarded",
+    "X-Vercel-Forwarded-For",
+    "authorization",
+    "cookie",
+  ];
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  for (const name of names) {
+    headers[name] = `for=${ADDRESS_V4}`;
+    headers[name.toLowerCase()] = `for=${ADDRESS_V4}`;
+    headers[name.toUpperCase()] = `for=${ADDRESS_V4}`;
+  }
+  const event: Record<string, unknown> = { request: { headers } };
+  scrubSentryEvent(event);
+  const after = (event.request as { headers: Record<string, string> }).headers;
+  for (const name of names) {
+    assert.strictEqual(after[name], undefined, `${name} must be removed`);
+    assert.strictEqual(after[name.toLowerCase()], undefined, `${name} (lower) must be removed`);
+    assert.strictEqual(after[name.toUpperCase()], undefined, `${name} (upper) must be removed`);
+  }
+  assert.strictEqual(after["content-type"], "application/json", "Safe headers must be preserved");
+  assertNoSurvivor(event, [ADDRESS_V4], "headers");
+  console.log(
+    "  [PASS] beforeSend: strips Authorization, Cookie and all twelve client-IP headers."
+  );
 }
 
-// TEST 3: Breadcrumb Token & Secret Redaction
+// TEST 3: Breadcrumb token & secret redaction
 {
-  const rawEvent = {
+  const event: Record<string, unknown> = {
     breadcrumbs: [
       {
         category: "auth",
@@ -96,44 +120,94 @@ const { beforeSendSanitizer } = (() => {
       },
     ],
   };
-
-  const sanitized = beforeSendSanitizer(JSON.parse(JSON.stringify(rawEvent)));
-  assert.strictEqual(sanitized.breadcrumbs[0].data.authToken, "[REDACTED]");
-  assert.strictEqual(sanitized.breadcrumbs[0].data.apiKey, "[REDACTED]");
-  assert.strictEqual(sanitized.breadcrumbs[0].data.supabaseJwt, "[REDACTED]");
-  assert.strictEqual(sanitized.breadcrumbs[0].data.safeField, "click_button");
-  console.log("  ✅ [PASS] beforeSend: Redacts sensitive breadcrumb keys matching token/key/secret/auth/jwt.");
+  scrubSentryEvent(event);
+  const data = (event.breadcrumbs as Array<{ data: Record<string, string> }>)[0].data;
+  assert.strictEqual(data.authToken, REDACTED);
+  assert.strictEqual(data.apiKey, REDACTED);
+  assert.strictEqual(data.supabaseJwt, REDACTED);
+  assert.strictEqual(data.safeField, "click_button");
+  console.log("  [PASS] beforeSend: redacts breadcrumb keys matching token/key/secret/auth/jwt.");
 }
 
-// TEST 4: Disabled When DSN Absent
+// TEST 4: The four values are removed from every container, not only event.user
+{
+  const event: Record<string, unknown> = {
+    tags: { ip: ADDRESS_V4, user_email: EMAIL, username: USERNAME, user_id: USER_ID },
+    extra: { client_ip: ADDRESS_V4, login: USERNAME },
+    contexts: { geo: { ip_address: ADDRESS_V4 }, actor: { email: EMAIL } },
+    breadcrumbs: [{ data: { "x-real-ip": ADDRESS_V4 } }],
+    request: { env: { REMOTE_ADDR: ADDRESS_V4 }, query_string: `email=${EMAIL}` },
+    spans: [
+      {
+        attributes: {
+          "user.ip_address": { value: ADDRESS_V4, type: "string" },
+          "user.email": { value: EMAIL, type: "string" },
+          "user.name": { value: USERNAME, type: "string" },
+          "user.id": { value: USER_ID, type: "string" },
+        },
+      },
+    ],
+  };
+  scrubSentryEvent(event);
+  scrubSentrySpan((event.spans as Array<Record<string, unknown>>)[0]);
+  assertNoSurvivor(event, [ADDRESS_V4, EMAIL, USERNAME, USER_ID], "containers");
+  console.log(
+    "  [PASS] beforeSend: no copy survives in tags, extra, contexts, breadcrumbs, request or spans."
+  );
+}
+
+// TEST 5: A field nobody has named yet still fails, because the value is checked
+{
+  const event: Record<string, unknown> = {
+    tags: { zzz_42: ADDRESS_V4 },
+    zzz_container: { deeper: [{ nothing_like_it: EMAIL }] },
+  };
+  scrubSentryEvent(event);
+  assertNoSurvivor(event, [ADDRESS_V4, EMAIL], "unknown container");
+  console.log("  [PASS] beforeSend: a value with no telling key name is still removed.");
+}
+
+// TEST 6: Key matching does not over-reach
+{
+  for (const key of ["description", "recipient", "content-type", "request_id", "job_id"]) {
+    assert.strictEqual(isSensitiveKey(key), false, `${key} must not be treated as PII`);
+  }
+  console.log("  [PASS] Key matching leaves ordinary fields alone.");
+}
+
+// TEST 7: Every Sentry init runs this scrubber and turns off SDK user collection
+{
+  const root = path.resolve(__dirname, "..");
+  for (const file of [
+    "src/lib/monitoring/sentryClient.ts",
+    "sentry.server.config.ts",
+    "sentry.edge.config.ts",
+  ]) {
+    const source = readFileSync(path.join(root, file), "utf8");
+    assert.ok(source.includes("scrubSentryEvent"), `${file} must scrub through the shared module`);
+    assert.ok(source.includes("scrubSentrySpan"), `${file} must scrub spans`);
+    assert.ok(/userInfo:\s*false/.test(source), `${file} must stop SDK user collection`);
+    assert.ok(
+      !source.includes("delete event.user.ip_address"),
+      `${file} must not carry its own copy of the field list`
+    );
+  }
+  console.log(
+    "  [PASS] Client, server and edge inits share one scrubber and set dataCollection.userInfo false."
+  );
+}
+
+// TEST 8: Disabled When DSN Absent
 {
   const dsnAbsent = process.env.NEXT_PUBLIC_SENTRY_DSN || process.env.SENTRY_DSN;
   const isEnabled = !!dsnAbsent;
   // In local test runner without DSN, enabled must be false
   assert.strictEqual(typeof isEnabled, "boolean");
-  console.log(`  ✅ [PASS] SDK Initialization: Enabled flag correctly evaluates to ${isEnabled} based on DSN presence.`);
-}
-
-// TEST 5: Negative Control - Proving unsafe event is caught if un-sanitized
-{
-  const unsafeEvent = {
-    user: { email: "leak@example.com" },
-    request: { headers: { authorization: "Bearer leak_token" } },
-  };
-
-  let caughtUnsafe = false;
-  try {
-    // Assert that the raw event HAS the unsafe properties before sanitizer runs
-    assert.ok(unsafeEvent.user.email);
-    assert.ok(unsafeEvent.request.headers.authorization);
-    caughtUnsafe = true;
-  } catch {
-    caughtUnsafe = false;
-  }
-  assert.strictEqual(caughtUnsafe, true, "Negative control must identify un-sanitized PII");
-  console.log("  ✅ [PASS] Negative Control: Proves un-sanitized event contains PII and fails leak check.");
+  console.log(
+    `  [PASS] SDK Initialization: enabled flag evaluates to ${isEnabled} from DSN presence.`
+  );
 }
 
 console.log("\n================================================================================");
-console.log("RESULTS: All 5 Sentry configuration & privacy verification checks passed!");
+console.log("RESULTS: All 8 Sentry configuration & privacy verification checks passed!");
 console.log("================================================================================");

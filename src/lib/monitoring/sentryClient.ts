@@ -14,6 +14,7 @@
  * for the error surfaces and every drop also warns in the console.
  */
 import type * as SentryNamespace from "@sentry/nextjs";
+import { scrubSentryEvent, scrubSentrySpan } from "./sentryScrub";
 
 type SentryModule = typeof SentryNamespace;
 
@@ -50,7 +51,7 @@ function noteDrop(reason: string): void {
   try {
     // Console only: this module must never throw or recurse into error reporting.
     console.warn(
-      `[monitoring] error not sent to Sentry (${reason}); dropped on this page: ${droppedCount}`,
+      `[monitoring] error not sent to Sentry (${reason}); dropped on this page: ${droppedCount}`
     );
   } catch {
     /* ignore */
@@ -71,34 +72,15 @@ async function initSentryClient(): Promise<SentryModule | null> {
         // Low traces sample rate to minimize client bundle and network impact
         tracesSampleRate: process.env.NODE_ENV === "production" ? 0.05 : 1.0,
 
+        // The SDK populates user.* from instrumentation unless this is off (its
+        // default is on), which is where user.ip_address comes from. Off at the
+        // source; the scrubber below is the second layer, for every copy the SDK
+        // does not attach itself. See lib/monitoring/sentryScrub.ts.
+        dataCollection: { userInfo: false },
+
         // Sanitize any potential PII or tokens before dispatching event
-        beforeSend(event) {
-          if (event.user) {
-            delete event.user.ip_address;
-            delete event.user.email;
-            delete event.user.username;
-            delete event.user.id;
-          }
-          if (event.request?.headers) {
-            delete event.request.headers["authorization"];
-            delete event.request.headers["cookie"];
-            delete event.request.headers["x-forwarded-for"];
-            delete event.request.headers["cf-connecting-ip"];
-          }
-          if (event.breadcrumbs) {
-            event.breadcrumbs = event.breadcrumbs.map((b) => {
-              if (b.data && typeof b.data === "object") {
-                for (const key of Object.keys(b.data)) {
-                  if (/token|key|secret|password|auth|jwt/i.test(key)) {
-                    b.data[key] = "[REDACTED]";
-                  }
-                }
-              }
-              return b;
-            });
-          }
-          return event;
-        },
+        beforeSend: scrubSentryEvent,
+        beforeSendSpan: scrubSentrySpan,
       });
     }
     return Sentry;
@@ -184,8 +166,13 @@ export function parseDsn(dsn: string): ParsedDsn | null {
     if (!publicKey || !host || !/^\d+$/.test(projectId)) return null;
     return {
       envelopeUrl:
-        "https://" + host + "/api/" + projectId + "/envelope/?sentry_key=" +
-        encodeURIComponent(publicKey) + "&sentry_version=7&sentry_client=cm-server/1",
+        "https://" +
+        host +
+        "/api/" +
+        projectId +
+        "/envelope/?sentry_key=" +
+        encodeURIComponent(publicKey) +
+        "&sentry_version=7&sentry_client=cm-server/1",
       dsn: trimmed,
       publicKey,
       projectId,
@@ -266,7 +253,11 @@ export function buildSentryEnvelope(
     dsn: parsed.dsn,
   });
   const item = JSON.stringify({ type: "event" });
-  return { url: parsed.envelopeUrl, body: header + "\n" + item + "\n" + JSON.stringify(event), eventId };
+  return {
+    url: parsed.envelopeUrl,
+    body: header + "\n" + item + "\n" + JSON.stringify(event),
+    eventId,
+  };
 }
 
 /**
@@ -425,7 +416,9 @@ export function scheduleSentryClientLoad(): void {
   window.addEventListener("keydown", onInteraction, { once: true, passive: true });
   window.addEventListener("scroll", onInteraction, { once: true, passive: true });
 
-  const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
   cancelPending =
     typeof w.requestIdleCallback === "function"
       ? armIdle(fire, IDLE_TIMEOUT_MS)
