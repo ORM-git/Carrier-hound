@@ -116,6 +116,9 @@ describe("search list select: companies join only for Pro", () => {
   });
   it("Pro list select still joins companies", async () => {
     await list("tok-pro");
-    expect(state.selects.some((s) => s.cols.startsWith("*, companies(name, logo_url"))).toBe(true);
+    // The Pro list names its columns instead of asking for `*` (src/lib/jobs/proSearchSelect.ts); the companies embed
+    // is the same six fields it always named, so this asserts the join rather than the leading `*`.
+    expect(state.selects.some((s) => s.cols.includes("companies(name, logo_url, category, industry, canonical_domain, domain)"))).toBe(true);
+    expect(state.selects.some((s) => s.cols.startsWith("*"))).toBe(false);
   });
 });

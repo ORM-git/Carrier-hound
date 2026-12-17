@@ -9,6 +9,7 @@ import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdo
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { hasResumeSignals } from "@/lib/jobs/recommendations";
+import { PRO_SELECT, PRO_SELECT_STAR, isUndefinedColumnError } from "@/lib/jobs/proSearchSelect";
 import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -319,8 +320,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // The non-Pro list mapper hardcodes company "Verified Employer" and logoUrl null, so it never reads the companies join: only Pro selects it.
     // description is selected server-side only, to derive the card's experience chip from the job's own text
     // (experienceFact). It is still never sent to a non-Pro client: the response sets description: "".
+    // Pro asks for the columns its payload reads instead of `*` (src/lib/jobs/proSearchSelect.ts derives the list from
+    // the reads, not from the table). The list is a guess about the schema in exactly one direction: a column it names
+    // that `jobs` does not have answers Postgres 42703, and the ladder below retries once with PRO_SELECT_STAR, so a
+    // wrong name costs one extra query and a warning rather than a blank field or a broken feed for every Pro reader.
+    let proSelectFellBack = false;
+    const proSelect = () => (proSelectFellBack ? PRO_SELECT_STAR : PRO_SELECT);
     const selectColumns = (isPro && hasServiceKey)
-      ? "*, companies(name, logo_url, category, industry, canonical_domain, domain)"
+      ? proSelect()
       : hasServiceKey
       ? "id, title, company, location, category, remote, remote_scope, remote_eligibility, country_code, country, job_type, verified, posted_at, created_at, first_seen_at, salary_min, salary_max, currency, salary_period, salary_text, source_type, source, company_id, role_category, top_keywords, is_remote, description"
       : "id, title, location, category, remote, remote_scope, remote_eligibility, country_code, job_type, verified, posted_at, created_at, first_seen_at, role_category, top_keywords, is_remote";
@@ -669,8 +676,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // resume signals), not a looser "a resume row exists": a parsed-but-empty profile prints no number, so it must not
     // pay for the column.
     const scoreReadsSkills = hasResumeSignals(displayAnswers?.resumeProfile);
-    const selectColumnsWithSkills =
-      (needsSkillsForExclusion || scoreReadsSkills) && !selectColumns.includes("skills") ? `${selectColumns}, skills` : selectColumns;
+    // Read per query rather than once, so the 42703 fallback can swap the Pro list for `*` on the retry.
+    const selectColumnsWithSkills = () => {
+      const base = isPro && hasServiceKey ? proSelect() : selectColumns;
+      return (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+    };
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
     // four-bucket axis over companies.category): decided in the database before paging, by one RPC that takes both.
@@ -804,7 +814,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             countMode ? { count: countMode } : undefined
           )
         : supabaseAdmin.from(targetTable))
-        .select(selectOverride ?? selectColumnsWithSkills, countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
+        .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
 
@@ -1157,6 +1167,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const winLimit = scanSize + 1; // +1 to determine if raw rows have more
 
         let queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
+        // A named column the table does not have is the one way this select can be wrong, and it must not reach a
+        // reader as an error. It runs before the FTS retry on purpose: isFtsUnsupportedError also matches an
+        // undefined-column message, so letting that branch go first would spend the retry on the wrong hypothesis and
+        // leave the named select in place.
+        if (isFirst && queryResult.error && !proSelectFellBack && isPro && hasServiceKey && isUndefinedColumnError(queryResult.error)) {
+          log.warn("pro select named a column jobs does not have; falling back to *", {
+            error: queryResult.error.message || queryResult.error,
+          });
+          proSelectFellBack = true;
+          queryResult = await withDbTiming(budgetQuery(buildSearchQuery(countMode, curCursor, curFrom, winLimit)));
+        }
         if (isFirst && queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
           log.warn("search_vector FTS unavailable; falling back to substring matching");
           ftsDisabled = true;
@@ -1326,6 +1347,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const firstPage = await withQueryBudget(fetchPageRows(initialCountMode));
       if (firstPage.kind === "timeout") return degradedTimeoutPage();
       let queryResult = firstPage.value;
+      // Same rule as the windowed branch above, and ahead of the FTS retry for the same reason: a column this select
+      // names that `jobs` does not have is not an FTS problem, and spending the retry on FTS would leave the named
+      // select in place and the reader with an error.
+      if (queryResult.error && !proSelectFellBack && isPro && hasServiceKey && isUndefinedColumnError(queryResult.error)) {
+        log.warn("pro select named a column jobs does not have; falling back to *", {
+          error: queryResult.error.message || queryResult.error,
+        });
+        proSelectFellBack = true;
+        const starRetry = await withQueryBudget(fetchPageRows(initialCountMode));
+        if (starRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = starRetry.value;
+      }
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
