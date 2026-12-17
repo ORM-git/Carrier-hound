@@ -1,0 +1,119 @@
+// 18 Dec: the failing page-3 read answers at the handler deadline while every statement it issues costs 1.5ms in the
+// database and about 190ms round trip alone. The seconds are between statements, so the sequence has to be visible
+// inside one request. This header is that, and it is off unless the request asks for it: a diagnostic must not change
+// what a reader sees.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SEARCH_DEADLINE_ENV } from "@/lib/api/responseDeadline";
+
+const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0 }));
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any) => {
+          const rows = table.startsWith("jobs") ? state.rows.map((r) => ({ ...r })) : [];
+          const settle = () => Promise.resolve({ data: rows, count: null, error: null }).then(res);
+          return state.delayMs > 0 ? new Promise((r) => setTimeout(r, state.delayMs)).then(settle) : settle();
+        };
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+
+let GET: (r: Request) => Promise<Response>;
+const prevBudget = process.env.SEARCH_QUERY_BUDGET_MS;
+const prevDeadline = process.env[SEARCH_DEADLINE_ENV];
+
+const row = (id: string, location: string) => ({
+  id, title: "Mechanical Engineer", company: "Verified Employer", location,
+  posted_at: "2026-12-16T10:00:00+00:00", created_at: "2026-12-16T10:00:00+00:00", first_seen_at: "2026-12-16T10:00:00+00:00",
+  is_active: true, status: "active", source: "greenhouse", source_type: "ats", country_code: "IN",
+  category: "engineering", job_type: "full-time", remote: false, verified: true, description: "",
+});
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    NEXT_PUBLIC_BILLING_ENABLED: "true",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    SEARCH_QUERY_BUDGET_MS: "400",
+    [SEARCH_DEADLINE_ENV]: "6000",
+  });
+  GET = (await import("@/app/api/jobs/search/route")).GET;
+}, 30000);
+
+beforeEach(() => {
+  state.rows = [];
+  state.delayMs = 0;
+});
+
+describe("the debug timing trace", () => {
+  it("is absent unless the request asks for it", async () => {
+    state.rows = [row("j1", "Nashik, Maharashtra, India")];
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-timing")).toBeNull();
+  }, 20000);
+
+  it("records the client, each window in order, and the gap between them", async () => {
+    state.rows = [
+      row("j1", "Nashik, Maharashtra, India"),
+      row("j2", "Nashik, Maharashtra, India"),
+      ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
+    ];
+    state.delayMs = 50;
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik", {
+      headers: { "x-cm-debug-timing": "1" },
+    }));
+    const trace = res.headers.get("x-cm-timing") || "";
+    expect(res.status).toBe(200);
+    expect(trace).toContain("t_client_created=");
+    expect(trace).toContain("window1_issued_at=");
+    expect(trace).toContain("window1_resolved=");
+    // The second window is where the live read stops answering, so its issue must be visible too.
+    expect(trace).toContain("window2_issued_at=");
+    expect(trace).toContain("gap_to_window2=");
+    expect(trace).toContain("trace_total=");
+  }, 20000);
+
+  it("says a statement was issued and never came back, rather than omitting it", async () => {
+    // The handler deadline arrives while the first window is still in flight: the trace must name it as unresolved,
+    // which is the fact that separates a hanging fetch from a slow query.
+    state.rows = [row("j1", "Nashik, Maharashtra, India")];
+    state.delayMs = 1500;
+    const prev = process.env[SEARCH_DEADLINE_ENV];
+    process.env[SEARCH_DEADLINE_ENV] = "300";
+    try {
+      const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik", {
+        headers: { "x-cm-debug-timing": "1" },
+      }));
+      const trace = res.headers.get("x-cm-timing") || "";
+      expect(res.status).toBe(503);
+      expect(["handler-deadline", "wrapper-deadline"]).toContain(res.headers.get("x-cm-degraded"));
+      expect(trace).toContain("window1_issued_at=");
+      expect(trace).toContain("window1_unresolved");
+      expect(trace).not.toContain("window1_resolved=");
+    } finally {
+      process.env[SEARCH_DEADLINE_ENV] = prev;
+    }
+  }, 20000);
+});
+
+afterAll(() => {
+  if (prevBudget === undefined) delete process.env.SEARCH_QUERY_BUDGET_MS;
+  else process.env.SEARCH_QUERY_BUDGET_MS = prevBudget;
+  if (prevDeadline === undefined) delete process.env[SEARCH_DEADLINE_ENV];
+  else process.env[SEARCH_DEADLINE_ENV] = prevDeadline;
+});
