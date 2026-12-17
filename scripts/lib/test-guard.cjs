@@ -133,6 +133,27 @@ const SUITE_CLASSIFICATIONS = Object.freeze({
 
   // DB-capable suites: anonymous write attempt (tests RLS denial, attempts insert/update)
   "scripts/test-filters.ts": "db-anon-write-attempt",
+
+  // Triage of the 37 unrun script suites (17 Dec 2026). Offline means: runs with the network denied
+  // and no credentials, and asserts against real modules. Listed here as well as in suite-runner.ts,
+  // because an unlisted name classifies as db-write and is blocked instead of run.
+  "scripts/test-search-injection-callsite.ts": "offline",
+  "scripts/test-shared-rate-limit-fail-closed.ts": "offline",
+  "scripts/test-quota-failclosed.ts": "offline",
+  "scripts/test-cors.ts": "offline",
+  "scripts/test-account-delete-blocked.ts": "offline",
+  "scripts/test-health-logging.ts": "offline",
+  "scripts/test-prompt1-system-fixes.ts": "offline",
+  "scripts/test-prompt2-security-fixes.ts": "offline",
+  "scripts/test-multiword-search-semantics.ts": "offline",
+  "scripts/test-redirect-params.ts": "offline",
+  "scripts/test-category-rewrite-audit.ts": "offline",
+  "scripts/test-xml-entities.ts": "offline",
+  "scripts/test-company-profile-enrichment.ts": "offline",
+  "scripts/test-a11y-main-landmarks.ts": "offline",
+  "scripts/test-razorpay-pricing-about.ts": "offline",
+  "scripts/test-query-indexes.ts": "offline",
+  "scripts/test-seniority-ts.ts": "offline",
 });
 
 const CREDENTIAL_ENV_VARS = Object.freeze([

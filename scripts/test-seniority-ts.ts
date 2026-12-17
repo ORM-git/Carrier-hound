@@ -224,4 +224,7 @@ export function runSuite() {
   return { passed, failed, failures };
 }
 
-runSuite();
+// A fixture mismatch used to print and still exit 0, which is why this suite could never gate:
+// the summary was the only signal and nothing read it. Exit non-zero when any case fails.
+const { failed: seniorityFailures } = runSuite();
+if (seniorityFailures > 0) process.exit(1);

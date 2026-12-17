@@ -366,6 +366,32 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-pricing-plan-checkout.ts", command: "npx tsx scripts/test-pricing-plan-checkout.ts", classification: "offline" },
   { name: "scripts/test-suite-shards.ts", command: "npx tsx scripts/test-suite-shards.ts", classification: "offline" },
   { name: "scripts/test-careerspage-adapter.ts", command: "npx tsx scripts/test-careerspage-adapter.ts", classification: "offline" },
+
+  // Triage of the 37 script suites that nothing ran (17 Dec 2026). Each one was executed offline
+  // (network namespace, no credentials) before it was listed here, and each asserts against real
+  // production modules - the netlify handlers, the admin routes, src/lib/api/jobs.ts, the
+  // sanitizer - rather than against a copy of the logic kept inside the script. Suites that need a
+  // live database, a local PostgreSQL cluster or python deps stay out on purpose; the ones that
+  // only exercised their own copy of a rule were left unregistered rather than listed for show.
+  // Registering a suite without its entry in scripts/lib/test-guard.cjs would classify it db-write
+  // and leave it BLOCKED, which looks green and runs nothing.
+  { name: "scripts/test-search-injection-callsite.ts", command: "npx tsx scripts/test-search-injection-callsite.ts", classification: "offline" },
+  { name: "scripts/test-shared-rate-limit-fail-closed.ts", command: "npx tsx scripts/test-shared-rate-limit-fail-closed.ts", classification: "offline" },
+  { name: "scripts/test-quota-failclosed.ts", command: "npx tsx scripts/test-quota-failclosed.ts", classification: "offline" },
+  { name: "scripts/test-cors.ts", command: "npx tsx scripts/test-cors.ts", classification: "offline" },
+  { name: "scripts/test-account-delete-blocked.ts", command: "npx tsx scripts/test-account-delete-blocked.ts", classification: "offline" },
+  { name: "scripts/test-health-logging.ts", command: "npx tsx scripts/test-health-logging.ts", classification: "offline" },
+  { name: "scripts/test-prompt1-system-fixes.ts", command: "npx tsx scripts/test-prompt1-system-fixes.ts", classification: "offline" },
+  { name: "scripts/test-prompt2-security-fixes.ts", command: "npx tsx scripts/test-prompt2-security-fixes.ts", classification: "offline" },
+  { name: "scripts/test-multiword-search-semantics.ts", command: "npx tsx scripts/test-multiword-search-semantics.ts", classification: "offline" },
+  { name: "scripts/test-redirect-params.ts", command: "npx tsx scripts/test-redirect-params.ts", classification: "offline" },
+  { name: "scripts/test-category-rewrite-audit.ts", command: "npx tsx scripts/test-category-rewrite-audit.ts", classification: "offline" },
+  { name: "scripts/test-xml-entities.ts", command: "npx tsx scripts/test-xml-entities.ts", classification: "offline" },
+  { name: "scripts/test-company-profile-enrichment.ts", command: "npx tsx scripts/test-company-profile-enrichment.ts", classification: "offline" },
+  { name: "scripts/test-a11y-main-landmarks.ts", command: "npx tsx scripts/test-a11y-main-landmarks.ts", classification: "offline" },
+  { name: "scripts/test-razorpay-pricing-about.ts", command: "npx tsx scripts/test-razorpay-pricing-about.ts", classification: "offline" },
+  { name: "scripts/test-query-indexes.ts", command: "npx tsx scripts/test-query-indexes.ts", classification: "offline" },
+  { name: "scripts/test-seniority-ts.ts", command: "npx tsx scripts/test-seniority-ts.ts", classification: "offline" },
 ];
 
 export interface RunSummary {
