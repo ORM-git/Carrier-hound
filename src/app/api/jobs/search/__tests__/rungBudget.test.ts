@@ -1,0 +1,135 @@
+// 18 Dec: the page-3 503 was not the scan. When the windowed scan came back short the relaxation ladder ran, cleared the
+// reader's location filter, and issued the SAME deep anchor unfiltered - the one read at that position that costs seconds
+// - with no abort signal, no withDbTiming and no bound but a between-rungs check a single query never returns to. These
+// tests pin the two halves: a rung that cannot answer in the time left is dropped and the page keeps what the strict scan
+// found, and a rung that does answer still fills the page.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { SEARCH_DEADLINE_ENV } from "@/lib/api/responseDeadline";
+
+const state = vi.hoisted(() => ({ strictRows: [] as any[], rungRows: [] as any[], rungMode: "fill" as "fill" | "hang" }));
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const chain: any[] = [];
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any) => {
+          if (!table.startsWith("jobs")) return Promise.resolve({ data: [], count: null, error: null }).then(res);
+          // The rung and the tail are the only queries with the location filter cleared: that is the discriminator, not
+          // the call order, because pre-work and hydration also read this table.
+          const hasLocation = chain.some((c) => c[0] === "ilike" && c[1] === "location");
+          if (!hasLocation) {
+            if (state.rungMode === "hang") return new Promise(() => {});
+            return Promise.resolve({ data: state.rungRows.map((r) => ({ ...r })), count: null, error: null }).then(res);
+          }
+          return Promise.resolve({ data: state.strictRows.map((r) => ({ ...r })), count: null, error: null }).then(res);
+        };
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
+        return (...args: any[]) => { chain.push([String(prop), ...args]); return b; };
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+
+let GET: (r: Request) => Promise<Response>;
+const prevBudget = process.env.SEARCH_QUERY_BUDGET_MS;
+const prevDeadline = process.env[SEARCH_DEADLINE_ENV];
+
+const row = (id: string, location: string) => ({
+  id, title: "Mechanical Engineer", company: "Verified Employer", location,
+  posted_at: "2026-12-16T10:00:00+00:00", created_at: "2026-12-16T10:00:00+00:00", first_seen_at: "2026-12-16T10:00:00+00:00",
+  is_active: true, status: "active", source: "greenhouse", source_type: "ats", country_code: "IN",
+  category: "engineering", job_type: "full-time", remote: false, verified: true, description: "",
+});
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    NEXT_PUBLIC_BILLING_ENABLED: "true",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    TIER_CONTINUATION_ENABLED: "true",
+    SEARCH_QUERY_BUDGET_MS: "600",
+    [SEARCH_DEADLINE_ENV]: "6000",
+  });
+  GET = (await import("@/app/api/jobs/search/route")).GET;
+}, 30000);
+
+beforeEach(() => {
+  // A full window with two rows that survive the location match, so the scan comes back short and the ladder runs.
+  state.strictRows = [
+    row("j1", "Nashik, Maharashtra, India"),
+    row("j2", "Nashik, Maharashtra, India"),
+    ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
+  ];
+  state.rungRows = Array.from({ length: 40 }, (_, i) => row(`r${i}`, "Mansfield, Massachusetts"));
+  state.rungMode = "fill";
+});
+
+describe("a relaxation rung runs under the scan's budget", () => {
+  it("drops a rung that never answers and keeps the rows the strict scan found", async () => {
+    state.rungMode = "hang";
+    const started = Date.now();
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const elapsed = Date.now() - started;
+    const body = await res.json();
+    // The page is short and it carries rows: not an error page, not an empty page, and not a silent wait.
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.jobs.length).toBeLessThan(25);
+    expect(body.degraded).toBeUndefined();
+    // Dropped for budget, not out of rows: the walk is not over.
+    expect(body.hasNextPage).toBe(true);
+    // Answered by the scan's budget, not by the handler deadline.
+    expect(elapsed).toBeLessThan(4000);
+  }, 20000);
+
+  it("still fills the page from a rung that does answer", async () => {
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBe(25);
+    expect(body.degraded).toBeUndefined();
+  }, 20000);
+  it("does not claim another page when the scan found no position to continue from", async () => {
+    // The strict scan matched nothing and the rung was dropped for budget. There is no cursor to ask with, so "no more
+    // rows we can reach" is the truth; hasNextPage true here sends the page back for the same request forever.
+    state.strictRows = [];
+    state.rungMode = "hang";
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.jobs).toEqual([]);
+    expect(body.nextCursor).toBeNull();
+    expect(body.hasNextPage).toBe(false);
+  }, 20000);
+
+  it("keeps the walk moving past rows the filter rejected, with a real cursor", async () => {
+    // One raw row, rejected by the location match, so the page has no rows - but the scan did reach a position, and the
+    // cursor for it exists. Claiming more is honest here only because there is somewhere to continue from.
+    state.strictRows = [row("m0", "Mansfield, Massachusetts")];
+    state.rungMode = "hang";
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.jobs).toEqual([]);
+    expect(typeof body.nextCursor).toBe("string");
+    expect(body.nextCursor.length).toBeGreaterThan(0);
+    expect(body.hasNextPage).toBe(true);
+  }, 20000);
+});
+
+afterAll(() => {
+  if (prevBudget === undefined) delete process.env.SEARCH_QUERY_BUDGET_MS;
+  else process.env.SEARCH_QUERY_BUDGET_MS = prevBudget;
+  if (prevDeadline === undefined) delete process.env[SEARCH_DEADLINE_ENV];
+  else process.env[SEARCH_DEADLINE_ENV] = prevDeadline;
+});
