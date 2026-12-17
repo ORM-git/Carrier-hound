@@ -400,6 +400,8 @@ export interface RunSummary {
   failed: number;
   skipped: number;
   blocked: number;
+  /** Blocked suites that are classified offline: a misconfiguration, and the only kind of block that fails a shard. */
+  blockedOffline: number;
   skippedSuites: Array<{ name: string; reason: string }>;
   blockedSuites: Array<{ name: string; reason: string }>;
 }
@@ -480,10 +482,18 @@ function main() {
   });
   if (shard) {
     console.log(
-      `SHARD ${shard.index}/${shard.total} SUMMARY: ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${summary.blocked} blocked`
+      `SHARD ${shard.index}/${shard.total} SUMMARY: ${summary.passed} passed, ${summary.failed} failed, ${summary.skipped} skipped, ${summary.blocked} blocked (${summary.blockedOffline} of them offline)`
     );
   }
   if (summary.failed > 0) {
+    process.exit(1);
+  }
+  // A blocked OFFLINE suite means the run proved nothing for a suite that needed nothing to run: the suite is not really
+  // offline, or its guard entry is wrong. A db-capable suite blocked in a job with no database is the system working as
+  // designed and stays green - do not widen this to `blocked`, or every build reddens for twenty suites that cannot run
+  // here by design.
+  if (summary.blockedOffline > 0) {
+    console.error(`[suite-runner] ${summary.blockedOffline} offline-classified suite(s) were BLOCKED; they needed no target`);
     process.exit(1);
   }
 }

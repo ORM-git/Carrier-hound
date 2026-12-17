@@ -394,6 +394,12 @@ function executeSuiteList(suitesToRun, options) {
   let passed = 0;
   let failed = 0;
   let blocked = 0;
+  // Blocked is not one thing. A db-capable suite blocked in a job with no database is the system working as designed -
+  // twenty are, today - and must stay quiet. An OFFLINE suite that ends up blocked is a misconfiguration: it needs no
+  // target, so something is wrong with the suite or its guard, and the run proved nothing for it. Only that second kind
+  // is red (owner, 17 Dec). This is deliberately not a blanket rule on `blocked`: the alternative is every build
+  // reddening for a database the job does not have.
+  let blockedOffline = 0;
   let skipped = 0;
   const skippedSuites = [];
   const blockedSuites = [];
@@ -445,6 +451,7 @@ function executeSuiteList(suitesToRun, options) {
         console.log(`⏸️  [BLOCKED] ${suite.name} (${elapsed}) — ${blockReason}`);
       }
       blocked++;
+      if (!needsDb) blockedOffline++;
       blockedSuites.push({ name: suite.name, reason: blockReason });
     } else if (skipMatch && res.status === 0) {
       const reason = skipMatch[1]?.trim() || "Skipped by safety gate";
@@ -500,6 +507,7 @@ function executeSuiteList(suitesToRun, options) {
     blocked,
     skippedSuites,
     blockedSuites,
+    blockedOffline,
   };
 }
 
