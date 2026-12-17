@@ -835,6 +835,17 @@ async function runSuite() {
       const seen = new Set<string>();
       const hits: string[] = [];
       const queue = [...entries];
+      // Modals with no importer today must still be scanned. ProUpgradeScreen lost its last product importer on
+      // 17 Dec 2026 (a locked tap goes to the pricing page now), so the page walk above no longer reaches it - and a
+      // scan that quietly shrinks stops checking a whole class of CTA, including the next modal someone re-imports.
+      // The billing components are seeded on top of the page walk for that reason; the assertion below still names
+      // the two modals it must have covered, so this is coverage added back, not a loosened rule.
+      const billingDir = path.join(srcRoot, "components", "billing");
+      if (fs.existsSync(billingDir)) {
+        for (const e of fs.readdirSync(billingDir, { withFileTypes: true })) {
+          if (e.isFile() && e.name.endsWith(".tsx")) queue.push(path.join(billingDir, e.name));
+        }
+      }
       while (queue.length) {
         const file = queue.pop()!;
         const inApp = path.relative(appRoot, file);

@@ -33,7 +33,6 @@ import { useSidebarMode } from "@/lib/sidebar";
 import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
-import ProUpgradeScreen from "@/components/billing/ProUpgradeScreen";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
 import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
@@ -147,7 +146,6 @@ import {
   shouldShowFirstJobsWelcome,
 } from "@/lib/onboarding/firstJobsExperience";
 
-const PaywallModal = dynamic(() => import("@/components/PaywallModal"), { ssr: false });
 
 // Handed to the All Filters drawer while the capability answer is not known (in flight or failed): every control that
 // depends on it is then offered as unavailable, so the drawer never reads a stale yes.
@@ -535,14 +533,8 @@ function JobsPageInner() {
   const filtersTriggerRef = useRef<HTMLButtonElement | null>(null);
   const filterDialogRef = useRef<HTMLDivElement | null>(null);
   const hasInitializedFromUrl = useRef(false);
-  const [isPaywallOpen, setIsPaywallOpen] = useState(false);
-  const [jobTapUpgradeOpen, setJobTapUpgradeOpen] = useState(false);
-  // Owner, 14 Dec: every filter except category is locked for a guest or Free reader, and a tap on a locked one
-  // opens the paywall with the name of the filter that was tapped. Null means the paywall is shut.
-  const [lockedFilterLabel, setLockedFilterLabel] = useState<string | null>(null);
   // The job the reader tapped into the upgrade screen, kept so the payment screen can bring them back to it
   // (owner, 14 Dec: applying to a job leads to the payment screen and back to that job).
-  const [upgradeJobId, setUpgradeJobId] = useState<string | null>(null);
   const [isRetryingUnlock, setIsRetryingUnlock] = useState(false);
   const [page, setPage] = useState(1);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
@@ -2071,7 +2063,11 @@ function JobsPageInner() {
                 /* storage blocked: the paywall is the recoverable answer */
               }
             } else {
-              setIsPaywallOpen(true);
+              // Owner, 17 Dec 2026: the entitlement gate sends the reader to the pricing page instead of opening
+              // an upgrade screen over the feed. The feed they were reading is the way back after payment.
+              const here =
+                typeof window !== "undefined" ? window.location.pathname + window.location.search : "/jobs";
+              router.push(`/pricing?next=${encodeURIComponent(here)}`);
             }
           }
           setAppliedEligibility(res.appliedEligibility || null);
@@ -3165,21 +3161,28 @@ function JobsPageInner() {
    * show; the detail is Pro's alone. The job stays in the URL so the card is shareable, the CTA can come back to it
    * after upgrading, and "Back to all jobs" returns to the same scroll position.
    */
-  const openTapUpgrade = useCallback((job: LiveJob) => {
-    if (typeof window !== "undefined") {
-      scrollPositionRef.current = window.scrollY;
-      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
-      const params = new URLSearchParams(window.location.search);
-      params.set("id", job.id);
-      window.history.pushState(
-        { jobId: job.id, scrollPos: scrollPositionRef.current },
-        "",
-        `${window.location.pathname}?${params.toString()}`
-      );
-    }
-    setJobTapUpgradeOpen(true);
-    setUpgradeJobId(job.id);
+  // The feed the reader is reading, pointing at one job. The filters they had set travel with it, so a reader who
+  // taps a job out of a filtered feed and pays comes back to the same filtered feed with the job open, not to a
+  // bare /jobs. Built from the live URL for the same reason the filter path is: the search is the state.
+  const feedUrlWithId = useCallback((jobId: string) => {
+    if (typeof window === "undefined") return `/jobs?id=${encodeURIComponent(jobId)}`;
+    // Always a /jobs URL: the demo's cards are tapped on /demo, and the way back from a payment is the feed, never
+    // the demo route. The reader's own search params are what travel.
+    const params = new URLSearchParams(window.location.search);
+    params.delete("jobId");
+    // The demo's own markers are not feed state: a reader who pays from the demo comes back to the feed, not into
+    // the demo's post-pricing phase.
+    for (const k of ["phase", "postDemo", "demo"]) params.delete(k);
+    params.set("id", jobId);
+    return `/jobs?${params.toString()}`;
   }, []);
+
+  // Owner, 17 Dec 2026: a locked job tap goes to the pricing page, the same shape the signed-in Apply path already
+  // uses (handleLockedAction), instead of drawing an upgrade screen over the feed. The job, and the filters the
+  // reader was using, are the way back.
+  const openTapUpgrade = useCallback((job: LiveJob) => {
+    router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}`);
+  }, [router, feedUrlWithId]);
 
   // The same rule enforced at the state, not only at the click: every path that can put a job on screen (the initial
   // ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) passes through selectedJob, so one effect
@@ -3191,9 +3194,11 @@ function JobsPageInner() {
     setSelectedJob(null);
     setDetailLoading(false);
     setDetailStatus(null);
-    setJobTapUpgradeOpen(true);
-    setUpgradeJobId(blockedId);
-  }, [selectedJob, canOpenJobDetail, planUnknown]);
+    // Same rule at the state, not only at the click: every path that puts a job on screen without entitlement (the
+    // initial ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) goes to the pricing page with that
+    // job, and the filters, as the way back, rather than to an upgrade screen drawn in the feed's place.
+    router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(blockedId))}`);
+  }, [selectedJob, canOpenJobDetail, planUnknown, router, feedUrlWithId]);
 
   // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
   // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's
@@ -3297,20 +3302,6 @@ function JobsPageInner() {
     }
   };
 
-  const handleUpgradeBackToList = () => {
-    setJobTapUpgradeOpen(false);
-    setUpgradeJobId(null);
-    if (typeof window !== "undefined") {
-      // Leaving the upgrade screen drops the job id it put in the URL.
-      const params = new URLSearchParams(window.location.search);
-      params.delete("id");
-      const qs = params.toString();
-      window.history.pushState(null, "", qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-      requestAnimationFrame(() => {
-        window.scrollTo(0, scrollPositionRef.current || 0);
-      });
-    }
-  };
 
   const handleHideJob = (e: React.MouseEvent, jobId: string) => {
     e.stopPropagation();
@@ -3344,14 +3335,16 @@ function JobsPageInner() {
   };
 
   // Owner, 14 Dec: the filter half of the guest demo funnel. A tap on any locked filter (everything except
-  // category) closes whatever sheet is open and shows the same in-place paywall a locked job tap shows, with the
-  // filter's name on it. One paywall per page, same prices, and Back returns to the feed the reader was filtering.
-  const handleLockedFilterTap = (label: string) => {
+  // category) closes whatever sheet is open and sends the reader to the pricing page.
+  const handleLockedFilterTap = () => {
     setMobileFiltersOpen(false);
     setAllFiltersDrawerOpen(false);
     setPreferencesOpen(false);
-    setLockedFilterLabel(label);
     if (typeof window !== "undefined") window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    // Owner, 17 Dec 2026: a locked filter no longer draws an upgrade screen over the feed. The reader goes to the
+    // pricing page - the one screen where a plan is bought - with this feed as the way back once it is confirmed.
+    const here = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/jobs";
+    router.push(`/pricing?next=${encodeURIComponent(here)}`);
   };
 
   const handleLockedAction = (e?: React.MouseEvent, jobId?: string) => {
@@ -3942,50 +3935,6 @@ function JobsPageInner() {
                   <span>Back to all jobs</span>
                 </button>
               </div>
-            </div>
-          ) : lockedFilterLabel ? (
-            /* Owner, 14 Dec: a locked filter tap lands on the page's own paywall (the same ProUpgradeScreen a locked
-               job tap opens), never on a control that ignores the tap. Back returns to the feed and its filters.
-               Main, 15 Dec: the card is fixed over the window, so it covers the Back to all jobs button above it;
-               the card's own Back to jobs is the control a reader can reach, and it now closes the paywall instead
-               of linking to /jobs, the URL it is already drawn on. */
-            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="locked-filter-paywall">
-              <div className="mb-3">
-                <button
-                  type="button"
-                  onClick={() => setLockedFilterLabel(null)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to all jobs</span>
-                </button>
-              </div>
-              <ProUpgradeScreen
-                title="Unlock all filters"
-                subtitle={`Category is free. ${lockedFilterLabel} and every other filter are part of Career Monke Pro, along with full job details, match scores and official apply links.`}
-                onBack={() => setLockedFilterLabel(null)}
-              />
-            </div>
-          ) : jobTapUpgradeOpen ? (
-            /* Same full-page upgrade screen as the Radar/Tracker nav tap (owner, 5 Dec). Its Back to jobs closes the
-               screen the same way the button above it does: the reader is already on /jobs. */
-            <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto" data-testid="job-tap-upgrade-screen">
-              <div className="mb-3">
-                <button
-                  type="button"
-                  onClick={handleUpgradeBackToList}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white ring-1 ring-[#E2E8F0] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px] hover:bg-[#F1F5F9]"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back to all jobs</span>
-                </button>
-              </div>
-              <ProUpgradeScreen
-                title="Unlock Full Job Details"
-                subtitle="Upgrade to Career Monke Pro to see verified employer names, locations, salary ranges, match scores and official apply links."
-                nextPath={upgradeJobId ? `/jobs?id=${encodeURIComponent(upgradeJobId)}` : undefined}
-                onBack={handleUpgradeBackToList}
-              />
             </div>
           ) : selectedJob && canOpenJobDetail ? (
             /* In-place job detail swap inside the same shell. Pro only: a guest or a Free reader never reaches this
@@ -4692,15 +4641,6 @@ function JobsPageInner() {
           )}
         </main>
       </div>
-
-
-      {/* Paywall Modal */}
-      <PaywallModal
-        open={isPaywallOpen}
-        onOpenChange={setIsPaywallOpen}
-        user={user}
-        featureTitle="Unlock Company Names & Application Links"
-      />
 
       {isDesktop && (
         <>

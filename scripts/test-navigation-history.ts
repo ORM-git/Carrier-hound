@@ -170,11 +170,15 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 2,
     requiredSnippets: ["router.replace(target)", "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)"],
   },
-  // Unauthenticated mount guard on `/tracker` replaces protected URL to prevent Back-button loop
+  // Unauthenticated mount guard on `/tracker` replaces protected URL to prevent Back-button loop.
+  // Owner, 17 Dec 2026: a paywall is replaced by the pricing page, so a reader we know is Free who opens /tracker is
+  // sent there instead of being shown a lock screen. replace, not push: Back must not return to the tracker that has
+  // just decided the reader does not belong on it. The tracker rides along in next=, so a confirmed payment still
+  // returns the reader to the page they asked for.
   {
     file: "src/app/tracker/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/tracker")'],
+    expectedCount: 2,
+    requiredSnippets: ['router.replace("/login?returnTo=/tracker")', "router.replace(`/pricing?next="],
   },
   // Post-sign-out exit in `UserMenu` replaces authenticated entry with `/` so Back stays signed out
   {
