@@ -44,12 +44,22 @@ jobs:
             exit 0
           fi
           TODAY=$(date -u +%Y-%m-%d)
-          COUNT=$(gh api "repos/${{ github.repository }}/actions/workflows/source-health-cron.yml/runs?per_page=100" \
-            --jq "[.workflow_runs[] | select(.created_at | startswith(\"$TODAY\")) | select(.conclusion != null)] | length")
+          RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/source-health-cron.yml/runs?per_page=100" \
+            --jq "[.workflow_runs[] | select(.created_at | startswith(\"$TODAY\")) | select(.conclusion != null) | {number, conclusion, created_at, html_url}]")
+          COUNT=$(printf '%s' "$RUNS" | jq 'length')
           echo "completed runs today: $COUNT"
           if [ "$COUNT" -gt 0 ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "today already judged: skipping this hour"
+            # Not retrying after a failed judgement is a choice, so it must be visible. A day of silent skips looks
+            # identical to a healthy day in the run list; this makes the failed day say so on every skipped hour.
+            printf '%s' "$RUNS" | jq -r '.[] | "- run #\(.number): \(.conclusion) at \(.created_at) \(.html_url)"' > "$GITHUB_STEP_SUMMARY"
+            if printf '%s' "$RUNS" | jq -e 'any(.[]; .conclusion == "success")' > /dev/null; then
+              echo "Today's judgement succeeded; no retry is needed." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "**Today's judgement FAILED and will not be retried until tomorrow.** The owner was already emailed by that run; retrying hourly would send the same alert up to 24 times for one outage. A source that breaks later today is not judged until the next day." >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
