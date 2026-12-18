@@ -83,6 +83,20 @@ export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
  *
  * A caller that passes no deadline (anything that is not the wrapped route) keeps the configured budget unchanged.
  */
+/**
+ * Why a page was cut short, as ONE value.
+ *
+ * The body's `partialReason` and the `x-cm-partial` header both read this, so the two cannot name different reasons -
+ * they did when each carried its own expression: the body spread `partialReason` twice (the later, deadline, spread won)
+ * while the header's ternary put budget first, so a read that both cut and timed out said "deadline" in the body and
+ * "budget" in the header. Deadline wins here because it is the outer bound and because it is what the body already did.
+ */
+export function cutReasonFor(budgetCut: boolean, deadlineCut: boolean): "budget" | "deadline" | null {
+  if (deadlineCut) return "deadline";
+  if (budgetCut) return "budget";
+  return null;
+}
+
 export function resolveWindowedBudgetMs(
   configuredBudgetMs: number,
   deadlineAt: number | undefined,

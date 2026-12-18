@@ -3,7 +3,7 @@
 // The recommended feed has been wrapped in one deadline since 10-11 Dec; search never was. Its per-stage budgets add
 // up, and the awaits above the query budget (auth.getUser, entitlement, preferences, resume) have no budget at all.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_DEADLINE_ENV } from "@/lib/api/responseDeadline";
+import { DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_DEADLINE_ENV, cutReasonFor } from "@/lib/api/responseDeadline";
 
 const state = vi.hoisted(() => ({ hang: false }));
 
@@ -91,6 +91,17 @@ describe("the search route answers inside a wall-clock ceiling", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-degraded")).toBeNull();
   }, 20000);
+
+  it("names one reason for a cut page, and the deadline wins when both fired", () => {
+    // The body and the header used to carry separate expressions: the body spread partialReason twice so the later
+    // (deadline) spread won, while the header's ternary put budget first. A read that both cut and timed out therefore
+    // said "deadline" in the body and "budget" in the header. One expression, so they cannot disagree, and the
+    // both-true case is the only one that pins the precedence - without it, either order passes.
+    expect(cutReasonFor(false, false)).toBeNull();
+    expect(cutReasonFor(true, false)).toBe("budget");
+    expect(cutReasonFor(false, true)).toBe("deadline");
+    expect(cutReasonFor(true, true)).toBe("deadline");
+  });
 
   it("keeps the sibling route's number", () => {
     // One number for two routes serving the same page: if it is ever wrong, it is wrong in one place.

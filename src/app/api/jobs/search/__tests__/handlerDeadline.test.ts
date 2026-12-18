@@ -176,6 +176,11 @@ describe("the handler answers its own deadline", () => {
     expect(body.jobs.length).toBe(3);
     expect(body.partial).toBe(true);
     expect(body.partialReason).toBe("deadline");
+    // The header names exactly what the body says: one expression feeds both.
+    expect(res.headers.get("x-cm-partial")).toBe(body.partialReason);
+    // The same fact in a header: monitors read headers, not bodies, and a partial 200 with a short list is
+    // indistinguishable from a complete one there.
+    expect(res.headers.get("x-cm-partial")).toBe("deadline");
     // A cut page: a real position to continue from, and no total it did not compute.
     expect(body.hasNextPage).toBe(true);
     expect(body.nextCursor).toBeTruthy();
@@ -216,6 +221,7 @@ describe("the handler answers its own deadline", () => {
     expect(body.jobs.length).toBe(24);
     expect(body.partial).toBeUndefined();
     expect(body.partialReason).toBeUndefined();
+    expect(res.headers.get("x-cm-partial")).toBeNull();
     expect(res.headers.get("x-cm-degraded")).toBeNull();
     expect(res.headers.get("server-timing")).not.toContain("handler-deadline");
     expect(res.headers.get("server-timing")).not.toContain("wrapper-deadline");

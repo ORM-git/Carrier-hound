@@ -106,6 +106,21 @@ describe("a windowed search cut short by its budget", () => {
     expect(body.totalCount).toBeNull();
     expect(body.partial).toBe(true);
     expect(body.partialReason).toBe("budget");
+    // And the header names exactly what the body says: one expression feeds both, so a drift is a test failure.
+    expect(res.headers.get("x-cm-partial")).toBe(body.partialReason);
+    // And the same fact in a header, because a monitor reads headers, not bodies: a partial 200 with a short list is
+    // indistinguishable from a complete one there, which is why every degraded answer we caught was one a header named.
+    expect(res.headers.get("x-cm-partial")).toBe("budget");
+  }, 20000);
+
+  it("says nothing in the partial header on a complete page", async () => {
+    // The negative half: if the header were unconditional it would say "partial" on every read and be worth nothing.
+    state.rows = [row("j1", "Nashik, Maharashtra, India"), row("j2", "Nashik, Maharashtra, India")];
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.partial).toBeUndefined();
+    expect(res.headers.get("x-cm-partial")).toBeNull();
   }, 20000);
 
   it("answers no total on a cut page with the counted feed switched off", async () => {
@@ -171,6 +186,9 @@ describe("a windowed search cut short by its budget", () => {
       expect(body.partial).toBe(true);
       expect(body.jobs.length).toBeGreaterThan(0);
       expect(elapsed).toBeLessThan(1600);
+      // The derived budget is what fires here, not the handler deadline - the deadline's own cut is covered in
+      // handlerDeadline.test.ts - so the header names the budget.
+      expect(res.headers.get("x-cm-partial")).toBe("budget");
     } finally {
       process.env.SEARCH_QUERY_BUDGET_MS = prevBudget;
       process.env[SEARCH_DEADLINE_ENV] = prevDeadline;
