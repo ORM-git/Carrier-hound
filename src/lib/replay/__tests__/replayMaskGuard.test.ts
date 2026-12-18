@@ -1,0 +1,157 @@
+/**
+ * The replay-masking guard: every file a non-shell page can render must mask the personal text it prints.
+ *
+ * Why (17 Dec, keeper's finding on #2672): LoggedInAppShell masks its whole <main> by default, so any page that mounts
+ * it is covered. /jobs never mounts the shell - it renders AppTopBar directly - so the busiest signed-in page in the
+ * product was protected only by six hand-kept markers, and replays are kept 30 days and cannot be recalled. Every other
+ * personal surface is covered by a mechanism; this one was covered by discipline.
+ *
+ * What this asserts, in one sentence: for every page that neither mounts the shell nor sits under a layout that masks
+ * its children, no file reachable from it renders a personal field by name outside a `data-ph-mask` element.
+ *
+ * Two limits, stated rather than implied:
+ * - Detection is vocabulary-based (see PERSONAL_FIELD). A personal value rendered through a neutral prop name is
+ *   invisible at the child that prints it; the parent that names the field is caught instead, because the scan runs
+ *   over every file in the tree rather than a list of known components.
+ * - A value that is personal only by provenance - a string built elsewhere and passed down - cannot be seen without
+ *   types, and is not covered here.
+ *
+ * The escape hatch is a line-level `replay-safe: <reason>` comment, and a reason of at least eight characters is
+ * required. That is deliberate: the failure mode of every guard of this shape is that the first legitimate block
+ * becomes an ignore list at the top of a file, so an exception has to be written in the diff, next to the line it
+ * exempts, with a reason someone can review.
+ */
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { dirname, extname, join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { scanFileForUnmaskedPersonalText } from "../replayMaskScan";
+
+const ROOT = process.cwd();
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    if (["__tests__", "node_modules", ".next"].includes(entry)) continue;
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) walk(path, out);
+    else if ([".tsx", ".ts"].includes(extname(path))) out.push(path);
+  }
+  return out;
+}
+
+function resolveImport(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith("@/")) base = resolve(ROOT, "src", spec.slice(2));
+  else if (spec.startsWith(".")) base = resolve(dirname(from), spec);
+  else return null;
+  for (const ext of [".tsx", ".ts", "/index.tsx", "/index.ts"]) {
+    if (existsSync(base + ext)) return base + ext;
+  }
+  return null;
+}
+
+/** Every file a page can render, by following its import statements. */
+function reachableFrom(entry: string): Set<string> {
+  const seen = new Set<string>();
+  const stack = [entry];
+  while (stack.length > 0) {
+    const file = stack.pop()!;
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const source = readFileSync(file, "utf8");
+    const re = /from\s+["']([^"']+)["']/g;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(source)) !== null) {
+      const target = resolveImport(file, match[1]);
+      if (target) stack.push(target);
+    }
+  }
+  return seen;
+}
+
+/** A page whose whole tree is already masked by an ancestor layout (the admin layout does this with data-ph-block). */
+function coveredByLayout(page: string): boolean {
+  const parts = dirname(page).split("/");
+  for (let i = parts.length; i >= 2; i--) {
+    const layout = `${parts.slice(0, i).join("/")}/layout.tsx`;
+    if (!existsSync(layout)) continue;
+    const source = readFileSync(layout, "utf8");
+    const masks = source.includes("data-ph-block") || source.includes("data-ph-mask");
+    if (masks && source.includes("{children}")) return true;
+  }
+  return false;
+}
+
+function unmaskedPages(): string[] {
+  return walk(join(ROOT, "src/app"))
+    .filter((f) => /src\/app\/.*page\.tsx$/.test(f))
+    .filter((f) => !readFileSync(f, "utf8").includes("LoggedInAppShell"))
+    .filter((f) => !coveredByLayout(f));
+}
+
+describe("a component that prints a personal value outside every mask", () => {
+  const personal = (body: string) => `export function Panel() {\n  return (\n${body}\n  );\n}\n`;
+
+  it("is reported when nothing masks it", () => {
+    // The proof case: this is the component the guard exists to catch, and it is the shape the next /jobs panel takes.
+    const hits = scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{profile.email}</div>`));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].reason).toBe("unmasked");
+  });
+
+  it("is not reported when the element that prints it carries data-ph-mask", () => {
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div data-ph-mask="">{profile.email}</div>`))).toEqual([]);
+    // Masking an ancestor masks everything under it, which is how the shell covers a whole page.
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <section data-ph-mask=""><div><span>{user.fullName}</span></div></section>`))).toEqual([]);
+  });
+
+  it("is not reported when the line above says why it is safe", () => {
+    const source = personal(
+      `    <div>\n      {/* replay-safe: an employer's news headline, not a person */}\n      <span>{item.headline}</span>\n    </div>`,
+    );
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", source)).toEqual([]);
+  });
+
+  it("is still reported when the escape carries no reason", () => {
+    // Without this case the hatch becomes the ignore list: a bare `replay-safe:` must not silence anything.
+    const source = personal(`    <div>\n      {/* replay-safe: */}\n      <span>{item.headline}</span>\n    </div>`);
+    const hits = scanFileForUnmaskedPersonalText("Panel.tsx", source);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].reason).toBe("escape-without-reason");
+  });
+
+  it("judges the value, not the container around it", () => {
+    // A ternary that wraps elements is not itself a render of personal text: flagging containers reports every
+    // conditional in the codebase and buries the real hits. The leaf inside is what matters.
+    const containerOnly = personal(`    <div>{loading ? <span>Loading</span> : null}</div>`);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", containerOnly)).toEqual([]);
+    const leafInside = personal(`    <div>{loading ? <span>{profile.email}</span> : null}</div>`);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", leafInside)).toHaveLength(1);
+  });
+
+  it("ignores structural attributes, where a value is not page text", () => {
+    const structural = personal(`    <button aria-controls={\`panel-\${id}\`} id={\`row-\${user.email}\`}>Open</button>`);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", structural)).toEqual([]);
+  });
+});
+
+describe("every page that is not under the shell", () => {
+  it("renders no personal field outside a mask, anywhere in its tree", () => {
+    const pages = unmaskedPages();
+    // The guard is worthless if the walk finds nothing to check, so the set itself is asserted: today that is the
+    // signed-in surfaces that draw their own chrome (/jobs first among them) plus the pre-auth and marketing pages.
+    expect(pages.length).toBeGreaterThanOrEqual(20);
+    expect(pages.some((p) => p.endsWith("src/app/jobs/page.tsx"))).toBe(true);
+
+    const files = new Set<string>();
+    for (const page of pages) for (const file of reachableFrom(page)) files.add(file);
+    expect(files.size).toBeGreaterThan(200);
+
+    const violations = [...files]
+      .sort()
+      .flatMap((file) => scanFileForUnmaskedPersonalText(file, readFileSync(file, "utf8")));
+
+    expect(
+      violations.map((v) => `${v.file.replace(`${ROOT}/`, "")}:${v.line} ${v.reason} ${v.text}`),
+    ).toEqual([]);
+  }, 60000);
+});
