@@ -27,7 +27,7 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -1400,7 +1400,25 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
         // Same ladder on the eligibility (Pro country/location) path, which otherwise answers 503 when its first window
         // query times out: one narrower window before giving up, flagged in the payload.
-        if (queryResult.error && isFirst && isStatementTimeout(queryResult.error)) {
+        // 18 Dec: a first window cut by this route's own budget is the same situation as one cut by a statement
+        // timeout - nothing accumulated, and exactly one narrower read that can still answer inside the reserve. The
+        // reserve exists to pay for that read (SEARCH_LADDER_FLOOR_MS), and refusing to attempt it on a first window
+        // was the 503 a reader got at 4.3s with 1.5s of the request's own budget still in the bank. The narrowed read
+        // runs on its floor either way; what changes is that a budget cut now reaches it.
+        // A budget cut only earns the ladder when the request can still pay for it: the floor plus the send, the same
+        // reserve the budget already held back. A ceiling shorter than the reserve leaves no room for a cut page at
+        // all (MIN_RESPONSE_DEADLINE_MS is 500 against a 2,200 reserve), and there the deadline race is the answer -
+        // attempting the read anyway would push the response past the deadline it was trying to respect.
+        // Whether the request can still pay for that read: the budget is derived as deadline minus the reserve, so a
+        // budget above the 400ms clamp means the reserve was actually held back and the floor plus the send fit. A
+        // clamped budget means the ceiling is shorter than the reserve - the case responseDeadline documents as having
+        // no room for a cut page at all - and there the deadline race stays the answer.
+        const reserveIsHeld = searchBudgetMs > SEARCH_WINDOWED_MIN_BUDGET_MS;
+        if (
+          queryResult.error &&
+          isFirst &&
+          (isStatementTimeout(queryResult.error) || (budgetExpired() && reserveIsHeld))
+        ) {
           for (const days of TIMEOUT_RETRY_WINDOW_DAYS) {
             const after = new Date(Date.now() - days * 86_400_000).toISOString();
             if (budgetExpired()) {
