@@ -567,7 +567,7 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[49px] pb-8 flex flex-col gap-4 md:gap-[28px] cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[49px] pb-8 flex flex-col gap-4 md:gap-12 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         {/* A way back to the feed without paying (main, 15 Dec). A reader who has just seen the demo and the plans has
@@ -725,7 +725,7 @@ export default function PricingPage() {
               )}
             >
               {isPopular && (
-                <div className=" -mx-6 -mt-6 mb-5 md:mb-3 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                <div className=" -mx-6 -mt-6 mb-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
@@ -780,7 +780,7 @@ export default function PricingPage() {
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-8 min-[0px]:mt-[23px] space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-8 min-[0px]:mt-[23px] space-y-3 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5 min-[0px]:gap-3">
                     <svg
@@ -808,7 +808,7 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-8 min-[0px]:mt-7 md:mt-4">
+              <div className="mt-8 min-[0px]:mt-7">
                 {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
