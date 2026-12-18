@@ -1159,7 +1159,7 @@ export async function POST(req: Request) {
 
     // -------------------------------------------------------------------------
     // Provider incident flags (refund.*, payment.dispute.*, payment.failed): record-only owner review.
-    // The same rule as netlify/functions/billing-razorpay-webhook.ts, so both handlers answer one event the same
+    // Record-only for provider incidents: this is the only handler now, so the rule lives here alone.
     // way. Reads payment_orders only to match; never changes orders, access, subscriptions, credits, refunds or
     // provider state. The dedupe receipt is written only AFTER the incident is recorded, so a recording failure
     // returns 500 and Razorpay retries.

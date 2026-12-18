@@ -24,7 +24,7 @@ import assert from "assert";
 import crypto from "crypto";
 import { createHandler as createOrderHandler } from "../netlify/functions/billing-razorpay-order";
 import { createHandler as createVerifyHandler } from "../netlify/functions/billing-razorpay-verify";
-import { createHandler as createWebhookHandler } from "../netlify/functions/billing-razorpay-webhook";
+import { POST as handleNextWebhook } from "../src/app/api/billing/razorpay/webhook/route";
 
 // Batch1 strict order rate limiter: default-allow stub keeps this suite on its own path. Deny/store-down behavior is covered by src/lib/__tests__/billingRazorpayOrderRouteRateLimit.test.ts and netlifyBillingRazorpayOrderRateLimit.test.ts.
 const allowOrderRateLimit = async () => ({ allowed: true, retryAfter: 0, currentCount: 1, source: "shared" });
@@ -287,9 +287,25 @@ async function runSuite() {
     fetchRazorpayPayment: async (paymentId: string) => providerPayments.get(paymentId) ?? null,
   });
 
-  const webhookHandler = createWebhookHandler({
-    getSupabaseAdmin: mockAdminGetter,
-  });
+  // The webhook runs against the LIVE route: production is Cloudflare Pages, and the Netlify host serves the static
+  // export only, so the retired function's path 404s there. Same event-in / { statusCode, body }-out shape as the other
+  // handlers here, so the cases below did not move.
+  const webhookHandler = async (event: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+      method: event.httpMethod || "POST",
+      headers: event.headers,
+      body: event.body,
+    });
+    (req as any).__testDeps = {
+      getSupabaseAdmin: mockAdminGetter,
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+      fetchFn: async () => {
+        throw new Error("network is not allowed in this pack");
+      },
+    };
+    const res = await handleNextWebhook(req);
+    return { statusCode: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) };
+  };
 
   // Preserve original env vars
   const origBilling = process.env.NEXT_PUBLIC_BILLING_ENABLED;

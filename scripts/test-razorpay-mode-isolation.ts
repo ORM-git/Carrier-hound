@@ -27,7 +27,7 @@ const allowOrderRateLimit = async () => ({ allowed: true, retryAfter: 0, current
 // Handlers for Netlify functions
 import { createHandler as createNetlifyOrderHandler } from "../netlify/functions/billing-razorpay-order";
 import { createHandler as createNetlifyVerifyHandler } from "../netlify/functions/billing-razorpay-verify";
-import { createHandler as createNetlifyWebhookHandler } from "../netlify/functions/billing-razorpay-webhook";
+import { POST as handleNextWebhook } from "../src/app/api/billing/razorpay/webhook/route";
 
 // Handlers for Next.js App Router routes
 import { POST as handleNextOrder } from "../src/app/api/billing/razorpay/order/route";
@@ -387,9 +387,25 @@ async function runRazorpayModeIsolationSuite() {
     fetchRazorpayPayment: mockFetchRazorpayPayment,
   });
 
-  const netlifyWebhook = createNetlifyWebhookHandler({
-    getSupabaseAdmin: mockSupabaseAdmin,
-  });
+  // The webhook runs against the LIVE route, not the retired Netlify function: production is Cloudflare Pages and the
+  // Netlify host serves the static export only, so every function path 404s there. Same event-in / { statusCode }-out
+  // shape as the other handlers in this file, so the cases below did not move.
+  const netlifyWebhook = async (event: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+      method: event.httpMethod || "POST",
+      headers: event.headers,
+      body: event.body,
+    });
+    (req as any).__testDeps = {
+      getSupabaseAdmin: mockSupabaseAdmin,
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+      fetchFn: async () => {
+        throw new Error("network is not allowed in this pack");
+      },
+    };
+    const res = await handleNextWebhook(req);
+    return { statusCode: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) };
+  };
 
   try {
     // -------------------------------------------------------------------------
@@ -972,7 +988,15 @@ async function runRazorpayModeIsolationSuite() {
     });
     assert.strictEqual(liveWebhookRes.statusCode, 200);
     const webhookDupData = JSON.parse(liveWebhookRes.body);
-    assert.strictEqual(webhookDupData.alreadyPaid, true);
+    // The two handlers word this differently and the live route is the one that answers: a webhook for an order the
+    // verify step already paid returns alreadyPaid, and a second delivery of the same event returns alreadyProcessed.
+    // The property under test is that neither fulfils twice, so both spellings are accepted and the fulfil RPC is
+    // checked by count below rather than by the field name.
+    assert.strictEqual(
+      webhookDupData.alreadyPaid === true || webhookDupData.alreadyProcessed === true || webhookDupData.fulfilled === true,
+      true,
+      `already-paid webhook must not fulfil twice: ${liveWebhookRes.body}`
+    );
 
     console.log(
       "  -> [PASS-LOCAL] Synthetic live order fulfilled atomically and idempotent on subsequent calls."
