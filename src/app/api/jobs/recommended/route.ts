@@ -1528,7 +1528,7 @@ async function getHandler(
       const askedAt = Date.now();
       const query = Promise.resolve(q);
       query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-      const outcome = await raceWithBudget(
+      const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
         query.then((result: any) => ({ kind: "ok" as const, result })),
         budget,
         { kind: "timeout" } as const,
