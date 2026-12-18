@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createErrorResponse } from "@/lib/api/errorResponse";
 import { createClient } from "@supabase/supabase-js";
 import { getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit } from "@/lib/api/sharedRateLimit";
@@ -44,10 +45,14 @@ function answer(exists: boolean | null) {
 }
 
 function rateLimited(retryAfter: number) {
-  return NextResponse.json(
-    { error: { code: "rate_limited", message: "Too many attempts. Please wait a few minutes and try again." } },
-    { status: 429, headers: { ...NO_STORE, "Retry-After": String(retryAfter) } }
-  );
+  // The canonical shape (docs/error-shape.md): a non-empty string `error`, with `code` and `retryAfter` as the
+  // sanctioned extras for a 429. The first version nested an object under `error`, which the guard rejects - a
+  // limit that answers in a shape no other route uses is a client bug waiting to happen.
+  return createErrorResponse(429, "Too many attempts. Please wait a few minutes and try again.", {
+    code: "rate_limited",
+    retryAfter,
+    headers: { ...NO_STORE, "Retry-After": String(retryAfter) },
+  });
 }
 
 async function sha256Hex(value: string): Promise<string> {

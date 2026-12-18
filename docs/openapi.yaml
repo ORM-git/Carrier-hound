@@ -86,6 +86,26 @@ paths:
         "200": { description: Signup accepted (same shape as the Supabase signUp response) }
         "400": { description: Invalid request or terms_not_accepted }
         "413": { description: Payload too large }
+  /api/auth/account-exists:
+    post:
+      tags: [auth]
+      summary: Whether an email address already has an account
+      description: >-
+        Answers { exists: true | false | null } for the address in the request body. null is the fail-closed answer
+        when the lookup cannot be made, and the caller must treat it as "cannot say" rather than "no account".
+        Rate limited per client and per address (429 with Retry-After); responses are private, no-store.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, maxLength: 320 }
+      responses:
+        "200": { description: "{ exists: true | false | null }" }
+        "400": { description: Invalid request body }
+        "429": { description: Rate limited; Retry-After gives the seconds to wait }
   /api/account/delete:
     post:
       tags: [account]
