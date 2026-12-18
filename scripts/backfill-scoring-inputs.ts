@@ -29,7 +29,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import * as dotenv from "dotenv";
-import { deriveScoringInputs, SCORING_INPUTS_VERSION } from "../src/lib/jobs/scoringInputs";
+import { deriveScoringInputs, saysNothing, SCORING_INPUTS_VERSION } from "../src/lib/jobs/scoringInputs";
 
 dotenv.config({ path: ".env.local" });
 dotenv.config();
@@ -66,7 +66,7 @@ async function main() {
 
   let written = 0;
   let scanned = 0;
-  const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0, leftNull: 0 };
+  const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0, leftNull: 0, saidNothing: 0 };
   let lastId = "";
 
   while (scanned < limit) {
@@ -126,6 +126,12 @@ async function main() {
         category: row.category ?? "",
       });
       if (inputs.requiredYearsMin !== null) buckets.withYears += 1;
+      // A derivation that states nothing is a claim, and a stored value wins over the row's text - writing it here
+      // would freeze the row against the body that arrives later. Same rule the ingest gate applies.
+      if (saysNothing(inputs)) {
+        buckets.saidNothing += 1;
+        continue;
+      }
       payload.push({ id: row.id, scoring_inputs: inputs });
     }
     if (payload.length === 0) continue;
@@ -161,6 +167,7 @@ async function main() {
       `\n  short description:   ${buckets.shortDescription}` +
       `\n  substantive text:    ${buckets.fullDescription}` +
       `\n  stated years found:  ${buckets.withYears}` +
+      `\n  left null (body states no requirement): ${buckets.saidNothing}` +
       `\n  left null (body missing or under 60 chars): ${buckets.leftNull}`
   );
 }

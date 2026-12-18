@@ -327,6 +327,12 @@ async function run() {
   console.log('\n=== fill-only guards: the source backfill never replaces a body ===');
 
   const LONG_BODY = 'A full posting body that the adapter returned for this job. '.repeat(3);
+  // A full body that STATES a requirement. The freeze rule refuses to store a derivation that says nothing, and
+  // LONG_BODY - a body of pure blurb - is exactly that shape, so the cases that expect a scoring write need a body
+  // that earns one. The case that keeps LONG_BODY is the one that proves the refusal.
+  const REAL_BODY =
+    'We are hiring a family support worker with at least 3 years of experience supporting families in a community ' +
+    'setting. Fluency in Spanish and English is required, and the role includes home visits and intake work.';
 
   // Candidacy. The shared 400-character floor from adapters/descriptionFetch would call the short
   // body below a stub and overwrite it; this predicate must not.
@@ -425,11 +431,22 @@ async function run() {
 
     const empty = createDescriptionStore([{ job_id: 'job-empty', description_text: null }]);
     await writeDescriptions(empty.client as any, [
-      { id: 'job-empty', title: 'Support Worker', description: LONG_BODY, hasDescriptionRow: true, storedText: null, scoring_inputs: null, category: 'other' },
+      { id: 'job-empty', title: 'Support Worker', description: REAL_BODY, hasDescriptionRow: true, storedText: null, scoring_inputs: null, category: 'other' },
     ]);
     check(
       empty.log.scoringFor.join(',') === 'job-empty',
       `a row with no value and a full body gets one at the fill (actual: ${empty.log.scoringFor.join(',') || 'none'})`
+    );
+
+    // The freeze rule, at the same write path: a full body that states no requirement must leave the row null rather
+    // than store a claim that it requires nothing, which would win over every later body.
+    const emptyBlurb = createDescriptionStore([{ job_id: 'job-empty-blurb', description_text: null }]);
+    await writeDescriptions(emptyBlurb.client as any, [
+      { id: 'job-empty-blurb', title: 'Support Worker', description: LONG_BODY, hasDescriptionRow: true, storedText: null, scoring_inputs: null, category: 'other' },
+    ]);
+    check(
+      emptyBlurb.log.scoringFor.length === 0,
+      `a full body that states no requirement gets no value stored (actual: ${emptyBlurb.log.scoringFor.join(',') || 'none'})`
     );
 
     const stub = createDescriptionStore([{ job_id: 'job-stub', description_text: null }]);
@@ -475,8 +492,8 @@ async function run() {
     ]);
     const updates = descriptionUpdatesFor(
       [
-        { source_job_id: 'src-with-value', description: LONG_BODY },
-        { source_job_id: 'src-no-value', description: LONG_BODY },
+        { source_job_id: 'src-with-value', description: REAL_BODY },
+        { source_job_id: 'src-no-value', description: REAL_BODY },
       ],
       stored
     );

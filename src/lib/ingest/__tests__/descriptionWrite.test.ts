@@ -44,6 +44,7 @@ describe("shouldReplaceStoredBody", () => {
 /** A fake Supabase client that records what the update pass would write. */
 function fakeClient(stored: Array<{ job_id: string; description_text: string }>) {
   const upserts: any[][] = [];
+  const rescored: Array<{ id: string; scoring_inputs: any }> = [];
   const client = {
     from(table: string) {
       if (table === "job_descriptions") {
@@ -56,11 +57,20 @@ function fakeClient(stored: Array<{ job_id: string; description_text: string }>)
         };
       }
       return {
-        update: () => ({ eq: () => ({ lt: () => ({ select: async () => ({ data: [{ id: "row" }], error: null }) }) }) }),
+        update: (payload: any) => ({
+          eq: (col: string, val: string) => {
+            // The scoring_inputs re-derive is its own keyed update; the row update carries last_seen_at instead.
+            if (payload && "scoring_inputs" in payload) {
+              rescored.push({ id: val, scoring_inputs: payload.scoring_inputs });
+              return Promise.resolve({ error: null });
+            }
+            return { lt: () => ({ select: async () => ({ data: [{ id: "row" }], error: null }) }) };
+          },
+        }),
       };
     },
   };
-  return { client, upserts };
+  return { client, upserts, rescored };
 }
 
 const stats = () => ({ inserted: 0, updated: 0, failed: 0, writtenSourceJobIds: new Set<string>() }) as any;
@@ -92,6 +102,42 @@ describe("the ingest update pass", () => {
     );
     expect(upserts.length).toBe(1);
     expect(upserts[0][0].description_text).toBe(longBody);
+  });
+
+  it("derives the value again when a much longer body replaces the snippet it was taken from", async () => {
+    // The second half of the freeze rule: a value taken from a 90-character snippet used to outlive the real body
+    // that replaced it, because nothing rewrote scoring_inputs on the update path.
+    const snippet = "We are hiring a backend engineer for our platform team. Apply through the careers page.";
+    const realBody = `${longBody} ${longBody} ${longBody}`;
+    const { client, upserts, rescored } = fakeClient([{ job_id: "job-4", description_text: snippet }]);
+    const error = await updateExistingJobs(
+      client,
+      [{ id: "job-4", item: { title: "Backend Engineer" }, original: { source_job_id: "s4", title: "Backend Engineer", description: realBody } as any }],
+      stats(),
+      true
+    );
+    expect(error).toBeNull();
+    expect(upserts.length).toBe(1);
+    expect(rescored.length).toBe(1);
+    expect(rescored[0].id).toBe("job-4");
+    expect(rescored[0].scoring_inputs.skills.length).toBeGreaterThan(0);
+    expect(rescored[0].scoring_inputs.from).toBe(realBody.trim().length);
+  });
+
+  it("leaves the stored value alone when the body grew but not materially", async () => {
+    const storedBody = longBody.repeat(8).slice(0, 1000);
+    const grown = `${storedBody} ${longBody.slice(0, 150)}`.trim();
+    expect(grown.length).toBeGreaterThan(storedBody.length);
+    expect(grown.length).toBeLessThan(storedBody.length * 2);
+    const { client, upserts, rescored } = fakeClient([{ job_id: "job-5", description_text: storedBody }]);
+    await updateExistingJobs(
+      client,
+      [{ id: "job-5", item: { title: "Backend Engineer" }, original: { source_job_id: "s5", title: "Backend Engineer", description: grown } as any }],
+      stats(),
+      true
+    );
+    expect(upserts.length).toBe(1);
+    expect(rescored).toEqual([]);
   });
 
   it("keeps stored bodies when the stored-body read itself fails", async () => {

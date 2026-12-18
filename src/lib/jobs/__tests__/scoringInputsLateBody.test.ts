@@ -17,8 +17,10 @@ describe("a body that arrives after the row was written", () => {
     expect(Array.isArray(out.scoring_inputs?.skills)).toBe(true);
   });
 
-  it("does no work for a row that already carries a value, whatever its body says", () => {
+  it("does no work for a row whose stored value carries no provenance, whatever its body says", () => {
     // The common path: a known row whose description is rewritten. It must cost nothing and must not be re-derived.
+    // A value with no `from` cannot be judged, so it stands - see scoringInputsFreezeRule.test.ts for the case where
+    // a value does record its body and a much longer one replaces it.
     const stored = { v: 1, skills: ["spanish"], requiredYearsMin: 3 };
     const out = scoringInputsForLateBody(stored, { title: "Bilingual Family Support Worker", description: BODY, category: "other" });
     expect(out).toEqual({});
