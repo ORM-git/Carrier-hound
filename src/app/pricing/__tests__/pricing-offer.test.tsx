@@ -127,6 +127,34 @@ describe("pricing offer + mobile per-day design", () => {
     expect(after[1].props.repeat).toBe(true);
   });
 
+  it("the spin button reads as working, not as a dead control, for the whole 5.4s", async () => {
+    // Ten people across ten sessions and twenty-two rage clicks, 5-17 Dec: the only visible change on click was the
+    // label, and the clicks landed on the wheel behind a disabled button. The wait has to look like a wait.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
+    await act(async () => {
+      spinBtn.click();
+    });
+    // Mid-spin: busy on the class, busy to a screen reader, and the label says what is happening.
+    expect(spinBtn.classList.contains("is-busy")).toBe(true);
+    expect(spinBtn.getAttribute("aria-busy")).toBe("true");
+    expect(spinBtn.textContent).toContain("Spinning");
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    // After the spin the control must be usable again, not stuck mid-wait.
+    expect(spinBtn.classList.contains("is-busy")).toBe(false);
+    expect(spinBtn.getAttribute("aria-busy")).toBeNull();
+  });
+
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
@@ -533,6 +561,60 @@ describe("signed-in offer (server API)", () => {
     document.body.appendChild(container);
     root = createRoot(container);
   });
+
+  // The two exits that are NOT the happy path. Each used to leave a control spinning with no way back.
+  const spinToFinish = async () => {
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
+    await act(async () => {
+      spinBtn.click();
+    });
+    expect(spinBtn.classList.contains("is-busy")).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    return spinBtn;
+  };
+
+  // The page's own read on mount returns "no offer", so the wheel is offered; the spin's POST is the call that comes
+  // back expired. A GET returning expired would render the spent state instead and never reach the spin.
+  const expiredOnPost = () =>
+    mockFetch.mockImplementation(async (_url: string, init?: any) =>
+      init?.method === "POST"
+        ? ({ ok: true, json: async () => ({ offer: { status: "expired" } }) } as any)
+        : ({ ok: true, json: async () => ({ offer: null }) } as any)
+    );
+
+  it("clears the busy state when the offer comes back expired or used", async () => {
+    expiredOnPost();
+    const spinBtn = await spinToFinish();
+    // A failed spin that leaves the ring turning is worse than no ring: the reader waits for a result that will not
+    // come. The retry path has to put the control back.
+    expect(spinBtn.classList.contains("is-busy")).toBe(false);
+    expect(spinBtn.getAttribute("aria-busy")).toBeNull();
+    expect(spinBtn.textContent).toContain("Spin");
+  });
+
+  it("clears the busy state when the offer request fails outright", async () => {
+    mockFetch.mockImplementation(async (_url: string, init?: any) => {
+      if (init?.method === "POST") throw new Error("network down");
+      return { ok: true, json: async () => ({ offer: null }) } as any;
+    });
+    const spinBtn = await spinToFinish();
+    expect(spinBtn.classList.contains("is-busy")).toBe(false);
+    expect(spinBtn.getAttribute("aria-busy")).toBeNull();
+    expect(spinBtn.disabled).toBe(false);
+  });
+
 
   afterEach(() => {
     act(() => root?.unmount());

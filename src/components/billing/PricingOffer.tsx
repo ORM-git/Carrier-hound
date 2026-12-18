@@ -171,6 +171,24 @@ const OFFER_CSS = `
   }
   .cm-cta:active { transform: scale(0.98); }
   .cm-cta:disabled { opacity: .6; cursor: default; transform: none; }
+  /* A disabled button whose only change is its label reads as a dead control, and the clicks land on the wheel behind
+     it. The spin takes 5.4s, so the wait has to look like a wait: a turning ring, a progress cursor, and aria-busy so
+     the state is not visual only. */
+  .cm-cta.is-busy { cursor: progress; opacity: 1; position: relative; }
+  /* A real element, not a pseudo-element: this style block may not contain a content string (the repo guard
+     styleElementsNoTextChild forbids both quote characters there, because React entity-escapes them on the server and
+     sets them raw on the client, which is the 11 December /pricing hydration failure). Absolutely positioned, not
+     inline: an inline ring would shift the label 25px right for the duration, and a control that moves under the finger
+     as it becomes busy is the same defect this fix is for. */
+  .cm-cta .cm-spin-ring {
+    display: none; position: absolute; left: 18px; top: 50%; margin-top: -8px;
+    width: 15px; height: 15px;
+    border: 2px solid rgba(11,11,11,0.25); border-top-color: var(--cm-cta-text);
+    border-radius: 50%; animation: cm-spin .7s linear infinite;
+  }
+  .cm-cta.is-busy .cm-spin-ring { display: block; }
+  @keyframes cm-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .cm-cta .cm-spin-ring { animation-duration: 2.4s; } }
 
   #cmResultSheet {
     background: var(--cm-sheet);
@@ -777,6 +795,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       phCapture("pricing_spin_clicked", { surface: "wheel", offer: CONFIG.offer, repeat: false });
       haptic.tap(35);
       spinBtn.disabled = true;
+      spinBtn.classList.add("is-busy");
+      spinBtn.setAttribute("aria-busy", "true");
       spinBtn.textContent = "Spinning…";
       runBulbs(110);
 
@@ -821,6 +841,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         // The result is where the offer id exists, so it travels here rather than on the click.
         phCapture("pricing_offer_shown", { surface: "result", offer: CONFIG.offer, offer_id: current?.offerId ?? null });
         spinBtn.disabled = false;
+        spinBtn.classList.remove("is-busy");
+        spinBtn.removeAttribute("aria-busy");
         spinBtn.textContent = "Claim my discount";
       }, 450);
     };
@@ -851,6 +873,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             if (o && (o.status === "expired" || o.status === "used")) {
               spun = spinning = false;
               spinBtn.disabled = false;
+              spinBtn.classList.remove("is-busy");
+              spinBtn.removeAttribute("aria-busy");
               spinBtn.textContent = "Spin";
               closeResult();
               showOfferState(o.status);
@@ -862,6 +886,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           // Degrade gracefully: no claim, no discounted display; the user can retry.
           spun = spinning = false;
           spinBtn.disabled = false;
+          spinBtn.classList.remove("is-busy");
+          spinBtn.removeAttribute("aria-busy");
           spinBtn.textContent = "Spin";
           runBulbs(600);
           toast.error("Couldn't create your offer right now. Please try again.");
@@ -1148,6 +1174,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           <div id="cmWheel" role="img" aria-label="Discount wheel"></div>
         </div>
         <button className="cm-cta" id="cmSpinBtn" type="button">
+          <span className="cm-spin-ring" aria-hidden="true" />
           Spin
         </button>
       </section>
