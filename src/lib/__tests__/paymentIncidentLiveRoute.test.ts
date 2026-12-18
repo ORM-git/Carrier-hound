@@ -151,6 +151,28 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(h.capture.mock.calls[0][0]).toMatchObject({ distinctId: "user_live_1", event: "payment_failed", mode: "live" });
   });
 
+  it("records the incident even when analytics capture throws", async () => {
+    // The incident row is the record of a failed payment - the thing the owner reviews. Analytics is a billing fact
+    // that travels beside it, and a capture that throws must not be able to take the record with it. Asserting the
+    // response alone would not prove this: the row could be written and then lost to a throw before the reply.
+    const db = fakeAdmin(matchedOrder);
+    h.capture.mockImplementationOnce(() => {
+      throw new Error("posthog unreachable");
+    });
+    await callLive(db, failedPayment()).catch(() => undefined);
+
+    expect(h.recordFailedEvent).toHaveBeenCalledTimes(1);
+    expect(h.recordFailedEvent.mock.calls[0][0]).toMatchObject({
+      source: "razorpay_payment_incident",
+      eventId: "payment.failed:pay_LIVE1",
+    });
+    // The receipt is NOT written, and that is a gap rather than the property this test is about: the capture sits
+    // before the receipt upsert, so a throw skips it and Razorpay's retry re-runs the incident path. The row is keyed
+    // by the payment, so the retry refreshes one row rather than creating a second - the record survives, the dedupe
+    // does not. Pinned as it is so the day it changes is a decision rather than a surprise.
+    expect(db.ops.filter((o) => o.op !== "select" && o.table === "webhook_events")).toEqual([]);
+  });
+
   it("a replay of the same event id returns alreadyProcessed and records the incident once", async () => {
     const db = fakeAdmin(matchedOrder);
     const first = await callLive(db, failedPayment());
