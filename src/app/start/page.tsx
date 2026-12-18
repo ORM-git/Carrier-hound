@@ -21,9 +21,10 @@ import { phCapture } from "@/lib/analytics/posthog";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { getProAccessStatus } from "@/lib/billing/subscription";
+import { AUTH_READ_TIMEOUT_MS, getProAccessStatus } from "@/lib/billing/subscription";
 import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
+import { hardNavigate } from "@/lib/navigation/hardNavigate";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -56,6 +57,35 @@ function safeReturnPath(raw: string | null): string {
  */
 const START_DEADLINE_MS = 15000;
 
+/**
+ * The plan read's own bound, so the chain decides instead of handing over to the deadline.
+ *
+ * Measured 18 Dec 2026 on his phone: three deadline firings in one session, every one of them at stage "plan" - the
+ * subscriptions read never resolved, while /api/account/status had already answered. The read is a browser-side
+ * Supabase call with its own 10s timeout and three attempts behind it, which is longer than the whole page's budget.
+ * Six seconds - the same 5s bound the subscription module already puts on an auth read, plus one - keeps the worst
+ * case (status ~2.3s + 6s) well inside the 15s deadline, so the page makes the routing decision rather than the
+ * fallback making it for them.
+ */
+const PLAN_READ_TIMEOUT_MS = AUTH_READ_TIMEOUT_MS + 1000;
+
+/**
+ * Resolve to `fallback` when `p` has not settled inside `ms`. The pattern AUTH_READ_TIMEOUT_MS already uses, and the
+ * same shape: the timer and the clear sit in one function scope with a try/finally, so the lifecycle guard can pair
+ * them - a clear inside a `.finally()` callback is in a different scope and reads as a leaked timer.
+ */
+async function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  try {
+    return await Promise.race([p.catch(() => fallback), timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export default function StartPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("checking");
@@ -65,9 +95,11 @@ export default function StartPage() {
   // Read-and-clear on the first render, before the effect decides anything: the callback's marker must not survive
   // whatever this page concludes, or the next door arrival in this tab would silently skip the chooser.
   const [justSignedUp] = useState(() => consumeJustSignedUp());
-  // Set when the deadline has sent the reader somewhere. A ref, not a closure variable: a late answer must lose to the
+  // Set when the deadline has taken over the screen. A ref, not a closure variable: a late answer must lose to the
   // deadline even if the effect ran more than once, and a closure local only guards its own run.
   const settledRef = useRef(false);
+  // The deadline's screen. Rendered, not navigated to: see the deadline handler below.
+  const [stalled, setStalled] = useState<{ kind: "slow" | "loop"; stage: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -128,8 +160,26 @@ export default function StartPage() {
         // The user id is already in hand from the session above. getProAccessStatus(userId) skips its own auth reads
         // entirely when given one - it otherwise calls getSession and getUser again, two more round trips on a page
         // that is already the slowest step in every sign-in.
-        const plan = await getProAccessStatus(data?.session?.user?.id);
+        const plan = await within(getProAccessStatus(data?.session?.user?.id), PLAN_READ_TIMEOUT_MS, null);
         if (cancelled) return;
+        if (plan === null) {
+          // The plan read did not answer inside its bound. That is not evidence about the reader, so it takes the same
+          // decision a failed status read takes: the chooser, except on the Jobs path, where the feed's own gate
+          // decides. Sending a paying reader to "Sign up" because a read was slow would be the page inventing an answer.
+          phCapture("start_plan_read_timeout", {});
+          if (isJobsPath(returnTo)) {
+            // A hard navigation, not go(): the plan read timing out is the client already misbehaving, and the soft
+            // navigation is the one that stranded him - router.replace does not commit until the RSC payload arrives,
+            // so on the same stalled network it would hand the reader to the deadline at 15s anyway. This way his case
+            // ends at ~6s with a document that is loading.
+            settledRef.current = true;
+            setPhase("complete");
+            hardNavigate(returnTo);
+          } else if (!settledRef.current) {
+            setPhase("choose");
+          }
+          return;
+        }
         if (plan?.isPro) {
           setPhase("complete");
           go(`/onboarding?next=${encodeURIComponent(returnTo)}`);
@@ -160,8 +210,11 @@ export default function StartPage() {
       } catch {
         if (!cancelled && !settledRef.current) {
           if (isJobsPath(returnTo)) {
+            // Same rule as the plan-read timeout above: a thrown read is the client misbehaving, so the reader leaves
+            // by a hard navigation rather than by one that may never commit.
+            settledRef.current = true;
             setPhase("complete");
-            router.replace(returnTo);
+            hardNavigate(returnTo);
           } else {
             setPhase("choose");
           }
@@ -199,9 +252,14 @@ export default function StartPage() {
         // is most likely to invert into a refusal - "we cannot prove it is not a loop, so do not route" - which would
         // trap exactly the reader the deadline exists to release. A test makes storage throw to hold it.
       }
+      // No navigation on this path, and that is the fix rather than a detail. router.replace only commits once the
+      // destination's RSC payload arrives, so on a stalled network it does not fail and does not time out: it leaves
+      // the reader on this page with no timer, no control and no way out. Measured 18 Dec 2026: three deadlines in one
+      // session, no $pageleave, no $pageview and no new document for seven minutes. A rendered screen cannot dead-end -
+      // it has a button, and the button replaces the document.
       if (secondPass) {
-        console.warn(`[Start] second deadline in this tab at stage "${stage}"; sending to the login door instead of the destination`);
-        router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+        console.warn(`[Start] second deadline in this tab at stage "${stage}"; offering the login door instead of the destination`);
+        setStalled({ kind: "loop", stage });
         return;
       }
       // The console line above is the only other record of this, and nothing collects console.warn - the global
@@ -210,13 +268,8 @@ export default function StartPage() {
       // stage only - no duration, no ids, no destination, because a destination can carry a job id. phCapture is
       // consent-gated at the source, so this cannot fire for a reader who has not accepted.
       phCapture("start_deadline_exceeded", { stage });
-      console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; sending the reader on`);
-      if (isJobsPath(returnTo)) {
-        setPhase("complete");
-        router.replace(returnTo);
-      } else {
-        setPhase("choose");
-      }
+      console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; offering a way on`);
+      setStalled({ kind: "slow", stage });
     });
     return () => {
       cancelled = true;
@@ -234,6 +287,60 @@ export default function StartPage() {
   // (about two seconds on the live build, measured 17 Dec 2026), which is worse than the false copy it replaced.
   // The label is the same one, and it asserts nothing about the reader in either state.
   const inFlight = <AppLoadScreen label="One moment" detail="Checking where you left off." />;
+  // The deadline's screen. It replaces the navigation the deadline used to attempt: a reader who is here can act, and
+  // every way out of it is a hard navigation, because the soft one is exactly what left them stranded.
+  if (stalled) {
+    const signIn = `/login?returnTo=${encodeURIComponent(nextPath)}`;
+    const leave = (url: string, action: "continue" | "signin") => {
+      phCapture("start_fallback_action", { action, stage: stalled.stage });
+      hardNavigate(url);
+    };
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
+        <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
+          <h1 className="text-lg font-bold text-zinc-900">
+            {stalled.kind === "loop" ? "We couldn't confirm your account" : "This is taking longer than usual"}
+          </h1>
+          <p className="text-sm leading-relaxed text-zinc-600">
+            {stalled.kind === "loop"
+              ? "Your session may have expired. Sign in again and we'll pick up where you left off."
+              : "We couldn't finish checking your account. You can carry on to where you were going, or sign in again."}
+          </p>
+          <div className="flex flex-col gap-2 pt-1">
+            {stalled.kind === "loop" ? (
+              <button
+                type="button"
+                data-testid="start-signin"
+                onClick={() => leave(signIn, "signin")}
+                className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
+              >
+                Sign in again
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  data-testid="start-continue"
+                  onClick={() => leave(nextPath, "continue")}
+                  className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
+                >
+                  Continue
+                </button>
+                <button
+                  type="button"
+                  data-testid="start-signin"
+                  onClick={() => leave(signIn, "signin")}
+                  className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 hover:text-zinc-900 transition"
+                >
+                  Sign in again
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
   if (phase === "checking") return inFlight;
   if (phase === "complete") return inFlight;
 

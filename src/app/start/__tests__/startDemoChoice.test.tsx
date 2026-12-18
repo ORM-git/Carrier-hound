@@ -23,7 +23,10 @@ vi.mock("@/lib/supabase/client", () => ({
     },
   }),
 }));
-vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: billing.isPro }) }));
+vi.mock("@/lib/billing/subscription", () => ({
+  AUTH_READ_TIMEOUT_MS: 5000,
+  getProAccessStatus: async () => ({ isPro: billing.isPro }),
+}));
 
 import StartPage from "@/app/start/page";
 

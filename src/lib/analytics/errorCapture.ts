@@ -54,6 +54,17 @@ export function reportClientError(error: unknown, route?: string): void {
     if (seen.size >= MAX_SIGNATURES) return;
     seen.add(signature);
     phCapture("$exception", {
+      // PostHog's ingestion rejects a client `$exception` that has no `$exception_list` ("serde error: missing field
+      // `$exception_list`"), which is why every client error this module sent was dropped at the door. One entry, in
+      // the shape the SDK sends: type and value, marked handled because it came from our handler rather than from the
+      // SDK's own instrumentation. No stacktrace object: we deliberately never send frames.
+      $exception_list: [
+        {
+          type: name,
+          value: message,
+          mechanism: { handled: true, synthetic: false },
+        },
+      ],
       error_name: name,
       error_message: message,
       frame_count: frameCountOf(err.stack),

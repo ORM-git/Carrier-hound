@@ -51,7 +51,10 @@ beforeEach(() => {
   facade.internalSessionIsInternal.mockResolvedValue(false);
   delete (navigator as any).connection;
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", "/");
+});
 
 describe("readiness", () => {
   it("sends app_ready once for the route the reader ended up on, after the page is interactive", async () => {
@@ -144,5 +147,28 @@ describe("connection type on the pageview", () => {
     expect(pv.length).toBeGreaterThan(0);
     expect("connection_type" in pv[0][1]).toBe(false);
     expect(effectiveConnectionType()).toBeNull();
+  });
+});
+
+describe("$pathname on the pageview", () => {
+  it("names the route on its own, so a path filter cannot read zero while the URL carries a query", async () => {
+    // The demo carries its state in the query, so this is the shape a path-filtered funnel misses.
+    window.history.replaceState(null, "", "/demo?category=ai&phase=tour");
+    mocks.nav.pathname = "/demo";
+    render(<PostHogProvider />);
+    await flush();
+    const pv = captures("$pageview");
+    expect(pv.length).toBeGreaterThan(0);
+    expect(pv[0][1].$current_url).toBe("http://localhost:3000/demo?category=ai&phase=tour");
+    expect(pv[0][1].$pathname).toBe("/demo");
+  });
+
+  it("names the route on a query-less page too, rather than leaving the property off", async () => {
+    mocks.nav.pathname = "/demo";
+    render(<PostHogProvider />);
+    await flush();
+    const pv = captures("$pageview");
+    expect(pv.length).toBeGreaterThan(0);
+    expect(pv[0][1].$pathname).toBe("/demo");
   });
 });

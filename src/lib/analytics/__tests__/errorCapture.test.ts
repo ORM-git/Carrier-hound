@@ -26,7 +26,16 @@ describe("client errors reach PostHog once per signature", () => {
     expect(capture).toHaveBeenCalledTimes(1);
     const [event, props] = capture.mock.calls[0];
     expect(event).toBe("$exception");
-    expect(props).toEqual({ error_name: "TypeError", error_message: "x is not a function", frame_count: 3, route: "/" });
+    expect(props).toEqual({
+      // The field PostHog requires; without it the whole event is rejected at ingestion.
+      $exception_list: [
+        { type: "TypeError", value: "x is not a function", mechanism: { handled: true, synthetic: false } },
+      ],
+      error_name: "TypeError",
+      error_message: "x is not a function",
+      frame_count: 3,
+      route: "/",
+    });
     expect(JSON.stringify(props)).not.toContain("at fn0");
   });
 

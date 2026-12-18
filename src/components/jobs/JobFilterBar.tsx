@@ -25,7 +25,7 @@ import {
   RotateCcw,
   Sparkles,
 } from "lucide-react";
-import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import JobFunctionPicker, { type CategoryTier } from "@/components/jobs/JobFunctionPicker";
 import { filtersLocked } from "@/lib/jobs/filterLock";
 import { categoryPickLabel } from "@/lib/jobs/jobFunctions";
 import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
@@ -97,6 +97,8 @@ interface JobFilterBarProps {
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
    */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  /** The reader's tier as the page resolved it, carried onto category_selected so the funnel can split the step. */
+  categoryTier?: CategoryTier;
 }
 
 // Format multi-select label with (+N) extra count
@@ -127,6 +129,7 @@ export default function JobFilterBar({
   planUnknown = false,
   onLockedFilterTap,
   savedDisplay,
+  categoryTier,
 }: JobFilterBarProps) {
   // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
   // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
@@ -527,6 +530,7 @@ export default function JobFilterBar({
                     value={draftFilters.category}
                     onChange={(v) => setDraftFilters((prev) => ({ ...prev, category: v }))}
                     idPrefix="bar-job-function"
+                    tier={categoryTier}
                   />
 
                   {/* Footer */}
