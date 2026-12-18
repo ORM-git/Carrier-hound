@@ -627,6 +627,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(anonymousTiming, `anonymous header: ${anonymousTiming}`).toMatch(/^total;dur=\d+$/);
     });
 
+    it("stage marks are off by default and name the real waits when the flag is on", async () => {
+      // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
+      // find the rest is invisible from outside. These marks are that breakdown, behind a flag so nothing changes for
+      // anyone who has not asked for them. The numbers are elapsed time measured at both ends, never computed.
+      delete process.env.RECOMMENDED_STAGE_MARKS;
+      const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      const offTiming = off.headers.get("Server-Timing") || "";
+      expect(offTiming, `flag off must stay one coarse total: ${offTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(offTiming).not.toContain("prebuilder");
+      expect(offTiming).not.toContain("rung");
+
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      try {
+        const on = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const onTiming = on.headers.get("Server-Timing") || "";
+        expect(onTiming).toContain("prebuilder;dur=");
+        expect(onTiming, `flag on must name the rungs: ${onTiming}`).toMatch(/rung1;dur=\d+/);
+        // A rung is either answered or abandoned, and the two are named differently on purpose: a read the budget
+        // gave up on and a read that answered slowly look identical in a duration and are different bugs.
+        expect(onTiming).toMatch(/rung1(settled|abandoned);dur=0/);
+        expect(onTiming.startsWith("total;dur=")).toBe(true);
+      } finally {
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
+    it("numbers the rungs consecutively, so a breakdown does not look like rungs were skipped", async () => {
+      // Refused on #2746: the counter was the number of marks starting with "rung" plus one, and every rung pushes two
+      // marks, so five rungs read rung1, rung3, rung5, rung7, rung9. The old case only ever looked at rung1, which is
+      // exactly why it passed. This one walks more than one rung and asserts the numbers are 1..n with no gaps.
+      const hook = Symbol.for("careermonke.queryBudgetRace");
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      // Every rung gives up, so the ladder keeps walking: that is the only way to see more than one number.
+      (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
+      try {
+        const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const timing = res.headers.get("Server-Timing") || "";
+        const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
+        expect(rungs.length, `expected more than one rung to run: ${timing}`).toBeGreaterThan(1);
+        expect(rungs).toEqual(rungs.map((_, i) => i + 1));
+        // The outcome markers use the same numbers, so the two marks of a rung pair up.
+        const markers = [...timing.matchAll(/rung(\d+)(?:settled|abandoned);dur=0/g)].map((m) => Number(m[1]));
+        expect(markers).toEqual(rungs);
+      } finally {
+        delete (globalThis as any)[hook];
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
     it("thenable-only pool builder (real PostgrestBuilder shape: .then, no .catch) does not break the watchdog", async () => {
       // Regression (QA, 6 Dec): buildPoolQuery returns a raw PostgrestBuilder, a thenable with only
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.
