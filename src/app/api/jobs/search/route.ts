@@ -37,6 +37,7 @@ import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/obs
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -238,6 +239,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let preloadedAnswers: { row: any; resumeProfile?: any } | undefined;
     let userLocations: string[] = [];
     let userSalaryCurrency: string | undefined;
+    // The floor's currency needs the saved value even when it is USD, and the country for when there is no saved value
+    // at all (18 Dec). userSalaryCurrency above drops USD on purpose, because it is a display override.
+    let userSalaryCurrencyRaw: string | undefined;
+    let userCountryCode: string | undefined;
     let userEligibilityPref = true;
 
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
@@ -252,7 +257,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // and they used to run one after another: entitlement, then preferences, then the resume inside the answers
           // builder. Running them together is the whole of this change. The search query itself stays where it is,
           // because its shape depends on the reader (eligibility, currency, salary floor, countries).
-          const prefsSelect = "locations, eligibility_filter, salary_currency, roles, experience_level, "
+          const prefsSelect = "locations, eligibility_filter, salary_currency, country_code, roles, experience_level, "
             + "remote_preference, employment_types, categories, min_salary"
             + (preferredSkillsRankingOn(cfEnv) ? ", preferred_skills" : "");
           const step2On = isOnboardingStep2EnabledServer(cfEnv);
@@ -291,6 +296,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             userSalaryCurrency = (prefs.salary_currency && prefs.salary_currency.trim().toUpperCase() !== "USD")
               ? prefs.salary_currency.trim().toUpperCase()
               : undefined;
+            userSalaryCurrencyRaw = (prefs.salary_currency || "").trim().toUpperCase() || undefined;
+            userCountryCode = (prefs.country_code || "").trim().toUpperCase() || undefined;
             userEligibilityPref = prefs.eligibility_filter !== false;
           }
         }
@@ -1050,12 +1057,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // Salary Min filter (only where salary exists). The threshold is converted to USD-yearly first, because the number
     // the user chose carries their own currency (Preferences target salary) and comparing an INR target as if it were
-    // USD let almost every rupee row through. A request without salaryMinCurrency keeps the old behaviour exactly.
+    // USD let almost every rupee row through. A request that names no currency reads the profile's, then its country's,
+    // then USD - see resolveFloorCurrency.
     if (filterBar.salaryMin) {
       if (hasServiceKey) {
         const minVal = parseInt(filterBar.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          const minUsdYearly = salaryMinToUsdYearly(minVal, (searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency")));
+          // What the request said, then what the profile saved, then the profile's country, then USD (18 Dec): a
+          // profile with a floor and no currency used to reach here as null and be read as dollars, which is the case
+          // #1477 exists for.
+          const floorCurrency = resolveFloorCurrency({
+            requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
+            saved: userSalaryCurrencyRaw,
+            countryCode: userCountryCode,
+          });
+          const minUsdYearly = salaryMinToUsdYearly(minVal, floorCurrency);
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
