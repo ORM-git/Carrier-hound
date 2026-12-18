@@ -206,7 +206,7 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
-  it("the choice auto-opens on every pricing visit, not once per session", async () => {
+  it("the choice auto-opens once per session, not on every pricing visit", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
@@ -224,8 +224,11 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
-    // Owner, 17 Dec 2026: the drawer opens on every pricing visit, a repeat one included.
-    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    // Owner, 18 Dec 2026 (live walk, 7 of 7 visits in one session, dismissed each time): once per session. It was
+    // every visit from 17 Dec, and a sheet that covers the plan selector on every arrival is what swallowed the tap
+    // on Buy Monthly. A second load in the same session leaves it closed; the page's own "Try your luck" still opens.
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(sessionStorage.getItem("cm_offer_autosheet")).toBe("1");
   });
 
   it("does not open over an open checkout, and opens on the next visit once the checkout closes", async () => {
@@ -1019,5 +1022,78 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("could not load your discount");
     expect(localStorage.getItem("cm_offer_v1")).toBeNull();
+  });
+});
+
+describe("the offer sheets when they are closed", () => {
+  // Live walk, 18 Dec: three aria-modal dialogs sat off-screen with their buttons still focusable, and a
+  // full-viewport scrim existed on every load behind the auto-opened sheet.
+  let root: Root | null = null;
+  let container: HTMLElement;
+
+  beforeEach(async () => {
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
+    mockAuth.session = { user: { id: "fixture-user" } };
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
+    vi.stubGlobal("matchMedia", vi.fn(() => reducedMotion));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const sheet = (id: string) => container.querySelector(`#${id}`)!;
+
+  it("a closed sheet is out of the tab order and out of the accessibility tree", async () => {
+    const wheel = sheet("cmWheelSheet");
+    expect(wheel.className).not.toContain("show");
+    expect(wheel.hasAttribute("inert")).toBe(true);
+    expect(wheel.getAttribute("aria-hidden")).toBe("true");
+    expect(wheel.hasAttribute("aria-modal")).toBe(false);
+    // Its controls are still in the DOM, which is why inert is what keeps them out of the tab order.
+    expect(wheel.querySelectorAll("button").length).toBeGreaterThan(0);
+  });
+
+  it("an open sheet is modal, and stops being so when it closes", async () => {
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    const choice = sheet("cmChoiceSheet");
+    expect(choice.className).toContain("show");
+    expect(choice.getAttribute("aria-modal")).toBe("true");
+    expect(choice.hasAttribute("inert")).toBe(false);
+    expect(choice.hasAttribute("aria-hidden")).toBe(false);
+
+    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    expect(choice.className).not.toContain("show");
+    expect(choice.hasAttribute("inert")).toBe(true);
+    expect(choice.hasAttribute("aria-modal")).toBe(false);
+  });
+
+  it("the scrim follows the sheets instead of outliving them", async () => {
+    const scrim = sheet("cmScrim");
+    expect(scrim.className).not.toContain("show");
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(scrim.className).toContain("show");
+    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    // A scrim with nothing on it is a full-viewport blocker: this is the shape that swallowed Buy Monthly.
+    expect(scrim.className).not.toContain("show");
+    expect(getComputedStyle(scrim).pointerEvents).not.toBe("auto");
   });
 });

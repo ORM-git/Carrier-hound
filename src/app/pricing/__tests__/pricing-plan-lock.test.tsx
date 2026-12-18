@@ -7,6 +7,10 @@ import { createRoot, type Root } from "react-dom/client";
 
 // Plan-lock UI (owner decision 4 Dec): own weekly -> Weekly disabled, Monthly/Quarterly "Upgrade";
 // own monthly -> Weekly+Monthly disabled, Quarterly "Upgrade"; own quarterly -> all disabled.
+// Owner, 18 Dec 2026 (live walk on a Pro account): the lock disabled the buttons but every one of them still read
+// "Buy <plan>", so a subscriber was shown three live-looking buy buttons and no card saying which plan was theirs.
+// The card now names the plan the reader is on and the button under it says so; a lower plan reads "Included in your
+// plan" instead of inviting a purchase that cannot happen.
 const mockHandleProCheckout = vi.fn();
 const mockOpenSubscription = vi.fn();
 vi.mock("@/lib/billing/checkout", () => ({
@@ -70,11 +74,15 @@ describe("plan-lock UI", () => {
     });
   };
   const btn = (id: string) => container.querySelector<HTMLButtonElement>(`button[data-plan-code="${id}"]`)!;
+  /** The card the "Your current plan" badge sits in, by plan id. */
+  const currentBadge = () =>
+    container.querySelector('[data-testid="pricing-current-plan"]')?.closest("[data-plan-card]")?.getAttribute("data-plan-card") ?? null;
 
   it("owns weekly: Weekly disabled, Monthly and Quarterly show Upgrade", async () => {
     await mount("weekly");
     expect(btn("weekly").disabled).toBe(true);
-    expect(btn("weekly").textContent).toBe("Buy Weekly");
+    expect(btn("weekly").textContent).toBe("Your current plan");
+    expect(currentBadge()).toBe("weekly");
     expect(btn("monthly").disabled).toBe(false);
     expect(btn("monthly").textContent).toBe("Upgrade");
     expect(btn("quarterly").disabled).toBe(false);
@@ -84,20 +92,28 @@ describe("plan-lock UI", () => {
   it("owns monthly: Weekly and Monthly disabled, Quarterly shows Upgrade", async () => {
     await mount("monthly");
     expect(btn("weekly").disabled).toBe(true);
+    // A plan below the one the reader owns cannot be bought, and the card must not pretend otherwise.
+    expect(btn("weekly").textContent).toBe("Included in your plan");
     expect(btn("monthly").disabled).toBe(true);
+    expect(btn("monthly").textContent).toBe("Your current plan");
+    expect(currentBadge()).toBe("monthly");
     expect(btn("quarterly").disabled).toBe(false);
     expect(btn("quarterly").textContent).toBe("Upgrade");
   });
 
-  it("owns quarterly: all three disabled", async () => {
+  it("owns quarterly: all three disabled, and only the owned card is named", async () => {
     await mount("quarterly");
     expect(btn("weekly").disabled).toBe(true);
     expect(btn("monthly").disabled).toBe(true);
     expect(btn("quarterly").disabled).toBe(true);
+    expect(btn("quarterly").textContent).toBe("Your current plan");
+    expect(currentBadge()).toBe("quarterly");
+    expect(container.querySelectorAll('[data-testid="pricing-current-plan"]')).toHaveLength(1);
   });
 
-  it("owns nothing: all buttons buyable with normal labels", async () => {
+  it("owns nothing: all buttons buyable with normal labels, and no card claims to be current", async () => {
     await mount(null);
+    expect(container.querySelector('[data-testid="pricing-current-plan"]')).toBeNull();
     expect(btn("weekly").disabled).toBe(false);
     expect(btn("weekly").textContent).toBe("Buy Weekly");
     expect(btn("monthly").textContent).toBe("Buy Monthly");

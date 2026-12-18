@@ -711,6 +711,10 @@ async function middlewareImpl(request: NextRequest) {
   if (isAdminRouteOrApi(gatePath)) {
     const { hasValidSession, isVerifiedAdmin, signedOutNonAllowedUser } = await verifyAuthenticatedRequest(request);
     if (!hasValidSession || !isVerifiedAdmin || signedOutNonAllowedUser) {
+      /* Left as it was (18 Dec 2026): the admin access matrix asserts a 403 for /admin pages and /api/admin/**, and that
+         is a security contract. A bare 403 is less pretty than the styled 404 every other bad route renders, but
+         changing what a security test asserts for a cosmetic gain is not a trade worth making here. The question is
+         recorded in the PR body and can be decided on its own. */
       return NextResponse.json(
         { error: "Forbidden: Admin access only." },
         { status: 403 }

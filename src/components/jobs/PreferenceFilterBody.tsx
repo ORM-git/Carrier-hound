@@ -196,15 +196,20 @@ export function PreferenceLockedField({
 }) {
   return (
     <div className="cm-vf-field">
-      <div className="cm-vf-label">{label}</div>
+      {/* Live walk, 18 Dec: the sheet says "Tap any of them to see the plans", and only the small Pro pill was a
+          button - the row's own label did nothing. The label and the pill are one control now, so a tap anywhere on
+          the row does what the sentence promises. */}
       <button
         type="button"
         onClick={() => onLockedFilterTap?.(label)}
         aria-label={`${label}: Pro feature`}
-        className="flex w-full items-center gap-2 text-left text-[13px] text-[#94A3B8] cursor-pointer min-h-[44px]"
+        className="flex w-full items-center justify-between gap-2 text-left cursor-pointer min-h-[44px]"
       >
-        <Lock className="w-3.5 h-3.5 shrink-0" />
-        <span>Pro</span>
+        <span className="cm-vf-label">{label}</span>
+        <span className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+          <Lock className="w-3.5 h-3.5 shrink-0" />
+          <span>Pro</span>
+        </span>
       </button>
     </div>
   );

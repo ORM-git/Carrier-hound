@@ -77,10 +77,15 @@ describe("the consent the server receives follows the checkbox", () => {
 // scripts/test-auth-presentation.ts). What was missing is the reason: a disabled button says nothing, so the same
 // sentence the handler already uses is shown next to the checkbox as soon as the tick is the only thing missing.
 describe("the reason the button cannot be pressed yet", () => {
-  it("says nothing on an empty form", async () => {
+  /* Owner, 18 Dec 2026 (live walk at 390): the button was disabled with nothing on screen saying why. The old rule
+     here - say nothing until both fields are filled - left the state a reader actually lands in unexplained, so the
+     reason is shown for as long as it is the reason. */
+  it("states the reason on an empty form, because the button is disabled there too", async () => {
     render(<Signup />);
     await screen.findByTestId("signup-terms-checkbox");
-    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+    const hint = screen.getByTestId("signup-terms-hint");
+    expect(hint.textContent).toContain("Please tick the box");
+    expect(screen.getByRole("button", { name: /create account/i }).getAttribute("aria-describedby")).toBe("signup-terms-hint");
   });
 
   it("appears once the form is filled and the box is still unticked, and goes when it is ticked", async () => {
@@ -96,11 +101,12 @@ describe("the reason the button cannot be pressed yet", () => {
     expect((screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("waits for both fields, not just one", async () => {
+  it("does not depend on the fields being filled", async () => {
     render(<Signup />);
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "reader@example.test" } });
-    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
+    // One field in: still the same reason, and still on screen.
     expect(await screen.findByTestId("signup-terms-hint")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
+    expect(screen.getByTestId("signup-terms-hint")).toBeTruthy();
   });
 });
