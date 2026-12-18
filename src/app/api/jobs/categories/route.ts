@@ -77,7 +77,19 @@ export async function GET(request: Request) {
   const cache = (globalThis as any).caches?.default as
     | { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, res: Response) => Promise<void> }
     | undefined;
-  const cacheKey = new Request(url.toString(), { method: "GET" });
+  /* 18 Dec: the key used to be the request URL, so any parameter the route does not read - a cache-buster, a
+     tracking parameter an ad adds, a trailing slash's worth of variation - made a separate entry and the cold count
+     was paid again. That is precisely backwards for this cache: the traffic it exists to protect is the traffic
+     that arrives from a link with tracking on it. The key is now the two normalised values the route actually
+     reads and nothing else. If anything else is ever added to what this route reads, it belongs in the key in the
+     same commit - a key narrower than the answer serves one request's answer to another. */
+  const cacheKey = new Request(
+    new URL(
+      `/api/jobs/categories?countryCode=${encodeURIComponent(countryCode ?? "")}&jobType=${encodeURIComponent(jobType ?? "")}`,
+      url.origin,
+    ).toString(),
+    { method: "GET" },
+  );
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
