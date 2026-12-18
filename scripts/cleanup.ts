@@ -510,7 +510,10 @@ export async function runJobCleanup(
         const totals = summary.reduce((acc, row) => ({
           rows: acc.rows + row.rows, unseen: acc.unseen + row.unseen, maxAge: acc.maxAge + row.maxAge, expiresAt: acc.expiresAt + row.expiresAt,
         }), { rows: 0, unseen: 0, maxAge: 0, expiresAt: 0 });
-        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at.`);
+        // The preserved count is printed beside the expiring one on purpose. A run that keeps 252,730 open board jobs
+        // should say so: on 18 Dec the dry run reported 322,286 expiring and never mentioned the class it was not
+        // protecting, so the number read as "this much is dead" when most of it was alive.
+        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`);
         console.log(`   ${'source'.padEnd(28)} ${'rows'.padStart(7)} ${'unseen'.padStart(8)} ${'max-age'.padStart(8)} ${'expires'.padStart(8)}`);
         for (const row of summary.slice(0, 40)) {
           console.log(`   ${row.source.slice(0, 28).padEnd(28)} ${String(row.rows).padStart(7)} ${String(row.unseen).padStart(8)} ${String(row.maxAge).padStart(8)} ${String(row.expiresAt).padStart(8)}`);
