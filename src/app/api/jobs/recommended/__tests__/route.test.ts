@@ -627,6 +627,32 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(anonymousTiming, `anonymous header: ${anonymousTiming}`).toMatch(/^total;dur=\d+$/);
     });
 
+    it("stage marks are off by default and name the real waits when the flag is on", async () => {
+      // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
+      // find the rest is invisible from outside. These marks are that breakdown, behind a flag so nothing changes for
+      // anyone who has not asked for them. The numbers are elapsed time measured at both ends, never computed.
+      delete process.env.RECOMMENDED_STAGE_MARKS;
+      const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      const offTiming = off.headers.get("Server-Timing") || "";
+      expect(offTiming, `flag off must stay one coarse total: ${offTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(offTiming).not.toContain("prebuilder");
+      expect(offTiming).not.toContain("rung");
+
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      try {
+        const on = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const onTiming = on.headers.get("Server-Timing") || "";
+        expect(onTiming).toContain("prebuilder;dur=");
+        expect(onTiming, `flag on must name the rungs: ${onTiming}`).toMatch(/rung1;dur=\d+/);
+        // A rung is either answered or abandoned, and the two are named differently on purpose: a read the budget
+        // gave up on and a read that answered slowly look identical in a duration and are different bugs.
+        expect(onTiming).toMatch(/rung1(settled|abandoned);dur=0/);
+        expect(onTiming.startsWith("total;dur=")).toBe(true);
+      } finally {
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
     it("thenable-only pool builder (real PostgrestBuilder shape: .then, no .catch) does not break the watchdog", async () => {
       // Regression (QA, 6 Dec): buildPoolQuery returns a raw PostgrestBuilder, a thenable with only
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.

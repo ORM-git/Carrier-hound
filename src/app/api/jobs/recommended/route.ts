@@ -1443,8 +1443,24 @@ async function getHandler(
      * The unresolved-identity path keeps the single `total` mark, because for that reader it is the whole handler
      * and other things already read it.
      */
+    //
+    // 18 Dec (owner): stage marks for the DEGRADED shape, which is an anonymous request - exactly the reader the
+    // resolved-reader gate above excludes. Off by default: RECOMMENDED_STAGE_MARKS=1 turns them on and nothing else
+    // changes. Every value is a real elapsed time measured with Date.now() at the two ends; none is derived.
+    const stageMarksOn = getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) === "1";
+    const stageMarks: string[] = [];
+    const markStage = (name: string, fromMs: number) => {
+      if (stageMarksOn) stageMarks.push(`${name};dur=${Math.round(Date.now() - fromMs)}`);
+    };
+    // From the handler's first line to the builder: everything the request spent before the pool work starts, which
+    // is where a session read and any client construction live. Real elapsed, measured at both ends.
+    markStage("prebuilder", handlerStart);
     const timingHeaderValue = (builderMs: number) =>
-      timingReader ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ") : `total;dur=${Math.round(builderMs)}`;
+      timingReader
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ")
+        : stageMarksOn
+          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks].join(", ")
+          : `total;dur=${Math.round(builderMs)}`;
     let poolDegraded = false;
     // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
     // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
@@ -1509,13 +1525,22 @@ async function getHandler(
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
+      const askedAt = Date.now();
       const query = Promise.resolve(q);
       query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-      return await raceWithBudget(
+      const outcome = await raceWithBudget(
         query.then((result: any) => ({ kind: "ok" as const, result })),
         budget,
         { kind: "timeout" } as const,
       );
+      // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
+      // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
+      if (stageMarksOn) {
+        const rungNo = stageMarks.filter((m) => m.startsWith("rung")).length + 1;
+        stageMarks.push(`rung${rungNo};dur=${Date.now() - askedAt}`);
+        stageMarks.push(`rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : "settled"};dur=0`);
+      }
+      return outcome;
     };
     // The read that decides whether the list goes on, behind the same seam as the page-number tail (ladderTailRead),
     // so a test can make exactly this read not answer. A rejection is a read that did not answer - never a 500 and
