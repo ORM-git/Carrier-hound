@@ -28,6 +28,7 @@ import {
 import JobFunctionPicker, { type CategoryTier } from "@/components/jobs/JobFunctionPicker";
 import { filtersLocked } from "@/lib/jobs/filterLock";
 import { categoryPickLabel } from "@/lib/jobs/jobFunctions";
+import { salaryFloorLadder } from "@/lib/jobs/filterValueLabels";
 import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import {
   DATE_POSTED_FILTER_LABELS,
@@ -99,6 +100,11 @@ interface JobFilterBarProps {
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
   /** The reader's tier as the page resolved it, carried onto category_selected so the funnel can split the step. */
   categoryTier?: CategoryTier;
+  /**
+   * The currency the salary floor is read in, resolved by the page (request, then profile, then country, then USD).
+   * Owner-reported 18 Dec 2026: an INR profile was shown a USD slider and the number was sent as dollars.
+   */
+  salaryCurrency?: string | null;
 }
 
 // Format multi-select label with (+N) extra count
@@ -130,10 +136,13 @@ export default function JobFilterBar({
   onLockedFilterTap,
   savedDisplay,
   categoryTier,
+  salaryCurrency,
 }: JobFilterBarProps) {
   // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
   // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
+  // One ladder for the slider, the chip and the aria text, so the range a reader sees is the range they can pick in.
+  const salaryLadder = salaryFloorLadder(salaryCurrency);
   // `tourAnchor` marks the one locked chip the tour points at. The filters step used to anchor on the All Filters
   // BUTTON, and a free reader never gets that button - the lock replaces it with this chip - so the step silently
   // dropped out at desktop width while the phone, whose Filters button is never locked, kept five steps. Owner, 14 Dec:
@@ -1059,14 +1068,14 @@ export default function JobFilterBar({
               type="button"
               onClick={() => handleOpenPopover("salaryMin")}
               aria-expanded={activePopover === "salaryMin"}
-              aria-label={`Min Salary filter: ${filters.salaryMin ? `${parseInt(String(filters.salaryMin), 10) / 1000}k+` : "All"}`}
+              aria-label={`Min Salary filter: ${filters.salaryMin ? salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "") : "All"}`}
               className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                 filters.salaryMin
                   ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                   : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
               }`}
             >
-              <span className="whitespace-nowrap">{filters.salaryMin ? salaryFloorLabel(filters.salaryMin, null).replace("/year", "") : "Min Salary"}</span>
+              <span className="whitespace-nowrap">{filters.salaryMin ? salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "") : "Min Salary"}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
             </button>
 
@@ -1091,7 +1100,7 @@ export default function JobFilterBar({
                 <div className="space-y-2 px-1">
                   <div className="flex items-center justify-between">
                     <span className="text-[13px] text-[#0F172A]">
-                      {draftFilters.salaryMin ? salaryFloorLabel(draftFilters.salaryMin, null) : "Any salary"}
+                      {draftFilters.salaryMin ? salaryFloorLabel(draftFilters.salaryMin, salaryCurrency) : "Any salary"}
                     </span>
                     <div className="inline-flex items-center gap-2 text-[13px] text-[#0F172A]">
                       Open to all
@@ -1100,7 +1109,7 @@ export default function JobFilterBar({
                         role="switch"
                         aria-checked={!draftFilters.salaryMin}
                         aria-label="Open to all salaries"
-                        onClick={() => setDraftFilters((prev) => ({ ...prev, salaryMin: prev.salaryMin ? "" : "50000" }))}
+                        onClick={() => setDraftFilters((prev) => ({ ...prev, salaryMin: prev.salaryMin ? "" : String(salaryLadder.step * 5) }))}
                         className={`w-10 h-[22px] rounded-full transition-colors relative cursor-pointer ${!draftFilters.salaryMin ? "bg-[#2563EB]" : "bg-[#CBD5E1]"}`}
                       >
                         <span className={`block w-[18px] h-[18px] rounded-full bg-white shadow-xs transition-transform ${!draftFilters.salaryMin ? "translate-x-[20px]" : "translate-x-[2px]"}`} />
@@ -1109,12 +1118,12 @@ export default function JobFilterBar({
                   </div>
                   <input
                     type="range"
-                    min={0}
-                    max={250000}
-                    step={10000}
+                    min={salaryLadder.min}
+                    max={salaryLadder.max}
+                    step={salaryLadder.step}
                     value={Number(draftFilters.salaryMin) || 0}
                     aria-label="Minimum annual salary"
-                    aria-valuetext={draftFilters.salaryMin ? `$${Number(draftFilters.salaryMin) / 1000}k or more per year` : "Any salary"}
+                    aria-valuetext={draftFilters.salaryMin ? `${salaryFloorLabel(draftFilters.salaryMin, salaryCurrency).replace("/year", "")} or more per year` : "Any salary"}
                     onChange={(e) => {
                       const v = Number(e.target.value);
                       setDraftFilters((prev) => ({ ...prev, salaryMin: v > 0 ? String(v) : "" }));
@@ -1123,7 +1132,7 @@ export default function JobFilterBar({
                   />
                   <div className="flex justify-between text-[11px] text-[#64748B]" aria-hidden="true">
                     <span>Any</span>
-                    <span>$250k+</span>
+                    <span>{salaryLadder.topLabel}</span>
                   </div>
                 </div>
 
