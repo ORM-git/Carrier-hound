@@ -1582,7 +1582,14 @@ async function getHandler(
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
       const paramsSignature = Array.from(searchParams.entries())
-        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb")
+        // `cursor` belongs here with `page`: a cursor selects a page out of the pool, it never shapes the pool.
+        // No cursor reaches the cached read - readStrictPool() takes none - and every cursor-shaped read in this
+        // route (readStrictContinuation, the rung reads, the tail read) runs BELOW the pool write, so none of them
+        // can fill this entry either. A cursor read moved above the write would break that, and this key would have
+        // to change with it.
+        // Leaving the cursor in the key rebuilt the same 1,000-row pool for every page after the first - measured
+        // 18 Dec: page 2 1675ms and page 3 2698ms, both full pool misses.
+        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb" && k !== "cursor")
         .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
         .map(([k, v]) => `${k}=${v}`)
         .join("&");

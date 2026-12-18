@@ -4877,6 +4877,68 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     expect(poolReadsOnHit).toEqual([]);
   }, 30000);
 
+  // Keeper, 18 Dec: the cursor exclusion has to be bound by a test, or the property the change exists for is
+  // unasserted - deleting `k !== "cursor"` left every test in this block green. These two are that binding: one for the
+  // change (a cursor request is the same pool, not a second one) and one for the invariant that makes it safe (the
+  // cached read takes no cursor at all, and the cursor-shaped reads run below the write).
+  it("two requests that differ only in their cursor fill one pool entry, not two", async () => {
+    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const firstBody = await first.json();
+    expect(first.status).toBe(200);
+    expect(typeof firstBody.nextCursor).toBe("string");
+    if (poolPuts().length !== 1) throw new Error(`expected page 1 to fill the pool cache, got ${poolPuts().length}: ${JSON.stringify(poolPuts())}`);
+
+    // The same filters, the same page, the same size - only the cursor differs. Before the exclusion this was a full
+    // pool miss and a second entry holding the same 1,000 rows (measured live 18 Dec: page 2 1675ms, page 3 2698ms).
+    const second = await recommendedRoute(
+      req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`, TOKEN)
+    );
+    expect(second.status).toBe(200);
+    await second.json();
+    expect(second.headers.get("Server-Timing")).toContain('desc="hit"');
+    if (poolPuts().length !== 1) {
+      throw new Error(`the cursor request wrote a second pool entry, so the key still carries the cursor: ${JSON.stringify(poolPuts())}`);
+    }
+  }, 30000);
+
+  // The invariant, asserted rather than assumed. If a tail cursor were threaded into the pool read, a cold cursor
+  // request would fill the entry with the rows below its anchor - and the next reader with the same filters would be
+  // served that slice as the pool, which is the one failure this cache must never have.
+  it("the pool read runs without the cursor, so a cold cursor request fills the whole pool", async () => {
+    const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    const firstBody = await first.json();
+    expect(typeof firstBody.nextCursor).toBe("string");
+    const pageOneEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
+    expect(pageOneEntry, `page 1 wrote a pool entry; wrote: ${[...store.keys()].join(" | ")}`).toBeTruthy();
+    const pageOneIds: string[] = JSON.parse(await (await store.get(pageOneEntry!)!).text()).map((r: any) => r.id);
+    expect(pageOneIds.length).toBeGreaterThan(25);
+
+    // Cold cache, so the cursor request has to read the pool itself rather than hit the entry above.
+    store.clear();
+    puts.length = 0;
+    const before = state.reads.length;
+    const second = await recommendedRoute(
+      req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`, TOKEN)
+    );
+    expect(second.status).toBe(200);
+    await second.json();
+
+    // The pool read is the first jobs read the request issues; the cursor's own reads (the continuation and the rung
+    // reads) come after it, which is what the comment in the key states and what keeps the exclusion safe.
+    const jobsReads = state.reads.slice(before).filter((r) => r.table.startsWith("jobs"));
+    expect(jobsReads.length).toBeGreaterThan(0);
+    const keyset = (r: { clauses: string[] }) => r.clauses.filter((c) => /posted_at\.(lt|gt)|id\.(lt|gt)/.test(c));
+    if (keyset(jobsReads[0]).length > 0) {
+      throw new Error(`the pool read carried a keyset predicate, so the cursor reached the cached read: ${JSON.stringify(jobsReads)}`);
+    }
+
+    // And the entry it wrote is the pool, not the slice below the anchor.
+    const cursorEntry = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
+    expect(cursorEntry, `the cold cursor request filled a pool entry; wrote: ${[...store.keys()].join(" | ")}`).toBeTruthy();
+    const cursorIds: string[] = JSON.parse(await (await store.get(cursorEntry!)!).text()).map((r: any) => r.id);
+    expect(cursorIds).toEqual(pageOneIds);
+  }, 30000);
+
   // Owner, 15 Dec: the first page is the mobile bounce. Measured live on 1d8a8a5dc, the same request with the
   // exclusion dropped is a poolcache hit in 4-6ms against a 1,009ms miss, and the reader's own request - which always
   // carries an excluded skill - was paying the miss every time because `excludedSkillKeys.length === 0` was part of the
