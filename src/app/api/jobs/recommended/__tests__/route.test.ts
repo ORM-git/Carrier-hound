@@ -2067,6 +2067,47 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a first continuation read that failed and a retry that answered reports two reads, not one", async () => {
+      // A floor assertion cannot see a missing increment: with the retry's count gone, this page reports reads=1,rounds=0
+      // - a wrong number rather than an unchecked one. So this case fails the FIRST strict continuation read through the
+      // harness's own failure seam, lets the retry answer, and pins the equality instead of a floor.
+      const prev = process.env.TIER_CONTINUATION_ENABLED;
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      const prevFailWhen = state.failWhen;
+      let failedOnce = false;
+      // The keyset read is the only jobs read carrying `and(posted_at.eq.` (route.ts:1154); the plain tail clause has no
+      // second segment. Failing exactly one of them is what makes the retry run and nothing else change.
+      state.failWhen = (table: string, _cols: string, query: { clauses: string[] }) => {
+        if (table !== "jobs" && table !== "jobs_public") return false;
+        if (!query.clauses.some((c) => c.includes("and(posted_at.eq."))) return false;
+        if (failedOnce) return false;
+        failedOnce = true;
+        return true;
+      };
+      try {
+        const cursor = await signFeedTailCursor(
+          { at: new Date().toISOString(), id: "00000000-0000-4000-8000-000000000002" },
+          process.env.SUPABASE_SERVICE_ROLE_KEY || null,
+        );
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=3&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        );
+        expect(failedOnce, "the seam must have failed one keyset read").toBe(true);
+        const timing = res.headers.get("Server-Timing") || "";
+        const mark = timing.match(/continuation;dur=\d+;desc="reads=(\d+),rounds=(\d+)"/);
+        expect(mark, `cursor page header: ${timing}`).toBeTruthy();
+        const reads = Number(mark![1]);
+        const rounds = Number(mark![2]);
+        // One read that failed, one retry that answered, and one per backfill round. Equality, because a floor is what
+        // let the retry's missing increment pass in the first place.
+        expect(reads, `header: ${timing}`).toBe(2 + rounds);
+      } finally {
+        state.failWhen = prevFailWhen;
+        if (prev === undefined) delete process.env.TIER_CONTINUATION_ENABLED;
+        else process.env.TIER_CONTINUATION_ENABLED = prev;
+      }
+    }, 25000);
+
     it("the continuation mark counts the cap backfill rounds, not just the time", async () => {
       // The duration alone cannot explain itself. Live, 18 Dec, the same cursor cost 1035ms at pageSize 5, 365ms at 10
       // and 1062ms at 25 against 4ms stripped - not per-row work, and not a fixed bound: a variable number of serial
