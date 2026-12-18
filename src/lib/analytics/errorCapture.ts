@@ -69,18 +69,25 @@ export function resetErrorCapture(): void {
   seen.clear();
 }
 
+/** Uncaught errors and unhandled rejections, named at module scope so the pairing is visible to the lifecycle guard. */
+const onWindowError = (event: ErrorEvent) => reportClientError(event.error ?? { message: event.message });
+const onUnhandledRejection = (event: PromiseRejectionEvent) => reportClientError(event.reason);
+
 /**
- * Listen for uncaught errors and unhandled rejections. Called once from the client entry.
- * Returns the uninstall function so a test can take the listeners back off.
+ * Take the two listeners back off. Installed once at client boot and never torn down in the app - the page ending is
+ * the teardown - but kept as a real function rather than a closure so the add/remove pair is one the lifecycle guard can
+ * see, and so a test can undo the install.
  */
+export function uninstallErrorCapture(): void {
+  if (typeof window === "undefined") return;
+  window.removeEventListener("error", onWindowError);
+  window.removeEventListener("unhandledrejection", onUnhandledRejection);
+}
+
+/** Listen for uncaught errors and unhandled rejections. Called once from the client entry. */
 export function installErrorCapture(): () => void {
-  if (typeof window === "undefined") return () => {};
-  const onError = (event: ErrorEvent) => reportClientError(event.error ?? { message: event.message });
-  const onRejection = (event: PromiseRejectionEvent) => reportClientError(event.reason);
-  window.addEventListener("error", onError);
-  window.addEventListener("unhandledrejection", onRejection);
-  return () => {
-    window.removeEventListener("error", onError);
-    window.removeEventListener("unhandledrejection", onRejection);
-  };
+  if (typeof window === "undefined") return uninstallErrorCapture;
+  window.addEventListener("error", onWindowError);
+  window.addEventListener("unhandledrejection", onUnhandledRejection);
+  return uninstallErrorCapture;
 }

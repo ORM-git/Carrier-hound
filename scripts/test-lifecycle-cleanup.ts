@@ -143,6 +143,13 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
       "Cleared by the same returned stop(); firing it aborts the boot's two requests and is the intended end of a stalled boot rather than a leak. Listed separately from the quiet timer so a third unpaired timer in this module is still caught - the scanner pairs clears by same-scope AST text and does not follow a returned closure.",
   },
   {
+    file: "src/lib/analytics/errorCapture.ts",
+    kind: "eventListener",
+    snippetMatch: "window.addEventListener",
+    reason:
+      "Installed once at client boot from sentry.client.config.ts, beside the Sentry loader, and never torn down in the app: the page ending is the teardown. uninstallErrorCapture() removes both listeners by the same named handlers, and it exists so a test can undo the install - the scanner pairs clears by same-scope AST text, and the removals are in that exported function rather than in the install scope it reads.",
+  },
+  {
     file: "src/lib/billing/subscription.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener",

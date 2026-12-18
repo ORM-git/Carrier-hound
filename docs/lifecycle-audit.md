@@ -137,6 +137,7 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 | `src/lib/api/sharedRateLimit.ts` | Per-call `setTimeout` race timer | `clearTimeout(timeout)` | CLEAN |
 | `src/lib/api/stats.ts` | `useLiveStats` `setInterval` | `clearInterval(interval)` + `mounted` flag | CLEAN |
 | `src/lib/billing/subscription.ts` | Module-level `window.addEventListener` x5 (`careermonke_*`, `focus`, `popstate`) | Allowlisted intentional app-lifetime singleton cache invalidators | ALLOWLISTED |
+| `src/lib/analytics/errorCapture.ts` | `window.addEventListener("error"` and `("unhandledrejection"` | Allowlisted: installed once at client boot from `sentry.client.config.ts`, never torn down in the app (the page ending is the teardown); `uninstallErrorCapture()` removes both by the same named handlers for tests | ALLOWLISTED |
 | `src/lib/companies/logoResolver.ts` | Per-fetch `setTimeout` abort timer | `clearTimeout(timer)` in `finally` | CLEAN |
 | `src/lib/early-access/gmail.ts` | `parentSignal.addEventListener("abort", ..., { once: true })`; `setTimeout` | `removeEventListener` + `clearTimeout` in `finally` | CLEAN |
 | `src/lib/health/dbHealth.ts` | Per-probe `setTimeout` abort timer | `clearTimeout(timer)` in `finally` | CLEAN |
