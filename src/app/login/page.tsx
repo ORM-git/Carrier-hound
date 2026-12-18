@@ -11,7 +11,7 @@ import { consumeSessionLost } from "@/lib/auth/sessionLoss";
 import { onboardingRedirectFor, resolvePostAuthDestination } from "@/lib/auth/onboarding";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { getSiteUrl } from "@/lib/siteUrl";
-import { validateEmail, friendlyAuthError } from "@/lib/auth/passwordAuth";
+import { validateEmail, friendlyAuthError, ACCOUNT_MISSING_MESSAGE } from "@/lib/auth/passwordAuth";
 import PasswordInput from "@/components/auth/PasswordInput";
 import "@/styles/sora-local.css";
 import "@/styles/auth-sheet.css";
@@ -38,6 +38,26 @@ function GoogleIcon() {
       />
     </svg>
   );
+}
+
+/**
+ * True only when the server says the address has no account. An unknown answer (a rate limit, a failed lookup, a
+ * malformed address) is not "no account": it stays false here so the page keeps its generic message rather than
+ * telling a real reader their account does not exist.
+ */
+async function accountDoesNotExist(email: string): Promise<boolean> {
+  try {
+    const res = await fetch("/api/auth/account-exists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    });
+    if (!res.ok) return false;
+    const body = await res.json().catch(() => null);
+    return body?.exists === false;
+  } catch {
+    return false;
+  }
 }
 
 export default function LoginPage() {
@@ -153,6 +173,19 @@ export default function LoginPage() {
       const supabase = createClient();
       const { error: signInError } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
       if (signInError) {
+        // Owner, 18 Dec (mam's list item 3): a reader who signed up with Google types a password, is told it is
+        // wrong, and has no way forward. Only AFTER a failed attempt - never before one - ask whether the address
+        // has an account at all, and say so when it does not. Every other failure keeps the one generic message,
+        // and the wrong-password message on a verified address stays exactly as it was.
+        const code = String((signInError as { code?: string }).code ?? "");
+        const message = String(signInError.message ?? "").toLowerCase();
+        const credentialFailure = code === "invalid_credentials" || message.includes("invalid login credentials");
+        if (credentialFailure && (await accountDoesNotExist(cleanEmail))) {
+          setError(ACCOUNT_MISSING_MESSAGE);
+          setSigninFailed(true);
+          setLoading(false);
+          return;
+        }
         setError(friendlyAuthError(signInError, "signin"));
         setSigninFailed(true);
         setLoading(false);
