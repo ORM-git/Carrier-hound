@@ -30,6 +30,7 @@ import {
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
 } from "@/lib/checklist/sharedCacheContract";
 import { resolveFeedEntitlement } from "@/lib/jobs/feedEntitlement";
+import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
@@ -342,7 +343,7 @@ async function getHandler(
     };
     // Long enough for a warm read, short enough that a stalled one cannot hold the feed. Decoration reads (display
     // answers, preferences, resume profile) simply arrive empty; entitlement fails closed.
-    const PREPOOL_READ_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_PREPOOL_BUDGET_MS", cfEnv) || "1500", 10) || 1500);
+    const PREPOOL_READ_BUDGET_MS = prepoolReadBudgetMs(cfEnv);
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
