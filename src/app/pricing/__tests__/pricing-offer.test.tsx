@@ -22,6 +22,8 @@ vi.mock("@/lib/supabase/client", () => ({
     from: (...a: any[]) => mockFrom(...a),
   }),
 }));
+const mockCapture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics/posthog", () => ({ phCapture: (...a: any[]) => mockCapture(...a) }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: false }) }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
@@ -86,6 +88,44 @@ describe("pricing offer + mobile per-day design", () => {
       vi.advanceTimersByTime(500);
     });
   };
+
+  it("records the offer shown and the spin click, so an absent wheel and an ignored wheel differ", async () => {
+    // The offer had no analytics at all while every other surface on this page had some. Without these two events the
+    // 5-17 Dec rage cluster could only be described, not measured.
+    const events: Array<{ name: string; props: any }> = [];
+    vi.mocked(mockCapture).mockImplementation((name: string, props: any) => {
+      events.push({ name, props });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    expect(events.filter((e) => e.name === "pricing_offer_shown")).toHaveLength(1);
+    expect(events.find((e) => e.name === "pricing_offer_shown")!.props.surface).toBe("choice");
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
+    await act(async () => {
+      spinBtn.click();
+    });
+    const clicks = events.filter((e) => e.name === "pricing_spin_clicked");
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].props.repeat).toBe(false);
+    // A second click after the spin is the rage click, and it is counted as one. A click while the button is
+    // disabled does not fire at all, which is why the cluster's clicks landed on the wheel behind it.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    await act(async () => {
+      spinBtn.click();
+    });
+    const after = events.filter((e) => e.name === "pricing_spin_clicked");
+    expect(after).toHaveLength(2);
+    expect(after[1].props.repeat).toBe(true);
+  });
 
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
