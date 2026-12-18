@@ -26,6 +26,7 @@ import { formatWholeNumber } from "@/lib/formatWholeNumber";
 const TailorResumeModal = dynamic(() => import("@/components/resume/TailorResumeModal"), { ssr: false });
 const CoverLetterModal = dynamic(() => import("@/components/resume/CoverLetterModal"), { ssr: false });
 import { addApplicationToTracker, getTrackedApplications, removeApplicationFromTracker } from "@/lib/tracker/storage";
+import { phCapture } from "@/lib/analytics/posthog";
 import CompanyLogo from "@/components/CompanyLogo";
 import { toast } from "react-toastify";
 import { useLiveStats } from "@/lib/api/stats";
@@ -103,6 +104,8 @@ export default function TopTenCompatibleJobs({
     if (isSaved) {
       await removeApplicationFromTracker(job.id);
       setSavedJobIds((prev) => prev.filter((id) => id !== job.id));
+      // After the write resolved, and with the branch as the answer to "was it saved before this click".
+      phCapture("job_unsaved", { jobId: job.id, surface: "top_ten", was_saved: true });
       toast.info("Removed from tracker.");
     } else {
       await addApplicationToTracker({
@@ -116,6 +119,7 @@ export default function TopTenCompatibleJobs({
         compMasked: job.comp_masked === true,
       });
       setSavedJobIds((prev) => [...prev, job.id]);
+      phCapture("job_saved", { jobId: job.id, surface: "top_ten", was_saved: false });
       toast.success("Saved to your pipeline tracker!");
     }
   };
