@@ -127,6 +127,19 @@ describe("pricing offer + mobile per-day design", () => {
     expect(after[1].props.repeat).toBe(true);
   });
 
+  it("keeps the back link above the drawer's scrim, so the overlay cannot swallow it", async () => {
+    // The scrim is fixed inset-0 at z-9000 with pointer-events auto, and it covered this link: a click at the link's own
+    // coordinates hit the scrim and nothing happened, signed in and signed out, until the drawer was closed.
+    //
+    // jsdom does no hit-testing, so the assertion here is the property that makes the link reachable - a stacking
+    // position above the scrim - and the hit-test itself was verified in a browser before this shipped:
+    // elementFromPoint at the link centre returned DIV.cm-scrim.show before, A|pricing-back-to-jobs after, and
+    // still returned the scrim at the Buy button, so the overlay keeps blocking what it exists to block.
+    const link = container.querySelector('[data-testid="pricing-back-to-jobs"]')!;
+    expect(link.className).toContain("z-[9001]");
+    expect(link.className).toContain("relative");
+  });
+
   it("the spin button reads as working, not as a dead control, for the whole 5.4s", async () => {
     // Ten people across ten sessions and twenty-two rage clicks, 5-17 Dec: the only visible change on click was the
     // label, and the clicks landed on the wheel behind a disabled button. The wait has to look like a wait.
