@@ -47,12 +47,13 @@ function safeReturnPath(raw: string | null): string {
 /**
  * How long the check may take before the reader is let through.
  *
- * Five seconds, not thirty. This page sits between every sign-in and the product and says "one moment", so the reader
- * is watching it with no other information; a screen that says one moment for thirty has already lied. The destination
- * page knows how to be slow, and its own gate decides what to show - which is the same gate a reader who never passed
- * through here meets, so the fallback is not a special path.
+ * Fifteen seconds, from a measurement rather than by analogy: four signed-in runs on a clean Mac cleared this screen in
+ * 3 to 10 seconds cold, with /api/account/status answering 200 in about 2.3s. A deadline below that band would fire on
+ * healthy traffic and send readers onward before the routing decision was ever made - which, with an onboarding branch,
+ * means skipping onboarding on a page that was merely slow. A deadline that fires on healthy traffic is worse than no
+ * deadline at all; this one only catches the case that never resolves.
  */
-const START_DEADLINE_MS = 5000;
+const START_DEADLINE_MS = 15000;
 
 export default function StartPage() {
   const router = useRouter();
@@ -123,7 +124,10 @@ export default function StartPage() {
         // Asking it to "Sign up" again would send a paying reader back to the pricing page they just left. The
         // destination travels on, so they finish where they were going.
         stage = "plan";
-        const plan = await getProAccessStatus();
+        // The user id is already in hand from the session above. getProAccessStatus(userId) skips its own auth reads
+        // entirely when given one - it otherwise calls getSession and getUser again, two more round trips on a page
+        // that is already the slowest step in every sign-in.
+        const plan = await getProAccessStatus(data?.session?.user?.id);
         if (cancelled) return;
         if (plan?.isPro) {
           setPhase("complete");
@@ -172,9 +176,26 @@ export default function StartPage() {
       deadlineTimer = setTimeout(() => resolve("timeout"), START_DEADLINE_MS);
     });
     chain.then(() => {}).catch(() => {});
+    // One loop guard. If this page has already handed the reader on once and they are back here within the same tab,
+    // the destination is bouncing them back - a stale session that /jobs rejects and /login accepts would otherwise
+    // cycle through /start every fifteen seconds. The second time, go to the login door instead of the destination.
+    const DEADLINE_MARK = "cm_start_deadline_hit";
     deadline.then((outcome) => {
       if (outcome !== "timeout" || cancelled || settledRef.current) return;
       settledRef.current = true;
+      let secondPass = false;
+      try {
+        secondPass = window.sessionStorage.getItem(DEADLINE_MARK) === "1";
+        window.sessionStorage.setItem(DEADLINE_MARK, "1");
+      } catch {
+        // No storage: fall through with the ordinary destination. A loop is worse than a slow page, but an
+        // unreadable storage is not a reason to refuse to route the reader at all.
+      }
+      if (secondPass) {
+        console.warn(`[Start] second deadline in this tab at stage "${stage}"; sending to the login door instead of the destination`);
+        router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+        return;
+      }
       console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; sending the reader on`);
       if (isJobsPath(returnTo)) {
         setPhase("complete");

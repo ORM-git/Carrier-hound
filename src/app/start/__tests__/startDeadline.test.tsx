@@ -31,7 +31,8 @@ import StartPage from "@/app/start/page";
 
 void React;
 
-const DEADLINE = 5000;
+// Mirrors START_DEADLINE_MS in the page. Fifteen seconds, from the measured 3-10s band on a clean load.
+const DEADLINE = 15000;
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -102,5 +103,21 @@ describe("the /start deadline", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(DEADLINE + 1000); });
     // The chooser is up and the deadline did not move the reader off it.
     expect(nav.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("the deadline cannot become a loop", () => {
+  it("sends the reader to the login door on a second pass, not back to the destination", async () => {
+    // A stale session that /jobs rejects and /login accepts would otherwise cycle through this page every deadline.
+    billing.isPro = true;
+    billing.hang = true;
+    const first = render(<StartPage />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEADLINE + 100); });
+    expect(nav.replace).toHaveBeenLastCalledWith("/jobs");
+    first.unmount();
+    nav.replace.mockClear();
+    render(<StartPage />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEADLINE + 100); });
+    expect(nav.replace).toHaveBeenLastCalledWith("/login?returnTo=%2Fjobs");
   });
 });
