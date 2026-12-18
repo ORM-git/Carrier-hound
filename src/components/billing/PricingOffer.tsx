@@ -18,6 +18,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
 import { offerCountdown } from "@/lib/billing/offerCountdown";
 import { toast } from "react-toastify";
+import { phCapture } from "@/lib/analytics/posthog";
 
 const OFFER_CSS = `
   :root {
@@ -543,6 +544,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
       choiceSheet.classList.add("show");
+      // The offer had no analytics at all: every other surface on this page is instrumented and this one, the one the
+      // rage clicks are about, was not. Without it "the wheel was not there" and "the wheel was there and nobody
+      // touched it" are the same data point.
+      phCapture("pricing_offer_shown", { surface: "choice", offer: CONFIG.offer });
     }
     function closeChoice(keepLock: boolean) {
       choiceSheet.classList.remove("show");
@@ -761,11 +766,15 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     function spin() {
       if (lockedRef.current) return;
       if (spun) {
+        // A second click after the spin started is the behaviour the rage events record: the reader concluded the
+        // first one did nothing. Counted separately so it is visible without a heatmap.
+        phCapture("pricing_spin_clicked", { surface: "wheel", offer: CONFIG.offer, repeat: true });
         haptic.tap();
         openResult();
         return;
       }
       spun = spinning = true;
+      phCapture("pricing_spin_clicked", { surface: "wheel", offer: CONFIG.offer, repeat: false });
       haptic.tap(35);
       spinBtn.disabled = true;
       spinBtn.textContent = "Spinning…";
@@ -809,6 +818,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         haptic.success();
         openResult();
         confetti();
+        // The result is where the offer id exists, so it travels here rather than on the click.
+        phCapture("pricing_offer_shown", { surface: "result", offer: CONFIG.offer, offer_id: current?.offerId ?? null });
         spinBtn.disabled = false;
         spinBtn.textContent = "Claim my discount";
       }, 450);
