@@ -17,6 +17,7 @@
  * comes back to /settings, not to the feed.
  */
 
+import { phCapture } from "@/lib/analytics/posthog";
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
@@ -203,6 +204,12 @@ export default function StartPage() {
         router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
         return;
       }
+      // The console line above is the only other record of this, and nothing collects console.warn - the global
+      // reporter listens to `error` and `unhandledrejection`. So the deadline firing was unmeasurable, and the stage it
+      // names is the whole point: "the page hung" is not actionable, "the account-status read hung" is. One capture,
+      // stage only - no duration, no ids, no destination, because a destination can carry a job id. phCapture is
+      // consent-gated at the source, so this cannot fire for a reader who has not accepted.
+      phCapture("start_deadline_exceeded", { stage });
       console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; sending the reader on`);
       if (isJobsPath(returnTo)) {
         setPhase("complete");

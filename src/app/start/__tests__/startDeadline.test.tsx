@@ -23,6 +23,9 @@ vi.mock("@/lib/supabase/client", () => ({
     },
   }),
 }));
+const mockPhCapture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics/posthog", () => ({ phCapture: (...a: any[]) => mockPhCapture(...a) }));
+
 vi.mock("@/lib/billing/subscription", () => ({
   getProAccessStatus: async () => (billing.hang ? new Promise(() => {}) : { isPro: billing.isPro }),
 }));
@@ -37,6 +40,7 @@ const DEADLINE = 15000;
 beforeEach(() => {
   vi.useFakeTimers();
   nav.replace.mockClear();
+  mockPhCapture.mockClear();
   nav.push.mockClear();
   billing.isPro = false;
   billing.hang = false;
@@ -94,6 +98,32 @@ describe("the /start deadline", () => {
     expect(nav.replace.mock.calls.every((c) => c[0] === "/jobs")).toBe(true);
   });
 
+  it("records the stage the deadline interrupted, and nothing else about the reader", async () => {
+    // "The page hung" is not actionable; "the account-status read hung" is. The console line that used to be the only
+    // record is collected by nothing, so this is the signal that makes the hang measurable at all.
+    account.token = "token";
+    globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch; // /api/account/status never answers
+    render(<StartPage />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEADLINE);
+    });
+
+    expect(mockPhCapture).toHaveBeenCalledTimes(1);
+    const [name, props] = mockPhCapture.mock.calls[0];
+    expect(name).toBe("start_deadline_exceeded");
+    expect(props.stage).toBe("account-status");
+    // Stage only: no destination, no ids, no duration. A destination can carry a job id.
+    expect(Object.keys(props)).toEqual(["stage"]);
+  });
+
+  it("records nothing when the check answers in time", async () => {
+    render(<StartPage />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(mockPhCapture.mock.calls.filter((c) => c[0] === "start_deadline_exceeded")).toHaveLength(0);
+  });
+
   it("does not fire the deadline on a check that answers quickly", async () => {
     billing.isPro = false;
     window.history.replaceState({}, "", "/start?next=%2Fsettings");
@@ -116,6 +146,7 @@ describe("the deadline cannot become a loop", () => {
     expect(nav.replace).toHaveBeenLastCalledWith("/jobs");
     first.unmount();
     nav.replace.mockClear();
+  mockPhCapture.mockClear();
     render(<StartPage />);
     await act(async () => { await vi.advanceTimersByTimeAsync(DEADLINE + 100); });
     expect(nav.replace).toHaveBeenLastCalledWith("/login?returnTo=%2Fjobs");
