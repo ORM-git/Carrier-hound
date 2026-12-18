@@ -5,7 +5,9 @@
  * "% off expires" bar, the "Spin to unlock your personal plan!" sheet and the "You won a
  * discount" sheet, ported from the owner's HTML. His markup, styles and behavior are kept
  * as-is: brand lime/deep-navy wheel with dark labels on lime slices, segments [10,30,15,25,20,40],
- * no dismiss before the spin, "40% off" win text, "Applied automatically to every plan".
+ * the wheel and the win sheet as he specified them, "40% off" win text, "Applied automatically to every plan".
+ * The wheel was not dismissible before the spin until 18 Dec: that was the implementation, not his design, and it
+ * trapped a reader who asked to see the wheel and then changed their mind (see dismissWheel).
  *
  * Money boundary: the discount is UI/state only. CONFIG.checkoutUrl stays null and
  * nothing here touches plan prices, Razorpay amounts or the payment server. The monthly
@@ -17,6 +19,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { PLAN_PRICING } from "@/config/plans";
 import { offerCountdown } from "@/lib/billing/offerCountdown";
+import { phCapture } from "@/lib/analytics/posthog";
 import { toast } from "react-toastify";
 
 const OFFER_CSS = `
@@ -244,6 +247,15 @@ const OFFER_CSS = `
   }
   #cmChoiceSheet .cm-close:hover { color: #fff; background: rgba(255,255,255,0.12); }
   #cmChoiceSheet .cm-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  /* Issue #1515 gave the entry choice three exits and left the wheel with none. Same visible exit here. */
+  #cmWheelSheet .cm-close {
+    position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0; border: 0; background: transparent; color: rgba(255,255,255,0.75);
+    cursor: pointer; border-radius: 999px;
+  }
+  #cmWheelSheet .cm-close:hover { color: #fff; background: rgba(255,255,255,0.12); }
+  #cmWheelSheet .cm-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .cm-choice-btns { display: grid; gap: 12px; margin: 24px 0 4px; }
   .cm-cta.ghost { background: transparent; color: var(--cm-wheel-text); box-shadow: inset 0 0 0 2px rgba(255,255,255,0.6); }
 
@@ -514,6 +526,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       scrim.classList.add("show");
       wheelSheet.classList.add("show");
       runBulbs(600);
+      phCapture("offer_shown", { surface: "wheel" });
     }
     // Only closes after the spin (via Claim, or when the offer expires)
     function closeWheel() {
@@ -523,6 +536,20 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
       clearInterval(bulbTimer);
+    }
+    /* 18 Dec: the wheel had no exit at all. `closeWheel` returns early unless the wheel has been spun, the scrim
+       had no handler for it, and Escape was wired to the entry choice only - so a reader who clicked "Try your
+       luck" and then changed their mind was locked out of the page with Spin as the only control. Dismissing does
+       not spend the offer: `spun`, the saved spin and the server's offer are all untouched, so the wheel is still
+       there on the next visit. */
+    function dismissWheel() {
+      if (spinning) return;
+      wheelSheet.classList.remove("show");
+      scrim.classList.remove("show");
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+      clearInterval(bulbTimer);
+      phCapture("offer_dismissed", { surface: "wheel" });
     }
     /* Entry choice: shown where the wheel used to auto-open. "Try your luck" opens the wheel exactly as before;
        "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
@@ -551,10 +578,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       document.body.style.overflow = "hidden";
       scrim.classList.add("show");
       choiceSheet.classList.add("show");
+      phCapture("offer_shown", { surface: "choice" });
     }
     function closeChoice(keepLock: boolean) {
       choiceSheet.classList.remove("show");
       if (keepLock) return;
+      phCapture("offer_dismissed", { surface: "choice" });
       scrim.classList.remove("show");
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
@@ -592,18 +621,31 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
        true even if the markup nests them later. */
     const choiceCloseBtn = $("cmChoiceClose");
     const onChoiceClose = () => closeChoice(false);
+    /* The wheel takes the same three exits as the entry choice (18 Dec). */
+    const wheelCloseBtn = $("cmWheelClose");
+    const onWheelClose = () => dismissWheel();
     const onScrimClick = (e: MouseEvent) => {
       if (e.target !== scrim) return;
+      if (wheelSheet.classList.contains("show")) {
+        dismissWheel();
+        return;
+      }
       if (!choiceSheet.classList.contains("show")) return;
       closeChoice(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (wheelSheet.classList.contains("show")) {
+        e.preventDefault();
+        dismissWheel();
+        return;
+      }
       if (!choiceSheet.classList.contains("show")) return;
       e.preventDefault();
       closeChoice(false);
     };
     choiceCloseBtn.addEventListener("click", onChoiceClose);
+    wheelCloseBtn?.addEventListener("click", onWheelClose);
     scrim.addEventListener("click", onScrimClick);
     document.addEventListener("keydown", onKeyDown);
 
@@ -774,6 +816,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         return;
       }
       spun = spinning = true;
+      phCapture("offer_spun", {});
       haptic.tap(35);
       spinBtn.disabled = true;
       spinBtn.textContent = "Spinning…";
@@ -1133,6 +1176,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </div>
       </section>
       <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle" hidden={offerLocked}>
+        <button className="cm-close" id="cmWheelClose" type="button" aria-label="Close">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+            <path d="M1 1 L13 13 M13 1 L1 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+          </svg>
+        </button>
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>
         </h2>
