@@ -63,6 +63,28 @@ describe("the Current filters strip names the category the reader picked", () =>
     expect(panel().queryByText("ai-ml")).toBeNull();
   });
 
+  it("the filter bar button and the Active chip name the category the same way the panel does", async () => {
+    // #2692 fixed the panel and left the two surfaces a reader actually taps and reads. Measured live on buildId
+    // ebedc785599c: the panel said "AI & Machine Learning" while the bar button and the Active chip both said "ai-ml".
+    // All three are asserted together, on one multi-word category, so a fix that lands in one place and misses the
+    // others cannot pass again.
+    await mount("/jobs?category=ai-ml");
+
+    const bar = screen.getByRole("button", { name: "Job category filter: AI & Machine Learning" });
+    expect(bar.textContent).toContain("AI & Machine Learning");
+    expect(bar.textContent).not.toContain("ai-ml");
+
+    // The Active chip: the category chip inside the active-filters row, which carries the same label and a remove
+    // control named after the raw value.
+    const chip = screen.getByLabelText("Remove category filter ai-ml").closest("span") as HTMLElement | null;
+    expect(chip).not.toBeNull();
+    expect(chip!.textContent).toContain("AI & Machine Learning");
+    expect(chip!.textContent).not.toContain("ai-ml");
+
+    expect(panel().getByText("AI & Machine Learning")).toBeTruthy();
+    expect(panel().queryByText("ai-ml")).toBeNull();
+  });
+
   it("a category that already had a label keeps it", async () => {
     await mount("/jobs?category=writing");
     expect(panel().getByText("Writing & Content Creation")).toBeTruthy();
