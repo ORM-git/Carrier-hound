@@ -171,6 +171,18 @@ const OFFER_CSS = `
   }
   .cm-cta:active { transform: scale(0.98); }
   .cm-cta:disabled { opacity: .6; cursor: default; transform: none; }
+  /* A disabled button whose only change is its label reads as a dead control, and the clicks land on the wheel behind
+     it. The spin takes 5.4s, so the wait has to look like a wait: a turning ring, a progress cursor, and aria-busy so
+     the state is not visual only. */
+  .cm-cta.is-busy { cursor: progress; opacity: 1; }
+  .cm-cta.is-busy::before {
+    content: ""; display: inline-block; vertical-align: -3px;
+    width: 15px; height: 15px; margin-right: 10px;
+    border: 2px solid rgba(11,11,11,0.25); border-top-color: var(--cm-cta-text);
+    border-radius: 50%; animation: cm-spin .7s linear infinite;
+  }
+  @keyframes cm-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .cm-cta.is-busy::before { animation-duration: 2.4s; } }
 
   #cmResultSheet {
     background: var(--cm-sheet);
@@ -777,6 +789,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       phCapture("pricing_spin_clicked", { surface: "wheel", offer: CONFIG.offer, repeat: false });
       haptic.tap(35);
       spinBtn.disabled = true;
+      spinBtn.classList.add("is-busy");
+      spinBtn.setAttribute("aria-busy", "true");
       spinBtn.textContent = "Spinning…";
       runBulbs(110);
 
@@ -821,6 +835,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         // The result is where the offer id exists, so it travels here rather than on the click.
         phCapture("pricing_offer_shown", { surface: "result", offer: CONFIG.offer, offer_id: current?.offerId ?? null });
         spinBtn.disabled = false;
+        spinBtn.classList.remove("is-busy");
+        spinBtn.removeAttribute("aria-busy");
         spinBtn.textContent = "Claim my discount";
       }, 450);
     };
@@ -851,6 +867,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             if (o && (o.status === "expired" || o.status === "used")) {
               spun = spinning = false;
               spinBtn.disabled = false;
+              spinBtn.classList.remove("is-busy");
+              spinBtn.removeAttribute("aria-busy");
               spinBtn.textContent = "Spin";
               closeResult();
               showOfferState(o.status);

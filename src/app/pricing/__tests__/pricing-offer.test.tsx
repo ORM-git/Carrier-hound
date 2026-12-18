@@ -127,6 +127,35 @@ describe("pricing offer + mobile per-day design", () => {
     expect(after[1].props.repeat).toBe(true);
   });
 
+  it("the spin button reads as working, not as a dead control, for the whole 5.4s", async () => {
+    // Ten people across ten sessions and twenty-two rage clicks, 5-17 Dec: the only visible change on click was the
+    // label, and the clicks landed on the wheel behind a disabled button. The wait has to look like a wait.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    const spinBtn = container.querySelector<HTMLButtonElement>("#cmSpinBtn")!;
+    await act(async () => {
+      spinBtn.click();
+    });
+    // Mid-spin: busy on the class, busy to a screen reader, and the label says what is happening.
+    expect(spinBtn.classList.contains("is-busy")).toBe(true);
+    expect(spinBtn.getAttribute("aria-busy")).toBe("true");
+    expect(spinBtn.textContent).toContain("Spinning");
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    // After the spin the control must be usable again, not stuck mid-wait.
+    expect(spinBtn.classList.contains("is-busy")).toBe(false);
+    expect(spinBtn.getAttribute("aria-busy")).toBeNull();
+  });
+  });
+
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
