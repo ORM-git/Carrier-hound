@@ -74,8 +74,33 @@ export function getPostHogKey(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_KEY || "").trim();
 }
 
+/**
+ * Where the SDK sends its requests.
+ *
+ * In a deployed build this is `/e`: a relative, SAME-ORIGIN path served by our own reverse proxy
+ * (src/app/e/[[...path]]/route.ts), which forwards to PostHog. Ad blockers hold lists of analytics domains and drop
+ * requests to them, and ad traffic carries more blockers than organic traffic - so routing through our own origin is
+ * the only one of the capture-loss causes we can fix.
+ *
+ * This overrides NEXT_PUBLIC_POSTHOG_HOST rather than falling back from it, deliberately. The variable is still set in
+ * the Pages Production environment to `https://us.i.posthog.com`, and a fallback would therefore never apply in
+ * production: we would merge it, believe the proxy was in use, and every event would still go to PostHog's domain. The
+ * variable is left in place and unused, because changing it means a whole-map PATCH that blanks sixteen secrets.
+ *
+ * Localhost keeps the old behaviour: there is no /e route in `next dev` and analytics is a no-op there without a key.
+ */
 export function getPostHogHost(): string {
-  return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
+  const configured = (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
+  if (typeof window !== "undefined" && window.location) {
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host.endsWith(".local")) {
+      return configured;
+    }
+    // Absolute same-origin rather than a bare "/e": the SDK builds request URLs from this value, and an absolute URL
+    // cannot be resolved against the wrong base by a caller that runs outside the document.
+    return `${window.location.origin}/e`;
+  }
+  return configured;
 }
 
 /**
