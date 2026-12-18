@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { X, ChevronDown, Plus, Search, Lock } from "lucide-react";
+import { X, Search, Lock } from "lucide-react";
 import { SUPPORTED_COUNTRIES } from "@/lib/countries";
 import type { CountryOptionWithCount } from "@/lib/jobs/countryCatalog";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
@@ -18,8 +18,15 @@ import "./phone-video-filters.css";
 import { focusSearchUnlessTouch } from "@/lib/ui/touchFocus";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { filtersLocked } from "@/lib/jobs/filterLock";
+import PreferenceFilterBody, {
+  PreferenceChoiceList,
+  PreferenceLockedField,
+  PreferencePickerField,
+  PreferenceTextList,
+  type PreferenceCard,
+  type PreferenceChip,
+} from "./PreferenceFilterBody";
 
-type Group = "category" | "basic" | "interests" | "company";
 type Picker = "countryCode" | "location" | "category" | "company";
 type ListKey = "excludedTitles" | "includedCompanies" | "excludedCompanies";
 const LIST_LABELS: Record<ListKey, string> = {
@@ -32,14 +39,6 @@ const LIST_CHIP: Record<ListKey, string> = {
   includedCompanies: "Company: ",
   excludedCompanies: "Not company: ",
 };
-const GROUPS: Array<[Group, string, string]> = [
-  // Owner, 14 Dec: category is the one filter a free reader keeps, so it is the first group on the sheet rather
-  // than a row below seven locks. A control the reader can use must not sit under the fold.
-  ["category", "Job category \u00b7 free", "Free on every plan"],
-  ["basic", "Basic Job Criteria", "Job type / Work model / Location / Level"],
-  ["interests", "Areas of Interests", ""],
-  ["company", "Company Insights", "Company search / Job source"],
-];
 const LABELS: Record<Picker, string> = {
   countryCode: "Country",
   location: "City or specific area",
@@ -99,20 +98,7 @@ export default function PhoneVideoFilters({
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // One locked row shape for every field the reader cannot use: same label it would have had, the same lock note the
   // company field already drew, and a tap that lands on the paywall instead of nothing.
-  const lockedField = (label: string) => (
-    <div className="cm-vf-field" key={label}>
-      <div className="cm-vf-label">{label}</div>
-      <button
-        type="button"
-        onClick={() => onLockedFilterTap?.(label)}
-        aria-label={`${label}: Pro feature`}
-        className="flex w-full items-center gap-2 text-left text-[13px] text-[#94A3B8] cursor-pointer min-h-[44px]"
-      >
-        <Lock className="w-3.5 h-3.5 shrink-0" />
-        <span>Pro</span>
-      </button>
-    </div>
-  );
+  const lockedField = (label: string) => <PreferenceLockedField label={label} onLockedFilterTap={onLockedFilterTap} />;
   const { present, exiting } = useSheetPresence(isOpen);
   // Owner flag (default off): when off the list params are never sent, so their controls are not shown.
   const listsEnabled = savedFeedConstraintsEnforced();
@@ -121,10 +107,6 @@ export default function PhoneVideoFilters({
   // neither offered Data). Called unconditionally, above the early return, or the hook order changes between renders.
   // Counted under the draft's own filters, so an option with nothing behind it never appears.
   const categoryCatalog = useCategoryCatalog({ countryCode: draft.countryCode, jobType: draft.jobType });
-  // Every group starts open (owner, 12 Dec: the lists must not be closed at all). This sheet is what a phone
-  // reader without saved preferences gets from the filter button, so it carries the same requirement as
-  // PreferencesSheet: nothing behind a tap, and the collapse control still folds a group away.
-  const [collapsed, setCollapsed] = useState<ReadonlySet<Group>>(() => new Set<Group>());
   const [picker, setPicker] = useState<Picker | null>(null);
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null),
@@ -142,7 +124,6 @@ export default function PhoneVideoFilters({
       excludedCompanies: filters.excludedCompanies ?? [],
       hidden: false,
     });
-    setCollapsed(new Set<Group>());
     setPicker(null);
     setQuery("");
     panel.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -199,26 +180,13 @@ export default function PhoneVideoFilters({
     title: string,
     options: Array<[string, string]>
   ) => (
-    <fieldset className="cm-vf-field">
-      <legend>
-        {title}
-        <button type="button" onClick={() => set(key, "")}>
-          Clear all
-        </button>
-      </legend>
-      <div className="cm-vf-options">
-        {options.map(([id, label]) => (
-          <label key={id}>
-            <input
-              type="checkbox"
-              checked={split(draft[key]).includes(id)}
-              onChange={() => toggle(key, id)}
-            />
-            {label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <PreferenceChoiceList
+      title={title}
+      options={options}
+      selected={split(draft[key])}
+      onToggle={(value) => toggle(key, value)}
+      onClear={() => set(key, "")}
+    />
   );
   const picked = (key: Picker) =>
     key === "countryCode"
@@ -229,66 +197,25 @@ export default function PhoneVideoFilters({
   // `bare` drops the field's own label: the job-category group already names itself in its header, and two labels
   // for one control on the first group a free reader sees reads as a stutter (owner, 14 Dec).
   const listField = (key: Picker, bare = false) => (
-    <div className="cm-vf-field">
-      {!bare && <div className="cm-vf-label">{LABELS[key]}</div>}
-      {draft[key] && (
-        <div className="cm-vf-tags">
-          <span className="cm-vf-tag">
-            {picked(key)}
-            <button type="button" aria-label={`Remove ${LABELS[key]}`} onClick={() => set(key, "")}>
-              <X size={12} />
-            </button>
-          </span>
-        </div>
-      )}
-      <button
-        className="cm-vf-add"
-        type="button"
-        data-picker-trigger={key}
-        onClick={() => launch(key)}
-      >
-        <Plus size={13} />
-        {draft[key] ? "Change" : "Add"}
-      </button>
-    </div>
+    <PreferencePickerField
+      label={LABELS[key]}
+      value={picked(key)}
+      hasValue={Boolean(draft[key])}
+      onClear={() => set(key, "")}
+      onLaunch={() => launch(key)}
+      triggerKey={key}
+      bare={bare}
+    />
   );
   const textList = (key: ListKey) => (
-    <div className="cm-vf-field">
-      <div className="cm-vf-label">{LIST_LABELS[key]}</div>
-      {!!draft[key]?.length && (
-        <div className="cm-vf-tags">
-          {draft[key]!.map((v) => (
-            <span className="cm-vf-tag" key={v}>
-              {v}
-              <button
-                type="button"
-                aria-label={`Remove ${LIST_LABELS[key]} ${v}`}
-                onClick={() => set(key, (draft[key] ?? []).filter((x) => x !== v))}
-              >
-                <X size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-      <form
-        className="cm-vf-inline-add"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const input = e.currentTarget.elements.namedItem("value") as HTMLInputElement;
-          set(key, normalizeTextList([...(draft[key] ?? []), input.value]));
-          input.value = "";
-        }}
-      >
-        <input name="value" aria-label={`Add ${LIST_LABELS[key]}`} maxLength={100} />
-        <button type="submit">
-          <Plus size={13} />
-          Add
-        </button>
-      </form>
-    </div>
+    <PreferenceTextList
+      label={LIST_LABELS[key]}
+      values={draft[key] ?? []}
+      onAdd={(raw) => set(key, normalizeTextList([...(draft[key] ?? []), raw]))}
+      onRemove={(value) => set(key, (draft[key] ?? []).filter((x) => x !== value))}
+    />
   );
-  const chips: Array<{ key: keyof JobFilterValues; value: string; label: string }> = [];
+  const chips: Array<PreferenceChip & { key: keyof JobFilterValues }> = [];
   for (const key of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
     for (const value of draft[key] ?? []) chips.push({ key, value, label: LIST_CHIP[key] + value });
   for (const key of [
@@ -392,6 +319,155 @@ export default function PhoneVideoFilters({
       : picker === "countryCode"
         ? countryChoices
         : [];
+  // The four cards, in the sheet's order. Same content, same order, same ids as before the body was extracted:
+  // the job category first because it is the one filter a free reader keeps (owner, 14 Dec).
+  const cards: PreferenceCard[] = [
+    {
+      id: "category",
+      title: "Job category \u00b7 free",
+      summary: "Free on every plan",
+      content: listField("category", true),
+    },
+    {
+      id: "basic",
+      title: "Basic Job Criteria",
+      summary: "Job type / Work model / Location / Level",
+      content: locked ? (
+        <>
+          {lockedField("Job type")}
+          {lockedField("Work model")}
+          {lockedField("Country")}
+          {lockedField("City or specific area")}
+          {lockedField("Experience level")}
+          {lockedField("Date posted")}
+          {listsEnabled && lockedField("Excluded title")}
+        </>
+      ) : (
+        <>
+          {choiceList("jobType", "Job type", [
+            ["full-time", "Full-time"],
+            ["contract", "Contract"],
+            ["part-time", "Part-time"],
+            ["internship", "Internship"],
+          ])}
+          {choiceList("workModel", "Work model", [
+            ["onsite", "Onsite"],
+            ["hybrid", "Hybrid"],
+            ["remote", "Remote"],
+          ])}
+          {listField("countryCode")}
+          {listField("location")}
+          {choiceList(
+            "level",
+            "Experience level",
+            CANONICAL_EXPERIENCE_LEVELS.map((l) => [
+              l,
+              EXPERIENCE_LEVEL_LABELS[l],
+            ])
+          )}
+          <fieldset className="cm-vf-field">
+            <legend>
+              Date posted
+              <button type="button" onClick={() => set("datePosted", "")}>
+                Clear all
+              </button>
+            </legend>
+            <div className="cm-vf-options">
+              {[
+                ["24h", "Past 24 hours"],
+                ["3d", "Past 3 days"],
+                ["7d", "Past week"],
+                ["30d", "Past month"],
+              ].map(([v, label]) => (
+                <label key={v}>
+                  <input
+                    type="radio"
+                    name="phone-filter-date"
+                    checked={draft.datePosted === v}
+                    onChange={() => set("datePosted", v)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {listsEnabled && textList("excludedTitles")}
+          {unavailable(
+            `Multiple job functions, required years of experience, Director / Executive level and search radius${listsEnabled ? "" : ", and excluded titles (off until enabled by the owner)"}.`
+          )}
+        </>
+      ),
+    },
+    {
+      id: "interests",
+      title: "Areas of Interests",
+      summary: "",
+      content: signInLine("industry, skills and role type"),
+    },
+    {
+      id: "company",
+      title: "Company Insights",
+      summary: "Company search / Job source",
+      content: locked ? (
+        <>
+          {lockedField("Company")}
+          {listsEnabled && lockedField("Include company")}
+          {listsEnabled && lockedField("Exclude company")}
+          {lockedField("Job source")}
+        </>
+      ) : (
+        <>
+          {isPro ? (
+            listField("company")
+          ) : (
+            <div className="cm-vf-field">
+              <div className="cm-vf-label">Company</div>
+              <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Pro feature</span>
+              </div>
+            </div>
+          )}
+          {listsEnabled && (isPro ? textList("includedCompanies") : (
+            <div className="cm-vf-field">
+              <div className="cm-vf-label">{LIST_LABELS.includedCompanies}</div>
+              <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Pro feature</span>
+              </div>
+            </div>
+          ))}
+          {listsEnabled && textList("excludedCompanies")}
+          <fieldset className="cm-vf-field">
+            <legend>
+              Job source
+              <button type="button" onClick={() => set("sourceType", "")}>
+                Clear all
+              </button>
+            </legend>
+            <div className="cm-vf-options">
+              {[
+                ["ats", "Direct portals"],
+                ["direct", "Employer"],
+                ["aggregator", "Aggregator"],
+              ].map(([v, label]) => (
+                <label key={v}>
+                  <input
+                    type="radio"
+                    name="phone-filter-source"
+                    checked={draft.sourceType === v}
+                    onChange={() => set("sourceType", v)}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {signInLine("company stage and staffing agencies")}
+        </>
+      ),
+    },
+  ];
   return (
     <div
       className="cm-vf-root cm-phone-job-filters"
@@ -418,303 +494,101 @@ export default function PhoneVideoFilters({
         aria-label={picker ? LABELS[picker] : "Filter positions"}
         onKeyDown={keydown}
       >
-        <header className="cm-vf-header">
-          <h2>
-            {picker ? LABELS[picker] : "Preference"}
-            {!picker && <span aria-label={`${chips.length} selected filters`}>{chips.length}</span>}
-          </h2>
-          <div>
-            {!picker && (
-              <button
-                className="cm-vf-update"
-                type="button"
-                onClick={apply}
-                // For a locked reader only the category is editable. An empty draft still changes an applied category.
-                disabled={locked && draft.category === filters.category}
-              >
-                Update
-              </button>
-            )}
-            <button
-              type="button"
-              aria-label={picker ? "Back to filters" : "Close filter settings"}
-              onClick={picker ? closePicker : onClose}
-            >
-              <X size={16} />
-            </button>
-          </div>
-        </header>
-        {/* Load-bearing copy, not decoration (owner, 14 Dec): the locked rows below are seven identical shapes, and
-            this sentence is the only thing that says what they are and that a tap opens the plans. Do not tidy it
-            away in a later pass over this screen. */}
-        {locked && !picker && (
-          <p className="cm-vf-locknote">
-            Filters are part of Career Monke Pro. Tap any of them to see the plans.
-          </p>
-        )}
-        {picker ? (
-          <div className="cm-vf-picker" key={picker}>
-            {draft[picker] && (
-              <div className="cm-vf-tags">
-                <span className="cm-vf-tag">
-                  {picked(picker)}
-                  <button
-                    type="button"
-                    aria-label={`Remove selected ${LABELS[picker]}`}
-                    onClick={() => set(picker, "")}
-                  >
-                    <X size={12} />
-                  </button>
-                </span>
-              </div>
-            )}
-            <label className="cm-vf-search">
-              <Search size={15} />
-              <input
-                type="search"
-                aria-label={`Search ${LABELS[picker]}`}
-                placeholder={`Search ${LABELS[picker].toLowerCase()}`}
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-              />
-            </label>
-            <div className="cm-vf-picker-scroll">
-              {picker === "countryCode" || picker === "category" ? (
-                <div className="cm-vf-picker-options">
-                  {pickerOptions
-                    .filter(([, label]) => label.toLowerCase().includes(query.toLowerCase()))
-                    .map(([id, label]) => (
-                      <button
-                        key={id || "all"}
-                        type="button"
-                        aria-pressed={(draft[picker] || "") === id}
-                        onClick={() => set(picker, id)}
-                      >
-                        {label}
-                        {(draft[picker] || "") === id && <span aria-hidden="true">✓</span>}
-                      </button>
-                    ))}
-                </div>
-              ) : (
-                <div className="cm-vf-free-add">
-                  <p>
-                    {picker === "company"
-                      ? "Matches company names containing this text."
-                      : "Matches the city or area text on the job listing."}
-                  </p>
-                  <button
-                    type="button"
-                    disabled={!query.trim()}
-                    onClick={() => {
-                      set(picker, query.trim());
-                      setQuery("");
-                    }}
-                  >
-                    Use {query.trim() || "selection"}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="cm-vf-summary">
-              {chips.slice(0, 6).map((c) => (
-                <span key={`${c.key}-${c.value}`}>
-                  {c.label}
-                  <button
-                    type="button"
-                    aria-label={`Remove filter ${c.label}`}
-                    onClick={() => removeChip(c.key, c.value)}
-                  >
-                    <X size={10} />
-                  </button>
-                </span>
-              ))}
-              {chips.length > 6 && <span>+{chips.length - 6}</span>}
-            </div>
-            <div className="cm-vf-scroll">
-              {GROUPS.map(([id, title, summary]) => (
-                <section className="cm-vf-group" key={id}>
-                  <h3>
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed.has(id)}
-                      aria-controls={`phone-filter-${id}`}
-                      onClick={() => {
-                        setCollapsed((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(id)) next.delete(id);
-                          else next.add(id);
-                          return next;
-                        });
-                        panel.current?.querySelector(".cm-vf-scroll")?.scrollTo?.({ top: 0 });
-                      }}
-                    >
-                      <span>
-                        {title}
-                        {collapsed.has(id) && <small>{summary}</small>}
-                      </span>
-                      <ChevronDown size={15} className={collapsed.has(id) ? "" : "cm-vf-rotated"} />
-                    </button>
-                  </h3>
-                  <div
-                    className="cm-vf-expand"
-                    id={`phone-filter-${id}`}
-                    data-expanded={!collapsed.has(id)}
-                    aria-hidden={collapsed.has(id)}
-                    ref={(e) => {
-                      if (e) e.inert = collapsed.has(id);
-                    }}
-                  >
-                    <div>
-                      <div className="cm-vf-group-body">
-                        {id === "basic" && (
-                          locked ? (
-                            <>
-                              {lockedField("Job type")}
-                              {lockedField("Work model")}
-                              {lockedField("Country")}
-                              {lockedField("City or specific area")}
-                              {lockedField("Experience level")}
-                              {lockedField("Date posted")}
-                              {listsEnabled && lockedField("Excluded title")}
-                            </>
-                          ) : (
-                          <>
-                            {choiceList("jobType", "Job type", [
-                              ["full-time", "Full-time"],
-                              ["contract", "Contract"],
-                              ["part-time", "Part-time"],
-                              ["internship", "Internship"],
-                            ])}
-                            {choiceList("workModel", "Work model", [
-                              ["onsite", "Onsite"],
-                              ["hybrid", "Hybrid"],
-                              ["remote", "Remote"],
-                            ])}
-                            {listField("countryCode")}
-                            {listField("location")}
-                            {choiceList(
-                              "level",
-                              "Experience level",
-                              CANONICAL_EXPERIENCE_LEVELS.map((l) => [
-                                l,
-                                EXPERIENCE_LEVEL_LABELS[l],
-                              ])
-                            )}
-                            <fieldset className="cm-vf-field">
-                              <legend>
-                                Date posted
-                                <button type="button" onClick={() => set("datePosted", "")}>
-                                  Clear all
+        <PreferenceFilterBody
+          idPrefix="phone-filter"
+          cards={cards}
+          count={chips.length}
+          chips={chips}
+          onRemoveChip={(chip) => removeChip(chip.key as keyof JobFilterValues, chip.value)}
+          // Load-bearing copy, not decoration (owner, 14 Dec): the locked rows below are seven identical shapes, and
+          // this sentence is the only thing that says what they are and that a tap opens the plans. Do not tidy it
+          // away in a later pass over this screen.
+          locknote={
+            locked ? (
+              <p className="cm-vf-locknote">
+                Filters are part of Career Monke Pro. Tap any of them to see the plans.
+              </p>
+            ) : null
+          }
+          picker={
+            picker
+              ? {
+                  label: LABELS[picker],
+                  onBack: closePicker,
+                  content: (
+                    <div className="cm-vf-picker" key={picker}>
+                      {draft[picker] && (
+                        <div className="cm-vf-tags">
+                          <span className="cm-vf-tag">
+                            {picked(picker)}
+                            <button
+                              type="button"
+                              aria-label={`Remove selected ${LABELS[picker]}`}
+                              onClick={() => set(picker, "")}
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        </div>
+                      )}
+                      <label className="cm-vf-search">
+                        <Search size={15} />
+                        <input
+                          type="search"
+                          aria-label={`Search ${LABELS[picker]}`}
+                          placeholder={`Search ${LABELS[picker].toLowerCase()}`}
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                        />
+                      </label>
+                      <div className="cm-vf-picker-scroll">
+                        {picker === "countryCode" || picker === "category" ? (
+                          <div className="cm-vf-picker-options">
+                            {pickerOptions
+                              .filter(([, label]) => label.toLowerCase().includes(query.toLowerCase()))
+                              .map(([id, label]) => (
+                                <button
+                                  key={id || "all"}
+                                  type="button"
+                                  aria-pressed={(draft[picker] || "") === id}
+                                  onClick={() => set(picker, id)}
+                                >
+                                  {label}
+                                  {(draft[picker] || "") === id && <span aria-hidden="true">✓</span>}
                                 </button>
-                              </legend>
-                              <div className="cm-vf-options">
-                                {[
-                                  ["24h", "Past 24 hours"],
-                                  ["3d", "Past 3 days"],
-                                  ["7d", "Past week"],
-                                  ["30d", "Past month"],
-                                ].map(([v, label]) => (
-                                  <label key={v}>
-                                    <input
-                                      type="radio"
-                                      name="phone-filter-date"
-                                      checked={draft.datePosted === v}
-                                      onChange={() => set("datePosted", v)}
-                                    />
-                                    {label}
-                                  </label>
-                                ))}
-                              </div>
-                            </fieldset>
-                            {listsEnabled && textList("excludedTitles")}
-                            {unavailable(
-                              `Multiple job functions, required years of experience, Director / Executive level and search radius${listsEnabled ? "" : ", and excluded titles (off until enabled by the owner)"}.`
-                            )}
-                          </>
-                          )
-                        )}
-                        {id === "category" && listField("category", true)}
-                        {id === "interests" && <>{signInLine("industry, skills and role type")}</>}
-                        {id === "company" && (
-                          locked ? (
-                            <>
-                              {lockedField("Company")}
-                              {listsEnabled && lockedField("Include company")}
-                              {listsEnabled && lockedField("Exclude company")}
-                              {lockedField("Job source")}
-                            </>
-                          ) : (
-                          <>
-                            {isPro ? (
-                              listField("company")
-                            ) : (
-                              <div className="cm-vf-field">
-                                <div className="cm-vf-label">Company</div>
-                                <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
-                                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Pro feature</span>
-                                </div>
-                              </div>
-                            )}
-                            {listsEnabled && (isPro ? textList("includedCompanies") : (
-                              <div className="cm-vf-field">
-                                <div className="cm-vf-label">{LIST_LABELS.includedCompanies}</div>
-                                <div className="flex items-center gap-2 text-[13px] text-[#94A3B8]">
-                                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                                  <span>Pro feature</span>
-                                </div>
-                              </div>
-                            ))}
-                            {listsEnabled && textList("excludedCompanies")}
-                            <fieldset className="cm-vf-field">
-                              <legend>
-                                Job source
-                                <button type="button" onClick={() => set("sourceType", "")}>
-                                  Clear all
-                                </button>
-                              </legend>
-                              <div className="cm-vf-options">
-                                {[
-                                  ["ats", "Direct portals"],
-                                  ["direct", "Employer"],
-                                  ["aggregator", "Aggregator"],
-                                ].map(([v, label]) => (
-                                  <label key={v}>
-                                    <input
-                                      type="radio"
-                                      name="phone-filter-source"
-                                      checked={draft.sourceType === v}
-                                      onChange={() => set("sourceType", v)}
-                                    />
-                                    {label}
-                                  </label>
-                                ))}
-                              </div>
-                            </fieldset>
-                            {signInLine("company stage and staffing agencies")}
-                          </>
-                          )
+                              ))}
+                          </div>
+                        ) : (
+                          <div className="cm-vf-free-add">
+                            <p>
+                              {picker === "company"
+                                ? "Matches company names containing this text."
+                                : "Matches the city or area text on the job listing."}
+                            </p>
+                            <button
+                              type="button"
+                              disabled={!query.trim()}
+                              onClick={() => {
+                                set(picker, query.trim());
+                                setQuery("");
+                              }}
+                            >
+                              Use {query.trim() || "selection"}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
-                  </div>
-                </section>
-              ))}
-              <button
-                type="button"
-                className="cm-vf-reset"
-                onClick={() => {
-                  setDraft(reset(filters.sort));
-                }}
-              >
-                Reset filters
-              </button>
-            </div>
-          </>
-        )}
+                  ),
+                }
+              : null
+          }
+          onUpdate={apply}
+          // For a locked reader only the category is editable. An empty draft still changes an applied category.
+          updateDisabled={locked && draft.category === filters.category}
+          onClose={onClose}
+          onReset={() => setDraft(reset(filters.sort))}
+        />
       </div>
     </div>
   );

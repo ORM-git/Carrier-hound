@@ -1,12 +1,36 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import React from "react";
+import { describe, expect, it, vi } from "vitest";
+import { cleanup, render } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import PhoneVideoFilters from "../PhoneVideoFilters";
+import type { JobFilterValues } from "../JobFilterBar";
 
 // Owner decision (7 Dec): the phone Preference sheet is always full screen, and iOS must not zoom on focus.
 // The whole sheet is phone-only (hidden from 640px up), so desktop is not affected.
 const ROOT = path.resolve(__dirname, "..", "..", "..", "..");
 const css = readFileSync(path.join(ROOT, "src/components/jobs/phone-video-filters.css"), "utf8");
-const tsx = readFileSync(path.join(ROOT, "src/components/jobs/PhoneVideoFilters.tsx"), "utf8");
+const base: JobFilterValues = {
+  location: "",
+  category: "",
+  level: "",
+  jobType: "",
+  workModel: "",
+  datePosted: "",
+  sort: "match",
+  hidden: false,
+  excludedTitles: [],
+  includedCompanies: [],
+  excludedCompanies: [],
+};
+const openSheet = () => {
+  Element.prototype.scrollTo = vi.fn();
+  // createElement, not JSX: this file is a .ts so the stylesheet assertions can stay plain Node.
+  return render(
+    React.createElement(PhoneVideoFilters, { isOpen: true, filters: base, onApply: () => {}, onClose: () => {} })
+  );
+};
 
 const rule = (selector: string): string => {
   const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -44,7 +68,17 @@ describe("phone preference sheet is full screen", () => {
     expect(r).toMatch(/flex-shrink:\s*0/);
     expect(rule(".cm-vf-panel")).toMatch(/flex-direction:\s*column/);
     expect(rule(".cm-vf-scroll")).toMatch(/overflow-y:\s*auto/);
-    expect(tsx).toMatch(/className="cm-vf-update"/);
+    // Asserted on what renders, not on the source. The markup moved into PreferenceFilterBody when the sheet's body
+    // was extracted, and a grep of PhoneVideoFilters.tsx cannot follow it - it passed only until the file it read
+    // stopped holding the button. This also ties the button to the header the CSS pins, which is what "always
+    // visible" means here.
+    const view = openSheet();
+    const update = document.querySelector(".cm-vf-update");
+    expect(update).toBeTruthy();
+    expect(update!.textContent).toBe("Update");
+    expect(update!.closest(".cm-vf-header")).toBeTruthy();
+    view.unmount();
+    cleanup();
   });
   it("desktop stays hidden and the backdrop and closing animations are kept", () => {
     expect(css).toMatch(/@media \(min-width: 640px\)\s*\{\s*\.cm-phone-job-filters\s*\{\s*display:\s*none/);
