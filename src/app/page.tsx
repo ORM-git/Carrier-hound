@@ -13,6 +13,7 @@ import React, { useEffect, useState } from "react";
 import "@/styles/sora-local.css";
 import "@/styles/careermonke-landing-v2.css";
 import CmJobHub from "@/components/landing/CmJobHub";
+import LandingSectionTracker from "@/components/analytics/LandingSectionTracker";
 import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
@@ -49,6 +50,8 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen cmv2">
+      {/* Section-level reach, once per section per page load. Renders nothing and changes no markup. */}
+      <LandingSectionTracker />
       <link rel="preload" href="/fonts/sora/sora-1.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
 
 <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
