@@ -1450,13 +1450,18 @@ async function getHandler(
     // resolved-reader gate above excludes. Every value is a real elapsed time measured with Date.now() at the two
     // ends; none is derived.
     //
-    // Read through the flag registry, not as a string compare against "1". The registry is where a flag's default
-    // lives, and this one now ships ON via SHIP_ON_FLAGS - so a direct compare would have read unset as OFF and made
-    // the registry entry a description of behaviour that did not exist. That is the same lie as a guard that still
-    // describes a deleted file. The env record is resolved first so the Cloudflare binding and process.env both reach
-    // it, and "0" still turns the marks off without a deploy.
+    // Read through the flag registry rather than as a string compare against "1": the registry is where a flag's
+    // default lives, and a direct compare makes that entry a description of behaviour nothing consults. The env record
+    // is resolved first so the Cloudflare binding and process.env both reach it, and "0" still turns the marks off
+    // without a deploy.
     const flagEnv = { RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) };
-    const stageMarksOn = isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
+    // AND the caller asks for them. Owner, 18 Dec, through main: an anonymous reader gets one number, so the marks
+    // are not on by default for anyone - they are on for a caller that sends `x-cm-timing: full`. A header rather than
+    // a query param because it does not land in logs or in a shared link, and a measuring client already controls its
+    // headers. It reveals phase names and durations to whoever sends it, which is what a resolved reader already sees
+    // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
+    const askedForMarks = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    const stageMarksOn = askedForMarks && isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
     const stageMarks: string[] = [];
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
