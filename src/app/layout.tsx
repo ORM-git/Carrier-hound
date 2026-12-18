@@ -74,6 +74,7 @@ export const metadata: Metadata = {
   // instead of a hand-written set and a convention set disagreeing. Owner, 10 Dec: the octagon mark replaces the
   // previous artwork everywhere.
 };
+import EarlyErrorCatcher from "@/components/analytics/EarlyErrorCatcher";
 
 export default function RootLayout({
   children,
@@ -84,6 +85,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="cm-inter-font scroll-smooth">
       <head>
+        <EarlyErrorCatcher />
         <link rel="preload" href="/fonts/inter/inter-6.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         {connectionHints.map((origin) => (
           <link key={`preconnect-${origin}`} rel="preconnect" href={origin} />
