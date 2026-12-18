@@ -175,17 +175,20 @@ const OFFER_CSS = `
      it. The spin takes 5.4s, so the wait has to look like a wait: a turning ring, a progress cursor, and aria-busy so
      the state is not visual only. */
   .cm-cta.is-busy { cursor: progress; opacity: 1; position: relative; }
-  /* Absolutely positioned, not inline: an inline ring would shift the label 25px right for the duration, and a control
-     that moves under the finger as it becomes busy is the same defect this fix is for. The label stays exactly where
-     it was. */
-  .cm-cta.is-busy::before {
-    content: ""; position: absolute; left: 18px; top: 50%; margin-top: -8px;
+  /* A real element, not a pseudo-element: this style block may not contain a content string (the repo guard
+     styleElementsNoTextChild forbids both quote characters there, because React entity-escapes them on the server and
+     sets them raw on the client, which is the 11 December /pricing hydration failure). Absolutely positioned, not
+     inline: an inline ring would shift the label 25px right for the duration, and a control that moves under the finger
+     as it becomes busy is the same defect this fix is for. */
+  .cm-cta .cm-spin-ring {
+    display: none; position: absolute; left: 18px; top: 50%; margin-top: -8px;
     width: 15px; height: 15px;
     border: 2px solid rgba(11,11,11,0.25); border-top-color: var(--cm-cta-text);
     border-radius: 50%; animation: cm-spin .7s linear infinite;
   }
+  .cm-cta.is-busy .cm-spin-ring { display: block; }
   @keyframes cm-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .cm-cta.is-busy::before { animation-duration: 2.4s; } }
+  @media (prefers-reduced-motion: reduce) { .cm-cta .cm-spin-ring { animation-duration: 2.4s; } }
 
   #cmResultSheet {
     background: var(--cm-sheet);
@@ -1171,6 +1174,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           <div id="cmWheel" role="img" aria-label="Discount wheel"></div>
         </div>
         <button className="cm-cta" id="cmSpinBtn" type="button">
+          <span className="cm-spin-ring" aria-hidden="true" />
           Spin
         </button>
       </section>

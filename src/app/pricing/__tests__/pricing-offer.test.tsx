@@ -154,7 +154,6 @@ describe("pricing offer + mobile per-day design", () => {
     expect(spinBtn.classList.contains("is-busy")).toBe(false);
     expect(spinBtn.getAttribute("aria-busy")).toBeNull();
   });
-  });
 
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
