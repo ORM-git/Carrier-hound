@@ -9,6 +9,7 @@ import { NavPrefetchLink, prefetchFor, type NavPrefetchMode } from "./AppIconRai
 import AppNavDrawer from "./AppNavDrawer";
 import AccountMenu from "./AccountMenu";
 import { signOutUser } from "@/lib/auth/session";
+import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import type { User } from "@supabase/supabase-js";
 
 export interface TopBarTab {
@@ -75,9 +76,10 @@ export default function AppTopBar({
   const keepSecondRow = Boolean(mobileTabs) || pathname === "/jobs" || pathname.startsWith("/jobs/");
 
   const handleSignOut = async () => {
+    // Terminal exit: replace the document rather than push a route a stalled network can leave pending.
     await signOutUser();
     setDrawerOpen(false);
-    router.push("/");
+    hardNavigate("/");
   };
 
   // Compute initials and display name

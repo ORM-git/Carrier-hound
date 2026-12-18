@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { awaitWithBound, hardNavigate, TERMINAL_BOUND_MS } from "@/lib/navigation/hardNavigate";
 import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
 import { getValidatedAuthUser } from "@/lib/auth/session";
@@ -121,10 +122,16 @@ export default function LoginPage() {
     // Server-validated: a stale/expired cookie must render the form, not bounce to /jobs.
     getValidatedAuthUser().then(async (user) => {
       if (cancelled || !user) return;
-      const target = await resolvePostAuthDestination(createClient(), user.id, destination).catch(() =>
-        onboardingRedirectFor(destination)
-      );
-      if (!cancelled) router.replace(target);
+      /* A terminal exit: the reader has signed in and has nothing to do but wait. The read is bounded and the exit
+         replaces the document, so a stalled answer or a stalled route cannot leave them on the sign-in sheet. The
+         fallback is the one this path already used for a failed read - onboarding's own redirect, which a finished
+         account is bounced out of immediately. */
+      const target = await awaitWithBound(
+        resolvePostAuthDestination(createClient(), user.id, destination),
+        TERMINAL_BOUND_MS,
+        "Post-sign-in destination"
+      ).catch(() => onboardingRedirectFor(destination));
+      if (!cancelled) hardNavigate(target);
     });
     return () => {
       cancelled = true;

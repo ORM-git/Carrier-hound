@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { signOutUser } from "@/lib/auth/session";
+import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import type { User } from "@supabase/supabase-js";
 import { LogOut, ChevronDown, LogIn } from "lucide-react";
 
@@ -89,10 +90,12 @@ export default function UserMenu({
   }, []);
 
   const handleSignOut = async () => {
+    // Terminal: the reader has asked to leave and there is nothing left to do on this page. A document replace cannot
+    // be left pending the way a soft navigation can.
     await signOutUser();
     setUser(null);
     setOpen(false);
-    router.replace("/");
+    hardNavigate("/");
   };
 
   if (loading) {
