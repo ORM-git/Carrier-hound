@@ -123,7 +123,9 @@ describe("/login password sign-in", () => {
     ["invalid password", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
     // A Google-only identity has no password: GoTrue answers exactly like a wrong password, so we cannot and do not reveal it.
     ["Google-only identity", err("invalid_credentials", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
-    ["unknown e-mail (privacy: same message)", err("user_not_found", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
+    // Owner, 18 Dec: the existence check can now say "does not exist", but only when the server answers a definite
+    // no. Here it answers nothing ({}), so the generic message stands - that is the fail-closed path, asserted.
+    ["unknown e-mail, existence check silent", err("user_not_found", 400, "Invalid login credentials"), "Incorrect email or password. If you joined with Google, use Continue with Google."],
     ["unverified e-mail", err("email_not_confirmed", 400, "Email not confirmed"), "Please verify your email first. Check your inbox for the verification link."],
     ["rate limited", err("over_request_rate_limit", 429, "rate limit"), "Too many attempts. Please wait a few minutes and try again."],
     ["e-mail provider disabled", err("email_provider_disabled", 400), "Email sign-in is not available right now. Please continue with Google."],
@@ -140,6 +142,27 @@ describe("/login password sign-in", () => {
     // Editing a field clears the error so the next attempt starts clean.
     typeInto("login-password", "another-password");
     expect(banner()).toBeNull();
+  });
+
+  it("a definite 'no account' answer says so, and the create-account link carries the typed address", async () => {
+    auth.signInWithPassword.mockResolvedValue(err("invalid_credentials", 400, "Invalid login credentials"));
+    const withAnswer = vi.fn(async (url: unknown) => {
+      if (String(url) === "/api/auth/account-exists") return new Response(JSON.stringify({ exists: false }), { status: 200 });
+      return new Response("{}", { status: 200 });
+    });
+    vi.stubGlobal("fetch", withAnswer);
+    await mount(<LoginPage />, "/login");
+    typeInto("login-email", "no-such-reader@example.test");
+    typeInto("login-password", "some-password");
+    submit("login-auth-card");
+    await waitFor(() => expect(banner()).toBe("Your account does not exist."));
+    // The way forward is the point of the message: one link, to signup, carrying the address they typed.
+    const hint = screen.getByTestId("auth-signup-hint");
+    const link = hint.querySelector("a")!;
+    expect(link.getAttribute("href")).toBe("/signup?email=no-such-reader%40example.test");
+    expect(replace).not.toHaveBeenCalled();
+    // Asked once, after the failed attempt, and never before it.
+    expect(withAnswer.mock.calls.filter((c) => String(c[0]) === "/api/auth/account-exists")).toHaveLength(1);
   });
 
   it("network failure shows the generic message and re-enables the button", async () => {

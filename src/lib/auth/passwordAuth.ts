@@ -1,7 +1,21 @@
 /**
  * Email/password auth helpers shared by /login, /signup and /auth/reset-password.
- * Messages never reveal whether an account exists or how it was created.
+ *
+ * Messages do not reveal how an account was created, and a wrong password on a verified address is answered with
+ * the same string as an unknown one. That is not the same as hiding existence, and the old claim here ("messages
+ * never reveal whether an account exists") was already false in two places: the signup path answers an existing
+ * address with its own message (GoTrue returns an empty `identities` array, and /signup renders user_already_exists
+ * for it), and `email_not_confirmed` below can only come from an address that exists.
+ *
+ * Owner, 18 Dec: with those two already answering the question, keeping the third case quiet cost a real reader -
+ * someone who signed up with Google, typed a password, and was told it was wrong with no way forward. The login
+ * page now asks /api/auth/account-exists after a failed credential attempt (rate limited per address and per
+ * client) and says "Your account does not exist" only when the answer is a definite no. If enumeration ever needs
+ * closing, close signup first: keeping login quiet while signup talks is the worst of both.
  */
+
+/** Shown only when the server answers that the address has no account. */
+export const ACCOUNT_MISSING_MESSAGE = "Your account does not exist.";
 
 export const MIN_PASSWORD_LENGTH = 8;
 
