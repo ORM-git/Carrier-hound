@@ -130,7 +130,12 @@ export async function GET(request: Request) {
   const response = NextResponse.json(body, {
     headers: serverTimingHeaders(
       { app: total(), db: dbMs },
-      { "cache-control": "public, max-age=300, s-maxage=600" },
+      // 18 Dec: 300/600 was leaving a lot on the table. The counts move by about 68 rows an hour on a 92,772-row
+      // bucket (measured: 0.07%/hour for US + full-time, 1,762 new rows in 24h against 92,772 existing), and the key
+      // space is 693 pairs, so half an hour of browser staleness and an hour at the edge costs a chip number that is
+      // wrong by a handful of rows at worst. The old ten minutes meant a cold colo paid the full count on almost
+      // every ad click, which is the whole failure mode this cache exists to remove.
+      { "cache-control": "public, max-age=1800, s-maxage=3600" },
     ),
   });
   // A failed read is never stored: a blip must not be served for the rest of the TTL.
