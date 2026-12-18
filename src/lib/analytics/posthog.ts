@@ -74,8 +74,58 @@ export function getPostHogKey(): string {
   return (process.env.NEXT_PUBLIC_POSTHOG_KEY || "").trim();
 }
 
+/** Hosts where `next dev` runs. Analytics is a no-op there without a key, and the env var is how a local run points at
+ *  a different PostHog host, so the proxy path would only get in the way. Every one of these has a test. */
+const DEV_HOSTS = ["localhost", "127.0.0.1", "[::1]"] as const;
+
+export function isDevHost(hostname: string): boolean {
+  return (DEV_HOSTS as readonly string[]).includes(hostname) || hostname.endsWith(".local");
+}
+
+/**
+ * Where the SDK sends its requests.
+ *
+ * In a deployed build this is our own origin at `/e`, served by the reverse proxy in
+ * src/app/e/[[...path]]/route.ts. Ad blockers hold lists of analytics domains and drop requests to them, and ad
+ * traffic carries more blockers than organic traffic, so same-origin is the only capture-loss cause we can fix.
+ *
+ * It overrides NEXT_PUBLIC_POSTHOG_HOST rather than falling back from it, deliberately: the variable is set to
+ * `https://us.i.posthog.com` in the Pages Production environment, so a fallback would never apply there - we would
+ * merge it, believe the proxy was in use, and every event would still go to PostHog's domain. The variable stays in
+ * place and unused, because changing it means a whole-map PATCH that returns sixteen secrets empty.
+ */
 export function getPostHogHost(): string {
-  return (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
+  const configured = (process.env.NEXT_PUBLIC_POSTHOG_HOST || "https://us.i.posthog.com").trim();
+  if (typeof window !== "undefined" && window.location) {
+    if (isDevHost(window.location.hostname)) return configured;
+    // Absolute same-origin rather than a bare "/e": the SDK builds request URLs from this value, and an absolute URL
+    // cannot be resolved against the wrong base by a caller that runs outside the document.
+    return `${window.location.origin}/e`;
+  }
+  return configured;
+}
+
+let warnedAboutHost = false;
+
+/**
+ * Say so, once, when the resolved host is not this origin.
+ *
+ * Without this a wrong value is invisible: capture keeps flowing to whatever host the SDK was given, the proxy sits
+ * unused, and the only symptom is a number that looks low - indistinguishable from a reader who never consented.
+ * Reported on two channels because the early-error sink is consent-gated and would be silent in exactly the case
+ * worth catching, so the console carries it unconditionally and the sink carries it for a consented reader.
+ */
+export function warnIfHostIsNotThisOrigin(host: string): boolean {
+  if (typeof window === "undefined" || !window.location) return false;
+  const { origin, hostname, pathname } = window.location;
+  if (isDevHost(hostname)) return false;
+  if (host === origin || host.startsWith(`${origin}/`)) return false;
+  if (warnedAboutHost) return false;
+  warnedAboutHost = true;
+  const message = `[posthog] api_host resolved to ${host}, which is not this origin (${origin}); capture will not use the proxy`;
+  console.error(message);
+  phCapture("$exception", { error_name: "posthog_host_mismatch", error_message: message, frame_count: 0, route: pathname });
+  return true;
 }
 
 /**
@@ -140,7 +190,11 @@ async function loadAndInit(): Promise<PostHog | null> {
       import("posthog-js/dist/extension-bundles"),
     ]);
     const config: Partial<PostHogConfig> = {
-      api_host: getPostHogHost(),
+      api_host: (() => {
+        const host = getPostHogHost();
+        warnIfHostIsNotThisOrigin(host);
+        return host;
+      })(),
       autocapture: true,
       // Pageviews are captured manually on app-router route changes (see PostHogProvider);
       // the library's own history listener would double-count hash/filter URL updates.
