@@ -430,3 +430,27 @@ input[type="password"]::-ms-clear {
   }
 }
 
+
+/* ---------------------------------------------------------------------------------------------------------------
+   A toast must not be able to swallow a click.
+
+   Measured on production, 19 Dec 2026, b3256a41 / 829e1ad50fbf, 1600x813, end of onboarding with both steps done and
+   the resume saved: the first click on "Continue to Jobs" never reached the button. The browser reported it as
+   "clicked without actionability confirmation: element was still obscured after 5s (covered by
+   div#1.Toastify__toast.Toastify__toast-theme--light)", and the capture installed before the click showed
+   pointerdown on a DIV and click on a DIV - not on the button - with no request and no navigation for 28 seconds. The
+   toast was the resume-saved confirmation. A second click, after it had gone, finished in about four seconds.
+
+   react-toastify 10.0.6 ships no pointer-events rule at all, so the fixed container and the toast body both take
+   clicks: anything sitting under a toast is dead for the toast's lifetime, and the bottom-right corner is where a
+   sticky action bar's primary button lives. This makes the layer transparent to the pointer while keeping the close
+   button usable, so no toast can block any control on any screen, whatever its position or size.
+   --------------------------------------------------------------------------------------------------------------- */
+.Toastify__toast-container,
+.Toastify__toast {
+  pointer-events: none;
+}
+.Toastify__toast .Toastify__close-button,
+.Toastify__toast button {
+  pointer-events: auto;
+}
