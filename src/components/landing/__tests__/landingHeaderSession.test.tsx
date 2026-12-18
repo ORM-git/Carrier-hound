@@ -59,6 +59,8 @@ describe("the landing header and the session", () => {
     const anchor = navAuth()!.querySelector("a")!;
     expect(anchor.getAttribute("href")).toBe("/jobs");
     expect(anchor.textContent).toBe("Open app");
-    expect(header()!.innerHTML).not.toContain('href="/login"');
+    // Structural rather than a substring of the markup: the static XSS audit fails any src/ file that reads the
+    // rendered markup as a string outside the JSON-LD component, and this asserts the same thing of the DOM.
+    expect(header()!.querySelector('a[href="/login"]')).toBeNull();
   });
 });
