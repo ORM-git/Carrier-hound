@@ -13,6 +13,7 @@ import React, { useEffect, useState } from "react";
 import "@/styles/sora-local.css";
 import "@/styles/careermonke-landing-v2.css";
 import CmJobHub from "@/components/landing/CmJobHub";
+import LandingSectionTracking from "@/components/landing/LandingSectionTracking";
 import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landing-v2-runtime";
 
 export default function HomePage() {
@@ -296,6 +297,9 @@ export default function HomePage() {
 <a href={viewJobsHref}>View Jobs <span aria-hidden="true">→</span></a>
 </aside>
 
+      {/* Which section a visitor reached, and when (owner, 18 Dec 2026). Renders nothing; one event per section per
+          page load, consent-gated in phCapture like every other capture on this page. */}
+      <LandingSectionTracking />
     </div>
   );
 }
