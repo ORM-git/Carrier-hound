@@ -230,6 +230,12 @@ async function getHandler(
   // A handler that lost that race keeps running - the deadline cannot cancel it - and it must not then write the
   // caches a healthy reader will be served from, or keep doing the work that follows.
   abandoned: { value: boolean } = { value: false },
+  // The stage marks live in this handler's scope, but the expiry response is built in the wrapper - so the arrays are
+  // created there and filled here. At expiry the handler is still running under `abandoned`, so what the wrapper reads
+  // is a snapshot: marks appended afterwards are post-deadline events no reader waited for, which is exactly why the
+  // wrapper must read them synchronously and must never wait for or drain them. Waiting would turn a deadline into a
+  // slow response, which is the thing this page exists to prevent.
+  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
@@ -1434,7 +1440,9 @@ async function getHandler(
     const queryDeadline = cappedBy(Date.now() + TOTAL_QUERY_BUDGET_MS, CHEAP_FALLBACK_BUDGET_MS);
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
-    const serverTiming: string[] = [];
+    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
+    // deadline fired. Nothing else about these arrays changes.
+    const serverTiming: string[] = marks.server;
     /**
      * The header value: the full split for a resolved reader, one coarse number for anyone else.
      *
@@ -1462,7 +1470,10 @@ async function getHandler(
     // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
     const askedForMarks = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
     const stageMarksOn = askedForMarks && isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
-    const stageMarks: string[] = [];
+    // Recorded on the collector as well: the wrapper builds the expiry response and needs the same decision, and
+    // recomputing it there would mean passing the request and the CF env into a function that should not have them.
+    marks.on = stageMarksOn;
+    const stageMarks: string[] = marks.stage;
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
     // skipped in the one place a reader goes to find out whether any were.
@@ -3490,6 +3501,10 @@ async function cheapDegradedResponse(
   budgetMs: number,
   cfEnv?: Record<string, any>,
   resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null },
+  // A snapshot of what the handler collected before the deadline fired, taken synchronously where the response is
+  // built. Passed in rather than reached for, so this function stays free of the handler's internals - and so that
+  // "read once, never wait" is visible at the call site rather than implied.
+  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
 ): Promise<Response> {
   // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
   // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
@@ -3511,7 +3526,21 @@ async function cheapDegradedResponse(
         "x-cm-relaxed": relaxedHeader,
         ...(status >= 500 ? { "Retry-After": "2" } : {}),
         // The deadline mark names an internal budget; an unresolved reader gets the coarse total like every other path.
-        "Server-Timing": resolved.timingReader ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"` : `total;dur=${Math.round(elapsedMs)}`,
+        //
+        // AND the stage marks, composed the same way timingHeaderValue composes them. This branch used to build a fresh
+        // bare total and never consult the marks at all, so everything collected before the deadline fired was thrown
+        // away at the exact moment it mattered: on the deadline-fallback shape - the one the performance lane measures -
+        // a request with `x-cm-timing: full` and one without returned the identical bare `total;dur=`. The instrument
+        // was dark on the only path it was built for, and every green row in the suite exercised the normal path.
+        //
+        // `prebuilder` is pushed before any pool work, so it is always present here even when nothing else is known:
+        // the fallback can say how long the pre-pool phase took, which is the one span between "request received" and
+        // "the query work started" nobody has ever seen on an anonymous read.
+        "Server-Timing": resolved.timingReader
+          ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`
+          : marks.on
+            ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage].join(", ")
+            : `total;dur=${Math.round(elapsedMs)}`,
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
@@ -3825,8 +3854,11 @@ export async function GET(req: Request) {
         // inside onExpire (which must return the same type the handler does).
         const resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null };
         const abandoned: { value: boolean } = { value: false };
+        // The marks collector lives here, in the wrapper's scope, and the handler fills it - so the expiry path can read
+        // a snapshot of everything collected before the deadline fired without reaching into the handler.
+        const marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
-          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned) }),
+          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned, marks) }),
           deadlineMs,
           (elapsedMs) => {
             // The answer below is this request's answer. Whatever the handler is still doing is now abandoned.
@@ -3837,7 +3869,7 @@ export async function GET(req: Request) {
           timingReader = Boolean(resolved.timingReader);
           return outcome.kind === "handler"
             ? outcome.res
-            : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved);
+            : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved, marks);
         });
     });
   });

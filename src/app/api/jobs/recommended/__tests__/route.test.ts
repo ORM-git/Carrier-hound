@@ -683,6 +683,65 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("a deadline response carries the stage marks, not a bare total", async () => {
+      // THE PATH THIS INSTRUMENT WAS BUILT FOR AND NEVER REACHED. On the deadline-fallback shape - the six-and-a-half
+      // to eight second read - a request with `x-cm-timing: full` and one without returned the identical bare
+      // `total;dur=`, because the expiry branch built a fresh total and never consulted the marks. Everything collected
+      // before the deadline fired was discarded at the moment it fired. Eighteen green rows said nothing about it,
+      // because every one of them exercised the normal path.
+      //
+      // What the fallback can always say is `prebuilder`: it is pushed before any pool work, so it is present even
+      // when nothing else is known. That is the one span between "request received" and "the query work started" that
+      // nobody has ever seen on an anonymous read.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      const hook = Symbol.for("careermonke.queryBudgetRace");
+      // One rung is abandoned, so its pair exists; then the ladder never answers and the deadline fires.
+      let calls = 0;
+      (globalThis as any)[hook] = async (_w: Promise<unknown>, _ms: number, onTimeout: unknown) => {
+        calls += 1;
+        if (calls === 1) return onTimeout;
+        return new Promise(() => {});
+      };
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t: any, p: any) {
+            if (p === "then") return () => new Promise(() => {});
+            const v = t[p];
+            return typeof v === "function" ? v.bind(t) : v;
+          },
+        });
+      (globalThis as any).__mockSupabaseClient = { ...db, from: (tb: string) => hang(db.from(tb)) };
+      try {
+        const withHeader = await recommendedRoute(
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+        );
+        expect(withHeader.status).toBe(200);
+        expect(withHeader.headers.get("x-cm-degraded"), "this case must run the expiry path").toBe("deadline-fallback");
+        const timing = withHeader.headers.get("Server-Timing") || "";
+        expect(timing.startsWith("total;dur=")).toBe(true);
+        // The pre-pool span, always available at expiry.
+        expect(timing, `the fallback must carry prebuilder: ${timing}`).toContain("prebuilder;dur=");
+        // And at least one rung pair: the duration and the settled/abandoned marker, same number.
+        expect(timing, `the fallback must carry a rung pair: ${timing}`).toMatch(/rung1;dur=\d+/);
+        expect(timing).toMatch(/rung1abandoned;dur=0/);
+
+        // The owner's property is untouched: no header, one coarse total.
+        const withoutHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const bare = withoutHeader.headers.get("Server-Timing") || "";
+        expect(withoutHeader.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        expect(bare, `an anonymous deadline read stays one number: ${bare}`).toMatch(/^total;dur=\d+$/);
+        expect(bare).not.toContain("prebuilder");
+      } finally {
+        delete (globalThis as any)[hook];
+        delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    }, 30000);
+
     it("numbers the rungs consecutively, so a breakdown does not look like rungs were skipped", async () => {
       // Refused on #2746: the counter was the number of marks starting with "rung" plus one, and every rung pushes two
       // marks, so five rungs read rung1, rung3, rung5, rung7, rung9. The old case only ever looked at rung1, which is
