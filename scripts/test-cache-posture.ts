@@ -426,6 +426,17 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: "private, no-store",
     needsRemediation: false,
   },
+  // The existence answer must never be reused: a cached one could tell the next caller about someone else's
+  // address, which is a worse leak than the enumeration trade already accepted here.
+  "src/app/api/auth/account-exists/route.ts": {
+    filePath: "src/app/api/auth/account-exists/route.ts",
+    authRequirement: "Public",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "private, no-store",
+    needsRemediation: false,
+  },
   "src/app/api/auth/signup/route.ts": {
     filePath: "src/app/api/auth/signup/route.ts",
     authRequirement: "Public",
