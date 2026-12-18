@@ -8,6 +8,7 @@ import { resolvePostAuthDestination, startRedirectFor } from "@/lib/auth/onboard
 import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
+import { phCapture } from "@/lib/analytics/posthog";
 import BrandIcon from "@/components/BrandIcon";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { Card } from "@/components/ui/card";
@@ -152,6 +153,18 @@ export default function AuthCallbackPage() {
       // 0. The provider's own error, before any exchange is attempted.
       if (params.get("error")) {
         console.error("[Auth Callback] provider error:", params.get("error"), params.get("error_description") || "");
+        // The only record of this used to be the console line above, and nothing collects console.error: the global
+        // reporter listens to `error` and `unhandledrejection` only. So a failure that silently bounces to /login and
+        // succeeds on retry was unmeasurable, and the one case we knew of came from a screen recording rather than
+        // from telemetry. phCapture is consent-gated at the source, so this cannot fire for a reader who has not
+        // accepted, and it is a signal rather than a pageview: it exists only on this branch.
+        //
+        // The CODE only. `error_description` can carry a URL with a state value in it, and a state is a credential
+        // fragment - it does not belong in analytics.
+        phCapture("auth_callback_provider_error", {
+          error: String(params.get("error") || "").slice(0, 64),
+          provider: String(params.get("provider") || "").slice(0, 32),
+        });
         backToLogin();
         return;
       }
