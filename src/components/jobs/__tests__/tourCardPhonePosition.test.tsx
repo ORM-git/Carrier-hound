@@ -50,6 +50,37 @@ async function cardBox() {
   return { top, left, right: left + width, bottom: top + height, width, height };
 }
 
+describe("the demo tour card clears the cookie notice", () => {
+  afterEach(() => {
+    cleanup();
+    document.getElementById("cm-cookie-notice")?.remove();
+    document.querySelectorAll('[data-tour="tour-score"]').forEach((el) => el.remove());
+  });
+
+  it("at 390 keeps its bottom edge above the consent bar, which it cannot dismiss", async () => {
+    // Owner, 18 Dec, measured live: the consent bar is fixed to the bottom and cannot be dismissed from the tour, and at
+    // 390x844 it covered the button row - Next sat at y 793 and elementFromPoint returned the banner, so the first tap
+    // of the demo tour did nothing. The card clears it by measuring it, so a taller banner moves the card with it.
+    stubViewport(390, 844);
+    const noticeHeight = 120;
+    const notice = document.createElement("div");
+    notice.id = "cm-cookie-notice";
+    notice.getBoundingClientRect = () => box({ top: 844 - noticeHeight, left: 0, width: 390, height: noticeHeight });
+    document.body.appendChild(notice);
+    // An anchor low on the screen, so the placement wants the card near the bottom and the inset is what has to hold it.
+    mountCard({ top: 700, left: 20, width: 350, height: 60 });
+    // The card's own clamp is asserted rather than its rendered bottom: jsdom reports a zero-height card, so the real
+    // overlap cannot be reproduced here and pretending otherwise would be a test that passes for the wrong reason. What
+    // this pins is the wiring - the notice's height is in the inset the clamp uses - and the geometry is the live check.
+    const region = await waitFor(() => {
+      const el = screen.getByRole("region");
+      expect(el.style.maxHeight).not.toBe("");
+      return el;
+    });
+    expect(region.style.maxHeight, region.style.maxHeight).toContain(`${noticeHeight + 8}px`);
+  });
+});
+
 describe("the demo tour card clears what it points at", () => {
   afterEach(() => {
     cleanup();

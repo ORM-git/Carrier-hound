@@ -348,7 +348,13 @@ export default function JobsProductTour({
   const margin = 16;
   // The card may never end past the bottom of the visible viewport: that is the gap the phone frame showed, where the
   // Exit / Next row sat below the fold with no way to reach it without scrolling.
-  const bottomInset = 8;
+  // The cookie notice is fixed to the bottom of the viewport, cannot be dismissed from here (it is a consent control and
+  // stays until the visitor answers it), and on a phone it covered this card's button row: measured at 390x844, Next sat
+  // at y 793 and elementFromPoint returned the banner, so the first tap of the tour did nothing. The card clears it now -
+  // the notice is measured rather than assumed, so a taller banner or a wrapped line moves the card with it.
+  const consentNotice =
+    typeof document !== "undefined" ? document.getElementById("cm-cookie-notice") : null;
+  const bottomInset = 8 + (consentNotice ? Math.round(consentNotice.getBoundingClientRect().height) : 0);
 
   // The card's own Apply button: the first step must never cover it. Found by walking up from the anchor to the nearest
   // container that holds a visible "Apply", so the card needs no extra markup and a second Apply control anywhere else
