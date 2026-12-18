@@ -1,12 +1,22 @@
 name: Source Health Monitoring
 
 on:
+  # 18 Dec: hourly, gated to one judgement a day by the first step.
+  #
+  # The daily '30 4 * * *' was a promise GitHub did not keep: measured over three weeks, every scheduled fire of this
+  # workflow arrived 7 to 20 hours late, with whole days missing (28 Nov, 2 Dec, 11 Dec, 12 Dec, 15 Dec), while the
+  # hourly crons in this repo landed on time. A daily cron on a busy repository is dispatched when the queue allows,
+  # and a fire that never happens records no error - the schedule read as working while it was not.
+  #
+  # Hourly is the shape that works here, and the gate step below makes it cost one judgement a day: if a run of this
+  # workflow has already completed today, the job exits before checkout and costs about twenty runner-seconds.
   schedule:
-    - cron: '30 4 * * *' # Daily at 04:30 UTC
+    - cron: '30 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read   # the gate below asks for this workflow's own runs
 
 concurrency:
   group: source-health-monitoring
@@ -18,7 +28,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # The gate. Runs before checkout and before npm ci on purpose: a skipped hour must cost seconds, not the two
+      # minutes of install that a full run costs. It asks for this workflow's own completed runs today; if one exists,
+      # today has been judged and this hour has nothing to add. workflow_dispatch always runs - a person asking is not
+      # the schedule asking.
+      - name: Has today already been judged
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "dispatch: always runs"
+            exit 0
+          fi
+          TODAY=$(date -u +%Y-%m-%d)
+          RUNS=$(gh api "repos/${{ github.repository }}/actions/workflows/source-health-cron.yml/runs?per_page=100" \
+            --jq "[.workflow_runs[] | select(.created_at | startswith(\"$TODAY\")) | select(.conclusion != null) | {number, conclusion, created_at, html_url}]")
+          COUNT=$(printf '%s' "$RUNS" | jq 'length')
+          echo "completed runs today: $COUNT"
+          if [ "$COUNT" -gt 0 ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "today already judged: skipping this hour"
+            # Not retrying after a failed judgement is a choice, so it must be visible. A day of silent skips looks
+            # identical to a healthy day in the run list; this makes the failed day say so on every skipped hour.
+            printf '%s' "$RUNS" | jq -r '.[] | "- run #\(.number): \(.conclusion) at \(.created_at) \(.html_url)"' > "$GITHUB_STEP_SUMMARY"
+            if printf '%s' "$RUNS" | jq -e 'any(.[]; .conclusion == "success")' > /dev/null; then
+              echo "Today's judgement succeeded; no retry is needed." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "" >> "$GITHUB_STEP_SUMMARY"
+              echo "**Today's judgement FAILED and will not be retried until tomorrow.** The owner was already emailed by that run; retrying hourly would send the same alert up to 24 times for one outage. A source that breaks later today is not judged until the next day." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Checkout Code
+        if: steps.gate.outputs.skip != 'true'
         uses: actions/checkout@v7
 
       - name: Setup Node.js
@@ -28,9 +75,11 @@ jobs:
           cache: npm
 
       - name: Install Dependencies
+        if: steps.gate.outputs.skip != 'true'
         run: npm ci
 
       - name: Run Source Health Check
+        if: steps.gate.outputs.skip != 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
