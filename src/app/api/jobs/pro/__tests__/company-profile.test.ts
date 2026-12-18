@@ -22,6 +22,22 @@ describe("Pro company profile endpoint gate", () => {
     entitlementMock.mockResolvedValue({ isPro: false });
   });
 
+  it("answers a retryable 503 when the entitlement read does not answer inside its budget", async () => {
+    // 18 Dec: the entitlement read had no budget, so a hung entitlement server held this route open. It now shares
+    // RECOMMENDED_PREPOOL_BUDGET_MS with the feed's identical read. A read that does not answer is not a "no", so it
+    // must not become the 403 that tells a paying reader they are not Pro.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    getUserMock.mockResolvedValue({ data: { user: { id: "hung-entitlement", user_metadata: {} } }, error: null });
+    entitlementMock.mockImplementationOnce(() => new Promise(() => {}));
+    const started = Date.now();
+    const response = await GET(new Request("https://careermonke.test/api/jobs/pro?id=job-1", { headers: { authorization: "Bearer test-session" } }));
+    const elapsed = Date.now() - started;
+    expect(response.status).toBe(503);
+    expect(elapsed, `waited ${elapsed}ms, budget was 200ms`).toBeLessThan(2000);
+    expect(fromMock).not.toHaveBeenCalled();
+    delete process.env.RECOMMENDED_PREPOOL_BUDGET_MS;
+  });
+
   it("does not query protected profile tables for a guest", async () => {
     getUserMock.mockResolvedValue({ data: { user: null }, error: new Error("no session") });
     const response = await GET(new Request("https://careermonke.test/api/jobs/pro?id=job-1"));
