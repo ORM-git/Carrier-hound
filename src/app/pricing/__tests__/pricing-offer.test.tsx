@@ -298,6 +298,58 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
+  const openWheelSheet = async () => {
+    await openChoice();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
+  };
+
+  // 18 Dec: the wheel was the one sheet with no way out. `closeWheel` returns early unless the wheel has been
+  // spun, so before a spin there was no dismissal path at all - Escape, the scrim and the keyboard did nothing and
+  // Spin was the only control. A reader who clicked "Try your luck" and changed their mind could not use the page.
+  it("the wheel can be dismissed with Escape, without spending the offer", async () => {
+    await openWheelSheet();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmScrim")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+    // Unspent: the spin button is untouched and no win sheet appeared, so the offer is still there to take.
+    expect(container.querySelector("#cmSpinBtn")!.textContent).toBe("Spin");
+    expect(container.querySelector("#cmResultSheet")!.className).not.toContain("show");
+  });
+
+  it("the wheel can be dismissed by its close button", async () => {
+    await openWheelSheet();
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmWheelClose")!.click();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmScrim")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("the wheel can be dismissed by clicking the scrim", async () => {
+    await openWheelSheet();
+    await act(async () => {
+      container.querySelector<HTMLElement>("#cmScrim")!.click();
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmScrim")!.className).not.toContain("show");
+    expect(document.body.style.overflow).toBe("");
+  });
+
+  it("a click inside the wheel sheet does not dismiss it", async () => {
+    await openWheelSheet();
+    await act(async () => {
+      container.querySelector("#cmTitle")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
+  });
+
   it("mobile tabs show per-day price and total derived from plan config", () => {
     const picker = container.querySelector('[data-testid="mobile-plan-picker"]')!;
     const text = picker.textContent!;
