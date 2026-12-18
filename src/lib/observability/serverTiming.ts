@@ -51,6 +51,21 @@ export function serverTimingHeaders(
 export const MIDDLEWARE_TIMING_HEADER = "x-cm-mw-ms";
 
 /**
+ * The middleware's own span, appended to whatever `Server-Timing` a response already carries.
+ *
+ * The API routes republish `x-cm-mw-ms` as `middleware;dur=..` themselves; a page response had no reader for it and
+ * published only `earlyhints`, so a page's cost could be measured from the browser but never split. Measured 18 Dec:
+ * a signed-in page load costs ~200-240ms more than the same URL without the session cookie, consistently across two
+ * pages, with no way to tell middleware from render. Diagnostic only: durations, no request data, and an existing
+ * `middleware` mark is never duplicated.
+ */
+export function withMiddlewareTiming(existing: string | null, ms: number): string {
+  const mark = `middleware;dur=${Math.max(0, Math.round(ms))};desc="pre-handler"`;
+  if (existing && /(^|[,\s])middleware;dur=/.test(existing)) return existing;
+  return existing && existing.trim() ? `${existing}, ${mark}` : mark;
+}
+
+/**
  * The middleware's own elapsed time for this request, or null when the header is absent or not a number.
  * Middleware is the only layer on this path with no mark of its own: it runs before `flags` starts.
  */

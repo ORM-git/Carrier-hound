@@ -9,7 +9,7 @@ import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingG
 import { DEMO_ROUTE, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
-import { MIDDLEWARE_TIMING_HEADER, startTiming } from "@/lib/observability/serverTiming";
+import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
 
 const log = createLogger({ context: { module: "middleware" } });
 
@@ -1052,6 +1052,12 @@ export async function middleware(request: NextRequest) {
   }
 
   response.headers.set(REQUEST_ID_HEADER, requestId);
+  // Pages had no reader for the middleware's own cost (the API routes republish x-cm-mw-ms themselves), so a page's
+  // Server-Timing is the only place it can be seen from outside. Appended, never replaced, and never duplicated.
+  response.headers.set(
+    "Server-Timing",
+    withMiddlewareTiming(response.headers.get("Server-Timing"), middlewareMs)
+  );
   return withInternalSessionMarker(request, response);
 }
 
