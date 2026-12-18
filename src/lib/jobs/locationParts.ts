@@ -46,11 +46,41 @@ export function locationSummary(location: string | null | undefined): LocationSu
  * empty. A row that lists a state first ("Karnataka, India") shows "Karnataka": it is the first place that row
  * states, and guessing which segment is a city would need a gazetteer the app does not have.
  */
+/**
+ * The display form of a place name, so one row's "BENGALURU" and another's "bangalore" do not read as two cities
+ * (row 89, live at 390: Bengaluru on one card, bangalore on the next).
+ *
+ * The rule, and it is deliberately conservative - this is a display fix, not a data rewrite:
+ *  - a word of two letters or fewer is left alone, because US, UK and LA are acronyms and "Us" is not a place;
+ *  - a word with a capital anywhere but its first letter is left alone, because McAllen, DeKalb and iPhone are
+ *    written that way on purpose and title-casing them would be the bug this is fixing, in the other direction;
+ *  - a word carrying anything that is not a letter, apostrophe, full stop or hyphen is left alone, so "St. Louis",
+ *    "Baden-Württemberg" and anything with a digit or an ampersand survive untouched;
+ *  - everything else is title-cased, which turns "bangalore" into "Bangalore" and leaves "Remote" exactly as it is.
+ * Applied to the label only: nothing stored changes, and what a masked card shows is not touched.
+ */
+export function displayPlace(value: string): string {
+  const trimmed = (value || "").trim();
+  if (!trimmed) return trimmed;
+  return trimmed
+    .split(/(\s+)/)
+    .map((word) => {
+      if (!/[A-Za-z]/.test(word)) return word;
+      if (/[^A-Za-z.'-]/.test(word)) return word;
+      if (word.length <= 2) return word;
+      // Mixed casing only: McAllen and DeKalb carry a deliberate interior capital, while BENGALURU is a source
+      // shouting and is exactly what this fixes.
+      if (/[a-z]/.test(word) && /[A-Z]/.test(word.slice(1))) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+    })
+    .join("");
+}
+
 export function cityLabel(location: string | null | undefined, country?: string | null): string {
   const primary = locationSummary(location).primary;
   const first = (primary.split(",")[0] || "").trim();
-  if (first) return first;
+  if (first) return displayPlace(first);
   const c = (country || "").trim();
-  if (c) return c;
+  if (c) return displayPlace(c);
   return primary;
 }
