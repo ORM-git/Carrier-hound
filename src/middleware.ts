@@ -795,8 +795,11 @@ async function middlewareImpl(request: NextRequest) {
         // first one did. The pricing exemption is gone with the order that needed it.
         //
         // That order was reversed again on 16 Dec 2026: sign up, then PAYMENT, then onboarding and resume (see
-        // src/lib/auth/paidOnboardingGate.ts). The demo arrival keeps this exemption until the demo surface itself is
-        // re-ordered, so a demo reader can still reach onboarding before paying - a known, temporary divergence.
+        // src/lib/auth/paidOnboardingGate.ts). These two exemptions stay exactly as they were: the re-order happens in
+        // the /onboarding handler below, where the demo's own onboarding arrival is the one that actually reaches this
+        // gate. demoExitHref still sends a signed-in reader to /pricing with a demo return in the chain, and removing
+        // this block's exemptions would rewrite that arrival to /start or /onboarding - a change nobody asked for and
+        // no test can reach from here.
         if (!completedDestination && !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination)) {
           // Owner, 16 Dec 2026 (app chat): payment now comes before onboarding and the resume -
           // "signup ke baad payment karna uske baad hi onboarding and resume". Only a definite "unpaid"
@@ -910,18 +913,17 @@ async function middlewareImpl(request: NextRequest) {
           }
           // Owner, 16 Dec 2026: onboarding and the resume are paid steps now. A definite "unpaid" answer
           // goes to pricing first, carrying this onboarding arrival so payment hands the reader back to it.
-          // Two arrivals are deliberately left alone: edit mode above (a completed account editing saved
-          // preferences is never asked to pay again) and the demo funnel's own onboarding arrival, which
-          // still carries the 14 Dec order while the demo surface is frozen.
-          if (!isDemoOnboardingTarget(`${pathname}${search}`)) {
-            const paidGate = await evaluatePaidGate(adminClient, userId);
-            if (paidGate === "unpaid") {
-              const redirect = NextResponse.redirect(
-                new URL(`/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`, request.url)
-              );
-              for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-              return redirect;
-            }
+          // One arrival is deliberately left alone: edit mode above (a completed account editing saved preferences is
+          // never asked to pay again). The demo funnel's own onboarding arrival used to be the second, and it is not
+          // any more - the resume now comes after payment on that path too (18 Dec), which is the whole of the
+          // re-order: the demo surface did not move, the resume did.
+          const paidGate = await evaluatePaidGate(adminClient, userId);
+          if (paidGate === "unpaid") {
+            const redirect = NextResponse.redirect(
+              new URL(`/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`, request.url)
+            );
+            for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
+            return redirect;
           }
         }
       }
