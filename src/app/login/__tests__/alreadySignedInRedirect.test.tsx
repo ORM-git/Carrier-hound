@@ -10,9 +10,17 @@ import { checkAccountOnboardingCompleted } from "@/lib/auth/onboarding";
 // Mock coverage: stateful local DB stub; real Supabase sessions are not exercised.
 let fakeDb = createFakeSupabase();
 let currentUser: { id: string } | null = null;
-const mockReplace = vi.fn();
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mockReplace, push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
+/**
+ * The post-sign-in redirect is a terminal exit: the reader has signed in and has nothing to do but wait, so it leaves
+ * by replacing the document rather than by a client-side route change that a stalled network can leave pending.
+ */
+const mockHardNavigate = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/navigation/hardNavigate", async (importOriginal) => {
+  const real = (await importOriginal()) as Record<string, unknown>;
+  return { ...real, hardNavigate: (url: string) => mockHardNavigate(url) };
+});
 vi.mock("next/link", () => ({ default: (props: any) => createElement("a", props, props.children) }));
 vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
@@ -71,7 +79,7 @@ describe("/login already-signed-in redirect", () => {
     root = null;
     container?.remove();
     window.history.replaceState(null, "", "/login");
-    mockReplace.mockReset();
+    mockHardNavigate.mockReset();
     fakeDb = createFakeSupabase();
     currentUser = null;
   });
@@ -91,30 +99,30 @@ describe("/login already-signed-in redirect", () => {
   it("not-onboarded signed-in user: one navigation to /start, validated returnTo kept", async () => {
     currentUser = fakeDb.signUp("fresh@example.test");
     await mountAt("/login?returnTo=%2Fjobs%2Fsaved");
-    expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fjobs%2Fsaved");
+    expect(mockHardNavigate).toHaveBeenCalledTimes(1);
+    expect(mockHardNavigate).toHaveBeenCalledWith("/start?next=%2Fjobs%2Fsaved");
   });
 
   it("completed signed-in user keeps the destination (no stale /jobs navigation first)", async () => {
     currentUser = fakeDb.signUp("done@example.test");
     seedCompletedAccount(fakeDb, currentUser!.id);
     await mountAt("/login?returnTo=%2Fprofile");
-    expect(mockReplace).toHaveBeenCalledTimes(1);
-    expect(mockReplace).toHaveBeenCalledWith("/profile");
+    expect(mockHardNavigate).toHaveBeenCalledTimes(1);
+    expect(mockHardNavigate).toHaveBeenCalledWith("/profile");
   });
 
   it("unsafe returnTo falls back to /jobs; signed-out visitors are not redirected", async () => {
     currentUser = fakeDb.signUp("unsafe@example.test");
     seedCompletedAccount(fakeDb, currentUser!.id);
     await mountAt("/login?returnTo=https%3A%2F%2Fevil.example");
-    expect(mockReplace).toHaveBeenCalledWith("/jobs");
+    expect(mockHardNavigate).toHaveBeenCalledWith("/jobs");
 
     act(() => root!.unmount());
     root = null;
-    mockReplace.mockReset();
+    mockHardNavigate.mockReset();
     currentUser = null;
     await mountAt("/login");
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockHardNavigate).not.toHaveBeenCalled();
   });
 
   it("stale local session (server rejects it): form renders, no redirect to /jobs", async () => {
@@ -122,7 +130,7 @@ describe("/login already-signed-in redirect", () => {
     // The page must trust only the server-validated answer (null here), never the local session.
     currentUser = null;
     await mountAt("/login");
-    expect(mockReplace).not.toHaveBeenCalled();
+    expect(mockHardNavigate).not.toHaveBeenCalled();
     expect(container!.querySelector('input[type="email"]')).not.toBeNull();
   });
 });
