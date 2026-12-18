@@ -263,10 +263,18 @@ export interface CleanupConfig {
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
 }
 
+/** A stage that did not do its job. Reported, not swallowed: a cleanup that half-ran used to exit 0. */
+export interface CleanupFailure {
+  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge";
+  message: string;
+}
+
 export interface CleanupResult {
   markedExpired: number;
   permanentlyDeleted: number;
   preservedBoardJobs?: number;
+  /** Every stage that failed. Empty means the run did all of its work. */
+  failures: CleanupFailure[];
   /** True when a paged read stopped at its row bound, so the counts above are a floor and not the whole set. */
   truncated?: boolean;
   /** The bound that was reached, when truncated. */
@@ -296,6 +304,15 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
  *    board (last_seen_at >= unseenCutoff) are preserved and NOT wrongly expired by the 45-day rule.
  * 2. Permanently delete inactive jobs where last_seen_at < 14d ago.
  */
+/**
+ * The run's exit code. A failure in any stage is a failed run, even when another stage succeeded: a cleanup that
+ * expired nothing because its read timed out and still purged a batch has not done its job, and reporting that as
+ * success is the exact shape of the 196,000-row run that timed out and went green.
+ */
+export function cleanupExitCode(result: Pick<CleanupResult, "failures">): number {
+  return result.failures.length > 0 ? 1 : 0;
+}
+
 export async function runJobCleanup(
   supabase: SupabaseClient,
   config: CleanupConfig = {}
@@ -310,6 +327,7 @@ export async function runJobCleanup(
     drainMaxRows = DRAIN_MAX_ROWS,
   } = config;
 
+  const failures: CleanupFailure[] = [];
   const now = new Date();
   const unseenCutoff = new Date(now.getTime() - unseenExpiryDays * 24 * 60 * 60 * 1000).toISOString();
   const postedCutoff = new Date(now.getTime() - maxPostedDays * 24 * 60 * 60 * 1000).toISOString();
@@ -401,6 +419,7 @@ export async function runJobCleanup(
 
   if (selectExpiredError) {
     console.error(`❌ [Cleanup] Failed to query expired jobs:`, selectExpiredError.message);
+    failures.push({ stage: "select-expired", message: selectExpiredError.message });
   } else if (expiredJobs && expiredJobs.length > 0) {
     for (const job of expiredJobs) {
       const isAts = isAtsJob(job);
@@ -492,6 +511,7 @@ export async function runJobCleanup(
 
           if (updateError) {
             console.error(`❌ [Cleanup] Failed marking batch inactive:`, updateError.message);
+            failures.push({ stage: "mark-inactive", message: updateError.message });
           }
         }
         console.log(`   ✅ Marked ${markedExpired} jobs as is_active = false / expired.`);
@@ -544,6 +564,7 @@ export async function runJobCleanup(
 
   if (selectPurgeError) {
     console.error(`❌ [Cleanup] Failed to query purge candidates:`, selectPurgeError.message);
+    failures.push({ stage: "select-purge", message: selectPurgeError.message });
   } else if (purgeJobs && purgeJobs.length > 0) {
     permanentlyDeleted = purgeJobs.length;
     console.log(`\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d):`);
@@ -559,6 +580,7 @@ export async function runJobCleanup(
         const { error: deleteError } = await supabase.from('jobs').delete().in('id', chunk);
         if (deleteError) {
           console.error(`❌ [Cleanup] Failed deleting purge batch:`, deleteError.message);
+          failures.push({ stage: "delete-purge", message: deleteError.message });
         }
       }
       console.log(`   🗑️ Permanently deleted ${permanentlyDeleted} expired records.`);
@@ -573,6 +595,7 @@ export async function runJobCleanup(
     markedExpired,
     permanentlyDeleted,
     preservedBoardJobs: preservedBoardJobs.length,
+    failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
   };
 }
