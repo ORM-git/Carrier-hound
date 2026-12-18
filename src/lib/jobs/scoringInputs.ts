@@ -21,12 +21,32 @@ import { extractSkillsFromJob, type StandardJobScoringInput } from "@/lib/matche
 /** Bumped when the derivation changes. A stored object with another version is re-derived, never read as-is. */
 export const SCORING_INPUTS_VERSION = 1;
 
+/** A body shorter than this cannot state a requirement, and a row that cannot be derived stays null. */
+export const SCORING_INPUTS_MIN_BODY = 60;
+
+/**
+ * The two numbers that decide when a stored value may be derived again from a longer body: the body must have at least
+ * DOUBLED and grown by at least this many characters. Both, so an ordinary rewrite pays nothing for a derivation and a
+ * small correction never churns the value.
+ */
+export const SCORING_INPUTS_REDERIVE_RATIO = 2;
+export const SCORING_INPUTS_REDERIVE_MIN_GROWTH = 200;
+
 export interface ScoringInputs {
   v: number;
   /** The skills the posting evidences: its own list, its title, and its description text. */
   skills: string[];
   /** The years the posting states, or null when it states none. Null is a fact, not a missing value. */
   requiredYearsMin: number | null;
+  /**
+   * The trimmed body length this value was derived from, when the writer knew it.
+   *
+   * Absent on every value written before 18 Dec, and absent is not zero: without it there is no way to tell a body
+   * from a snippet, so a value carrying no `from` is never derived again. The version is NOT bumped for it, because
+   * the derivation itself has not changed - bumping would throw away 500k correct values and put every scored row back
+   * on its text for a field only the writer reads.
+   */
+  from?: number;
 }
 
 export type ScoringInputSource = Pick<StandardJobScoringInput, "title" | "description" | "skills" | "category">;
@@ -46,7 +66,56 @@ export function deriveScoringInputs(row: ScoringInputSource): ScoringInputs {
     category: row.category,
   } as StandardJobScoringInput);
   const years = extractJobExperience({ title: row.title, description: row.description ?? "" });
-  return { v: SCORING_INPUTS_VERSION, skills, requiredYearsMin: years.requiredYearsMin };
+  return {
+    v: SCORING_INPUTS_VERSION,
+    skills,
+    requiredYearsMin: years.requiredYearsMin,
+    from: (row.description ?? "").trim().length,
+  };
+}
+
+/**
+ * A derivation that states nothing: no skill evidenced and no year count.
+ *
+ * Storing it is a claim - the posting requires nothing - and a stored value wins over the row's text, so it freezes
+ * the row against the body that arrives later. Not storing it is not a claim, which is the whole asymmetry. Measured
+ * 18 Dec: 0 of 6 real bodies said nothing, 10 of 12 snippet-shaped slices did, and the greenhouse board wave of 1,749
+ * per-city posts said nothing in every row it wrote.
+ */
+export function saysNothing(inputs: { skills: string[]; requiredYearsMin: number | null }): boolean {
+  return inputs.skills.length === 0 && inputs.requiredYearsMin === null;
+}
+
+/** Whether a body grew enough to justify deriving its value again, measured against the body it replaces. */
+export function bodyGrewMaterially(fromChars: number, nextChars: number): boolean {
+  return (
+    nextChars >= fromChars * SCORING_INPUTS_REDERIVE_RATIO &&
+    nextChars - fromChars >= SCORING_INPUTS_REDERIVE_MIN_GROWTH
+  );
+}
+
+/**
+ * Whether a stored value may be derived again, given the length of the body in hand now.
+ *
+ * A value with no `from` cannot be judged, so it is never derived again - the pre-18-Dec values keep exactly the
+ * behaviour they have today, which is the point of not bumping the version.
+ */
+export function shouldRederiveScoringInputs(stored: ScoringInputs, bodyChars: number): boolean {
+  if (stored.from === undefined) return false;
+  if (bodyChars < SCORING_INPUTS_MIN_BODY) return false;
+  return bodyGrewMaterially(stored.from, bodyChars);
+}
+
+/**
+ * Whether this row needs a derivation now: no usable value, or a value whose body has since been replaced by a
+ * materially longer one.
+ *
+ * One predicate for every writer, so the cost guard in the ingest loop and the write shape below cannot drift apart.
+ */
+export function needsScoringInputsDerivation(existing: unknown, bodyChars: number): boolean {
+  if (bodyChars < SCORING_INPUTS_MIN_BODY) return false;
+  const stored = readScoringInputs(existing);
+  return !stored || shouldRederiveScoringInputs(stored, bodyChars);
 }
 
 /**
@@ -56,22 +125,26 @@ export function deriveScoringInputs(row: ScoringInputSource): ScoringInputs {
  * known row the adapter skips, the description backfill - lands with a body in job_descriptions and no value here.
  * Measured 17 Dec: 2 of 228 new paylocity rows in one window, both with bodies of 1,634 and 3,722 characters.
  *
- * Two guards keep it free on the common path of the INGEST fill, which is where the cost was measured. The backfill
+ * Three guards keep it free on the common path of the INGEST fill, which is where the cost was measured. The backfill
  * loop does not claim that: writeDescriptions calls rowSkillsForIngest first for the pre-existing skills column,
  * whatever this decides.
- * - a row that already carries a value is not re-derived, whatever its body says, so the ordinary rewrite of a known
- *   row does no extra work;
+ * - a row whose stored value can still stand is not re-derived, whatever its body says, so the ordinary rewrite of a
+ *   known row does no extra work. "Can stand" is the freeze rule: no stored value at all, or one derived from a body
+ *   at least twice as long ago as the body in hand and 200 characters shorter (see shouldRederiveScoringInputs);
  * - a body under SCORING_INPUTS_MIN_BODY cannot state a requirement, and a value derived from it would freeze the
- *   row at "no requirement stated" (the reason the ingest gate exists at all).
+ *   row at "no requirement stated" (the reason the ingest gate exists at all);
+ * - a derivation that says nothing is not written, so a longer body that turns out to state nothing cannot replace a
+ *   value that stated something.
  */
 export function scoringInputsForLateBody(
   existing: unknown,
   row: ScoringInputSource
 ): { scoring_inputs?: ScoringInputs } {
-  if (readScoringInputs(existing)) return {};
   const body = (row.description || "").trim();
-  if (body.length < SCORING_INPUTS_MIN_BODY) return {};
-  return { scoring_inputs: deriveScoringInputs({ ...row, description: body }) };
+  if (!needsScoringInputsDerivation(existing, body.length)) return {};
+  const derived = deriveScoringInputs({ ...row, description: body });
+  if (saysNothing(derived)) return {};
+  return { scoring_inputs: derived };
 }
 
 /**
@@ -87,7 +160,14 @@ export function readScoringInputs(value: unknown): ScoringInputs | null {
   if (!Array.isArray(candidate.skills) || candidate.skills.some((s) => typeof s !== "string")) return null;
   const years = candidate.requiredYearsMin;
   if (!(years === null || (typeof years === "number" && Number.isFinite(years)))) return null;
-  return { v: SCORING_INPUTS_VERSION, skills: candidate.skills.slice(), requiredYearsMin: years };
+  const from = candidate.from;
+  const carriedFrom = typeof from === "number" && Number.isFinite(from) && from >= 0 ? Math.floor(from) : undefined;
+  return {
+    v: SCORING_INPUTS_VERSION,
+    skills: candidate.skills.slice(),
+    requiredYearsMin: years,
+    ...(carriedFrom === undefined ? {} : { from: carriedFrom }),
+  };
 }
 
 /**
@@ -111,9 +191,6 @@ export function leanScoringRow(row: Record<string, unknown>, stored: unknown): (
 }
 
 
-/** A body shorter than this cannot state a requirement, and a row that cannot be derived stays null. */
-export const SCORING_INPUTS_MIN_BODY = 60;
-
 /**
  * The ingest write shape for one row: `{ scoring_inputs }` when there is a body to read, `{}` otherwise.
  *
@@ -121,6 +198,11 @@ export const SCORING_INPUTS_MIN_BODY = 60;
  * freezes that row at "no requirement stated" - and keeps winning after the body arrives. Measured 16 Dec: about a
  * quarter of active rows have no body, and the ungated ingest write put {"v":1,"skills":[],"requiredYearsMin":null}
  * on 7,013 of them in one night. Null means "not derived yet", which is what the reader already falls back on.
+ *
+ * The body length is not the only thing that can make a derivation say nothing: a real body can state no requirement at
+ * all (a per-city retail post, 1,749 of them in one greenhouse board wave on 18 Dec). That is the same freeze by a
+ * different route, so a derivation that says nothing is not written either - the row stays null and the reader keeps
+ * falling back to its text, which is where that answer came from in the first place.
  */
 export function scoringInputsForIngestRow(
   row: { title?: string | null; description?: string | null; skills?: string[] | null; category?: string | null },
@@ -128,12 +210,12 @@ export function scoringInputsForIngestRow(
 ): { scoring_inputs?: ScoringInputs } {
   const body = (row.description || "").trim();
   if (body.length < SCORING_INPUTS_MIN_BODY) return {};
-  return {
-    scoring_inputs: deriveScoringInputs({
-      title: row.title ?? "",
-      description: body,
-      skills: row.skills ?? undefined,
-      category,
-    }),
-  };
+  const derived = deriveScoringInputs({
+    title: row.title ?? "",
+    description: body,
+    skills: row.skills ?? undefined,
+    category,
+  });
+  if (saysNothing(derived)) return {};
+  return { scoring_inputs: derived };
 }

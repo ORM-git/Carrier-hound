@@ -57,7 +57,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
-import { readScoringInputs, scoringInputsForIngestRow, scoringInputsForLateBody, SCORING_INPUTS_MIN_BODY } from '../src/lib/jobs/scoringInputs';
+import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
@@ -1721,10 +1721,11 @@ export async function touchUnchangedLastSeen(
  * rows that really are bad, each judged against the source's budget.
  */
 /**
- * Derive `scoring_inputs` for rows whose body is already written but whose value is absent.
+ * Derive `scoring_inputs` for rows whose body is already written but whose value is absent - or whose value was taken
+ * from a much shorter body than the one now stored, which is the other half of the freeze rule.
  *
- * One update per affected row, and only for rows the caller could not derive at row-write time: a row that already
- * carries a value is skipped here without a write, so the ordinary path costs nothing. A body under the floor is
+ * One update per affected row, and only for rows the caller could not settle at row-write time: a row whose stored
+ * value can still stand is skipped here without a write, so the ordinary path costs nothing. A body under the floor is
  * skipped too - see scoringInputsForLateBody.
  */
 async function fillMissingScoringInputs(
@@ -1734,10 +1735,10 @@ async function fillMissingScoringInputs(
   for (const c of candidates) {
     const original = c.original;
     if (!original) continue;
-    // Ask the guard before doing any work: a row that already carries a value, or whose body cannot state a
-    // requirement, must cost nothing here - not even the title-only skills extraction.
-    if (readScoringInputs(c.existing)) continue;
-    if ((original.description || '').trim().length < SCORING_INPUTS_MIN_BODY) continue;
+    // Ask the shared rule before doing any work: a row that can still stand on its stored value, or whose body cannot
+    // state a requirement, must cost nothing here - not even the title-only skills extraction.
+    const body = (original.description || '').trim();
+    if (!needsScoringInputsDerivation(c.existing, body.length)) continue;
     const write = scoringInputsForLateBody(c.existing, {
       title: original.title,
       description: original.description ?? undefined,
@@ -1903,6 +1904,7 @@ export async function updateExistingJobs(
   for (let i = 0; i < toUpdate.length; i += chunkSize) {
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
+    const rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
         // An unknown source date must not erase a previously known posting date; discovered_at is
@@ -1955,6 +1957,25 @@ export async function updateExistingJobs(
               updated_at: new Date().toISOString(),
               ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
             });
+            // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
+            // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
+            // the provenance rule against that value's own `from`. This is what stops a value taken from a 300-character
+            // snippet from outliving the real body that replaced it - the second half of the freeze rule.
+            const storedBody = (storedBodies.get(id) ?? '').trim();
+            const nextBody = original.description.trim();
+            if (bodyGrewMaterially(storedBody.length, nextBody.length)) {
+              try {
+                const derived = deriveScoringInputs({
+                  title: original.title ?? '',
+                  description: nextBody,
+                  skills: rowSkillsForIngest(original),
+                  category: original.category ?? undefined,
+                });
+                if (!saysNothing(derived)) rescoreRows.push({ id, scoring_inputs: derived });
+              } catch (deriveErr) {
+                console.warn(`   ⚠️ scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
+              }
+            }
           }
         } else {
           stats.failed++;
@@ -1971,6 +1992,15 @@ export async function updateExistingJobs(
         .from('job_descriptions')
         .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
       if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
+    }
+    // Rare by construction - the body at least doubled - so this stays a per-row write rather than a new batch shape.
+    // A row whose new body states nothing keeps the value it has: overwriting it would trade a stale value for a
+    // wrong one.
+    for (const row of rescoreRows) {
+      const { error: rescoreErr } = await supabase.from('jobs').update({ scoring_inputs: row.scoring_inputs }).eq('id', row.id);
+      if (rescoreErr) {
+        console.warn(`   ⚠️ scoring_inputs re-derive failed for ${row.id} (non-fatal): ${rescoreErr.message || rescoreErr}`);
+      }
     }
   }
   if (raceLost > 0) {
