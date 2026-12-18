@@ -147,8 +147,6 @@ beforeEach(() => {
   state.narrowedError = null;
   state.firstError = "statement";
   state.firstDelayMs = 1200;
-  state.firstDelayMs = 1200;
-  state.firstError = "statement";
 });
 afterAll(() => {
   delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
@@ -217,7 +215,6 @@ describe("a first window that times out with nothing in hand still gets one narr
     const res = await GET(new Request(URL_NASHIK));
     if (previousDeadline === undefined) delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
     else process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = previousDeadline;
-    console.log("HEADERS", JSON.stringify(Object.fromEntries(res.headers.entries())), "calls", state.calls);
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
     expect(res.headers.get("x-cm-ladder")).toBe("error");
@@ -234,14 +231,17 @@ describe("a first window that times out with nothing in hand still gets one narr
     state.narrowedDelayMs = 2000;
     state.firstDelayMs = 500;
     const started = Date.now();
-    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK)));
+    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } })));
     const res = tracked.result;
     const elapsed = Date.now() - started;
 
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
-    // A floor that expires is the same branch: the attempt ran, the read was abandoned, nothing came back.
-    expect(res.headers.get("x-cm-ladder")).toBe("empty");
+    // A floor that expires is its own outcome, not "empty": the read was abandoned mid-statement, so nothing was
+    // learned about what it would have returned. Folding it into "empty" is the lie that makes a ladder which is
+    // routinely too slow look like a ladder that found nothing.
+    expect(res.headers.get("x-cm-ladder")).toBe("timeout");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_timeout");
     // It waited the floor, and answered at it rather than when the slow read finally came back.
     expect(elapsed).toBeGreaterThan(1300);
     expect(elapsed).toBeLessThan(2400);

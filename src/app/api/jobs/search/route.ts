@@ -1467,17 +1467,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
                 debugMark(opts.debug, "ladder_served");
                 break;
               }
-              // Three outcomes, and the difference between the last two is what a monitor needs: a narrowed read that
-              // came back empty, and one that came back with an error. Both fall to the same 503, and a page built from
-              // a failed read would be the "no jobs" lie with extra steps.
-              const ladderOutcome = narrowed.kind === "ok" && narrowed.value?.error ? "error" : "empty";
+              // Three outcomes, and the difference between them is what a monitor needs: a narrowed read that ran past
+              // its floor and was abandoned, one that came back empty, and one that came back with an error. All three
+              // fall to the same 503, and a page built from a failed read would be the "no jobs" lie with extra steps.
+              const ladderOutcome = narrowed.kind === "timeout" ? "timeout" : (narrowed.value?.error ? "error" : "empty");
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body", { ladderOutcome });
-              debugMark(opts.debug, ladderOutcome === "error" ? "ladder_error" : "ladder_empty");
+              debugMark(opts.debug, `ladder_${ladderOutcome}`);
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-                // x-cm-ladder names the branch: absent means the ladder never ran, "empty" means its one narrowed read
-                // returned nothing, "error" means that read failed. The body and x-cm-degraded stay as they were, so no
-                // client sees a change.
+                // x-cm-ladder names the branch: absent means the ladder never ran, "timeout" means its one narrowed
+                // read ran past the floor and was abandoned, "empty" means it returned nothing, "error" means it
+                // failed. The body and x-cm-degraded stay as they were, so no client sees a change.
                 { status: 503, headers: { "x-cm-degraded": "query-timeout", "x-cm-ladder": ladderOutcome } }
               );
             }
