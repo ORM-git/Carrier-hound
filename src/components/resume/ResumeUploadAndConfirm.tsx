@@ -30,6 +30,7 @@ import {
   ParsedResumeResult,
 } from "@/lib/resume/types";
 import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile } from "@/lib/resume/parser";
+import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
 import {
   getCandidateProfile,
   saveCandidateProfileLocally,
@@ -113,6 +114,8 @@ export default function ResumeUploadAndConfirm({
     });
   }, [manualEntry]);
 
+  // One entry per picked file, across every route into processFile (change, drop, and the restored pick below).
+  const reportedPicksRef = useRef<Set<string>>(new Set());
   const processFile = async (file: File) => {
     if (reviewOnly) setProfile(null);
     const validation = validateResumeUploadFile(file);
@@ -126,6 +129,7 @@ export default function ResumeUploadAndConfirm({
     setParseError(null);
     setIsSaved(false);
 
+    const reported = resumeUploadStarted(file, "profile", reportedPicksRef.current);
     try {
       const text = await extractTextFromFile(file);
       if (!text || text.trim().length < 40) {
@@ -141,11 +145,12 @@ export default function ResumeUploadAndConfirm({
       }
       if (reviewOnly) parsedFileRef.current = file;
       setProfile(profileResult);
+      if (reported) resumeUploadCompleted(true, "profile");
     } catch (err: any) {
       console.error("Resume parsing error:", err);
-      setParseError(
-        err?.message || "Could not read this file. Try another file or enter your details manually."
-      );
+      const reason = err?.message || "Could not read this file. Try another file or enter your details manually.";
+      setParseError(reason);
+      if (reported) resumeUploadFailed(reason, file.type || "", "profile");
     } finally {
       setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
