@@ -1015,13 +1015,77 @@ export function resolveRequestId(request: NextRequest): string {
   return crypto.randomUUID();
 }
 
+/**
+ * How long the middleware's own work may take before the document is served anyway.
+ *
+ * The middleware awaits Supabase on every protected document: `auth.getUser()` for the cookie path, and on /jobs,
+ * /start, /login and /onboarding the onboarding read and the paid gate as well. None of them had a timeout, so any
+ * stall held the document request open indefinitely - and while a document request is open the browser keeps painting
+ * the page it already had. That is how a reader arriving from /start sat on its loading screen forever on 18 Dec
+ * (owner, from his phone): the client page had its own 15s deadline and had already routed, and the spinner on screen
+ * was the last document that had committed.
+ *
+ * 2500ms is more than an order of magnitude above the healthy cost of an edge auth verify (tens to low hundreds of ms),
+ * so it cannot fire on a working connection; it exists to catch the case that never answers. It fails OPEN - the
+ * document is served - because the alternative is a spinner, and because every check it replaces already fails open on
+ * error ("a failed entitlement read falls through", middlewareImpl's own words). Authorization does not move: the
+ * routes still verify the session server-side, and the pages still read their own data behind it.
+ */
+export const MIDDLEWARE_DEADLINE_MS = 2500;
+
+/** The document, served without the middleware's checks. Same shape as a pass-through. */
+function servedWithoutChecks(request: NextRequest): NextResponse {
+  return NextResponse.next({ request: { headers: request.headers } });
+}
+
+/**
+ * `work`, or the un-gated document once the deadline passes - whichever comes first.
+ *
+ * Exported for its own test: a hang here is invisible from outside (the request simply never finishes), so the bound
+ * needs to be provable without a stalled network.
+ */
+export async function withinMiddlewareDeadline(
+  work: Promise<NextResponse>,
+  request: NextRequest,
+  deadlineMs: number = MIDDLEWARE_DEADLINE_MS,
+): Promise<NextResponse> {
+  // A late rejection after the deadline won must not surface as an unhandled rejection.
+  work.catch(() => {});
+  const startedAt = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<NextResponse>((resolve) => {
+        timer = setTimeout(() => {
+          try {
+            // Route and elapsed, because a deadline that trips silently is a defect hiding itself: the next occurrence
+            // has to be learnable from the logs rather than from a reader photographing a spinner. No query string -
+            // a destination can carry a job id.
+            log.warn("middleware deadline exceeded; serving the document without the gate", {
+              pathname: request.nextUrl.pathname,
+              elapsedMs: Date.now() - startedAt,
+              deadlineMs,
+            });
+          } catch {
+            // Telemetry never changes the response.
+          }
+          resolve(servedWithoutChecks(request));
+        }, deadlineMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function middleware(request: NextRequest) {
   const requestId = resolveRequestId(request);
   // The one layer on this path with no mark of its own: everything here happens before the route handler starts, so
   // its cost is invisible in the route's Server-Timing. Measured here and handed to the route as a request header,
   // which the route publishes as `middleware;dur=..;desc="pre-handler"`.
   const stopMiddleware = startTiming();
-  let response = await middlewareImpl(request);
+  let response = await withinMiddlewareDeadline(middlewareImpl(request), request);
   const middlewareMs = stopMiddleware();
 
   // Propagate x-request-id to downstream route handlers using Next's supported
