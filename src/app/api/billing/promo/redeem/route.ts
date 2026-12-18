@@ -162,8 +162,19 @@ async function handle(req: Request) {
         .eq("provider_order_id", providerOrderId)
         .eq("user_id", user.id)
         .eq("status", "created");
-      log.error("promo redeem fulfil failed", { code: result?.code ?? "unknown" });
-      return fail(502, "GRANT_FAILED", "Could not unlock Pro. Please try again.");
+      // A valid code can reach this point and still fail in the database: the function refuses the order, or a
+      // constraint rejects the grant row. Log what the database actually said - the code and the message, which
+      // names the constraint - so a grant failure is never an anonymous "unknown" again, and answer that the
+      // grant failed. The code itself was accepted; saying it cannot be applied is a lie the reader pays for.
+      // The database's own code and message are where the constraint name lives. Details are deliberately left
+      // out: PostgREST puts the conflicting value there (a promo code id, a user id, a row fragment) and the
+      // logger redacts by key name, so a details string would carry those values straight into the log.
+      log.error("promo redeem fulfil failed", {
+        code: result?.code ?? "unknown",
+        dbCode: fulfil?.error?.code ?? null,
+        dbMessage: fulfil?.error?.message ?? null,
+      });
+      return fail(502, "GRANT_FAILED", "Your code was accepted, but unlocking Pro failed. Nothing was charged. Please try again.");
     }
 
     return NextResponse.json(
