@@ -48,4 +48,12 @@ describe("the middleware's timing on a page response", () => {
     expect(withMiddlewareTiming(null, 12.7)).toBe('middleware;dur=13;desc="pre-handler"');
     expect(withMiddlewareTiming(null, -4)).toBe('middleware;dur=0;desc="pre-handler"');
   });
+
+  // Keeper, 18 Dec: the mark must not reach an API response. It is not decoration there - an API route that publishes no
+  // timing of its own would have this as its only Server-Timing, and a reader would take it for the request's whole
+  // cost. The jobs routes only escaped because they set their own header and overwrite it.
+  it("puts no mark on an API response, so a route's own timing is never mistaken for the whole cost", async () => {
+    const res = await middleware(new NextRequest(new URL("http://localhost/api/jobs/countries")));
+    expect(res.headers.get("Server-Timing")).toBeNull();
+  });
 });
