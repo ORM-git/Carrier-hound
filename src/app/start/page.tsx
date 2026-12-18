@@ -17,7 +17,7 @@
  * comes back to /settings, not to the feed.
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -44,6 +44,16 @@ function safeReturnPath(raw: string | null): string {
   return requested;
 }
 
+/**
+ * How long the check may take before the reader is let through.
+ *
+ * Five seconds, not thirty. This page sits between every sign-in and the product and says "one moment", so the reader
+ * is watching it with no other information; a screen that says one moment for thirty has already lied. The destination
+ * page knows how to be slow, and its own gate decides what to show - which is the same gate a reader who never passed
+ * through here meets, so the fallback is not a special path.
+ */
+const START_DEADLINE_MS = 5000;
+
 export default function StartPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("checking");
@@ -53,12 +63,24 @@ export default function StartPage() {
   // Read-and-clear on the first render, before the effect decides anything: the callback's marker must not survive
   // whatever this page concludes, or the next door arrival in this tab would silently skip the chooser.
   const [justSignedUp] = useState(() => consumeJustSignedUp());
+  // Set when the deadline has sent the reader somewhere. A ref, not a closure variable: a late answer must lose to the
+  // deadline even if the effect ran more than once, and a closure local only guards its own run.
+  const settledRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     const returnTo = safeReturnPath(new URLSearchParams(window.location.search).get("next"));
     setNextPath(returnTo);
-    (async () => {
+    // Which await the deadline interrupted, so the next occurrence says where the time went rather than only that the
+    // page was slow. "session" is the local read; the other two are network calls with no timeout of their own.
+    let stage: "session" | "account-status" | "plan" = "session";
+    // Once the deadline has fired the reader has been sent somewhere. A late answer must not redirect them again or
+    // set state on a tree that has navigated - the timeout wins, not the race.
+    const go = (path: string) => {
+      if (cancelled || settledRef.current) return;
+      router.replace(path);
+    };
+    const chain = (async () => {
       try {
         const supabase = createClient();
         const { data } = await supabase.auth.getSession();
@@ -66,9 +88,10 @@ export default function StartPage() {
         if (!token) {
           // No session: the login door is the only place to be, and it carries where this reader was actually going
           // rather than a hardcoded /jobs.
-          router.replace(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+          go(`/login?returnTo=${encodeURIComponent(returnTo)}`);
           return;
         }
+        stage = "account-status";
         const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${token}` } });
         if (!res.ok) {
           // A read that failed is not evidence about the reader: show the choice rather than deciding for them - except
@@ -76,9 +99,9 @@ export default function StartPage() {
           // same gate a reader who never passed through this page meets.
           if (!cancelled) {
             if (isJobsPath(returnTo)) {
-              setPhase("complete");
-              router.replace(returnTo);
-            } else {
+              if (!settledRef.current) setPhase("complete");
+              go(returnTo);
+            } else if (!settledRef.current) {
               setPhase("choose");
             }
           }
@@ -86,24 +109,25 @@ export default function StartPage() {
         }
         const status = await res.json();
         if (status?.deletionPending) {
-          router.replace("/settings?tab=privacy&state=deletion_pending");
+          go("/settings?tab=privacy&state=deletion_pending");
           return;
         }
         if (cancelled) return;
         if (status?.onboardingCompleted) {
           setPhase("complete");
-          router.replace("/jobs");
+          go("/jobs");
           return;
         }
         // Payment comes before onboarding now (owner, 16 Dec 2026), so an account that has already paid is not being
         // asked to choose anything - it is halfway through the signup it started, and the next step is the resume.
         // Asking it to "Sign up" again would send a paying reader back to the pricing page they just left. The
         // destination travels on, so they finish where they were going.
+        stage = "plan";
         const plan = await getProAccessStatus();
         if (cancelled) return;
         if (plan?.isPro) {
           setPhase("complete");
-          router.replace(`/onboarding?next=${encodeURIComponent(returnTo)}`);
+          go(`/onboarding?next=${encodeURIComponent(returnTo)}`);
           return;
         }
         // A reader who just finished signup at /auth/callback has already answered the question this page asks, so they
@@ -115,7 +139,7 @@ export default function StartPage() {
         // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
         if (justSignedUp) {
           setPhase("complete");
-          router.replace(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
+          go(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
           return;
         }
         // Owner, 18 Dec 2026: a signed-in reader heading for Jobs does not get the chooser - but only once their
@@ -124,12 +148,12 @@ export default function StartPage() {
         // straight to the feed, unpaid and un-onboarded, which is the conversion path rather than a popup.
         if (isJobsPath(returnTo)) {
           setPhase("complete");
-          router.replace(returnTo);
+          go(returnTo);
           return;
         }
-        setPhase("choose");
+        if (!settledRef.current) setPhase("choose");
       } catch {
-        if (!cancelled) {
+        if (!cancelled && !settledRef.current) {
           if (isJobsPath(returnTo)) {
             setPhase("complete");
             router.replace(returnTo);
@@ -139,8 +163,29 @@ export default function StartPage() {
         }
       }
     })();
+
+    // The deadline under the whole chain. A promise that never settles never rejects, so the catch above cannot help a
+    // hung request: without this the reader stays on "Checking where you left off" forever, which is what a paying
+    // reader reported on 18 Dec. The fallback is the same one the !res.ok branch uses.
+    let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<"timeout">((resolve) => {
+      deadlineTimer = setTimeout(() => resolve("timeout"), START_DEADLINE_MS);
+    });
+    chain.then(() => {}).catch(() => {});
+    deadline.then((outcome) => {
+      if (outcome !== "timeout" || cancelled || settledRef.current) return;
+      settledRef.current = true;
+      console.warn(`[Start] check exceeded ${START_DEADLINE_MS}ms at stage "${stage}"; sending the reader on`);
+      if (isJobsPath(returnTo)) {
+        setPhase("complete");
+        router.replace(returnTo);
+      } else {
+        setPhase("choose");
+      }
+    });
     return () => {
       cancelled = true;
+      if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
     };
   }, [router, justSignedUp]);
 
