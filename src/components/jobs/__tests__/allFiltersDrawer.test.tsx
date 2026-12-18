@@ -90,11 +90,16 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(applied(onApply)).toMatchObject({ datePosted: "", jobType: "", salaryMin: "", company: "", hidden: false });
   });
 
-  it("hidden-positions switch is wired, chips show the first three plus a +N Filters count, and the badge counts filter groups", () => {
+  it("hidden-positions switch is wired, every active filter is a chip, and the badge counts filter groups", () => {
     // 5 chips (jobType, workModel, entry, senior, datePosted) but 4 filter groups: the badge uses
     // the same group-count rule as the page's activeFiltersCount, not the chip count.
+    // Owner, 18 Dec: the chip row shows every active filter up to eight, as the reference desktop panel does,
+    // instead of stopping at three.
     const { onApply } = open({ jobType: "full-time", workModel: "remote", level: "entry,senior", datePosted: "24h" });
-    expect(screen.getByText("+2 Filters")).toBeTruthy();
+    const row = within(screen.getByTestId("af-chips"));
+    for (const label of ["Full-time", "Remote anywhere", "Entry Level", "Senior Level", "Past 24 hours"])
+      expect(row.getByText(label)).toBeTruthy();
+    expect(screen.queryByText(/^\+\d+ Filters$/)).toBeNull();
     expect(screen.getByText("All Filters").parentElement!.textContent).toContain("4");
     fireEvent.click(screen.getByRole("switch", { name: "View Hidden Positions toggle" }));
     fireEvent.click(screen.getByText("Confirm"));

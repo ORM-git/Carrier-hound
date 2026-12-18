@@ -28,7 +28,7 @@ import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 type SectionId = "basic" | "interests" | "company" | "hidden";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
   { id: "basic", title: "Basic Job Criteria", sub: "Job Function / Job Type / Work Model..." },
-  { id: "interests", title: "Areas of Interests", sub: "Industry / Skill / Role..." },
+  { id: "interests", title: "Areas of Interests", sub: "Industry / Skill / Role(I/C/Manager)..." },
   { id: "company", title: "Company Insights", sub: "Company Search / Job Source..." },
   { id: "hidden", title: "Preferences & Hidden", sub: "Hidden Positions" },
 ];
@@ -75,7 +75,7 @@ const CARD = "rounded-xl bg-white border border-[#E2E6EE] p-4 space-y-3";
 const LABEL = "text-[13px] font-semibold text-[#0B1437] block";
 const OPTION_BASE = "flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-normal text-[#0B1437] bg-[#F3F5FA] hover:bg-[#E2E6EE] transition cursor-pointer";
 const CHECK = "w-5 h-5 rounded-[3px] border-[#C5CCDA] accent-[#1C41BA] cursor-pointer";
-const PILL = (on: boolean) => `px-3 py-2.5 rounded-lg text-[13px] text-center transition cursor-pointer ${on ? "bg-[#DCE5FF] text-[#1C41BA] font-semibold" : "bg-[#F3F5FA] text-[#0B1437] hover:bg-[#E2E6EE]"}`;
+const PILL = (on: boolean) => `px-3 py-2.5 rounded-full text-[13px] text-center transition cursor-pointer ${on ? "bg-[#DCE5FF] text-[#1C41BA] font-semibold" : "bg-[#F3F5FA] text-[#0B1437] hover:bg-[#E2E6EE]"}`;
 const INPUT = "w-full pl-9 pr-3 py-2.5 rounded-lg bg-[#F3F5FA] text-[13px] text-[#0B1437] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#BFCBF3]";
 
 interface AllFiltersDrawerProps {
@@ -502,7 +502,9 @@ export default function AllFiltersDrawer({
     for (const k of ["excludedTitles", "includedCompanies", "excludedCompanies"] as const)
       for (const v of draft[k] ?? []) chips.push({ key: `${k}-${v}`, label: LIST_CHIP[k] + v, remove: () => setList(k, (draft[k] ?? []).filter((x) => x !== v)) });
   }
-  const chipLimit = 3;
+  // Every active filter is shown as a chip, up to eight of them: the reference desktop panel shows eight and
+  // counts the rest into one "+N Filters" pill, where this drawer used to stop at three (owner, 18 Dec).
+  const chipLimit = 8;
 
   const goTo = (id: SectionId) => {
     setActiveSection(id);
@@ -614,7 +616,7 @@ export default function AllFiltersDrawer({
             >
               <ChevronRight className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 rounded-lg bg-[#F3F5FA] px-3 py-1">
+            <div className="flex items-center gap-2 rounded-full border border-[#E2E6EE] bg-white px-4 py-1.5">
               <h2 className="text-lg font-bold text-[#0B1437]">All Filters</h2>
               {groupCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-[#1C41BA] text-white text-xs font-bold">{groupCount}</span>
@@ -641,9 +643,9 @@ export default function AllFiltersDrawer({
 
         {/* SELECTED CHIPS */}
         {chips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 px-5 pb-3 border-b border-[#E2E6EE] shrink-0 bg-white">
+          <div data-testid="af-chips" className="flex flex-wrap items-center gap-2 px-5 pb-3 border-b border-[#E2E6EE] shrink-0 bg-white">
             {chips.slice(0, chipLimit).map((c) => (
-              <span key={c.key} className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-[#F3F5FA] text-[13px] text-[#0B1437]">
+              <span key={c.key} className="inline-flex items-center gap-1.5 h-7 pl-3 pr-1.5 rounded-full bg-[#F3F5FA] text-[13px] text-[#0B1437]">
                 {c.label}
                 <button type="button" onClick={c.remove} aria-label={`Remove ${c.label}`} className="text-[#8A94AE] hover:text-[#0B1437] cursor-pointer">
                   <X className="w-3 h-3" />
@@ -651,7 +653,7 @@ export default function AllFiltersDrawer({
               </span>
             ))}
             {chips.length > chipLimit && (
-              <span className="inline-flex items-center h-7 px-2 rounded-md bg-[#DCE5FF] text-[13px] font-semibold text-[#1C41BA]">+{chips.length - chipLimit} Filters</span>
+              <span className="inline-flex items-center h-7 px-2.5 rounded-full bg-[#DCE5FF] text-[13px] font-semibold text-[#1C41BA]">+{chips.length - chipLimit} Filters</span>
             )}
           </div>
         )}
