@@ -892,6 +892,9 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.degraded).toBeUndefined();
   });
 
+  // Row 94, 18 Dec: three cases in this describe wait on the route's own retry budgets, so they take 1.2-3.2s here at
+  // rest - most of vitest's 5,000ms default spent before any shard load. On a 412-second shard that is a coin flip, so
+  // each carries a 20,000ms ceiling. The ceilings are headroom, not a claim about how long a retry should take.
   it("a continuation read that times out is retried on the fallback budget, so the retry can succeed", async () => {
     // Keeper, 15 Dec, live on eede4724: the SAME cursor answered 200 + zero rows + hasNextPage false with no
     // x-cm-degraded, then 24 rows on the next press. The continuation read had a 1200ms budget and its timeout path
@@ -919,7 +922,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs.length).toBeGreaterThan(0);
     // 3. and the page is a real page, not an empty end
     expect(res.status === 200 && body.jobs.length === 0 && body.hasNextPage === false).toBe(false);
-  });
+  }, 20000);
 
   it("a cursor that never answers after the retry ends marked, never as a 200 with an empty end", async () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
@@ -947,7 +950,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.jobs.length > 0 || res.status === 503).toBe(true);
     // And the one field that has lied all night does not lie here: we do not know, so it says so.
     expect(body.hasNextPage).toBe(true);
-  });
+  }, 20000);
 
   it("a timed-out continuation keeps the cursor the client asks with, not only the promise", async () => {
     // Owner, 16 Dec, from the live 71-card stop: a page whose continuation timed out came back with hasNextPage true and
@@ -976,7 +979,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     // no promise.
     expect(body.hasNextPage).toBe(true);
     expect(body.nextCursor).toBe(firstBody.nextCursor);
-  });
+  }, 20000);
 
   const emptyContinuation = async () => {
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
