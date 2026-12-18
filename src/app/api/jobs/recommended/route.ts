@@ -1582,7 +1582,11 @@ async function getHandler(
     const poolCacheName = (() => {
       if (!poolCacheEligible) return null;
       const paramsSignature = Array.from(searchParams.entries())
-        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb")
+        // `cursor` belongs here with `page`: the pool is pre-personalisation and the cursor only selects a
+        // page out of it (readStrictPool takes no cursor, and the one path where the cursor shapes the query,
+        // dbPaging, never reaches this cache). Leaving it in the key rebuilt the same 1,000-row pool for every
+        // page after the first - measured 18 Dec, page 2 1675ms and page 3 2698ms, both full pool misses.
+        .filter(([k]) => k !== "page" && k !== "pageSize" && k !== "cb" && k !== "cursor")
         .sort(([ka, va], [kb, vb]) => (ka + "\u0000" + va < kb + "\u0000" + vb ? -1 : 1))
         .map(([k, v]) => `${k}=${v}`)
         .join("&");
