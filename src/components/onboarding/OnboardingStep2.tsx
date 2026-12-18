@@ -6,6 +6,7 @@ import { ArrowLeft, FileText, CheckCircle2, AlertCircle, Upload, Loader2, Check,
 import { toast } from "react-toastify";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
+import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
 import { RESUME_MIME } from "@/lib/onboarding/step2Resume";
 import { resolveResumePick } from "@/lib/onboarding/resumePick";
 import OnboardingProcessingScreen from "./OnboardingProcessingScreen";
@@ -181,6 +182,8 @@ export default function OnboardingStep2({
   // placeholder that the browser replaces a moment later, with no second change event. Reading `file.size` once and
   // returning early called that file empty, said so to the reader, and never sent it. So resolve the bytes first (the
   // wait only happens when the pick is not readable yet) and upload the bytes we resolved.
+  // One entry per picked file: a change event, a re-pick of the same file and a retry all arrive here.
+  const reportedPicksRef = useRef<Set<string>>(new Set());
   const uploadResume = async (picked: File | null, input: HTMLInputElement | null) => {
     setResumeError(null);
     // The name and the session are known without reading anything, so they still answer immediately.
@@ -212,6 +215,7 @@ export default function OnboardingStep2({
         return;
       }
       const file = resolved.file;
+      const reported = resumeUploadStarted(file, "onboarding", reportedPicksRef.current);
       const form = new FormData();
       form.append("file", file);
       const res = await fetch("/api/onboarding/resume", {
@@ -234,9 +238,13 @@ export default function OnboardingStep2({
       setResumeFile(file);
       onResumeFileSaved?.(file);
       toast.success("Resume saved");
+      // parsed_ok is the parse the upload call already answered with, not a guess made here.
+      if (reported) resumeUploadCompleted(Boolean(finalParse), "onboarding");
     } catch (err: any) {
       if (reqId === activeUploadRef.current) {
-        setResumeError(err?.message || "Couldn't upload your resume.");
+        const reason = err?.message || "Couldn't upload your resume.";
+        setResumeError(reason);
+        resumeUploadFailed(reason, picked?.type || named?.type || "", "onboarding");
       }
     } finally {
       if (reqId === activeUploadRef.current) {
