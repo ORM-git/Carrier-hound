@@ -209,6 +209,20 @@ export function resolveCategorySlug(raw: string): string | null {
   return null;
 }
 
+/**
+ * The taxonomy's own name for a value, whether it arrives as a canonical slug, an alias or a display name.
+ *
+ * The job-function label map speaks the picker's vocabulary (engineering, ai, data); the taxonomy speaks canonical
+ * slugs (software, ai-ml, data-analytics). A surface that resolves a pick to the canonical and then labels it with the
+ * map falls back to the raw slug for every canonical the map does not carry - which is 24 of the 25 (18 Dec).
+ * Returns null when the taxonomy does not know the value, so the caller keeps its own fallback.
+ */
+export function categoryDisplayName(raw: string): string | null {
+  const slug = resolveCategorySlug(raw);
+  if (!slug) return null;
+  return CANONICAL_CATEGORIES.find((cat) => cat.slug === slug)?.name ?? null;
+}
+
 /** Expand an array of category slugs (handling aliases and pill groupings) to all matching DB slugs */
 export function expandCategoryFilter(slugs: string[]): string[] {
   const expanded = new Set<string>();

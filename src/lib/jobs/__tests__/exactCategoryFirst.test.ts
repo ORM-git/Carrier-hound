@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import { categoryKey, isExactCategoryRow, orderByExactCategory, resolvedCategoryKey, resolvedCategoryKeys, splitByExactCategory } from "@/lib/jobs/exactCategory";
+import { categoryPickLabel, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 
 /**
  * Owner, 13 Dec: "agar me design ka kar rha hnu first design ka hi ana chyiye ye kya engineering productivity agaya
@@ -169,8 +170,16 @@ describe("the boundary is computed from the category the route filtered on", () 
   });
 
   it("labels the boundary with the same category the split used", () => {
+    // A URL carrying the chip's own display slug must label the boundary with the chip's words, not the slug: that is
+    // what this case has always protected. It is now asserted on the resolver rather than on the page's source text,
+    // because the label also has to survive a pick whose canonical slug the picker's map does not carry (row 95).
+    for (const value of ["marketing-and-growth", "Marketing & Growth", "seo"]) {
+      expect(categoryPickLabel(value)).toBe(jobFunctionLabel(resolvedCategoryKey(value)));
+    }
+    // And the page still names the category through one resolver, for the boundary and for the active-filter chip.
     const page = fs.readFileSync(path.join(__dirname, "..", "..", "..", "app", "jobs", "page.tsx"), "utf8");
-    expect(page).toContain("jobFunctionLabel(resolvedCategoryKey(selectedCategory))");
+    expect(page).toContain("categoryPickLabel(selectedCategory)");
+    expect(page).not.toContain("jobFunctionLabel(resolvedCategoryKey(selectedCategory))");
   });
 });
 
