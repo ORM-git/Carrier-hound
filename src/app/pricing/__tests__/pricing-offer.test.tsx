@@ -144,6 +144,13 @@ describe("pricing offer + mobile per-day design", () => {
     expect(spinBtn.classList.contains("is-busy")).toBe(true);
     expect(spinBtn.getAttribute("aria-busy")).toBe("true");
     expect(spinBtn.textContent).toContain("Spinning");
+    // THE ASSERTION THAT WAS MISSING. The class and the attribute are side effects of the mechanism; the ring is the
+    // mechanism. The first cut wrote the label with textContent, which replaces every child and deleted the ring, and
+    // the suite stayed green because it only ever checked the side effects. On the live build the button carried
+    // is-busy and aria-busy and rendered no ring at all.
+    const ring = spinBtn.querySelector(".cm-spin-ring");
+    expect(ring, "the ring element must still be in the button while the spin runs").not.toBeNull();
+    expect(getComputedStyle(ring as Element).display).not.toBe("none");
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
