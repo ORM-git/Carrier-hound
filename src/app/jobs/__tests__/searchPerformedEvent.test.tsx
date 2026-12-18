@@ -59,15 +59,37 @@ describe("search_performed", () => {
 
     const calls = searches();
     expect(calls).toHaveLength(1);
-    expect(calls[0][1]).toEqual({
+    expect(calls[0][1]).toMatchObject({
       query: "python",
       query_length: 6,
       result_count: 42,
       has_results: true,
       surface: "jobs",
       sort: "match",
-      $insert_id: `search:${USER.id}:python:42`,
     });
+    // The id carries a timestamp now, so it is a pattern rather than a fixed string: one per performance.
+    expect((calls[0][1] as any).$insert_id).toMatch(new RegExp(`^search:${USER.id}:python:42:\\d+$`));
+  }, 20000);
+
+  it("gives the same search two different insert ids, so a second performance is not collapsed", async () => {
+    // A performed event means each performance. The id used to be the query and the count alone, so the same reader
+    // searching the same term again produced an id PostHog had already seen and the event was dropped at ingestion.
+    // Two mounts is the smallest honest "twice": a fresh page load searching the same term is a second performance.
+    window.history.replaceState(null, "", "/jobs?search=python");
+    const first = render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
+    await settleDebounce();
+    first.unmount();
+
+    render(<JobsPage />);
+    await flush();
+    await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
+    await settleDebounce();
+
+    const ids = searches().map(([, props]) => (props as any).$insert_id);
+    expect(ids, `ids: ${JSON.stringify(ids)}`).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
   }, 20000);
 
   it("captures nothing when the reader has not searched", async () => {
@@ -91,7 +113,7 @@ describe("search_performed", () => {
     await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
     await settleDebounce();
     expect(searches()).toHaveLength(1);
-    expect((searches()[0][1] as any).$insert_id).toBe("search:anon:python:42");
+    expect((searches()[0][1] as any).$insert_id).toMatch(/^search:anon:python:42:\d+$/);
 
     // The session arrives: the page's auth listener re-reads the user, and `user?.id` changes under the effect.
     h.user = USER;
