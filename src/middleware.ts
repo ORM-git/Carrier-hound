@@ -6,7 +6,13 @@ import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
-import { DEMO_ROUTE, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import {
+  DEMO_REQUIRE_RESUME_PARAM,
+  DEMO_REQUIRE_RESUME_VALUE,
+  DEMO_ROUTE,
+  isDemoOnboardingTarget,
+  isDemoOriginTarget,
+} from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
@@ -878,7 +884,17 @@ async function middlewareImpl(request: NextRequest) {
     if (!hasValidSession || signedOutNonAllowedUser) {
       const loginUrl = new URL("/login", request.url);
       const next = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
-      loginUrl.searchParams.set("returnTo", `/onboarding?next=${encodeURIComponent(next)}`);
+      // Owner, 18 Dec: this route's own query can carry the demo funnel's resume requirement, and rebuilding the
+      // returnTo from `next` alone dropped it - so a demo sign-up who signed in mid-funnel reached onboarding with no
+      // requirement, and the screen meant to demand a resume let them through without one. Carried only for that
+      // arrival and only that parameter; the destination is still the validated `next`.
+      const isDemoArrival = isDemoOnboardingTarget(`${pathname}${request.nextUrl.search}`);
+      loginUrl.searchParams.set(
+        "returnTo",
+        isDemoArrival
+          ? `/onboarding?${DEMO_REQUIRE_RESUME_PARAM}=${DEMO_REQUIRE_RESUME_VALUE}&next=${encodeURIComponent(next)}`
+          : `/onboarding?next=${encodeURIComponent(next)}`
+      );
       const redirect = NextResponse.redirect(loginUrl);
       for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
       return redirect;

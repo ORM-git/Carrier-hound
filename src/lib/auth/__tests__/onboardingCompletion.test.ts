@@ -3,6 +3,7 @@ import {
   checkAccountOnboardingCompleted,
   onboardingRedirectFor,
   resolvePostAuthDestination,
+  startRedirectFor,
 } from "@/lib/auth/onboarding";
 import { createFakeSupabase, seedCompletedAccount } from "./fakeSupabase";
 
@@ -153,6 +154,26 @@ describe("checkAccountOnboardingCompleted", () => {
   it("invalid input -> false", async () => {
     expect(await checkAccountOnboardingCompleted(null, "u")).toBe(false);
     expect(await checkAccountOnboardingCompleted(createFakeSupabase().client, "")).toBe(false);
+  });
+});
+
+describe("the demo's resume requirement survives the post-auth hand-offs", () => {
+  // Owner, 18 Dec: the requirement lives in the demo arrival's own query, so every builder between sign-in and the
+  // onboarding screen has to carry it. These are the two that run after login; the login redirect itself is pinned in
+  // paidOnboardingGate.test.ts. Each fails if its builder goes back to rebuilding from the path alone.
+  const demoArrival = "/onboarding?requireResume=1&next=%2Fpricing%3Fdemo%3D1";
+
+  it("onboardingRedirectFor keeps it on the demo's own arrival", () => {
+    const out = onboardingRedirectFor(demoArrival);
+    expect(out).toContain("requireResume=1");
+    expect(decodeURIComponent(out)).toContain("next=/pricing?demo=1");
+  });
+
+  it("startRedirectFor carries it inside next for an unpaid account", () => {
+    const out = startRedirectFor(demoArrival);
+    expect(out.startsWith("/start?next=")).toBe(true);
+    const carried = decodeURIComponent(out.slice("/start?next=".length));
+    expect(carried).toContain("requireResume=1");
   });
 });
 

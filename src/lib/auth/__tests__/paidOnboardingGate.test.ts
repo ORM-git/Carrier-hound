@@ -49,9 +49,15 @@ function client() {
 }
 
 vi.mock("@supabase/supabase-js", () => ({ createClient: () => client() }));
+const session = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("@supabase/ssr", () => ({
   createServerClient: () => ({
-    auth: { getUser: async () => ({ data: { user: READER }, error: null }) },
+    auth: {
+      getUser: async () =>
+        session.signedIn
+          ? { data: { user: READER }, error: null }
+          : { data: { user: null }, error: new Error("no session") },
+    },
     from: (table: string) => chainFor(table),
   }),
 }));
@@ -89,6 +95,7 @@ beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
   db.mode = "empty";
   plan.state = "unpaid";
+  session.signedIn = true;
   (globalThis as any).__mockSupabaseClient = {
     auth: {
       getUser: async (token: string) =>
@@ -114,6 +121,24 @@ const run = async (path: string) => {
 };
 
 const location = (res: Response) => res.headers.get("location") || "";
+
+/**
+ * No cookies and no session: the visitor the auth gate sends to /login.
+ *
+ * The middleware decides "no session" at hasSupabaseAuthCookie before it builds any client, so the cookie is the seam
+ * this case depends on - a request that arrives with one, from another file in the shard or from a shared jar, is
+ * treated as signed in and never reaches /login. The session seam and the admin-client global are both set explicitly
+ * here too, so the result cannot depend on which file ran first in the shard. Each case asserts the premise.
+ */
+const anonymousRequest = (path: string) =>
+  new NextRequest("http://localhost:3000" + path, { headers: { cookie: "" } });
+const asAnonymous = () => {
+  session.signedIn = false;
+  delete (globalThis as any).__mockSupabaseClient;
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
+};
+
+const returnToOf = (res: Response) => new URL(location(res)).searchParams.get("returnTo") || "";
 
 describe("payment before onboarding", () => {
   // Owner, 16 Dec 2026: the choice comes first - Sign up or View demo - because the demo now runs before payment.
@@ -177,6 +202,35 @@ describe("payment before onboarding", () => {
     const second = await run(target.pathname + target.search);
     expect(second.headers.get("location")).toBeNull();
     expect(second.status).toBe(200);
+  });
+
+  it("keeps the demo's resume requirement across the sign-in hop", async () => {
+    // Owner, 18 Dec: the demo's onboarding arrival carries its resume requirement in this route's own query. The login
+    // redirect rebuilt the returnTo from `next` alone and dropped it, so a demo sign-up who signed in mid-funnel arrived
+    // at onboarding with no requirement - the funnel said a resume was required and then forgot. This fails if the
+    // requirement is dropped again, which is the only thing it is for.
+    asAnonymous();
+    const request = anonymousRequest("/onboarding?requireResume=1&next=%2Fpricing%3Fdemo%3D1");
+    expect(request.cookies.getAll(), "this case is only meaningful for a visitor with no cookies").toHaveLength(0);
+    const { middleware } = await import("@/middleware");
+    const res = await middleware(request);
+    expect(location(res)).toContain("/login");
+    const returnTo = returnToOf(res);
+    expect(returnTo, returnTo).toContain("requireResume=1");
+    expect(returnTo).toContain("/onboarding");
+    // The destination still travels, still validated.
+    expect(decodeURIComponent(returnTo)).toContain("next=/pricing?demo=1");
+  });
+
+  it("does not invent a resume requirement for an ordinary onboarding arrival", async () => {
+    asAnonymous();
+    const request = anonymousRequest("/onboarding?next=%2Fjobs");
+    expect(request.cookies.getAll(), "this case is only meaningful for a visitor with no cookies").toHaveLength(0);
+    const { middleware } = await import("@/middleware");
+    const res = await middleware(request);
+    const returnTo = returnToOf(res);
+    expect(returnTo).toContain("/onboarding");
+    expect(returnTo).not.toContain("requireResume");
   });
 
   it("sends the demo funnel's own onboarding arrival to payment first, and carries the arrival with it", async () => {
