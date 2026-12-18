@@ -80,6 +80,31 @@ describe("the tracker's events", () => {
     expect(props.result_count).toBe(1);
   }, 20000);
 
+  it("gives two identical searches different insert ids, so neither is collapsed at ingestion", async () => {
+    // A performed event means each performance. With the query and the count in the id and nothing else, the second
+    // "staff" search was dropped at ingestion as a duplicate of the first, and the funnel under-counted a reader who
+    // searched the same thing twice.
+    render(<TrackerPage />);
+    const box = await screen.findByPlaceholderText("Search by title or company...");
+    const type = async (value: string) => {
+      fireEvent.change(box, { target: { value } });
+      await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
+    };
+
+    await type("staff");
+    await waitFor(() => expect(calls("tracker_search_performed")).toHaveLength(1));
+    await type("senior");
+    await waitFor(() => expect(calls("tracker_search_performed")).toHaveLength(2));
+    await type("staff");
+    await waitFor(() => expect(calls("tracker_search_performed")).toHaveLength(3));
+
+    const [first, , third] = calls("tracker_search_performed").map(([, props]) => props as any);
+    // Same query, same count: everything the old id was built from is equal.
+    expect(third.query_length).toBe(first.query_length);
+    expect(third.result_count).toBe(first.result_count);
+    expect(third.$insert_id).not.toBe(first.$insert_id);
+  }, 20000);
+
   it("reports a created application once the write resolved, with the company and whether it has a url", async () => {
     h.add.mockResolvedValue({ ...row("app-new", "New Role"), id: "app-new" });
     render(<TrackerPage />);

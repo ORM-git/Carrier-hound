@@ -355,7 +355,10 @@ export default function TrackerPage() {
     phCapture("tracker_search_performed", {
       query_length: query.length,
       result_count: filteredApps.length,
-      $insert_id: `tracker-search:${user?.id ?? "anon"}:${query}:${filteredApps.length}`,
+      // Unique per call, like every other tracker event (18 Dec). It used to be the query and the count alone, so two
+      // identical searches by the same reader collapsed into one event at ingestion - an under-count of a performed
+      // event, which means each performance. `tracker-create` keeps its id: that one is idempotent on the row.
+      $insert_id: `tracker-search:${user?.id ?? "anon"}:${query}:${filteredApps.length}:${Date.now()}`,
     });
   }, [debouncedTrackerSearch, filteredApps.length, user?.id]);
 
