@@ -653,6 +653,29 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("numbers the rungs consecutively, so a breakdown does not look like rungs were skipped", async () => {
+      // Refused on #2746: the counter was the number of marks starting with "rung" plus one, and every rung pushes two
+      // marks, so five rungs read rung1, rung3, rung5, rung7, rung9. The old case only ever looked at rung1, which is
+      // exactly why it passed. This one walks more than one rung and asserts the numbers are 1..n with no gaps.
+      const hook = Symbol.for("careermonke.queryBudgetRace");
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      // Every rung gives up, so the ladder keeps walking: that is the only way to see more than one number.
+      (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
+      try {
+        const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const timing = res.headers.get("Server-Timing") || "";
+        const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
+        expect(rungs.length, `expected more than one rung to run: ${timing}`).toBeGreaterThan(1);
+        expect(rungs).toEqual(rungs.map((_, i) => i + 1));
+        // The outcome markers use the same numbers, so the two marks of a rung pair up.
+        const markers = [...timing.matchAll(/rung(\d+)(?:settled|abandoned);dur=0/g)].map((m) => Number(m[1]));
+        expect(markers).toEqual(rungs);
+      } finally {
+        delete (globalThis as any)[hook];
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
     it("thenable-only pool builder (real PostgrestBuilder shape: .then, no .catch) does not break the watchdog", async () => {
       // Regression (QA, 6 Dec): buildPoolQuery returns a raw PostgrestBuilder, a thenable with only
       // .then. Calling .catch on it throws TypeError. The route must assimilate it first.

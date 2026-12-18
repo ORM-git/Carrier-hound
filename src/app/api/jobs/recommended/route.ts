@@ -1449,6 +1449,10 @@ async function getHandler(
     // changes. Every value is a real elapsed time measured with Date.now() at the two ends; none is derived.
     const stageMarksOn = getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) === "1";
     const stageMarks: string[] = [];
+    // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
+    // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
+    // skipped in the one place a reader goes to find out whether any were.
+    let rungsSeen = 0;
     const markStage = (name: string, fromMs: number) => {
       if (stageMarksOn) stageMarks.push(`${name};dur=${Math.round(Date.now() - fromMs)}`);
     };
@@ -1536,7 +1540,7 @@ async function getHandler(
       // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
       // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
       if (stageMarksOn) {
-        const rungNo = stageMarks.filter((m) => m.startsWith("rung")).length + 1;
+        const rungNo = ++rungsSeen;
         stageMarks.push(`rung${rungNo};dur=${Date.now() - askedAt}`);
         stageMarks.push(`rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : "settled"};dur=0`);
       }
