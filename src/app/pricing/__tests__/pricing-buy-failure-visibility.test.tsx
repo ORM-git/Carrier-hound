@@ -16,10 +16,11 @@ const mockGetSession = vi.fn();
 const mockGetProAccessStatus = vi.fn();
 const mockToastError = vi.fn();
 const mockPhCapture = vi.fn();
+const mockOpenSubscription = vi.fn();
 
 vi.mock("@/lib/billing/checkout", () => ({
   handleProCheckout: (...args: any[]) => mockHandleProCheckout(...args),
-  openRazorpaySubscription: vi.fn(),
+  openRazorpaySubscription: (...args: any[]) => mockOpenSubscription(...args),
 }));
 
 vi.mock("@/lib/supabase/client", () => ({
@@ -53,6 +54,7 @@ describe("Buy button: a click always ends in a visible outcome", () => {
   let container: HTMLElement | null = null;
   let originalLocation: Location;
   const originalBillingEnv = process.env.NEXT_PUBLIC_BILLING_ENABLED;
+  const originalAutoRenewEnv = process.env.NEXT_PUBLIC_AUTORENEW_ENABLED;
 
   beforeEach(() => {
     sessionStorage.clear();
@@ -61,7 +63,9 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     mockGetProAccessStatus.mockReset().mockResolvedValue({ isPro: false });
     mockToastError.mockReset();
     mockPhCapture.mockReset();
+    mockOpenSubscription.mockReset();
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    delete process.env.NEXT_PUBLIC_AUTORENEW_ENABLED;
     originalLocation = window.location;
     delete (window as any).location;
     (window as any).location = { href: "http://localhost:3000/pricing", pathname: "/pricing", search: "" };
@@ -76,6 +80,8 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     container = null;
     (window as any).location = originalLocation;
     process.env.NEXT_PUBLIC_BILLING_ENABLED = originalBillingEnv;
+    if (originalAutoRenewEnv === undefined) delete process.env.NEXT_PUBLIC_AUTORENEW_ENABLED;
+    else process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = originalAutoRenewEnv;
     vi.restoreAllMocks();
   });
 
@@ -131,6 +137,42 @@ describe("Buy button: a click always ends in a visible outcome", () => {
       source: "pricing",
     });
     // And the lock is released, so the reader can try again.
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
+  // The half that actually broke. 14 Dec's failed checkout was a monthly plan, and the monthly path does not go through
+  // handleProCheckout at all - it goes through openRazorpaySubscription, with its own onDismiss. A dismissal test that
+  // only drives the one-time path leaves the subscription capture unproven, which is exactly the capture the incident
+  // needed. This drives the subscription path: consent ticked, monthly plan, subscription window closed.
+  it("records a dismissed subscription checkout with its plan and mode", async () => {
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
+    mockOpenSubscription.mockImplementation(async (opts: any) => {
+      opts.onDismiss();
+    });
+    await mountPage();
+
+    const consent = container!.querySelector('[data-testid="autorenew-consent-checkbox"]') as HTMLInputElement | null;
+    expect(consent).not.toBeNull();
+    await act(async () => {
+      consent!.click();
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      buy("monthly").click();
+      await Promise.resolve();
+    });
+
+    expect(mockOpenSubscription).toHaveBeenCalledTimes(1);
+    // The subscription path, not the one-time one: the monthly plan never reaches handleProCheckout.
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    expect(mockPhCapture).toHaveBeenCalledWith("checkout_dismissed", {
+      plan: "subscription",
+      mode: "subscription",
+      stage: "checkout",
+      source: "pricing",
+    });
     expect(mockToastError).not.toHaveBeenCalled();
   });
 
