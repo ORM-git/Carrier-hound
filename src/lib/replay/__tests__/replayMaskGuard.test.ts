@@ -9,12 +9,16 @@
  * What this asserts, in one sentence: for every page that neither mounts the shell nor sits under a layout that masks
  * its children, no file reachable from it renders a personal field by name outside a `data-ph-mask` element.
  *
- * Two limits, stated rather than implied:
- * - Detection is vocabulary-based (see PERSONAL_FIELD). A personal value rendered through a neutral prop name is
- *   invisible at the child that prints it; the parent that names the field is caught instead, because the scan runs
- *   over every file in the tree rather than a list of known components.
+ * Three limits, stated rather than implied:
+ * - Detection is vocabulary-based (BARE_PERSONAL_FIELD for a name that is personal on its own, QUALIFIED_PERSONAL_FIELD
+ *   for one that is personal only behind candidate/profile/applicant/resume). A personal value rendered through a
+ *   neutral prop name is invisible at the child that prints it; the parent that names the field is caught instead,
+ *   because the scan runs over every file in the tree rather than a list of known components.
  * - A value that is personal only by provenance - a string built elsewhere and passed down - cannot be seen without
  *   types, and is not covered here.
+ * - The walk follows imports from the unmasked pages rather than reading every .tsx in the repo. Reading all of them
+ *   would flag the text under the shell's masked <main>, which is masked by mechanism and needs no marker, and the
+ *   escapes that would silence those hits are exactly the ignore list this guard exists to avoid.
  *
  * The escape hatch is a line-level `replay-safe: <reason>` comment, and a reason of at least eight characters is
  * required. That is deliberate: the failure mode of every guard of this shape is that the first legitimate block
@@ -106,14 +110,14 @@ describe("a component that prints a personal value outside every mask", () => {
 
   it("is not reported when the line above says why it is safe", () => {
     const source = personal(
-      `    <div>\n      {/* replay-safe: an employer's news headline, not a person */}\n      <span>{item.headline}</span>\n    </div>`,
+      `    <div>\n      {/* replay-safe: this address is a support mailbox, not a person */}\n      <span>{profile.email}</span>\n    </div>`,
     );
     expect(scanFileForUnmaskedPersonalText("Panel.tsx", source)).toEqual([]);
   });
 
   it("is still reported when the escape carries no reason", () => {
     // Without this case the hatch becomes the ignore list: a bare `replay-safe:` must not silence anything.
-    const source = personal(`    <div>\n      {/* replay-safe: */}\n      <span>{item.headline}</span>\n    </div>`);
+    const source = personal(`    <div>\n      {/* replay-safe: */}\n      <span>{profile.email}</span>\n    </div>`);
     const hits = scanFileForUnmaskedPersonalText("Panel.tsx", source);
     expect(hits).toHaveLength(1);
     expect(hits[0].reason).toBe("escape-without-reason");
@@ -126,6 +130,23 @@ describe("a component that prints a personal value outside every mask", () => {
     expect(scanFileForUnmaskedPersonalText("Panel.tsx", containerOnly)).toEqual([]);
     const leafInside = personal(`    <div>{loading ? <span>{profile.email}</span> : null}</div>`);
     expect(scanFileForUnmaskedPersonalText("Panel.tsx", leafInside)).toHaveLength(1);
+  });
+
+  it("judges the shapes that put a derived name on screen", () => {
+    // A derived initial, a concatenated name and a conditional are all a reader's name on the page, and the plain-leaf
+    // rule alone missed every one of them.
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{email.charAt(0).toUpperCase()}</div>`))).toHaveLength(1);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{firstName + " " + lastName}</div>`))).toHaveLength(1);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{isPro ? profile.email : ""}</div>`))).toHaveLength(1);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{userInitial}</div>`))).toHaveLength(1);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{candidate.name}</div>`))).toHaveLength(1);
+  });
+
+  it("does not treat an employer's headline as a person", () => {
+    // `headline` is a personal field only as `candidate.headline`. As a bare word it is a company or job headline, and a
+    // vocabulary entry that fires on those manufactures escapes until someone switches the guard off.
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{item.headline}</div>`))).toEqual([]);
+    expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{candidate.headline}</div>`))).toHaveLength(1);
   });
 
   it("ignores structural attributes, where a value is not page text", () => {
