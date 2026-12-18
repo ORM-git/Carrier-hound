@@ -117,9 +117,13 @@ describe("a reader without Pro never gets the job detail page", () => {
     render(<JobsPage />);
     // Owner, 16 Dec 2026: a bare /demo opens the category chooser, so the tour is one pick away. The catalog is
     // served by the demo fetch below.
-    fireEvent.click(await screen.findByRole("option", { name: /Engineering/i }));
+    // The demo's three reads run in sequence before the tour can start, so both finds here carry the same 10s budget as
+    // the two feed cases above. At the 1s default a shard slow enough to add a second to the catalog read failed this
+    // case with "Unable to find role=option" - the case's own ceiling was raised on 18 Dec, and the finds inside it
+    // were left on the default, which is the half that still binds first on a loaded shard.
+    fireEvent.click(await screen.findByRole("option", { name: /Engineering/i }, { timeout: 10000 }));
     await flush();
-    const heading = await screen.findAllByText("Demo Role 1");
+    const heading = await screen.findAllByText("Demo Role 1", undefined, { timeout: 10000 });
     expect(heading.length).toBeGreaterThan(0);
 
     await act(async () => {
