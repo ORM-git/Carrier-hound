@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -37,6 +37,7 @@ import {
   addApplicationToTracker,
 } from "@/lib/tracker/storage";
 import { toast } from "react-toastify";
+import { phCapture } from "@/lib/analytics/posthog";
 import TrackerMatchBadge from "@/components/matcher/TrackerMatchBadge";
 import { sanitizeExternalUrl } from "@/lib/security/xss";
 import { getAuthUser } from "@/lib/auth/session";
@@ -202,21 +203,41 @@ export default function TrackerPage() {
 
     try {
       await updateApplicationStage(appId, targetStage);
+      // After the write resolved: the optimistic update above runs whether or not it lands, so it is not the fire point.
+      phCapture("tracker_stage_changed", {
+        from_stage: app.stage, to_stage: targetStage, app_id: appId,
+        $insert_id: `tracker-stage:${appId}:${targetStage}:${Date.now()}`,
+      });
       toast.success(`Moved to ${targetStage}`);
     } catch {
+      // The same event with reverted: true, so a move that failed is visible rather than absent.
+      phCapture("tracker_stage_changed", {
+        from_stage: app.stage, to_stage: targetStage, app_id: appId, reverted: true,
+        $insert_id: `tracker-stage:${appId}:${targetStage}:reverted:${Date.now()}`,
+      });
       toast.error("Failed to update stage. Reverting...");
       loadData(user?.id);
     }
   };
 
   const handleStageSelect = async (appId: string, stage: ApplicationStage) => {
+    // Read before the optimistic update: `from_stage` has to be where the card was, not where it is going.
+    const fromStage = applications.find((a) => a.id === appId)?.stage;
     setApplications((prev) =>
       prev.map((a) => (a.id === appId ? { ...a, stage, updatedAt: new Date().toISOString() } : a))
     );
     try {
       await updateApplicationStage(appId, stage);
+      phCapture("tracker_stage_changed", {
+        from_stage: fromStage, to_stage: stage, app_id: appId,
+        $insert_id: `tracker-stage:${appId}:${stage}:${Date.now()}`,
+      });
       toast.success(`Moved to ${stage}`);
     } catch {
+      phCapture("tracker_stage_changed", {
+        from_stage: fromStage, to_stage: stage, app_id: appId, reverted: true,
+        $insert_id: `tracker-stage:${appId}:${stage}:reverted:${Date.now()}`,
+      });
       toast.error("Failed to update stage.");
       loadData(user?.id);
     }
@@ -227,6 +248,7 @@ export default function TrackerPage() {
     setApplications((prev) => prev.filter((a) => a.id !== id));
     try {
       await deleteApplicationFromTracker(id);
+      phCapture("tracker_application_deleted", { app_id: id, $insert_id: `tracker-delete:${id}:${Date.now()}` });
       toast.info("Application removed");
     } catch {
       toast.error("Failed to delete application.");
@@ -251,6 +273,10 @@ export default function TrackerPage() {
 
     try {
       await updateApplicationNotes(appId, newNotesVal);
+      phCapture("tracker_note_saved", {
+        app_id: appId, note_length: newNotesVal.length,
+        $insert_id: `tracker-notes:${appId}:${newNotesVal.length}:${Date.now()}`,
+      });
       toast.success("Notes saved");
     } catch {
       toast.error("Failed to save notes.");
@@ -280,6 +306,11 @@ export default function TrackerPage() {
         notes: newNotes.trim() || undefined,
       });
 
+      phCapture("tracker_application_created", {
+        company: newCompany.trim(),
+        has_url: Boolean(newApplyUrl.trim()),
+        $insert_id: `tracker-create:${added.id}`,
+      });
       setApplications((prev) => [added, ...prev]);
       setIsAddModalOpen(false);
       setNewTitle("");
@@ -306,6 +337,27 @@ export default function TrackerPage() {
       (app.notes && app.notes.toLowerCase().includes(q))
     );
   });
+
+  // The tracker's own search (analytics spec item 4). Same shape as the feed's: debounced value plus the count that
+  // answered it, fired from one place rather than from the filter itself, and only once the reader has typed something.
+  const [debouncedTrackerSearch, setDebouncedTrackerSearch] = useState("");
+  const lastTrackerSearchRef = useRef<string | null>(null);
+  useEffect(() => {
+    const handler = setTimeout(() => setDebouncedTrackerSearch(searchQuery), 300);
+    return () => clearTimeout(handler);
+  }, [searchQuery]);
+  useEffect(() => {
+    const query = debouncedTrackerSearch.trim();
+    if (!query) return;
+    const fired = `${query}\u0000${filteredApps.length}`;
+    if (lastTrackerSearchRef.current === fired) return;
+    lastTrackerSearchRef.current = fired;
+    phCapture("tracker_search_performed", {
+      query_length: query.length,
+      result_count: filteredApps.length,
+      $insert_id: `tracker-search:${user?.id ?? "anon"}:${query}:${filteredApps.length}`,
+    });
+  }, [debouncedTrackerSearch, filteredApps.length, user?.id]);
 
   const stageCounts = {
     saved: applications.filter((a) => a.stage === "saved").length,
