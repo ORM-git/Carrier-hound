@@ -154,18 +154,44 @@ class CloseTests(unittest.TestCase):
         self.assertIn("signal 15", http.calls[0]["json"]["error"])
         self.assertTrue(state["closed"])
 
-    def test_close_stale_touches_only_rows_left_running(self) -> None:
+    def test_close_stale_touches_only_rows_left_open(self) -> None:
         http = Http()
         with patch.object(run_ingestion.httpx, "post", http.post), \
              patch.object(run_ingestion.httpx, "patch", http.patch):
             self.assertTrue(run_ingestion.close_stale_ingest_runs(CREDS))
 
-        url = http.calls[0]["url"]
-        self.assertIn("status=eq.running", url)
-        self.assertIn("finished_at=is.null", url)
-        self.assertIn("started_at=lt.", url)
-        self.assertIn("%2B00%3A00", url)  # the plus in +00:00 must be encoded
+        # Two sweeps, one per status: a killed run and a run that recorded its failure and then died.
+        self.assertEqual([c["url"].split("?", 1)[1].split("&", 1)[0] for c in http.calls],
+                         ["status=eq.running", "status=eq.failed"])
+        for call in http.calls:
+            self.assertIn("finished_at=is.null", call["url"])
+            self.assertIn("started_at=lt.", call["url"])
+            self.assertIn("%2B00%3A00", call["url"])  # the plus in +00:00 must be encoded
         self.assertEqual(http.calls[0]["json"]["status"], "interrupted")
+
+    def test_a_failed_row_is_closed_without_rewriting_its_status(self) -> None:
+        # The 14 Dec shape: status failed, finished_at null. Three of them sat open and were invisible to a sweep that
+        # only looked for "running", so every "how many runs are open" answer said 4 instead of 1.
+        http = Http()
+        with patch.object(run_ingestion.httpx, "post", http.post), \
+             patch.object(run_ingestion.httpx, "patch", http.patch):
+            self.assertTrue(run_ingestion.close_stale_ingest_runs(CREDS))
+
+        body = http.calls[1]["json"]
+        self.assertNotIn("status", body)  # failed stays failed: the failure is the fact
+        self.assertIn("finished_at", body)
+        self.assertIn("not when the run ended", body["error"])
+
+    def test_no_duration_is_invented_for_either_status(self) -> None:
+        # A duration computed from the moment the reaper noticed would read as a real measurement for the life of the
+        # table, so neither sweep writes one.
+        http = Http()
+        with patch.object(run_ingestion.httpx, "post", http.post), \
+             patch.object(run_ingestion.httpx, "patch", http.patch):
+            run_ingestion.close_stale_ingest_runs(CREDS)
+
+        for call in http.calls:
+            self.assertNotIn("duration_seconds", call["json"])
 
     def cutoff_of(self, url: str) -> datetime:
         raw = url.split("started_at=lt.", 1)[1]
@@ -218,10 +244,10 @@ class WiringTests(unittest.TestCase):
              patch.object(run_ingestion.asyncio, "run", return_value=clean):
             run_ingestion.main()
 
-        self.assertEqual(http.methods(), ["PATCH", "POST", "PATCH"])  # close_stale, start, finish
-        self.assertEqual(http.calls[1]["json"][0]["status"], "running")
-        self.assertEqual(http.calls[2]["url"], f"{BASE}/rest/v1/ingest_runs?id=eq.row-1")
-        self.assertEqual(http.calls[2]["json"]["status"], "success")
+        self.assertEqual(http.methods(), ["PATCH", "PATCH", "POST", "PATCH"])  # close_stale (running + failed), start, finish
+        self.assertEqual(http.calls[2]["json"][0]["status"], "running")
+        self.assertEqual(http.calls[3]["url"], f"{BASE}/rest/v1/ingest_runs?id=eq.row-1")
+        self.assertEqual(http.calls[3]["json"]["status"], "success")
 
     def test_a_cancelled_run_closes_its_row_as_cancelled(self) -> None:
         http = Http()
@@ -233,9 +259,9 @@ class WiringTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 run_ingestion.main()
 
-        self.assertEqual(http.methods(), ["PATCH", "POST", "PATCH"])
-        self.assertEqual(http.calls[2]["json"]["status"], "cancelled")
-        self.assertIn("KeyboardInterrupt", http.calls[2]["json"]["error"])
+        self.assertEqual(http.methods(), ["PATCH", "PATCH", "POST", "PATCH"])  # close_stale (running + failed), start, close
+        self.assertEqual(http.calls[3]["json"]["status"], "cancelled")
+        self.assertIn("KeyboardInterrupt", http.calls[3]["json"]["error"])
 
     def test_a_failed_finished_report_still_closes_the_row(self) -> None:
         http = Http()
@@ -250,8 +276,8 @@ class WiringTests(unittest.TestCase):
             run_ingestion.main()
 
         # close_stale, start, then the fallback close: the row does not stay "running" until the sweep
-        self.assertEqual(http.methods(), ["PATCH", "POST", "PATCH"])
-        body = http.calls[2]["json"]
+        self.assertEqual(http.methods(), ["PATCH", "PATCH", "POST", "PATCH"])  # close_stale (running + failed), start, close
+        body = http.calls[3]["json"]
         self.assertEqual(body["status"], "success")
         self.assertIn("without per-source counts", body["error"])
 
