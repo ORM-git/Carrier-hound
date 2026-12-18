@@ -27,7 +27,8 @@ import { verifyAdminSession } from "@/lib/admin/auth";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import {
+  cutReasonFor, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -2414,6 +2415,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
     ));
+    // One value for why this page is short, computed once and read by both the body and the header.
+    const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage);
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
@@ -2424,14 +2427,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       ...(salaryFloorActive && !belowFloor && !budgetCutPage && !deadlineCutPage && rows.length < pageSize ? { belowFloorAvailable: true } : {}),
       // Only present when a statement timeout forced a narrower posted_at window: the client can say so.
       ...(windowDaysApplied !== null ? { windowed: true, windowDays: windowDaysApplied } : {}),
-      // A page the budget cut short: real rows, more behind them, and no total. Named so the client can tell it from
-      // a complete page the way the degraded card is told from an empty result (17 Dec).
-      ...(budgetCutPage ? { partial: true, partialReason: "budget" } : {}),
-      // A page the handler's deadline cut short is the same kind of page as the budget's: real rows from the reader's own
-      // filter, more behind them, and no total (18 Dec). Both the total above and the floor's affordance below are held
-      // back for it, because a page that stopped early cannot say how many rows there are or that the floor is what
-      // shortened it.
-      ...(deadlineCutPage ? { partial: true, partialReason: "deadline" } : {}),
+      // A page the budget or the handler's deadline cut short: real rows, more behind them, and no total. Named so the
+      // client can tell it from a complete page the way the degraded card is told from an empty result (17 Dec). Both
+      // the total above and the floor's affordance below are held back for it, because a page that stopped early cannot
+      // say how many rows there are or that the floor is what shortened it (18 Dec).
+      ...(cutReason ? { partial: true, partialReason: cutReason } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,
@@ -2447,6 +2447,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         ...(diagHeader ? { "X-Jobs-Diag": diagHeader } : {}),
         // Same header the recommended route emits for a windowed page (#1573): one signal for both routes.
         ...(windowDaysApplied !== null ? { "x-cm-windowed": String(windowDaysApplied) } : {}),
+        // A cut page said so in the body only, and every instrument we have - curl, the keeper's sweeps, the overnight
+        // sampler - reads the status and the headers. A partial 200 with a short list therefore looked exactly like a
+        // complete 200 there, and the only degraded answers we ever caught were the ones a header named. Same fact as
+        // `partial` + `partialReason` in the body, in the place the monitors can see it: which cut, and why.
+        ...(cutReason ? { "x-cm-partial": cutReason } : {}),
         ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
     });
