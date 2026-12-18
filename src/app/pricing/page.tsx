@@ -444,6 +444,9 @@ export default function PricingPage() {
             resetLock();
           },
           onDismiss: () => {
+            // A closed window used to leave no trace at all: the funnel showed an order created and then nothing, which
+            // is indistinguishable from a silent failure (18 Dec). Dismissal is its own fact, not a payment_failed.
+            phCapture("checkout_dismissed", { plan: "subscription", mode: "subscription", stage: "checkout", source: "pricing" });
             resetLock();
           },
         });
@@ -501,6 +504,9 @@ export default function PricingPage() {
         },
         onDismiss: () => {
           if (activeUserRef.current !== checkoutUserId || ownerGenerationRef.current !== checkoutGeneration) return;
+          // Same fact for the one-time plan checkout: the reader closed the payment window without paying. Recorded as
+          // its own event so an abandoned checkout stops looking like a failure nobody can see (18 Dec).
+          phCapture("checkout_dismissed", { plan: planCode, mode: "one_time", stage: "checkout", source: "pricing" });
           resetLock();
         },
       });

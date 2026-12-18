@@ -279,7 +279,10 @@ export async function POST(req: Request) {
     const configuredMode = getRuntimeEnv("RAZORPAY_MODE", cfEnv);
     if (configuredMode !== "test" && configuredMode !== "live") {
       log.error("Payment configuration error: invalid or missing mode");
-      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
+      // Distinct analytics code per condition (18 Dec): all four config paths used to report RAZORPAY_CONFIG_ERROR, so a
+      // checkout that failed this way could not be told apart from the other three without the Cloudflare log. The
+      // user-facing code below is unchanged - only the captured code is more specific.
+      captureOrderFailure("ORDER_RAZORPAY_MODE_MISSING", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -296,7 +299,7 @@ export async function POST(req: Request) {
 
     if (!keyId || !keySecret) {
       log.error("Payment configuration error: missing credentials");
-      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
+      captureOrderFailure("ORDER_RAZORPAY_CREDENTIALS_MISSING", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
@@ -314,7 +317,7 @@ export async function POST(req: Request) {
     const expectedPrefix = configuredMode === "test" ? "rzp_test_" : "rzp_live_";
     if (!keyId.startsWith(expectedPrefix) || resolvedMode !== configuredMode) {
       log.error("Payment configuration error: key prefix does not match configured mode");
-      captureOrderFailure("RAZORPAY_CONFIG_ERROR", user?.id, null, cfEnv);
+      captureOrderFailure("ORDER_RAZORPAY_KEY_MODE_MISMATCH", user?.id, null, cfEnv);
       return NextResponse.json(
         {
           error: "Payment configuration error",
