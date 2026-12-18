@@ -1429,6 +1429,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               // which is the lie this is here to avoid. The floor itself lives in @/lib/api/responseDeadline, next to
               // the windowed reserve that has to cover it plus the send.
               log.warn("search window budget expired inside the timeout ladder; one narrowed attempt on its own floor", { days, overBudgetMs: Date.now() - searchDeadline, floorMs: SEARCH_LADDER_FLOOR_MS });
+              // The branch we shipped on 18 Dec had no mark of its own: a 503 from a ladder that ran and found nothing
+              // and a 503 from a first window that never got that far are byte-identical to a reader and to every
+              // monitor - same body, same x-cm-degraded, no Server-Timing. Only two server log lines differed, and the
+              // log is not ours to read. These marks and the x-cm-ladder header below are that distinction.
+              debugMark(opts.debug, "ladder_attempt");
               // The floor's timer is cleared in a finally, on the success path too: a race that leaves its timer armed
               // holds this scope open for the rest of the floor after the narrowed read has already answered, on a
               // route that serves thousands of requests. Same shape as withQueryBudget above, and the same reason.
@@ -1459,12 +1464,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
                 // A page from a narrower time slice is a real page and it says so: partial, with the reason and the
                 // window on it, so neither the reader nor the client can mistake it for the whole feed.
                 budgetCutPage = true;
+                debugMark(opts.debug, "ladder_served");
                 break;
               }
-              log.warn("search window budget expired inside the timeout ladder; serving the degraded body");
+              // Three outcomes, and the difference between them is what a monitor needs: a narrowed read that ran past
+              // its floor and was abandoned, one that came back empty, and one that came back with an error. All three
+              // fall to the same 503, and a page built from a failed read would be the "no jobs" lie with extra steps.
+              const ladderOutcome = narrowed.kind === "timeout" ? "timeout" : (narrowed.value?.error ? "error" : "empty");
+              log.warn("search window budget expired inside the timeout ladder; serving the degraded body", { ladderOutcome });
+              debugMark(opts.debug, `ladder_${ladderOutcome}`);
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-                { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
+                // x-cm-ladder names the branch: absent means the ladder never ran, "timeout" means its one narrowed
+                // read ran past the floor and was abandoned, "empty" means it returned nothing, "error" means it
+                // failed. The body and x-cm-degraded stay as they were, so no client sees a change.
+                { status: 503, headers: { "x-cm-degraded": "query-timeout", "x-cm-ladder": ladderOutcome } }
               );
             }
             log.warn("eligibility window query timed out (57014); retrying with a posted_at window", { days });

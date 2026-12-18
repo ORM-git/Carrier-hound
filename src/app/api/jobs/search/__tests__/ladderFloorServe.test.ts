@@ -12,7 +12,7 @@ import {
   resolveWindowedBudgetMs,
 } from "@/lib/api/responseDeadline";
 
-const state = vi.hoisted(() => ({ calls: 0, narrowedRows: 0, narrowedDelayMs: 80, firstDelayMs: 1200, firstError: "statement" as "statement" | "budget" }));
+const state = vi.hoisted(() => ({ calls: 0, narrowedRows: 0, narrowedDelayMs: 80, firstDelayMs: 1200, firstError: "statement" as "statement" | "budget", narrowedError: null as any }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@supabase/supabase-js", () => {
@@ -66,7 +66,9 @@ vi.mock("@supabase/supabase-js", () => {
           // a count a cut page never reports, so the route now skips it once the scan's budget is spent (18 Dec), which
           // is the case this fixture sets up. The first window's 57014 is what puts the request on the ladder.
           const rows = Array.from({ length: state.narrowedRows }, (_, i) => row(i + 1));
-          return new Promise((resolve) => setTimeout(() => resolve({ data: rows, count: rows.length, error: null }), state.narrowedDelayMs)).then(res);
+          // The narrowed read can also come back with an error beside its rows, which is the third outcome of the
+          // ladder: neither served nor a floor expiry, and the route must not treat it as rows in hand.
+          return new Promise((resolve) => setTimeout(() => resolve({ data: state.narrowedError ? null : rows, count: state.narrowedError ? null : rows.length, error: state.narrowedError }), state.narrowedDelayMs)).then(res);
         };
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
@@ -142,8 +144,9 @@ beforeEach(() => {
   state.calls = 0;
   state.narrowedRows = 0;
   state.narrowedDelayMs = 80;
-  state.firstDelayMs = 1200;
+  state.narrowedError = null;
   state.firstError = "statement";
+  state.firstDelayMs = 1200;
 });
 afterAll(() => {
   delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
@@ -162,6 +165,8 @@ describe("a first window that times out with nothing in hand still gets one narr
     // It says what it is: a page from a narrower time slice, not the whole feed.
     expect(body.partial).toBe(true);
     expect(body.partialReason).toBe("budget");
+    // The success side of the same branch is already named by the partial header; the ladder header belongs to the 503.
+    expect(res.headers.get("x-cm-ladder")).toBeNull();
     expect(body.windowed).toBe(true);
     expect(body.windowDays).toBe(30);
     expect(res.headers.get("x-cm-windowed")).toBe("30");
@@ -180,13 +185,44 @@ describe("a first window that times out with nothing in hand still gets one narr
   it("stays the honest 503 when the narrowed window has nothing either", async () => {
     // A short page with no rows on it reads as "no jobs", which is worse than saying the search could not be answered.
     state.narrowedRows = 0;
-    const res = await GET(new Request(URL_NASHIK));
+    const res = await GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } }));
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // The branch says so, in a header and in the debug trace: without these, "the ladder ran and found nothing" and
+    // "the ladder never ran" are the same 503 to a reader and to every monitor.
+    expect(res.headers.get("x-cm-ladder")).toBe("empty");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_attempt");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_empty");
     const body = await res.json();
     expect(body.degraded).toBe(true);
     expect(body.jobs).toEqual([]);
   }, 20000);
+  it("stays the honest 503 when the narrowed read itself errors, rather than serving what it returned", async () => {
+    // The ladder has three outcomes and this is the third: the narrowed read comes back with an error. It is neither
+    // rows in hand nor a floor expiry, and the route must fall to the same 503 as an empty narrowed read - a page
+    // built from a failed read is the "no jobs" lie with extra steps. The keeper found this path unbound.
+    // The keeper's fixture, verbatim: a first window cut by the budget at 1.8s, and a narrowed read that comes back
+    // with an error and no rows.
+    // The deadline has to be long enough that the budget is DERIVED rather than clamped (4,000 - 2,200 = 1,800),
+    // which is the condition that earns the ladder at all; it is restored below so the floor case after this one
+    // keeps the production 2,600.
+    const previousDeadline = process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
+    process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "4000";
+    state.firstError = "budget";
+    state.firstDelayMs = 1800;
+    state.narrowedRows = 0;
+    state.narrowedError = { code: "57014", message: "canceling statement due to statement timeout" };
+    const res = await GET(new Request(URL_NASHIK));
+    if (previousDeadline === undefined) delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
+    else process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = previousDeadline;
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    expect(res.headers.get("x-cm-ladder")).toBe("error");
+    const body = await res.json();
+    expect(body.jobs).toEqual([]);
+    expect(body.partial).toBeUndefined();
+  }, 20000);
+
   it("gives up at the floor when the narrowed read runs past it, instead of serving it late", async () => {
     // The floor is a bound, not a wish: a narrowed read slower than the floor must not hold the response past the
     // deadline. The first window here is quick (500ms) so the ladder starts right after the 400ms budget expires and
@@ -195,12 +231,17 @@ describe("a first window that times out with nothing in hand still gets one narr
     state.narrowedDelayMs = 2000;
     state.firstDelayMs = 500;
     const started = Date.now();
-    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK)));
+    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } })));
     const res = tracked.result;
     const elapsed = Date.now() - started;
 
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // A floor that expires is its own outcome, not "empty": the read was abandoned mid-statement, so nothing was
+    // learned about what it would have returned. Folding it into "empty" is the lie that makes a ladder which is
+    // routinely too slow look like a ladder that found nothing.
+    expect(res.headers.get("x-cm-ladder")).toBe("timeout");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_timeout");
     // It waited the floor, and answered at it rather than when the slow read finally came back.
     expect(elapsed).toBeGreaterThan(1300);
     expect(elapsed).toBeLessThan(2400);
