@@ -217,6 +217,29 @@ export default function PricingPage() {
           : out.code === "RATE_LIMITED" ? "Too many tries. Please wait a bit."
           : "This promo code cannot be applied."
         );
+      } else if (out.percent === 100) {
+        // A full-grant code (owner, 18 Dec) has no amount to charge, so there is no payment sheet to open:
+        // the server writes the order row at zero and fulfils it, and the reader is Pro when the answer lands.
+        // Same field, same page - the code is simply finished here instead of at the Pay button.
+        const redeem = await fetch("/api/billing/promo/redeem", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+          body: JSON.stringify({ code, planCode: "monthly" }),
+        });
+        const granted = await redeem.json().catch(() => ({}));
+        if (redeem.ok && granted.granted) {
+          setPromoCode(null);
+          setOffer(null);
+          setPromoMsg("Code accepted. Your Pro access is unlocked.");
+          setIsPro(true);
+        } else {
+          setPromoMsg(
+            granted.code === "PROMO_EXHAUSTED" ? "This code has been fully claimed."
+            : granted.code === "PROMO_FIRST_PAYMENT_ONLY" ? "Promo codes work on your first payment only."
+            : granted.code === "RATE_LIMITED" ? "Too many tries. Please wait a bit."
+            : "This promo code cannot be applied."
+          );
+        }
       } else {
         setPromoCode(code);
         setOffer({ offer: out.percent, firstMonth: out.discountedPaise / 100, regular: out.regularPaise / 100, offerId: null });

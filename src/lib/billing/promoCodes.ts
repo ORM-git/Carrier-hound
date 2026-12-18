@@ -30,6 +30,8 @@ export type PromoFailCode =
 
 export type PromoCheck =
   | { ok: true; promoId: string; percent: number; regularPaise: number; amountPaise: number;
+      /** The row's total-use cap, so a caller that grants can name the limit it is counting against. */
+      maxRedemptions: number | null;
       /** This user's own unpaid order that already uses the code, if any (the route reuses it for the same plan). */
       openOrder: { provider_order_id: string | null; amount_paise: number | null; currency: string | null; mode: string | null; plan_code: string | null } | null }
   | { ok: false; code: PromoFailCode; status: number };
@@ -81,7 +83,15 @@ export async function validatePromoForOrder(
     if (count >= row.max_redemptions) return { ok: false, code: "PROMO_EXHAUSTED", status: 409 };
   }
 
+  // A full grant is not a discount. discountedPaise() deliberately refuses any percent outside
+  // ALLOWED_OFFER_PERCENTS and floors its result at 100 paise, so a 100% code must never reach it: it is priced
+  // at exactly zero here and redeemed without a payment (owner, 18 Dec). The shared percent list stays as it is,
+  // so the spin offer and every paid path can never produce a zero charge.
   let amountPaise: number;
-  try { amountPaise = discountedPaise(pricing.amount_paise, row.percent); } catch { return { ok: false, code: "PROMO_INVALID", status: 422 }; }
-  return { ok: true, promoId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise, openOrder: own ? { provider_order_id: own.provider_order_id ?? null, amount_paise: own.amount_paise ?? null, currency: own.currency ?? null, mode: own.mode ?? null, plan_code: own.plan_code ?? null } : null };
+  if (row.percent >= 100) {
+    amountPaise = 0;
+  } else {
+    try { amountPaise = discountedPaise(pricing.amount_paise, row.percent); } catch { return { ok: false, code: "PROMO_INVALID", status: 422 }; }
+  }
+  return { ok: true, promoId: row.id, percent: row.percent, regularPaise: pricing.amount_paise, amountPaise, maxRedemptions: row.max_redemptions ?? null, openOrder: own ? { provider_order_id: own.provider_order_id ?? null, amount_paise: own.amount_paise ?? null, currency: own.currency ?? null, mode: own.mode ?? null, plan_code: own.plan_code ?? null } : null };
 }
