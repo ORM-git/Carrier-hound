@@ -44,7 +44,7 @@ const prevBudget = process.env.SEARCH_QUERY_BUDGET_MS;
 const prevDeadline = process.env[SEARCH_DEADLINE_ENV];
 
 const row = (id: string, location: string) => ({
-  id, title: "Mechanical Engineer", company: "Verified Employer", location,
+  id, title: "Mechanical Engineer", company: `Employer ${id}`, location,
   posted_at: "2026-12-16T10:00:00+00:00", created_at: "2026-12-16T10:00:00+00:00", first_seen_at: "2026-12-16T10:00:00+00:00",
   is_active: true, status: "active", source: "greenhouse", source_type: "ats", country_code: "IN",
   category: "engineering", job_type: "full-time", remote: false, verified: true, description: "",

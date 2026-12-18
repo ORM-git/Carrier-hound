@@ -44,7 +44,7 @@ const ISO = "2026-12-17T10:00:00.000Z";
 const row = (id: string, location: string) => ({
   id,
   title: "Engineer",
-  company: "Acme",
+  company: `Employer ${id}`,
   company_id: null,
   location,
   remote: false,
