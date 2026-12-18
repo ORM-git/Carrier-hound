@@ -103,7 +103,8 @@ export default function MobileProfileSources({ email, initialLinkedinUrl = "", c
 
   return <section className="sm:hidden space-y-2" aria-label="Profile sources" data-testid="mobile-profile-sources">
     <h1 className="text-center text-[18px] font-bold text-slate-950">Profile</h1>
-    {email && <p className="text-center text-[15px] font-semibold text-slate-950 break-all px-2">{email}</p>}
+    {/* The reader's own address as page text: masked in session replays, like every other personal string on the page. */}
+    {email && <p className="text-center text-[15px] font-semibold text-slate-950 break-all px-2" data-ph-mask="">{email}</p>}
     <section className="rounded-[20px] bg-white px-4 py-2 text-center" aria-label="LinkedIn profile">
       <div className="mx-auto mb-1 h-[100px] w-[100px] rounded-full bg-[#EAF5FF] flex items-center justify-center"><Linkedin className="h-12 w-12 text-[#2563EB]" aria-hidden="true" /></div>
       <form onSubmit={save} className="space-y-1">
