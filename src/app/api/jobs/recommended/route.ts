@@ -52,6 +52,7 @@ import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasR
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms } from "@/lib/jobs/poolArms";
+import { readCountryPoolSlices } from "@/lib/jobs/countryPoolSlices";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
@@ -934,7 +935,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false, countrySlice?: { code: string; jobType: string }) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -1041,9 +1042,11 @@ async function getHandler(
       // keeps the single or(), which the planner answers with a seq scan.
       const splitArms = countryArm ? savedCountriesSplitArms(savedCodes, equalityOnly) : null;
       if (splitArms) {
-        query = countryArm === "country"
-          ? query.in("country_code", splitArms.countryCodes)
-          : query.or(splitArms.remoteClause);
+        if (countryArm === "country") {
+          query = countrySlice ? query.eq("country_code", countrySlice.code) : query.in("country_code", splitArms.countryCodes);
+        } else {
+          query = query.or(splitArms.remoteClause);
+        }
       } else {
         const savedClause = savedCountriesOrClause(savedCodes, equalityOnly);
         if (savedClause) query = query.or(savedClause);
@@ -1059,7 +1062,8 @@ async function getHandler(
 
     // 5. Job type hard filter
     const jobTypeClause = jobTypeOrClause(filters.jobType);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    if (countrySlice) query = query.eq("job_type", countrySlice.jobType);
+    else if (jobTypeClause) query = query.or(jobTypeClause);
 
     // 6. Level hard filter, with the saved roles the level would exclude admitted as exceptions
     if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
@@ -1633,6 +1637,14 @@ async function getHandler(
           countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) })
         )
       : null;
+    // Keep the experiment opt-in until a staging comparison establishes the I/O and latency trade-off. It only
+    // applies to this guest traffic shape; never split a substring or an explicit country predicate into equalities.
+    const canSliceCountryPool = Boolean(strictPoolArms && !industryActive && !req.headers.has("authorization")
+      && !strictFilters.countryCode && poolIntent.savedCountryCodes.length === 1 && poolIntent.savedCountryCodes[0] === "US"
+      && strictFilters.location.trim().toLowerCase() === "san francisco"
+      && jobTypeOrClause(strictFilters.jobType) === "job_type.eq.full-time,job_type.eq.full_time"
+      && isFlagEnabled("RECOMMENDED_COUNTRY_POOL_SLICES", { RECOMMENDED_COUNTRY_POOL_SLICES: getRuntimeEnv("RECOMMENDED_COUNTRY_POOL_SLICES", cfEnv) }));
+    const countrySliceAbort = canSliceCountryPool ? new AbortController() : null;
     // withDescription: the non-lean select, used only by the lean-inputs error path to re-read the pool exactly as the
     // flag-off path reads it. Everywhere else it is false, which is what the steady state has always used.
     const readStrictPool = (withDescription = false) => {
@@ -1651,8 +1663,17 @@ async function getHandler(
       const readArm = (arm: "country" | "remote") => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent))
-          .then((res: any) => {
+        const pending = arm === "country" && canSliceCountryPool && !withDescription
+          ? readCountryPoolSlices(strictPoolArms.countryCodes.flatMap((code) => ["full-time", "full_time"].map((jobType) => ({ code, jobType }))),
+            RECOMMENDED_POOL_SIZE, (slice, take, after?: { id: string; posted_at?: string | null }) => {
+              const signal = countrySliceAbort!.signal;
+              if (signal.aborted) return Promise.resolve({ data: null, error: new Error("country pool budget expired") });
+              const tail = after ? { cursor: { postedAt: after.posted_at ?? null, id: after.id }, from: 0, to: take - 1, keyset: true } : undefined;
+              const query = buildPoolQuery(answers, false, false, tail, strictFilters, false, undefined, "country", poolIntent, false, { limit: take }, false, slice);
+              return typeof query.abortSignal === "function" ? query.abortSignal(signal) : query;
+            })
+          : buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent);
+        return Promise.resolve(pending).then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
             serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);
             return res;
@@ -1733,6 +1754,7 @@ async function getHandler(
     } else {
       if (poolCacheName) poolCacheState = "miss";
       poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+      if (poolOutcome.kind === "timeout") countrySliceAbort?.abort();
     }
     // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
