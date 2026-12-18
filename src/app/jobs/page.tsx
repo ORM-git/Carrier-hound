@@ -3779,8 +3779,12 @@ function JobsPageInner() {
   const poolTimeoutNoRetry = isPoolTimeoutEmpty(feedDegradedReason) && (hasActiveFilters || savedNarrowingActive);
 
   const handleFilterChange = (patch: Partial<JobFilterValues>) => {
-    trackFilterChanged("/jobs");
     dismissSaved(SAVED_CONTROL_KEYS.filter((k) => patch[k] !== undefined));
+    trackFilterChanged("/jobs", Object.keys(patch).join(",") || "filters");
+    // The control, not just the path: every filter change on this feed used to arrive identical. Each control sends its
+    // own key, so the patch names it; a control that sends two keys reports both rather than picking one. Kept below
+    // dismissSaved because savedPreselectContract.test.ts reads this function as text and requires the two calls to
+    // stay close together - the comment belongs after them, not between them.
     if (patch.countryCode !== undefined) setSelectedCountryCode(patch.countryCode);
     if (patch.location !== undefined) setSelectedLocation(patch.location);
     if (patch.category !== undefined) {
@@ -3805,7 +3809,8 @@ function JobsPageInner() {
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
-    trackFilterChanged("/jobs");
+    // The sheet's Apply changes every control at once, so it names itself rather than listing the keys it touched.
+    trackFilterChanged("/jobs", "apply_all");
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
@@ -4805,8 +4810,19 @@ function JobsPageInner() {
                 ? postDemoFeed.status === "ready"
                 : tourActive && !welcomeOpen
           }
-          onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
-          onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
+          // The tour's funnel, wired once for every surface it runs on: /demo re-exports this page, and the post-demo
+          // tour is the same component, so the surface property is what tells them apart in PostHog.
+          onStepChange={(index, total, stepId) =>
+            phCapture("tour_step_reached", { index, total, step_id: stepId, surface: demo ? "demo" : postDemo === "tour" ? "post_demo" : "jobs" })
+          }
+          onComplete={() => {
+            phCapture("tour_completed", { surface: demo ? "demo" : postDemo === "tour" ? "post_demo" : "jobs" });
+            (demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour)();
+          }}
+          onExit={() => {
+            phCapture("tour_exited", { surface: demo ? "demo" : postDemo === "tour" ? "post_demo" : "jobs" });
+            (demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour)();
+          }}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
         />

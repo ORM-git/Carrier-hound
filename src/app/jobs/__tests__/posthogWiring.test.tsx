@@ -108,7 +108,11 @@ describe("PostHog events on the jobs page", () => {
     fireEvent.click(radios[0]);
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await flush();
-    expect(captures("filter_changed")).toEqual([["filter_changed", { path: "/jobs" }]]);
+    // The control is part of the event now: the bar names the filter the reader changed, so two different changes on
+    // this surface stop looking identical. A payload without it fails here.
+    expect(captures("filter_changed")).toEqual([["filter_changed", { path: "/jobs", control: expect.any(String) }]]);
+    const control = (captures("filter_changed")[0][1] as any).control;
+    expect(control.length).toBeGreaterThan(0);
   });
 
   it("applying filters captures filter_changed", async () => {
@@ -119,6 +123,7 @@ describe("PostHog events on the jobs page", () => {
     await flush();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await flush();
-    expect(captures("filter_changed")).toEqual([["filter_changed", { path: "/jobs" }]]);
+    // The sheet changes every control at once, so it names itself rather than listing the keys it touched.
+    expect(captures("filter_changed")).toEqual([["filter_changed", { path: "/jobs", control: "apply_all" }]]);
   });
 });
