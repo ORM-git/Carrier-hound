@@ -144,7 +144,13 @@ describe("the handler answers its own deadline", () => {
     // the instant the scan windows stop (6,500 - 2,200 = 4,300 for the scan, then 1,500 of floor, then 700 to send), so
     // holding the floor to that deadline would put the two on one instant and the narrowed read could never finish.
     const productionCeiling = DEFAULT_RESPONSE_DEADLINE_MS;
-    const productionScan = resolveWindowedBudgetMs(8000, Date.now() + productionCeiling);
+    // One clock reading for both sides. resolveWindowedBudgetMs reads Date.now() by default, so computing the scan
+    // budget here and then asserting an exact constant identity made this line depend on whether a millisecond ticked
+    // between the two readings: 4300 became 4299 and the 5800 identity became 5799. That is not a ceiling problem and
+    // not a busy runner - it is a test deriving a value from the clock and then asserting to the digit. The function
+    // takes `now` for exactly this, so the identity is arithmetic again and no fake timers are involved.
+    const productionNow = 1_767_000_000_000;
+    const productionScan = resolveWindowedBudgetMs(8000, productionNow + productionCeiling, productionNow);
     expect(productionScan + SEARCH_LADDER_FLOOR_MS).toBe(productionCeiling - SEARCH_SEND_RESERVE_MS);
   });
 
