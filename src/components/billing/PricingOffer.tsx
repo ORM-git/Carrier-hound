@@ -174,10 +174,13 @@ const OFFER_CSS = `
   /* A disabled button whose only change is its label reads as a dead control, and the clicks land on the wheel behind
      it. The spin takes 5.4s, so the wait has to look like a wait: a turning ring, a progress cursor, and aria-busy so
      the state is not visual only. */
-  .cm-cta.is-busy { cursor: progress; opacity: 1; }
+  .cm-cta.is-busy { cursor: progress; opacity: 1; position: relative; }
+  /* Absolutely positioned, not inline: an inline ring would shift the label 25px right for the duration, and a control
+     that moves under the finger as it becomes busy is the same defect this fix is for. The label stays exactly where
+     it was. */
   .cm-cta.is-busy::before {
-    content: ""; display: inline-block; vertical-align: -3px;
-    width: 15px; height: 15px; margin-right: 10px;
+    content: ""; position: absolute; left: 18px; top: 50%; margin-top: -8px;
+    width: 15px; height: 15px;
     border: 2px solid rgba(11,11,11,0.25); border-top-color: var(--cm-cta-text);
     border-radius: 50%; animation: cm-spin .7s linear infinite;
   }
@@ -880,6 +883,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           // Degrade gracefully: no claim, no discounted display; the user can retry.
           spun = spinning = false;
           spinBtn.disabled = false;
+          spinBtn.classList.remove("is-busy");
+          spinBtn.removeAttribute("aria-busy");
           spinBtn.textContent = "Spin";
           runBulbs(600);
           toast.error("Couldn't create your offer right now. Please try again.");
