@@ -25,6 +25,7 @@ vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "tracker-
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: true, isDefinitive: true }) }));
 vi.mock("@/lib/tracker/storage", () => ({
   getTrackedApplications: async () => h.apps,
+  readTrackedApplications: async () => ({ apps: h.apps, readFailed: false }),
   updateApplicationStage: vi.fn(),
   updateApplicationNotes: vi.fn(),
   deleteApplicationFromTracker: vi.fn(),

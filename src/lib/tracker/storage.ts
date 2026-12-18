@@ -37,7 +37,20 @@ function isValidUUID(str?: string | null): boolean {
 let activeTrackerOwnerId: string | null = null;
 let activeTrackerGenToken = 0;
 let cachedApplications: { data: TrackedApplication[]; timestamp: number; ownerId: string | null; token: number } | null = null;
-let inFlightApplicationsPromise: { promise: Promise<TrackedApplication[]>; ownerId: string | null; token: number } | null = null;
+let inFlightApplicationsPromise: { promise: Promise<TrackedApplicationsRead>; ownerId: string | null; token: number } | null = null;
+
+/**
+ * The tracker's answer, with the one thing an array cannot carry: whether the server read actually happened.
+ *
+ * A failed or timed-out read used to return the local copy alone, so an account whose applications exist only on the
+ * server was handed an empty array - the page drew an empty board, which reads as "you have applied to nothing". The
+ * page has a failure state for this ("Unable to Load Tracker Pipeline", with Retry); it was unreachable because the
+ * read never failed out loud (18 Dec, the "no applied jobs" half of the owner's 10 Dec list).
+ *
+ * `apps` is unchanged in meaning: whatever can honestly be shown. `readFailed` says the server answer is missing, so a
+ * caller can tell "nothing tracked" from "we could not ask".
+ */
+export type TrackedApplicationsRead = { apps: TrackedApplication[]; readFailed: boolean };
 
 const APPS_CACHE_TTL_MS = 30000; // 30 seconds memoization to prevent duplicate queries
 
@@ -62,7 +75,7 @@ export function invalidateTrackedApplicationsCache(): void {
  * Memoized and deduplicated by active user to prevent cross-account contamination.
  * Unowned legacy applications lists are strictly isolated and never read, merged, or uploaded.
  */
-export async function getTrackedApplications(userId?: string | null): Promise<TrackedApplication[]> {
+export async function readTrackedApplications(userId?: string | null): Promise<TrackedApplicationsRead> {
   let resolvedUserId = userId;
   if (resolvedUserId === undefined && typeof window !== "undefined") {
     try {
@@ -98,7 +111,7 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
     cachedApplications.token === currentToken &&
     now - cachedApplications.timestamp < APPS_CACHE_TTL_MS
   ) {
-    return cachedApplications.data;
+    return { apps: cachedApplications.data, readFailed: false };
   }
 
   if (
@@ -109,7 +122,10 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
     return inFlightApplicationsPromise.promise;
   }
 
-  const fetchPromise = (async () => {
+  const fetchPromise = (async (): Promise<TrackedApplicationsRead> => {
+    // A remote read that fails is not an answer that the reader has no applications; this flag is how the two are told
+    // apart when the answer is handed back.
+    let remoteReadFailed = false;
     try {
       let localApps: TrackedApplication[] = [];
       const storageKey = getScopedTrackerStorageKey(currentOwnerId);
@@ -130,7 +146,12 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
           const supabase = createClient();
           const queryPromise = supabase
             .from("applications")
-            .select("*")
+            // Named columns, not "*": this read builds a TrackedApplication from exactly these fields, so a full row
+            // costs bytes the caller throws away (Database sheet rank 73). A column added to the table later is not
+            // silently carried into the tracker until it is added here and to the mapper below.
+            .select(
+              "id, job_id, company, title, location, salary_text, comp_masked, apply_url, stage, notes, applied_at, follow_up_at, created_at, updated_at"
+            )
             .eq("user_id", currentOwnerId)
             .order("updated_at", { ascending: false });
 
@@ -140,9 +161,12 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
 
           const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
 
+          // The timeout sentinel above resolves as an error, so this is where a slow read lands too.
+          if (error) remoteReadFailed = true;
+
           // Stale check: if user switched while query was in-flight, discard immediately!
           if (activeTrackerGenToken !== currentToken || activeTrackerOwnerId !== currentOwnerId) {
-            return [];
+            return { apps: [], readFailed: false };
           }
 
           if (!error && data && data.length > 0) {
@@ -177,20 +201,21 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
             const finalApps = Array.from(mergedMap.values());
             saveToLocalStorage(finalApps, currentOwnerId);
             cachedApplications = { data: finalApps, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
-            return finalApps;
+            return { apps: finalApps, readFailed: false };
           }
         } catch (err) {
-          // Offline or error
+          // Offline or error: recorded, not assumed to mean "no applications" (see TrackedApplicationsRead).
+          remoteReadFailed = true;
         }
       }
 
       // Stale check before returning local apps
       if (activeTrackerGenToken !== currentToken || activeTrackerOwnerId !== currentOwnerId) {
-        return [];
+        return { apps: [], readFailed: false };
       }
 
       cachedApplications = { data: localApps, timestamp: Date.now(), ownerId: currentOwnerId, token: currentToken };
-      return localApps;
+      return { apps: localApps, readFailed: remoteReadFailed };
     } finally {
       if (inFlightApplicationsPromise?.token === currentToken) {
         inFlightApplicationsPromise = null;
@@ -200,6 +225,19 @@ export async function getTrackedApplications(userId?: string | null): Promise<Tr
 
   inFlightApplicationsPromise = { promise: fetchPromise, ownerId: currentOwnerId, token: currentToken };
   return fetchPromise;
+}
+
+/**
+ * The applications alone, for every caller that mutates or displays them and must never fail on a read.
+ *
+ * The five mutation helpers in this file await this one, and so do the jobs page and the settings page: turning a failed
+ * read into a rejection there would turn it into a failed "Add application" in exactly the window where the local path
+ * works today. The tracker page is the one surface that needs to know the difference, and it reads
+ * readTrackedApplications instead.
+ */
+export async function getTrackedApplications(userId?: string | null): Promise<TrackedApplication[]> {
+  const read = await readTrackedApplications(userId);
+  return read.apps;
 }
 
 /**

@@ -756,7 +756,12 @@ async function runSuite() {
 
     const trackerSrc = read("src/app/tracker/page.tsx");
     assert.ok(!trackerSrc.includes("ComingSoonView"), "Tracker must not be a Coming Soon placeholder");
-    assert.ok(trackerSrc.includes("getTrackedApplications(") && trackerSrc.includes("updateApplicationStage"), "Tracker board must load and update applications");
+    // What this guard protects is that the board still loads applications through the read path and can still move one
+    // to a new stage - not the name of the loader. The loader is readTrackedApplications since 18 Dec: the same read,
+    // renamed so a failed read can be told from an empty tracker. Asserting the old name would fail a rename that kept
+    // the behaviour, and asserting nothing would let the board silently lose either half.
+    assert.ok(trackerSrc.includes("readTrackedApplications("), "Tracker board must load applications through the tracker read path");
+    assert.ok(trackerSrc.includes("updateApplicationStage"), "Tracker board must be able to update an application stage");
     assert.ok(!trackerSrc.includes("Run AI Scan") && !trackerSrc.includes("Daily AI Matching Digest"), "Tracker must not offer the AI digest scan");
     console.log("  [PASS] 5.1 /tracker: real board restored, no AI digest scan");
 

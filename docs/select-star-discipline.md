@@ -23,7 +23,6 @@ acceptable: they are plpgsql row variables, not wire payloads.
 | `src/lib/account/exportHandler.ts:177` | per-table loop | Same export path, email-keyed tables. |
 | `src/lib/account/deleteHandler.ts:418` | subscriptions | Reads the full row immediately before deletion so the audit record captures what was removed. |
 | `src/lib/resume/storage.ts:159` | candidate_profiles | The fetched profile is returned whole to the caller. |
-| `src/lib/tracker/storage.ts:133` | applications | The application rows are returned whole to the caller (tracker list). |
 
 ### Billing reads kept as `*` (owner to confirm)
 
@@ -38,6 +37,7 @@ acceptable: they are plpgsql row variables, not wire payloads.
 | `src/lib/billing/quota.ts:307` | subscriptions | `plan_id, current_period_start, current_period_end, created_at` (the only `sub.*` reads in getPlanQuota). |
 | `src/lib/billing/quota.ts:325` | plans | The 10 plan columns the mapper copies (`code` ... `is_active`). Previously documented as 5; the code reads 10. |
 | `src/lib/billing/subscription.ts:63` | subscriptions | `status, plan_id, current_period_end, grace_period_end` (the only reads in getProAccessStatus). |
+| `src/lib/tracker/storage.ts` (tracker read path) | applications | The 14 columns the `TrackedApplication` mapper copies: `id, job_id, company, title, location, salary_text, comp_masked, apply_url, stage, notes, applied_at, follow_up_at, created_at, updated_at`. Was `*` until the read path was renamed to `readTrackedApplications` (18 Dec); the row was never returned whole, only mapped. |
 | `src/lib/billing/subscription.ts:319` | subscriptions | The 12 columns getUserSubscription maps to UserSubscription. |
 | `src/lib/billing/serverEntitlement.ts:53` | subscriptions | `status, plan_id, current_period_end, grace_period_end`. |
 | `src/app/api/billing/razorpay/verify/route.ts:178` | payment_orders | `id, provider, mode, provider_order_id, plan_code, addon_code, amount_paise, status`. `mode` is added by `20261104b_payment_order_mode_isolation.sql`; the row is never returned in a response. |

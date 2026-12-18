@@ -30,7 +30,7 @@ import {
   KANBAN_STAGES,
 } from "@/lib/tracker/types";
 import {
-  getTrackedApplications,
+  readTrackedApplications,
   updateApplicationStage,
   updateApplicationNotes,
   deleteApplicationFromTracker,
@@ -105,8 +105,13 @@ export default function TrackerPage() {
       })
       .catch(() => {});
     try {
-      const apps = await getTrackedApplications(userId);
-      setApplications(apps);
+      // The read tells the two apart: an empty tracker and a read that could not answer. Without the flag the page drew
+      // an empty board for a failed or timed-out read, and the failure state below was unreachable (18 Dec).
+      const read = await readTrackedApplications(userId);
+      setApplications(read.apps);
+      if (read.readFailed && read.apps.length === 0) {
+        setLoadError("Failed to load tracked applications.");
+      }
     } catch (err: any) {
       setLoadError(err?.message || "Failed to load tracked applications.");
     } finally {
