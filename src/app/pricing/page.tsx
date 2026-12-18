@@ -567,7 +567,7 @@ export default function PricingPage() {
   ];
 
   const pricingContent = (
-    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[49px] pb-8 flex flex-col gap-4 md:gap-12 cm-pricing-font">
+    <div data-cm-align="pricing-column" className="w-full max-w-5xl mx-auto px-4 pt-2 md:pt-[49px] pb-8 flex flex-col gap-4 md:gap-6 cm-pricing-font">
       {/* Header */}
       <header className="text-center max-w-2xl mx-auto">
         {/* A way back to the feed without paying (main, 15 Dec). A reader who has just seen the demo and the plans has
@@ -630,7 +630,7 @@ export default function PricingPage() {
         </p>
       )}
       {isBillingEnabled && !promoCode && (
-        <form className="md:-mt-8 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
+        <form className="md:-mt-2 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
           <label htmlFor="promo-code" className="sr-only md:not-sr-only text-slate-600 dark:text-slate-400">Have a promo code?</label>
           <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
           <button type="submit" disabled={promoBusy || !promoInput.trim()} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
@@ -653,7 +653,7 @@ export default function PricingPage() {
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className="md:-mt-8 md:-mb-6 max-w-[520px] mx-auto w-full">
+      <fieldset data-testid="mobile-plan-picker" className="md:-mt-3 md:-mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
@@ -725,7 +725,7 @@ export default function PricingPage() {
               )}
             >
               {isPopular && (
-                <div className=" -mx-6 -mt-6 mb-5 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
+                <div className=" -mx-6 -mt-6 mb-5 md:mb-3 bg-[#D4F73A] px-3 py-[9px] text-center text-[13px] font-bold uppercase tracking-[0.05em] text-[#0B0B0B]">
                   ❤️ Recommended for you
                 </div>
               )}
@@ -780,7 +780,7 @@ export default function PricingPage() {
                 {isPopular && isAutoRenewEnabled ? "Auto-renews monthly" : `${durationDays} days access`}
               </p>
 
-              <ul className="mt-8 min-[0px]:mt-[23px] space-y-3 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
+              <ul className="mt-8 min-[0px]:mt-3 space-y-3 md:space-y-2 text-sm min-[0px]:text-[#334155] text-slate-700 dark:text-slate-300 flex-1">
                 {JOB_LISTING_FEATURES.map((feature) => (
                   <li key={feature} className="flex items-start gap-2.5 min-[0px]:gap-3">
                     <svg
@@ -808,7 +808,7 @@ export default function PricingPage() {
                 ))}
               </ul>
 
-              <div className="mt-8 min-[0px]:mt-7">
+              <div className="mt-8 min-[0px]:mt-4">
                 {isPopular && isAutoRenewEnabled && isBillingEnabled && !offer && (
                   <div className="mb-4">
                     <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-400 cursor-pointer select-none">
