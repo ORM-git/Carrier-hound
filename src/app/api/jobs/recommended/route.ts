@@ -244,6 +244,9 @@ async function getHandler(
     return response;
   };
   const log = baseLog.child({ requestId: timing.requestId });
+  // The shared rate limiter is a Supabase RPC round trip on every request, outside `db` and before anything else this
+  // route does. Captured here and pushed into the phase marks below, so a fixed per-request cost has a name.
+  let rateLimitMs: number | null = null;
   try {
     const isLegacy =
       process.env.NODE_ENV === "test" &&
@@ -251,6 +254,7 @@ async function getHandler(
 
     if (!isLegacy && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
+      const stopRateLimit = startTiming();
       const ipLimit = await checkSharedRateLimit(
         `recommended:ip:${clientIp}`,
         FEED_RATE_LIMIT.maxRequests,
@@ -263,6 +267,7 @@ async function getHandler(
             FEED_RATE_LIMIT.windowSeconds * 1000
           )
       );
+      rateLimitMs = stopRateLimit();
 
       if (!ipLimit.allowed) {
         return respond(
@@ -1410,6 +1415,8 @@ async function getHandler(
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
     const serverTiming: string[] = [];
+    // First in the list because it happens first: nothing else this route does runs before the limiter.
+    if (rateLimitMs !== null) serverTiming.push(`ratelimit;dur=${rateLimitMs}`);
     /**
      * The header value: the full split for a resolved reader, one coarse number for anyone else.
      *
