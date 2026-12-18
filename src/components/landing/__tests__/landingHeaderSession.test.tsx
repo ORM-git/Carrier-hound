@@ -58,7 +58,8 @@ describe("the landing header and the session", () => {
     await waitFor(() => expect(navAuth()?.querySelector("a")).toBeTruthy());
     const anchor = navAuth()!.querySelector("a")!;
     expect(anchor.getAttribute("href")).toBe("/jobs");
-    expect(anchor.textContent).toBe("Open app");
+    // Owner, 18 Dec: the label is his to direct and it goes back to "Sign in". The href does not move with it.
+    expect(anchor.textContent).toBe("Sign in");
     // Structural rather than a substring of the markup: the static XSS audit fails any src/ file that reads the
     // rendered markup as a string outside the JSON-LD component, and this asserts the same thing of the DOM.
     expect(header()!.querySelector('a[href="/login"]')).toBeNull();

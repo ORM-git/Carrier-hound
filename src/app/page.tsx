@@ -85,7 +85,7 @@ export default function HomePage() {
     is the same bug, faster - and the slot's width is reserved in CSS so the Pricing link cannot move when it fills. */}
 <span className="nav-auth">
 {signedIn === null ? null : signedIn
-  ? <a className="nav-btn" href="/jobs">Open app</a>
+  ? <a className="nav-btn" href="/jobs">Sign in</a>
   : <a className="nav-btn" href="/login">Sign in</a>}
 </span>
 </div>
