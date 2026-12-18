@@ -179,6 +179,11 @@ export default function StartPage() {
     // One loop guard. If this page has already handed the reader on once and they are back here within the same tab,
     // the destination is bouncing them back - a stale session that /jobs rejects and /login accepts would otherwise
     // cycle through /start every fifteen seconds. The second time, go to the login door instead of the destination.
+    //
+    // The marker is one-way for the tab's lifetime: nothing clears it on a successful pass, so a tab that timed out
+    // once sends every later timeout to the login door rather than the destination. That is deliberate - the bias is
+    // toward breaking a loop, and a reader who has to sign in again is better off than one who cycles. Do not
+    // "fix" this into a reset on success; that is how the loop comes back.
     const DEADLINE_MARK = "cm_start_deadline_hit";
     deadline.then((outcome) => {
       if (outcome !== "timeout" || cancelled || settledRef.current) return;
@@ -189,7 +194,9 @@ export default function StartPage() {
         window.sessionStorage.setItem(DEADLINE_MARK, "1");
       } catch {
         // No storage: fall through with the ordinary destination. A loop is worse than a slow page, but an
-        // unreadable storage is not a reason to refuse to route the reader at all.
+        // unreadable storage is not a reason to refuse to route the reader at all. This is the branch a future edit
+        // is most likely to invert into a refusal - "we cannot prove it is not a loop, so do not route" - which would
+        // trap exactly the reader the deadline exists to release. A test makes storage throw to hold it.
       }
       if (secondPass) {
         console.warn(`[Start] second deadline in this tab at stage "${stage}"; sending to the login door instead of the destination`);

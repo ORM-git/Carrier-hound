@@ -121,3 +121,31 @@ describe("the deadline cannot become a loop", () => {
     expect(nav.replace).toHaveBeenLastCalledWith("/login?returnTo=%2Fjobs");
   });
 });
+
+describe("the deadline with storage that refuses to answer", () => {
+  it("still routes the reader when sessionStorage throws", async () => {
+    // The branch most likely to be inverted by a future edit: "we cannot prove it is not a loop, so do not route".
+    // That would trap the exact reader the deadline exists to release, and it would do it on a green suite unless
+    // this case exists. Verified by mutating the catch to `return` - it must redden here.
+    billing.isPro = true;
+    billing.hang = true;
+    // Replace the storage object itself: jsdom hands out a fresh Storage per access, so spying on one instance does
+    // not reach the code under test - the first version of this test passed for exactly that reason.
+    const blocked = {
+      getItem: vi.fn(() => { throw new Error("storage blocked"); }),
+      setItem: vi.fn(() => { throw new Error("storage blocked"); }),
+      removeItem: vi.fn(() => { throw new Error("storage blocked"); }),
+      clear: vi.fn(),
+      key: vi.fn(() => null),
+      length: 0,
+    } as unknown as Storage;
+    const original = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+    Object.defineProperty(window, "sessionStorage", { configurable: true, get: () => blocked });
+    await act(async () => { render(<StartPage />); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(DEADLINE + 100); });
+    // The stub must have been reached, or this test proves nothing about the catch.
+    expect(blocked.getItem).toHaveBeenCalled();
+    expect(nav.replace).toHaveBeenCalledWith("/jobs");
+    if (original) Object.defineProperty(window, "sessionStorage", original);
+  });
+});
