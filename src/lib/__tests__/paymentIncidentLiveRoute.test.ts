@@ -2,7 +2,7 @@
  * The record-only incident rule on the LIVE webhook route (src/app/api/billing/razorpay/webhook/route.ts).
  *
  * #908 put payment.failed / refund.* / payment.dispute.* on a record-only incident path, but only in
- * netlify/functions/billing-razorpay-webhook.ts. Production is Cloudflare Pages, so the live route still answered
+ * the deleted Netlify function. Production is Cloudflare Pages, so the live route still answered
  * these events with "recorded and ignored" and wrote no incident flag at all: the owner review the feature exists
  * for never saw a failed payment. These tests pin the rule on the live route and pin the two handlers to the same
  * answer for the same event, so they cannot drift apart again.
@@ -26,7 +26,6 @@ vi.mock("@/lib/analytics/posthogServer", () => ({
 }));
 
 import { POST as liveWebhook } from "@/app/api/billing/razorpay/webhook/route";
-import { createHandler as createNetlifyHandler } from "../../../netlify/functions/billing-razorpay-webhook";
 
 const SECRET = "whsec_live_route_incident_test";
 const originalEnv = { ...process.env };
@@ -83,18 +82,6 @@ async function callLive(db: ReturnType<typeof fakeAdmin>, body: object, headers:
   return { status: res.status, body: await res.json() };
 }
 
-async function callNetlify(db: ReturnType<typeof fakeAdmin>, body: object, headers: Record<string, string> = {}) {
-  const { raw, headers: hdrs } = signed(body, headers);
-  const handler = createNetlifyHandler({
-    getSupabaseAdmin: () => db.client,
-    verifyUserNotBanned: async () => ({ isBlocked: false }),
-    fetchFn: (async () => {
-      throw new Error("network is not allowed in this pack");
-    }) as any,
-  });
-  const res = await handler({ httpMethod: "POST", headers: hdrs, body: raw });
-  return { status: res.statusCode, body: JSON.parse(res.body) };
-}
 
 const failedPayment = (id = "evt_live_fail_1", paymentId = "pay_LIVE1") => ({
   id,
@@ -207,13 +194,4 @@ describe("live webhook route: record-only provider incidents", () => {
     expect(db.ops.filter((o) => o.op === "upsert")).toHaveLength(1);
   });
 
-  it("the two handlers answer payment.failed the same way, so they cannot drift apart again", async () => {
-    const live = await callLive(fakeAdmin(matchedOrder), failedPayment("evt_parity_1", "pay_PARITY"));
-    const netlify = await callNetlify(fakeAdmin(matchedOrder), failedPayment("evt_parity_1", "pay_PARITY"));
-    expect(live).toEqual(netlify);
-
-    const liveReplay = await callLive(fakeAdmin(matchedOrder), failedPayment("evt_parity_2", "pay_PARITY2"));
-    const netlifyReplay = await callNetlify(fakeAdmin(matchedOrder), failedPayment("evt_parity_2", "pay_PARITY2"));
-    expect(liveReplay).toEqual(netlifyReplay);
-  });
 });

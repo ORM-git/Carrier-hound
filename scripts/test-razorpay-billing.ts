@@ -120,7 +120,14 @@ async function runSuite() {
     const toml = fs.readFileSync(path.resolve("netlify.toml"), "utf8");
     assert(toml.includes('from = "/api/billing/razorpay/order"'), "netlify.toml must redirect /api/billing/razorpay/order");
     assert(toml.includes('from = "/api/billing/razorpay/verify"'), "netlify.toml must redirect /api/billing/razorpay/verify");
-    assert(toml.includes('from = "/api/billing/razorpay/webhook"'), "netlify.toml must redirect /api/billing/razorpay/webhook");
+    // The webhook redirect is gone on purpose: the Netlify function it pointed at is deleted, because that host serves
+    // the static export only and 404s on every function path. The webhook answers on the app route instead, so this
+    // asserts the absence rather than dropping the check - a redirect reinstated without a function behind it would be
+    // the same unreachable path we removed.
+    assert(
+      !toml.includes('from = "/api/billing/razorpay/webhook"'),
+      "netlify.toml must not redirect the webhook to a function that does not exist"
+    );
 
     const netlifyOrder = fs.readFileSync(path.resolve("netlify/functions/billing-razorpay-order.ts"), "utf8");
     assert(netlifyOrder.includes("buildCorsHeaders"), "Netlify order function must use centralized CORS");
@@ -132,9 +139,12 @@ async function runSuite() {
     assert(netlifyVerify.includes("NEXT_PUBLIC_BILLING_ENABLED"), "Netlify verify function must check NEXT_PUBLIC_BILLING_ENABLED");
     assert(netlifyVerify.includes("fulfil_payment_order"), "Netlify verify function must fulfill via RPC");
 
-    const netlifyWebhook = fs.readFileSync(path.resolve("netlify/functions/billing-razorpay-webhook.ts"), "utf8");
-    assert(netlifyWebhook.includes("RAZORPAY_WEBHOOK_SECRET"), "Netlify webhook must verify secret");
-    assert(netlifyWebhook.includes("fulfil_payment_order"), "Netlify webhook must fulfill via RPC");
+    // The webhook's shape check now reads the only handler there is. It was a parity check between two files; with the
+    // Netlify function deleted it is an assertion about the live route, and the two properties it was really about -
+    // the secret is verified, fulfilment goes through the RPC - are the same two.
+    const liveWebhook = fs.readFileSync(path.resolve("src/app/api/billing/razorpay/webhook/route.ts"), "utf8");
+    assert(liveWebhook.includes("RAZORPAY_WEBHOOK_SECRET"), "the webhook route must verify the secret");
+    assert(liveWebhook.includes("fulfil_payment_order"), "the webhook route must fulfill via RPC");
   });
 
   // 5. Flag-off safety test: ZERO calls to /api/billing/razorpay/order when payments are OFF

@@ -36,7 +36,7 @@ vi.mock("@/lib/billing/dunning", () => ({
   processFailedRenewalDunning: (...args: any[]) => h.dunningSpy(...args),
 }));
 
-import { createHandler } from "../../netlify/functions/billing-razorpay-webhook";
+import { POST as handleNextWebhook } from "../../src/app/api/billing/razorpay/webhook/route";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -57,6 +57,7 @@ function scan(dirs: string[], ext: RegExp, re: RegExp): string[] {
   return hits.sort();
 }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// The Netlify handler is deleted; this path is kept only so the q6 case can assert it no longer exists.
 const NETLIFY_WEBHOOK = "netlify/functions/billing-razorpay-webhook.ts";
 const EDGE_WEBHOOK = "src/app/api/billing/razorpay/webhook/route.ts";
 
@@ -101,13 +102,25 @@ function fakeAdmin(rpcImpl: (name: string, args: any) => any) {
 
 function makeHandler(rpcImpl: (name: string, args: any) => any) {
   const db = fakeAdmin(rpcImpl);
-  const handler = createHandler({
-    getSupabaseAdmin: () => db.client,
-    verifyUserNotBanned: async () => ({ isBlocked: false }),
-    fetchFn: (async () => {
-      throw new Error("network is not allowed in the characterization pack");
-    }) as any,
-  });
+  // The live route, not the retired Netlify function: production is Cloudflare Pages and the Netlify host serves the
+  // static export only, so every function path 404s there. Same event-in / { statusCode, body }-out shape the pack
+  // already uses, so the cases below did not move.
+  const handler = async (event: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+      method: event.httpMethod || "POST",
+      headers: event.headers,
+      body: event.body,
+    });
+    (req as any).__testDeps = {
+      getSupabaseAdmin: () => db.client,
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+      fetchFn: async () => {
+        throw new Error("network is not allowed in this pack");
+      },
+    };
+    const res = await handleNextWebhook(req);
+    return { statusCode: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) };
+  };
   return { handler, db };
 }
 
@@ -291,10 +304,13 @@ describe("payments characterization: owner questions from PR #1081 (current beha
   // the Netlify function. The redirect force = true means the Netlify one serves production. Should the Next
   // route be kept in sync, or retired?"
   describe("q6: edge route duplicates the Netlify function", () => {
-    it("both implementations exist and name exactly the same Razorpay events", () => {
-      const netlify = eventLiterals(read(NETLIFY_WEBHOOK));
+    it("the edge route is now the only implementation, and names the Razorpay events", () => {
+      // This question was open when it was written: two handlers for one webhook, drifting apart for eleven days.
+      // It is answered by deletion - the Netlify host serves the static export only and 404s on every function path,
+      // so the function it pointed at was unreachable. What is left to pin is the set of events the surviving handler
+      // knows, so a future edit that drops one is visible here.
       const edge = eventLiterals(read(EDGE_WEBHOOK));
-      expect(netlify).toEqual([
+      expect(edge).toEqual([
         "order.paid",
         "payment.captured",
         "subscription.activated",
@@ -308,12 +324,11 @@ describe("payments characterization: owner questions from PR #1081 (current beha
         "subscription.pending",
         "subscription.resumed",
       ]);
-      expect(edge).toEqual(netlify);
     });
 
-    it("netlify.toml force-redirects the public path to the Netlify function", () => {
-      expect(read("netlify.toml")).toMatch(
-        /from\s*=\s*"\/api\/billing\/razorpay\/webhook"\s*\n\s*to\s*=\s*"\/\.netlify\/functions\/billing-razorpay-webhook"\s*\n\s*status\s*=\s*200\s*\n\s*force\s*=\s*true/
+    it("netlify.toml no longer redirects the public path to a function that does not exist", () => {
+      expect(read("netlify.toml")).not.toMatch(
+        /from\s*=\s*"\/api\/billing\/razorpay\/webhook"\s*\n\s*to\s*=\s*"\/\.netlify\/functions\/billing-razorpay-webhook"/
       );
     });
   });

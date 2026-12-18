@@ -56,7 +56,7 @@ Supabase client (with retry and a 60 s cache) for UI pages (`jobs`, `pricing`, `
 
 ## 4. Where webhook events change state
 
-Live route: `netlify.toml` redirects `/api/billing/razorpay/webhook` to `netlify/functions/billing-razorpay-webhook.ts`
+Live route: `src/app/api/billing/razorpay/webhook/route.ts`. The Netlify function and its `netlify.toml` redirect are gone - that host serves the static export and 404s on every function path, so the redirect pointed at something no request could reach.
 (`createHandler(deps: BillingWebhookDeps)`). The handler verifies the HMAC signature, then only forwards to SQL RPCs
 (`supabase/migrations/20261115a_autorenew.sql`, `20261120b_autorenew_paused_resumed.sql`):
 

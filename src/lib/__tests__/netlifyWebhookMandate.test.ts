@@ -4,7 +4,26 @@ import crypto from "node:crypto";
 const recordFailedEvent = vi.fn(async (..._args: any[]) => ({ ok: true }));
 vi.mock("@/lib/events/failedEvents", () => ({ recordFailedEvent: (...args: any[]) => (recordFailedEvent as any)(...args) }));
 
-import { createHandler } from "../../../netlify/functions/billing-razorpay-webhook";
+import { POST as liveWebhookPost } from "@/app/api/billing/razorpay/webhook/route";
+
+// The Netlify webhook function is deleted - that host serves the static export only and 404s on every function path.
+// This keeps the factory shape these cases already use and points it at the route that actually answers, so every case
+// and every assertion below stays as it was.
+const createHandler = (deps: any) => async (event: any) => {
+  const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+    method: event.httpMethod || "POST",
+    headers: event.headers,
+    body: event.body,
+  });
+  (req as any).__testDeps = {
+    getSupabaseAdmin: deps.getSupabaseAdmin,
+    verifyUserNotBanned: deps.verifyUserNotBanned ?? (async () => ({ isBlocked: false })),
+    fetchFn: deps.fetchFn,
+  };
+  const res = await liveWebhookPost(req);
+  return { statusCode: res.status, body: await res.text() };
+};
+
 
 const SECRET = "whsec_netlify_mandate_test";
 

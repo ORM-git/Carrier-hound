@@ -163,9 +163,8 @@ describe("recordProviderPayment", () => {
 describe("webhook wiring", () => {
   const src = (p: string) => readFileSync(p, "utf8");
 
-  it("both webhook implementations record the payment from the captured payment entity", () => {
+  it("the webhook route records the payment from the captured payment entity", () => {
     for (const file of [
-      "netlify/functions/billing-razorpay-webhook.ts",
       "src/app/api/billing/razorpay/webhook/route.ts",
     ]) {
       const text = src(file);

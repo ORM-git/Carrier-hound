@@ -807,13 +807,6 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
-  "netlify/functions/billing-razorpay-webhook.ts": {
-    filePath: "netlify/functions/billing-razorpay-webhook.ts",
-    authRequirement: "Razorpay Webhook Signature",
-    classification: "intentionally uncached",
-    hasCacheControl: false,
-    needsRemediation: false,
-  },
   "netlify/functions/email-unsubscribe.ts": {
     filePath: "netlify/functions/email-unsubscribe.ts",
     authRequirement: "Signed HMAC Token",

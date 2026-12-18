@@ -15,14 +15,16 @@ vi.mock("@/lib/admin/auth", async (orig) => ({
   getSupabaseAdmin: () => adminAuth.client,
 }));
 
-import { createHandler } from "../../../netlify/functions/billing-razorpay-webhook";
+import { POST as liveWebhookPost } from "@/app/api/billing/razorpay/webhook/route";
 import { replayFailedEvents, recordFailedEvent } from "@/lib/events/failedEvents";
 import { GET as adminGet } from "@/app/api/admin/replay/route";
 
 const SECRET = "whsec_incident_fixture";
 const KEY_SECRET = "rzp_test_incident_key_secret";
 const PII = ["payer@example.com", "+919999999999", "Fixture Payer", "4111", "fixture@upi", "HDFC", "order note text", "acq_rrn_123"];
-const WEBHOOK_FILE = path.join(__dirname, "..", "..", "..", "netlify", "functions", "billing-razorpay-webhook.ts");
+// The live route, not the retired Netlify function: production is Cloudflare Pages, and the Netlify host serves the
+// static export only (every function path 404s there), so this pack tests the handler that actually answers.
+const WEBHOOK_FILE = path.join(__dirname, "..", "..", "..", "src", "app", "api", "billing", "razorpay", "webhook", "route.ts");
 const FAILED_EVENTS_FILE = path.join(__dirname, "..", "events", "failedEvents.ts");
 
 // ---------- in-memory store: honours filters and selected columns, records every write by table ----------
@@ -96,6 +98,30 @@ const bodies: Record<string, (o?: any) => any> = {
   "payment.dispute.created": (o = {}) => ({ event: "payment.dispute.created", contains: ["payment", "dispute"], payload: { payment: { entity: payment() }, dispute: { entity: { id: "disp_1", entity: "dispute", payment_id: "pay_1", amount: 49900, currency: "INR", reason_code: "goods_or_services_not_received_or_partially_received", status: "open", phase: "chargeback", evidence: { summary: `Customer ${PII[2]}` }, ...o } } } }),
 };
 
+/**
+ * The Netlify handler took an event object and returned { statusCode, body }. The live route takes a Request and
+ * returns a Response. This adapts the route to the shape every case below already uses, so the cases and their
+ * assertions did not move - only the subject did.
+ */
+function liveHandler(store: ReturnType<typeof makeStore>, post: any = liveWebhookPost) {
+  return async (event: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+      method: "POST",
+      headers: event.headers,
+      body: event.body,
+    });
+    (req as any).__testDeps = {
+      getSupabaseAdmin: () => store.client,
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+      fetchFn: async () => {
+        throw new Error("network is not allowed in this pack");
+      },
+    };
+    const res = await post(req);
+    return { statusCode: res.status, body: await res.text() };
+  };
+}
+
 function deliver(handler: any, body: any, { eventId = "evt_1", sig }: { eventId?: string; sig?: string } = {}) {
   const raw = JSON.stringify(body);
   const signature = sig ?? crypto.createHmac("sha256", SECRET).update(raw).digest("hex");
@@ -138,7 +164,7 @@ async function assertSanitizedIncident(handler: any, store: ReturnType<typeof ma
 describe("webhook: verified provider incidents become one sanitized record-only row", () => {
   it.each(Object.keys(bodies))("%s", async (type) => {
     const store = makeStore({ orders: [order()] });
-    const row = await assertSanitizedIncident(createHandler({ getSupabaseAdmin: () => store.client }), store, type);
+    const row = await assertSanitizedIncident(liveHandler(store), store, type);
     expect(Object.keys(row.payload).sort()).toEqual([
       "amount", "captured", "currency", "dispute_id", "event", "mode", "payment_order_id", "provider_event_id",
       "provider_order_id", "provider_payment_id", "reason_code", "refund_id", "status",
@@ -153,7 +179,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("refund/dispute/failed summaries carry the right ids, status, reason and captured flag", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     const list1 = Object.keys(bodies); for (let i = 0; i < list1.length; i++) { const type = list1[i]; await deliver(handler, bodies[type](), { eventId: `evt_${i}` }); }
     const byEvent = Object.fromEntries(store.tables.failed_events.map((r) => [r.payload.event, r]));
     expect(byEvent["payment.failed"].payload).toMatchObject({ status: "failed", reason_code: "payment_failed", captured: false, refund_id: null, dispute_id: null });
@@ -167,14 +193,14 @@ describe("webhook: verified provider incidents become one sanitized record-only 
     const store = makeStore({ orders: [order({ status: "created" })] });
     const body = bodies["refund.processed"]();
     body.payload.payment.entity = payment({ status: "refunded", captured: false });
-    await deliver(createHandler({ getSupabaseAdmin: () => store.client }), body);
+    await deliver(liveHandler(store), body);
     expect(store.tables.failed_events[0].payload.captured).toBe(false);
     expect(store.tables.failed_events[0].error).toContain("captured=false");
   });
 
   it("unknown order still gets an incident, with no order match and no guessed user", async () => {
     const store = makeStore();
-    await deliver(createHandler({ getSupabaseAdmin: () => store.client }), bodies["payment.dispute.created"]());
+    await deliver(liveHandler(store), bodies["payment.dispute.created"]());
     const row = store.tables.failed_events[0];
     expect(row.payload.payment_order_id).toBeNull();
     expect(JSON.stringify(row)).not.toMatch(/user_id|u1/);
@@ -188,7 +214,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
     ["no payload at all", () => ({}), { event: "payment.failed" }],
   ])("%s: 400, no incident, no dedupe receipt", async (_n, opts, body) => {
     const store = makeStore({ orders: [order()] });
-    const res = await deliver(createHandler({ getSupabaseAdmin: () => store.client }), body, opts());
+    const res = await deliver(liveHandler(store), body, opts());
     expect(res.statusCode).toBe(400);
     expect(store.tables.failed_events).toEqual([]);
     expect(store.tables.webhook_events).toEqual([]);
@@ -196,7 +222,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("wrong mode (live order, test keys): 400, no incident", async () => {
     const store = makeStore({ orders: [order({ mode: "live" })] });
-    const res = await deliver(createHandler({ getSupabaseAdmin: () => store.client }), bodies["refund.processed"]());
+    const res = await deliver(liveHandler(store), bodies["refund.processed"]());
     expect(res.statusCode).toBe(400);
     expect(JSON.parse(res.body).code).toBe("MODE_MISMATCH");
     expect(store.tables.failed_events).toEqual([]);
@@ -206,13 +232,13 @@ describe("webhook: verified provider incidents become one sanitized record-only 
   it("billing disabled: 503 before any recording", async () => {
     process.env.NEXT_PUBLIC_BILLING_ENABLED = "false";
     const store = makeStore({ orders: [order()] });
-    expect((await deliver(createHandler({ getSupabaseAdmin: () => store.client }), bodies["payment.failed"]())).statusCode).toBe(503);
+    expect((await deliver(liveHandler(store), bodies["payment.failed"]())).statusCode).toBe(503);
     expect(store.writes).toEqual([]);
   });
 
   it("recording failure: 500 and no webhook_events dedupe row, so Razorpay retries; retry then records", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     store.failNext.failed_events = true;
     const res = await deliver(handler, bodies["refund.processed"]());
     expect(res.statusCode).toBe(500);
@@ -228,7 +254,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("duplicate delivery: 200 alreadyProcessed and no duplicate incident", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     await deliver(handler, bodies["payment.dispute.created"]());
     const first = { ...store.tables.failed_events[0] };
     const res = await deliver(handler, bodies["payment.dispute.created"]());
@@ -239,7 +265,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("a new delivery of the same provider entity refreshes the one incident, never dead-letters it", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     for (let i = 0; i < 6; i++) await deliver(handler, bodies["payment.failed"](), { eventId: `evt_retry_${i}` });
     expect(store.tables.failed_events).toHaveLength(1);
     expect(store.tables.failed_events[0]).toMatchObject({ status: "pending", attempts: 1 });
@@ -248,11 +274,17 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("payment.failed leaves the order retryable: a later payment.captured still fulfils it", async () => {
     const store = makeStore({ orders: [order({ status: "created" })] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     await deliver(handler, bodies["payment.failed"](), { eventId: "evt_failed" });
     expect(store.tables.payment_orders[0].status).toBe("created");
     onlyIncidentWrites(store.writes);
-    const captured = { event: "payment.captured", payload: { payment: { entity: payment() } } };
+    // The live route enforces something the Netlify handler did not: the payment's notes.user_id must match the
+    // order's user, or it answers 400 USER_MISMATCH. The shared fixture deliberately carries "attacker-chosen" notes to
+    // prove the incident sanitiser never stores them, so this case states the matching user explicitly.
+    const captured = {
+      event: "payment.captured",
+      payload: { payment: { entity: payment({ notes: { comment: PII[6], user_id: "u1" } }) } },
+    };
     const res = await deliver(handler, captured, { eventId: "evt_captured" });
     expect(res.statusCode).toBe(200);
     expect(JSON.parse(res.body).fulfilled).toBe(true);
@@ -261,7 +293,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 
   it("refund and dispute events change no order, subscription, credit or access row and call no RPC", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     const list2 = ["refund.created", "refund.processed", "refund.failed", "refund.speed_changed"]; for (let i = 0; i < list2.length; i++) { const type = list2[i];
       const b = bodies["refund.processed"]({ status: type.split(".")[1] }); b.event = type;
       expect((await deliver(handler, b, { eventId: `evt_r${i}` })).statusCode).toBe(200);
@@ -280,7 +312,7 @@ describe("webhook: verified provider incidents become one sanitized record-only 
 describe("replay: razorpay_payment_incident and razorpay_verify are record-only", () => {
   async function seed() {
     const store = makeStore({ orders: [order()] });
-    await deliver(createHandler({ getSupabaseAdmin: () => store.client }), bodies["refund.processed"]());
+    await deliver(liveHandler(store), bodies["refund.processed"]());
     await recordFailedEvent({ source: "razorpay_verify", eventId: "verify:test:pay_9", payload: { order_id: "order_9" }, error: "fixture", supabaseClient: store.client });
     return store;
   }
@@ -312,7 +344,7 @@ describe("GET /api/admin/replay covers incident rows", () => {
 
   it("source filter returns sanitized incident rows; razorpay_verify stays visible under its own filter", async () => {
     const store = makeStore({ orders: [order()] });
-    const handler = createHandler({ getSupabaseAdmin: () => store.client });
+    const handler = liveHandler(store);
     await deliver(handler, bodies["refund.processed"](), { eventId: "evt_a" });
     await deliver(handler, bodies["payment.failed"](), { eventId: "evt_b" });
     await recordFailedEvent({ source: "razorpay_verify", eventId: "verify:test:pay_9", payload: { order_id: "order_9" }, error: "verify fixture", supabaseClient: store.client });
@@ -333,7 +365,7 @@ describe("GET /api/admin/replay covers incident rows", () => {
 
   it("non-admin callers get 403 and no rows", async () => {
     const store = makeStore({ orders: [order()] });
-    await deliver(createHandler({ getSupabaseAdmin: () => store.client }), bodies["refund.processed"]());
+    await deliver(liveHandler(store), bodies["refund.processed"]());
     adminAuth.client = store.client;
     adminAuth.isAdmin = false;
     const res = await get("?source=razorpay_payment_incident");
@@ -355,13 +387,13 @@ describe("negative controls", () => {
   it("skipping incident recording: no row is written, so the incident test fails", async () => {
     const mod = await mutant(WEBHOOK_FILE, "const recorded = await recordFailedEvent({", "const recorded = { ok: true } || ({");
     const store = makeStore({ orders: [order()] });
-    await expect(assertSanitizedIncident(mod.createHandler({ getSupabaseAdmin: () => store.client }), store, "refund.processed")).rejects.toThrow(/length of 1/);
+    await expect(assertSanitizedIncident(liveHandler(store, mod.POST ?? mod.default), store, "refund.processed")).rejects.toThrow(/length of 1/);
   });
 
   it("storing the raw payload: PII reaches failed_events, so the sanitization test fails", async () => {
     const mod = await mutant(WEBHOOK_FILE, "payload: incident,", "payload: { ...incident, raw: payload },");
     const store = makeStore({ orders: [order()] });
-    await expect(assertSanitizedIncident(mod.createHandler({ getSupabaseAdmin: () => store.client }), store, "refund.processed")).rejects.toThrow(/not to contain/);
+    await expect(assertSanitizedIncident(liveHandler(store, mod.POST ?? mod.default), store, "refund.processed")).rejects.toThrow(/not to contain/);
   });
 
   it("removing the replay record-only guards: the incident row dead-letters", async () => {

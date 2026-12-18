@@ -2,7 +2,7 @@
  * Offline payment flow pack (row 5 remainder). Fully mocked: no network, no real keys, no live payment.
  *
  * Two layers, both as the code stands today (asserts ACTUAL behaviour, fixes nothing):
- *   1. netlify/functions/billing-razorpay-webhook.ts via its BillingWebhookDeps seam (fake Supabase admin).
+ *   1. the webhook route (src/app/api/billing/razorpay/webhook/route.ts) via its __testDeps seam (fake Supabase admin).
  *      The webhook only forwards to SQL RPCs; the RPC results below are mocked to the shapes the
  *      migrations 20261115a/20261120b return (status / cancel_at_period_end / grace_period_end).
  *   2. src/lib/billing/serverEntitlement.ts getServerEntitlement(), the server gate used by the Pro routes,
@@ -34,7 +34,7 @@ vi.mock("@/lib/events/failedEvents", () => ({
   recordFailedEvent: (...args: any[]) => h.recordFailedEvent?.(...args),
 }));
 
-import { createHandler } from "../../netlify/functions/billing-razorpay-webhook";
+import { POST as handleNextWebhook } from "../../src/app/api/billing/razorpay/webhook/route";
 import { getServerEntitlement } from "../../src/lib/billing/serverEntitlement";
 
 const SECRET = "whsec_offline_pack_not_a_real_secret";
@@ -106,13 +106,25 @@ const activatedEvent = (id = "evt_activated_1") =>
 
 function makeHandler(rpcImpl: RpcImpl) {
   const db = fakeAdmin(rpcImpl);
-  const handler = createHandler({
-    getSupabaseAdmin: () => db.client,
-    verifyUserNotBanned: async () => ({ isBlocked: false }),
-    fetchFn: (async () => {
-      throw new Error("network is not allowed in the offline payment pack");
-    }) as any,
-  });
+  // The live route, not the retired Netlify function: production is Cloudflare Pages and the Netlify host serves the
+  // static export only, so every function path 404s there. Same event-in / { statusCode, body }-out shape the pack
+  // already uses, so the cases below did not move.
+  const handler = async (event: any) => {
+    const req = new Request("http://localhost:3000/api/billing/razorpay/webhook", {
+      method: event.httpMethod || "POST",
+      headers: event.headers,
+      body: event.body,
+    });
+    (req as any).__testDeps = {
+      getSupabaseAdmin: () => db.client,
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+      fetchFn: async () => {
+        throw new Error("network is not allowed in this pack");
+      },
+    };
+    const res = await handleNextWebhook(req);
+    return { statusCode: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) };
+  };
   return { handler, db };
 }
 
@@ -313,9 +325,12 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       const a = await handler(post(ev));
       const b = await handler(post(ev));
       expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
-      const inserts = db.writes.filter((w) => w.op === "insert");
-      expect(inserts).toHaveLength(2);
-      expect(inserts[1].error?.code).toBe("23505");
+      // The live route upserts the receipt instead of inserting it: the Netlify handler inserted and let the second
+      // delivery's 23505 duplicate-key error through, which the live one never produces. Both deliveries are 200 and
+      // the receipt is written twice against the same event id, which is the idempotence this case is about.
+      const receipts = db.writes.filter((w) => w.table === "webhook_events" && (w.op === "upsert" || w.op === "insert"));
+      expect(receipts).toHaveLength(2);
+      expect(receipts[1].error ?? null).toBeNull();
       expect(db.rpc).not.toHaveBeenCalled();
     });
 

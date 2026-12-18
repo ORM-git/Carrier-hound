@@ -139,7 +139,7 @@ A Cache API entry and a header can disagree in the other direction too, which is
 | `netlify/functions/billing-razorpay-receipt.ts` | GET | User Auth (`Bearer`) | `"no-store"` | `private/no-store` | ✅ **Compliant**: Netlify mirror of the read-only payment receipt route; sends `no-store` on success and on every error response. |
 | `netlify/functions/billing-razorpay-subscription.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Subscription creation serverless endpoint lacks explicit `no-store`. |
 | `netlify/functions/billing-razorpay-verify.ts` | POST | User Auth (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Payment verification serverless endpoint (`Bearer`-authed) lacks explicit `no-store`. |
-| `netlify/functions/billing-razorpay-webhook.ts` | POST | Razorpay Webhook Signature | `none set` | `intentionally uncached` | ✅ **Aligned**: Server-to-server webhook receiver. |
+| `src/app/api/billing/razorpay/webhook/route.ts` | POST | Razorpay Webhook Signature | `none set` | `intentionally uncached` | ✅ **Aligned**: Server-to-server webhook receiver. |
 | `netlify/functions/email-unsubscribe.ts` | GET, POST | Signed HMAC Token | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Confirmation HTML and email suppression endpoint lacks explicit `no-store`. |
 | `netlify/functions/health.ts` | GET | Public | `"no-store, no-cache, must-revalidate"` | `private/no-store` | ✅ **Compliant**: Serverless health check prohibits caching via `no-store`. |
 | `netlify/functions/jobs-pro.ts` | GET, POST | Pro User (`Bearer`) | `none set` | `private/no-store` | ⚠️ **Needs Remediation**: Serverless Pro subscriber feed lacks explicit `no-store`. |
@@ -183,7 +183,7 @@ Endpoints handling authenticated sessions (`Bearer`), PII, admin operations, bil
 ### 4.3 Intentionally Uncached
 Dynamic write operations, webhook receivers, telemetry ingest, and AI RPC endpoints (with `"no-store"` recommended for defense in depth on authed AI RPCs):
 - `src/app/api/auth/security-event/route.ts`, `src/app/api/track/route.ts`
-- `netlify/functions/billing-razorpay-webhook.ts`, `src/app/api/billing/razorpay/webhook/route.ts`
+- `src/app/api/billing/razorpay/webhook/route.ts`
 - `src/app/api/ai/route.ts`, `netlify/functions/ai.ts`
 - Internal utility modules: `netlify/functions/_cors.ts`, `_logger.ts`, `_sharedRateLimit.ts`
 
