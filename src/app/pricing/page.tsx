@@ -237,6 +237,7 @@ export default function PricingPage() {
             granted.code === "PROMO_EXHAUSTED" ? "This code has been fully claimed."
             : granted.code === "PROMO_FIRST_PAYMENT_ONLY" ? "Promo codes work on your first payment only."
             : granted.code === "RATE_LIMITED" ? "Too many tries. Please wait a bit."
+            : granted.code === "GRANT_FAILED" ? "Your code was accepted, but unlocking Pro failed. Please try again."
             : "This promo code cannot be applied."
           );
         }

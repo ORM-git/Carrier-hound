@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   rpcResult: null as any,
   rpcError: null as any,
   counts: null as any,
+  logs: [] as any[],
 }));
 
 vi.mock("@/lib/ai/serviceHandler", () => ({ getRuntimeEnv: (n: string, env?: any) => env?.[n] }));
@@ -21,7 +22,15 @@ vi.mock("@/lib/billing/quota", () => ({ resolveOrderPricing: vi.fn(() => state.p
 vi.mock("@/lib/billing/promoCodes", () => ({ validatePromoForOrder: (...a: unknown[]) => state.validate(...a) }));
 vi.mock("@/lib/monitoring/sentryServerReporter", () => ({ reportRequestErrorToSentry: vi.fn() }));
 vi.mock("@/lib/observability/logger", () => ({
-  createLogger: () => { const l: any = { error: vi.fn(), warn: vi.fn(), info: vi.fn() }; l.child = () => l; return l; },
+  createLogger: () => {
+    const l: any = {
+      error: (msg: any, meta?: any) => state.logs.push({ level: "error", msg, meta }),
+      warn: (msg: any, meta?: any) => state.logs.push({ level: "warn", msg, meta }),
+      info: vi.fn(),
+    };
+    l.child = () => l;
+    return l;
+  },
 }));
 vi.mock("@supabase/supabase-js", () => ({ createClient: vi.fn(() => { throw new Error("inject deps"); }) }));
 
@@ -72,7 +81,7 @@ function call(body: any, headers: Record<string, string> = { authorization: "Bea
 }
 
 beforeEach(() => {
-  inserts.length = 0; updates.length = 0; rpcCalls.length = 0;
+  inserts.length = 0; updates.length = 0; rpcCalls.length = 0; state.logs.length = 0;
   state.rl = vi.fn(async () => ({ allowed: true, source: "db" }));
   state.pricing = { type: "plan", code: "monthly", amount_paise: 79900, currency: "INR" };
   state.validate = vi.fn(async () => ({ ok: true, promoId: "p1", percent: 100, regularPaise: 79900, amountPaise: 0, maxRedemptions: 10, openOrder: null }));
@@ -150,6 +159,44 @@ describe("promo redeem route", () => {
     expect((await res.json()).code).toBe("GRANT_FAILED");
     expect(updates).toHaveLength(1);
     expect(updates[0].patch).toEqual({ status: "failed" });
+  });
+
+  it("says the grant failed rather than that the code is invalid, and logs what the database said", async () => {
+    // The shape that cost the owner twenty minutes on 18 Dec: BANANA100 was valid, the order row was written,
+    // and the grant was rejected by subscriptions_provider_check. The reader was told the code could not be
+    // applied, which was false. A valid code that fails to grant must say so.
+    state.rpcError = {
+      code: "23514",
+      message: 'new row for relation "subscriptions" violates check constraint "subscriptions_provider_check"',
+      details: "Failing row contains (…, promo, monthly, …).",
+      hint: null,
+    };
+    const res = await call({ code: "BANANA100", planCode: "monthly" });
+    expect(res.status).toBe(502);
+    const body = await res.json();
+    expect(body.code).toBe("GRANT_FAILED");
+    expect(body.error).not.toBe("This promo code cannot be applied");
+    expect(String(body.error)).toMatch(/code was accepted/i);
+    expect(String(body.error)).toMatch(/unlocking Pro failed/i);
+
+    const logged = state.logs.find((l: any) => l.msg === "promo redeem fulfil failed");
+    expect(logged).toBeTruthy();
+    expect(logged.meta.dbCode).toBe("23514");
+    expect(String(logged.meta.dbMessage)).toContain("subscriptions_provider_check");
+    expect(logged.meta.code).toBe("unknown"); // no function-level code: the database itself refused
+  });
+
+  it("logs the function's own refusal code, and never the database details", async () => {
+    state.rpcResult = { success: false, code: "INVALID_PROVIDER" };
+    state.rpcError = { code: "23514", message: "violates check constraint", details: "Failing row contains (user 4ed2e6c4, promo p1).", hint: null };
+    const res = await call({ code: "BANANA100", planCode: "monthly" });
+    expect(res.status).toBe(502);
+    const logged = state.logs.find((l: any) => l.msg === "promo redeem fulfil failed");
+    expect(logged.meta.code).toBe("INVALID_PROVIDER");
+    // Details carry row values; the log must not have them.
+    expect(logged.meta.dbDetails).toBeUndefined();
+    expect(JSON.stringify(logged.meta)).not.toContain("4ed2e6c4");
+    expect(logged.meta.dbCode).toBe("23514");
   });
 
   it("refuses a second promo order on the same account (unique index)", async () => {
