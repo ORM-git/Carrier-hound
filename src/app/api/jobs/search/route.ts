@@ -32,6 +32,7 @@ import {
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { openRowRankLimit, rowIsOpen } from "@/lib/jobs/openRows";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -2261,6 +2262,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
     }
 
+    // Owner, 18 Dec: "Jo catagory pick karega uska 5 jobs okk". The five open rows follow the reader across sorts, so
+    // the same predicate that decides them on the recommended feed decides them here - one definition, two routes. The
+    // ranks are taken from the page's own order and only from the category the reader picked, which is the group the
+    // exact-category ordering below lifts to the top, so an open row can never end up under a masked one.
+    const openRank = new Map<string, number>();
+    if (!isPro && userId) {
+      const pickedCategory = categoryResolution.kind === "resolved" ? categoryResolution.key : null;
+      (rows as any[])
+        .filter((r) => (pickedCategory ? String(r.category) === pickedCategory : true))
+        .slice(0, openRowRankLimit(false))
+        .forEach((r, rank) => openRank.set(String(r.id), rank));
+    }
+    const rowIsOpenHere = (row: any): boolean => rowIsOpen(isPro, openRank.get(String(row.id)) ?? Number.MAX_SAFE_INTEGER);
+
     const formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
@@ -2346,7 +2361,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       // Guest / Free preview format — ZERO paid data leakage
-      return withLockedFields({
+      const previewRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -2379,17 +2394,37 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.
-        matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
+        // Owner, 18 Dec: "niche ka score b masked kardena" - the number follows the row, not the tier. A masked row
+        // prints none; the five open rows print theirs, set below.
+        matchScore: rowIsOpenHere(row) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,
         // The parts behind that number travel with the row, from the same module the pro list reads, so a card opened
         // from the feed and the same job fetched by id cannot say different things. Guests get neither the number nor
         // the parts; a signed-in Free reader's parts are built from the non-paid inputs their score already used.
-        matchBreakdown: (isPro || userId) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
+        matchBreakdown: rowIsOpenHere(row) ? sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt) : null,
         postedAt: row.posted_at || row.created_at,
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
       }, lockOn, false);
+
+      if (!rowIsOpenHere(row)) return previewRow;
+      // One of the five: the values come back from the same row the server withheld, and nothing is invented. The
+      // score follows the same predicate - an open row prints its own, the rows below print none.
+      return {
+        ...previewRow,
+        company: row.company || "Verified Employer",
+        companyId: row.company_id || null,
+        company_id: row.company_id || null,
+        companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
+        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+        salary: displaySalary || originalSalary || "",
+        salary_display: displaySalary,
+        salary_original: originalSalary,
+        comp_masked: false,
+        matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),
+        matchBreakdown: sharedDisplayBreakdown(row, displayAnswers, isPro, scoredAt),
+      };
     });
 
     log.info("search_timing", {

@@ -4809,6 +4809,9 @@ function JobsPageInner() {
           onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
+          // The demo's last step now ends at sign-up for a guest (owner, 18 Dec), so the button says what it does.
+          // A reader who already has an account exits to the feed, where "Done" is still the honest word.
+          completeLabel={demo && !user ? "Sign up" : undefined}
         />
       )}
     </div>

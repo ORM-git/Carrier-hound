@@ -71,6 +71,12 @@ export interface JobsProductTourProps {
   onStepChange?: (index: number, total: number) => void;
   /** True when filters other than category open the paywall for this reader (see FILTERS_STEP_LOCKED_DESCRIPTION). */
   filtersLocked?: boolean;
+  /**
+   * What the last step's button says. The demo funnel now ends at sign-up (owner, 18 Dec: "fir sign up khatam hoga to
+   * jobs me redirect kardena"), so a guest's last button names the step it actually takes. Every other run keeps
+   * "Done", which is what it has always said.
+   */
+  completeLabel?: string;
 }
 
 interface TargetRect {
@@ -86,6 +92,7 @@ export default function JobsProductTour({
   onExit,
   onStepChange,
   filtersLocked = false,
+  completeLabel = "Done",
 }: JobsProductTourProps) {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   // Held in a ref so a caller passing a fresh lambda each render does not re-fire the report on every render.
@@ -562,7 +569,7 @@ export default function JobsProductTour({
               }}
               className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs hover:shadow transition-colors flex items-center gap-1 cursor-pointer"
             >
-              <span>{isLastStep ? "Done" : "Next"}</span>
+              <span>{isLastStep ? completeLabel : "Next"}</span>
               {isLastStep ? <Check className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
             </button>
           </div>

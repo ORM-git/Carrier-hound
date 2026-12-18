@@ -6,11 +6,13 @@ import {
   demoCategoryHref,
   demoExitHref,
   demoFlagsFor,
+  demoEntryHref,
   demoOnboardingHref,
   demoPricingHref,
   demoRetiredTarget,
   demoReturnHref,
   demoSignupHref,
+  isDemoEntryTarget,
   isDemoLastStep,
   isDemoOnboardingTarget,
   isDemoOriginTarget,
@@ -125,12 +127,28 @@ describe("the URLs the funnel walks survive the real validators", () => {
 });
 
 describe("step five's exit", () => {
-  it("sends a guest to sign-up first", () => {
-    expect(demoExitHref({ category: "engineering", signedIn: false })).toBe(demoSignupHref("engineering"));
+  it("sends a guest to sign-up and lands them on the category chooser", () => {
+    // Owner, 18 Dec: "fir sign up khatam hoga to jobs me redirect kardena" - the tour ends at sign-up, and sign-up
+    // ends at the feed. Payment is the separate branch, so it is not in this URL at all.
+    const href = demoExitHref({ category: "engineering", signedIn: false });
+    expect(href).toBe(`/signup?next=${encodeURIComponent(demoEntryHref())}`);
+    const url = new URL(href, "https://x.test");
+    expect(url.pathname).toBe("/signup");
+    // The destination the sign-up hands back is what the gate reads, so the marker has to survive that round trip.
+    expect(url.searchParams.get("next")).toBe("/demo?demo=1");
+    expect(isDemoEntryTarget(url.searchParams.get("next"))).toBe(true);
   });
 
-  it("sends a reader who already has an account straight to pricing", () => {
-    expect(demoExitHref({ category: "engineering", signedIn: true })).toBe(demoPricingHref("engineering"));
+  it("sends a reader who already has an account straight to the chooser", () => {
+    expect(demoExitHref({ category: "engineering", signedIn: true })).toBe(demoEntryHref());
+  });
+
+  it("never routes the tour's exit through payment or onboarding", () => {
+    for (const signedIn of [false, true]) {
+      const href = demoExitHref({ category: "engineering", signedIn });
+      expect(href.includes("/pricing")).toBe(false);
+      expect(href.includes("/onboarding")).toBe(false);
+    }
   });
 
   it("counts the fifth of five steps as the last one", () => {
@@ -139,6 +157,29 @@ describe("step five's exit", () => {
     expect(isDemoLastStep(4)).toBe(true);
     expect(isDemoLastStep(DEMO_STEP_COUNT - 1, DEMO_STEP_COUNT)).toBe(true);
     expect(isDemoLastStep(4, 0)).toBe(false);
+  });
+});
+
+describe("telling the demo's own entry apart", () => {
+  it("needs the explicit marker on the demo URL", () => {
+    expect(isDemoEntryTarget(demoEntryHref())).toBe(true);
+    expect(isDemoEntryTarget("/demo?demo=1&category=engineering")).toBe(true);
+    expect(isDemoEntryTarget("/demo")).toBe(false);
+    expect(isDemoEntryTarget("/demo?demo=0")).toBe(false);
+    expect(isDemoEntryTarget("/demo?category=engineering")).toBe(false);
+    // The same marker on another path is not the chooser's arrival, and a lookalike path is not /demo.
+    expect(isDemoEntryTarget("/pricing?demo=1")).toBe(false);
+    expect(isDemoEntryTarget("/jobs?demo=1")).toBe(false);
+    expect(isDemoEntryTarget("/demo-archive?demo=1")).toBe(false);
+    expect(isDemoEntryTarget("/demo/preview?demo=1")).toBe(false);
+    expect(isDemoEntryTarget(null)).toBe(false);
+    expect(isDemoEntryTarget(undefined)).toBe(false);
+  });
+
+  it("is not confused with the other two marked arrivals", () => {
+    expect(isDemoOriginTarget(demoEntryHref())).toBe(false);
+    expect(isDemoOnboardingTarget(demoEntryHref())).toBe(false);
+    expect(isDemoEntryTarget(demoPricingHref("engineering"))).toBe(false);
   });
 });
 

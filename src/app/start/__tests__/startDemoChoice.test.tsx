@@ -152,6 +152,29 @@ describe("the sign-in branch after the demo", () => {
     await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs"));
   });
 
+  it("lands a reader who just finished the demo's sign-up on the category chooser, not the payment gate", async () => {
+    // Owner, 18 Dec: "sign up nhi hua he to sign up karake usko catagory choose k liye bolna then dummy score ke sath
+    // jobs dikha dena". The tour's exit carries the demo's own marker on the chooser URL, and this tab has just come
+    // through the callback, so the gate steps aside for it.
+    window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
+    window.history.replaceState({}, "", "/start?next=%2Fdemo%3Fdemo%3D1");
+    render(<StartPage />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/demo?demo=1"));
+    expect(screen.queryByTestId("start-demo")).toBeNull();
+    expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
+  });
+
+  it("does not let the same marked URL skip payment for an account that did not just sign up", async () => {
+    // The marker alone is not the pass: without the callback's one-shot record, an unpaid account that types the
+    // marked URL into /start gets the ordinary path, so the exemption cannot be replayed into a permanent skip.
+    window.history.replaceState({}, "", "/start?next=%2Fdemo%3Fdemo%3D1");
+    render(<StartPage />);
+    const signup = await screen.findByTestId("start-signup");
+    expect(signup).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(nav.replace).not.toHaveBeenCalledWith("/demo?demo=1");
+  });
+
   it("consumes the marker even when the account turns out to be paid, so a later door arrival still chooses", async () => {
     billing.isPro = true;
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");

@@ -9,6 +9,7 @@
  *   disclosed"), no employer identity; Pro: full access.
  * Complements #1006 (flag matrix, ranking only) and #1037 (privacy matrix, flags at defaults).
  */
+import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
@@ -204,12 +205,16 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
     expect(ids(body)).toEqual(ALL);
     const jobs = byId(body);
     const e = EXPECT[tier];
-    // Owner, 16 Dec: a signed-in Free reader's recommended page 1 carries exactly one open card. It is pinned here -
-    // exactly one row, marked comp_masked: false - and every other row in every cell keeps the masked contract below.
-    const openedIds = tier === "free" && route === "recommended"
-      ? ALL.filter((id) => jobs[id].comp_masked === false)
-      : [];
-    if (tier === "free" && route === "recommended") expect(openedIds, "exactly one open card on page 1").toHaveLength(1);
+    // Owner, 18 Dec: "Jo catagory pick karega uska 5 jobs okk" - a signed-in Free reader's recommended page 1 now
+    // carries up to five open cards, never more, and every other row in every cell keeps the masked contract below.
+    // This page holds fewer rows than the budget in some cells, so the pin is "at most five, at least one".
+    // Owner, 18 Dec: the five open rows follow the reader across sorts - the same predicate decides them on search
+    // and on the recommended feed - so both routes are pinned to the same budget here.
+    const openedIds = tier === "free" ? ALL.filter((id) => jobs[id].comp_masked === false) : [];
+    if (tier === "free") {
+      expect(openedIds.length, "at most five open cards on page 1").toBeLessThanOrEqual(OPEN_ROWS_PER_CATEGORY);
+      expect(openedIds.length, "the page's rows are all open when there are fewer than the budget").toBe(Math.min(OPEN_ROWS_PER_CATEGORY, ALL.length));
+    }
     for (const id of [IDA, IDC]) expect(jobs[id].salary).toBe(e.salaryPresent);
     for (const k of SALARY_KEYS) expect(jobs[IDB][k] || "", `absent salary ${k} is never invented`).toBe("");
     if (tier === "guest") for (const id of ALL) expect(jobs[id].salary_display ?? null).toBeNull();
@@ -268,13 +273,16 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // scoreBasis (13 Dec) is the same score's own provenance - it says whether the number was computed, absent or a
     // zero - so it belongs in the allowance by the rule above, not as a new exemption.
     const SCORE_KEYS = ["matchScore", "scoreRevision", "matchBreakdown", "scoreBasis"];
-    // Owner, 16 Dec: on the recommended feed the Free reader's one open card carries identity a guest's row cannot,
-    // so those keys are dropped for that row only - and the row is pinned to be exactly one and to be the open one.
-    const openFreeIds = route === "recommended" ? ALL.filter((id) => f[id].comp_masked === false) : [];
-    if (route === "recommended") expect(openFreeIds, "exactly one open card on page 1").toHaveLength(1);
+    // Owner, 18 Dec: on the recommended feed the Free reader's open cards carry identity a guest's row cannot, so
+    // those keys are dropped for those rows only - and they are pinned to the budget and to being the open ones.
+    const openFreeIds = ALL.filter((id) => f[id].comp_masked === false);
+    if (true) {
+      expect(openFreeIds.length, "at most five open cards on page 1").toBeLessThanOrEqual(OPEN_ROWS_PER_CATEGORY);
+      expect(openFreeIds.length, "every row on this page is open when there are fewer than the budget").toBe(Math.min(OPEN_ROWS_PER_CATEGORY, ALL.length));
+    }
     const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked"];
     for (const id of ALL) {
-      const allow = route === "recommended" && openFreeIds.includes(id) ? OPEN_KEYS : [];
+      const allow = openFreeIds.includes(id) ? OPEN_KEYS : [];
       expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
       for (const k of PUBLIC) expect(p[id][k], `${route} ${id} ${k}`).toEqual(f[id][k]);
       expect(p[id].salary).toBe(f[id].salary);
@@ -283,15 +291,16 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
 
   it.each(TIERS)("%s: search and recommended agree on salary, employer and group id for each job", async (tier) => {
     const [s, r] = [byId((await ROUTES.search(tier)).body), byId((await ROUTES.recommended(tier)).body)];
-    // Owner, 16 Dec: on the recommended feed a Free reader's one open card names its employer where search masks it.
-    // That row is pinned to be exactly one, and every other row and every other key still agrees with search.
+    // Owner, 18 Dec: the five open rows are the same five on both surfaces now - one predicate, so search and the
+    // recommended feed agree on every key of every row, the open ones included. This is the parity that matters: a
+    // reader who switches sort must not see a different set of rows open.
     const openOnRecommended = tier === "free" ? ALL.filter((id) => r[id].comp_masked === false) : [];
-    if (tier === "free") expect(openOnRecommended, "exactly one open card on page 1").toHaveLength(1);
+    const openOnSearch = tier === "free" ? ALL.filter((id) => s[id].comp_masked === false) : [];
+    if (tier === "free") {
+      expect(openOnRecommended.length).toBe(Math.min(OPEN_ROWS_PER_CATEGORY, ALL.length));
+      expect(openOnSearch, "the same five are open on search").toEqual(openOnRecommended);
+    }
     for (const id of ALL) for (const k of ["salary", "company", "companyId", "companyGroupId", "applyUrl"]) {
-      if (tier === "free" && openOnRecommended.includes(id) && (k === "company" || k === "companyId")) {
-        expect(r[id][k], `${tier} ${id} ${k} is the open card, so it differs from the masked search row`).not.toEqual(s[id][k]);
-        continue;
-      }
       expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
     }
   });
@@ -303,10 +312,10 @@ describe("A3 row 47: no employer identity reaches guest or Free bodies", () => {
     for (const qs of [{}, CONSTRAINT_QS]) {
       const body = (await ROUTES[route](tier, qs)).body;
       const open = (body.jobs ?? []).filter((j: any) => j.comp_masked === false);
-      if (route === "recommended" && tier === "free") {
-        // Owner, 16 Dec: the open card is the one place an employer identity may appear on this feed. It is pinned to
-        // exactly one row whenever the page carries rows, and the detector still runs over every other row.
-        expect(open.length, "exactly one open card on page 1").toBe((body.jobs ?? []).length > 0 ? 1 : 0);
+      if (tier === "free") {
+        // Owner, 18 Dec: the open cards are the only place an employer identity may appear on this feed. They are
+        // pinned to the budget whenever the page carries rows, and the detector still runs over every other row.
+        expect(open.length, "the open cards are capped at the budget").toBe(Math.min(OPEN_ROWS_PER_CATEGORY, (body.jobs ?? []).length));
         expect(identityLeaks({ jobs: open }), "the open card is where the identity is allowed to appear").not.toEqual([]);
         expect(identityLeaks({ ...body, jobs: (body.jobs ?? []).filter((j: any) => j.comp_masked !== false) })).toEqual([]);
       } else {

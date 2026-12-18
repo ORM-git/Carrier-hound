@@ -10,6 +10,7 @@ import {
   DEMO_REQUIRE_RESUME_PARAM,
   DEMO_REQUIRE_RESUME_VALUE,
   DEMO_ROUTE,
+  isDemoEntryTarget,
   isDemoOnboardingTarget,
   isDemoOriginTarget,
 } from "@/lib/demo/demoFunnel";
@@ -806,7 +807,11 @@ async function middlewareImpl(request: NextRequest) {
         // gate. demoExitHref still sends a signed-in reader to /pricing with a demo return in the chain, and removing
         // this block's exemptions would rewrite that arrival to /start or /onboarding - a change nobody asked for and
         // no test can reach from here.
-        if (!completedDestination && !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination)) {
+        //
+        // Owner, 18 Dec: the demo's own chooser arrival joins them. The funnel's sign-up now lands on the marked
+        // chooser, so the gate must not wrap that arrival into /start - the reader has just signed up and paid
+        // nothing, and the chooser is the step he asked for.
+        if (!completedDestination && !isDemoOriginTarget(destination) && !isDemoOnboardingTarget(destination) && !isDemoEntryTarget(destination)) {
           // Owner, 16 Dec 2026 (app chat): payment now comes before onboarding and the resume -
           // "signup ke baad payment karna uske baad hi onboarding and resume". Only a definite "unpaid"
           // answer sends a reader to pricing; a failed entitlement read falls through to onboarding, the

@@ -38,6 +38,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { openRowRankLimit, rowIsOpen } from "@/lib/jobs/openRows";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
@@ -2998,15 +2999,26 @@ async function getHandler(
      * orders, so the open row has to be the first row of the page in the READER's order, decided with the same
      * comparator module the browser uses so the two cannot drift apart.
      */
-    const openRowId = openCardForFreeReader && page === 1
-      ? [...paginatedJobs]
-          .filter((row: any) => row.comp_masked !== true)
-          .sort((a: any, b: any) => compareByRecommendedRanking(
-            { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
-            { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
-            null,
-          ))[0]?.id ?? null
-      : null;
+    // Owner, 18 Dec: five rows, and they belong to the category the reader picked. Same order the reader sees them in
+    // (the comparator below is the browser's own), same server-asserted decision - nothing in the request can ask for
+    // a sixth. The category filter is the one this request resolved, so a row the ladder relaxed in from another
+    // category can never take one of the five.
+    const openRank: Map<string, number> = new Map(
+      (openCardForFreeReader && page === 1
+        ? [...paginatedJobs]
+            .filter((row: any) => row.comp_masked !== true && categoryMatchOf(row) !== false)
+            .sort((a: any, b: any) => compareByRecommendedRanking(
+              { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
+              { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
+              null,
+            ))
+            .slice(0, openRowRankLimit(false))
+            .map((row: any) => String(row.id))
+        : []
+      ).map((id, rank) => [id, rank] as const),
+    );
+    /** The row's place among the rows the rule counts; anything it does not count is past the limit. */
+    const openRankOf = (row: any): number => openRank.get(String(row.id)) ?? Number.MAX_SAFE_INTEGER;
     /**
      * The one open card's company mark.
      *
@@ -3026,8 +3038,8 @@ async function getHandler(
      * read is still issued with its small budget and can finish up to that budget past the ceiling, after the deadline
      * wrapper has already answered the reader. The effect is a wasted read, never a late page and never a 503.
      */
-    let openRowLogoUrl: string | null = null;
-    if (openRowId) {
+    const openRowLogoUrls = new Map<string, string>();
+    if (openRank.size > 0) {
       // The deadline carries the read floor so the attempt is not skipped outright when the pool has spent the tier
       // budget; the cap is what actually bounds the wait, and it is the small number above.
       const logoDeadline = cappedBy(Date.now() + CONTINUATION_QUERY_FLOOR_MS + OPEN_ROW_LOGO_BUDGET_MS);
@@ -3036,13 +3048,15 @@ async function getHandler(
         // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too. The status
         // predicate rides along for the same reason: every read of this table carries it, the partial indexes are
         // keyed on it, and a by-id read that dropped it would be the one read a blanket guard could not cover.
-        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("status", "active").eq("id", openRowId).maybeSingle(),
+        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("status", "active").in("id", Array.from(openRank.keys())),
         OPEN_ROW_LOGO_BUDGET_MS,
         logoDeadline,
       );
       if (logoOutcome.kind === "ok") {
-        const mark = (logoOutcome.result?.data as any)?.companies?.logo_url;
-        openRowLogoUrl = typeof mark === "string" && mark.trim() ? mark.trim() : null;
+        for (const found of ((logoOutcome.result?.data as any[]) ?? [])) {
+          const mark = found?.companies?.logo_url;
+          if (typeof mark === "string" && mark.trim()) openRowLogoUrls.set(String(found.id), mark.trim());
+        }
       }
     }
     // Instrumentation only (owner-approved, 15 Dec): `?scoreDebug=1` attaches the parts each printed number was
@@ -3071,7 +3085,7 @@ async function getHandler(
 
     const formattedJobs = paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
-      const openTopRow = openRowId !== null && row.id === openRowId;
+      const openTopRow = rowIsOpen(isPro, openRankOf(row));
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
       const displaySalary = originalSalary;
 
@@ -3149,9 +3163,12 @@ async function getHandler(
         logo_url: null,
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
-        // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
-        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
+        // Owner, 18 Dec: the number now follows the row, not the tier - "niche ka score b masked kardena". A row the
+        // server withheld prints no score, and an open row prints its own. Same predicate as the card, so the two
+        // cannot drift: a masked row with a number would hand back the ranking the paywall is holding, and an open row
+        // without one would be an open listing that does not say why it is worth opening.
+        matchScore: openTopRow ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
+        scoreBasis: scoreBasisOf(openTopRow ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -3177,9 +3194,9 @@ async function getHandler(
         // Safe to drop the old `row.companies?.logo_url` fallback only because this branch runs for the one open Free
         // row and nobody else: every other reader takes the Pro branch or the masked branch, so a later change to the
         // gate that let another reader in here would have to bring its own mark with it.
-        companyLogoUrl: openRowLogoUrl,
-        logoUrl: openRowLogoUrl ?? row.logo_url ?? null,
-        logo_url: openRowLogoUrl ?? row.logo_url ?? null,
+        companyLogoUrl: openRowLogoUrls.get(String(row.id)) ?? null,
+        logoUrl: openRowLogoUrls.get(String(row.id)) ?? row.logo_url ?? null,
+        logo_url: openRowLogoUrls.get(String(row.id)) ?? row.logo_url ?? null,
       };
     });
 

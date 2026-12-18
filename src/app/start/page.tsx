@@ -24,6 +24,7 @@ import { createClient } from "@/lib/supabase/client";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
+import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -115,6 +116,18 @@ export default function StartPage() {
           return;
         }
         if (cancelled) return;
+        // The demo funnel ends at sign-up now (owner, 18 Dec): "sign up nhi hua he to sign up karake usko catagory
+        // choose k liye bolna then dummy score ke sath jobs dikha dena". A reader who has just finished the demo's
+        // sign-up goes straight to the marked category chooser - payment is offered later, not demanded on the way in.
+        // Both halves are needed: the destination carries the demo's own marker, AND this tab has just come through
+        // the callback. The second half is what keeps it from being replayed - an unpaid account that types the marked
+        // URL into /start gets the ordinary gate below, so this is a one-shot exit from the funnel, not a way to skip
+        // the paywall. A cold sign-up carries a plain destination and is untouched.
+        if (justSignedUp && isDemoEntryTarget(returnTo)) {
+          setPhase("complete");
+          go(returnTo);
+          return;
+        }
         if (status?.onboardingCompleted) {
           setPhase("complete");
           go("/jobs");

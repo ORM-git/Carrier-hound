@@ -237,6 +237,29 @@ describe("JobsProductTour Component", () => {
     expect(handleComplete).toHaveBeenCalledTimes(1);
   });
 
+  it("lets the caller name the last step, and still completes once when it is pressed", () => {
+    // The demo funnel now ends at sign-up for a guest (owner, 18 Dec), so the last button names that step. Every other
+    // run keeps "Done", which the test above pins.
+    for (const tour of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", tour);
+      document.body.appendChild(el);
+    }
+    const handleComplete = vi.fn();
+    render(
+      <JobsProductTour isActive onComplete={handleComplete} onExit={vi.fn()} completeLabel="Sign up" />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    // Intermediate steps never borrow the caller's label: only the last step's button does.
+    expect(screen.queryByRole("button", { name: /Sign up/i })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /^Done$/i })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Sign up/i }));
+    expect(handleComplete).toHaveBeenCalledTimes(1);
+  });
+
   it("reports each step as it becomes active: 0..4 with a total of 5", () => {
     for (const tour of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
       const el = document.createElement("button");
