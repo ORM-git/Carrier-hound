@@ -116,12 +116,19 @@ async function verifyProUser(req: Request) {
   // inside the budget becomes the retryable 503, which is a new outcome rather than a reinterpretation of an old one.
   const PRO_ENTITLEMENT_TIMEOUT = Symbol("pro-entitlement-timeout");
   let entitlementTimer: ReturnType<typeof setTimeout> | undefined;
-  const entitlementOrTimeout = await Promise.race([
-    getServerEntitlement(user.id, supabaseAdmin),
-    new Promise<typeof PRO_ENTITLEMENT_TIMEOUT>((resolve) => {
-      entitlementTimer = setTimeout(() => resolve(PRO_ENTITLEMENT_TIMEOUT), entitlementBudgetMs);
-    }),
-  ]).finally(() => clearTimeout(entitlementTimer));
+  let entitlementOrTimeout: Awaited<ReturnType<typeof getServerEntitlement>> | typeof PRO_ENTITLEMENT_TIMEOUT;
+  try {
+    entitlementOrTimeout = await Promise.race([
+      getServerEntitlement(user.id, supabaseAdmin),
+      new Promise<typeof PRO_ENTITLEMENT_TIMEOUT>((resolve) => {
+        entitlementTimer = setTimeout(() => resolve(PRO_ENTITLEMENT_TIMEOUT), entitlementBudgetMs);
+      }),
+    ]);
+  } finally {
+    // The timer is cleared in a finally in the same scope that set it, so a rejected read cannot leave it running -
+    // and so the lifecycle-cleanup guard can see the pair (it reads scopes, not promise chains).
+    clearTimeout(entitlementTimer);
+  }
   if (entitlementOrTimeout === PRO_ENTITLEMENT_TIMEOUT) {
     return {
       error: "We could not check your plan just now. Please try again.",
