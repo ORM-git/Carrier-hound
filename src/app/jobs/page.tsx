@@ -773,7 +773,9 @@ function JobsPageInner() {
       has_results: totalCount > 0,
       surface,
       sort: sortBy,
-      $insert_id: `search:${user?.id ?? "anon"}:${query}:${totalCount}`,
+      // Unique per call, like every other performed event (18 Dec). The query and the count alone made two identical
+      // searches by one reader collapse into one event at ingestion, on the busiest search surface on the site.
+      $insert_id: `search:${user?.id ?? "anon"}:${query}:${totalCount}:${Date.now()}`,
     });
   }, [debouncedSearch, totalCount, sortBy, demoPathname, user?.id]);
   const demoFirstCommitRef = useRef(true);
