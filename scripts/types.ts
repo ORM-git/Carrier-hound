@@ -133,7 +133,20 @@ export interface SourceStats {
   /** Per compared column, how many rows in this source actually differed. The churn measurement. */
   changedColumns?: Record<string, number>;
   skipped: number;
+  /** Rows whose write failed. Rows inside a failed batch or chunk count here: they went unwritten. */
   failed: number;
+  /**
+   * Statements that failed, which is what the write-error budget is judged on. One failed heartbeat chunk is one
+   * statement and up to fifty rows, and charging the rows reads a single contended statement as fifty bad rows
+   * and fails a shard the budget exists to protect. Falls back to `failed` when a caller does not set it.
+   */
+  failedStatements?: number;
+  /**
+   * Of `failed`, the rows that failed their heartbeat and are therefore already inside `unchanged`. Counted once:
+   * adding them again would grow the budget by exactly the failure volume, and a source whose every heartbeat
+   * failed would then sit exactly at its own budget instead of over it.
+   */
+  failedUnchanged?: number;
   warnings?: number;
   duplicateSkipped?: number;
   error?: string;
