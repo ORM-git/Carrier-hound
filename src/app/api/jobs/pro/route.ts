@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
+import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
 import { countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
@@ -108,10 +108,9 @@ async function verifyProUser(req: Request) {
   // decoration; here the read decides access, so there is nothing to continue without. It fails closed as a
   // retryable 503 rather than a 403, because a read that did not answer is not a "no" - a 403 would tell a paying
   // reader they are not Pro, which is a wrong statement about their own account.
-  const entitlementBudgetMs = Math.max(
-    200,
-    parseInt(getRuntimeEnv("RECOMMENDED_PREPOOL_BUDGET_MS", undefined) || "1500", 10) || 1500
-  );
+  // The same reader the feed uses, with cfEnv resolved the same way: two copies of this expression is how the two
+  // routes drift apart, and they had already started.
+  const entitlementBudgetMs = prepoolReadBudgetMs(await getCfEnv());
   // A read that REJECTS stays a 500 through the caller's own error path (pinned by company-profile.test.ts: an
   // entitlement lookup that throws must not be reported as "you are not Pro"). Only a read that does not answer
   // inside the budget becomes the retryable 503, which is a new outcome rather than a reinterpretation of an old one.
