@@ -1,4 +1,5 @@
 import { createClient } from "../supabase/client";
+import { awaitWithBound, TERMINAL_BOUND_MS } from "../navigation/hardNavigate";
 import { normalizeSkillList } from "../jobs/skillKey";
 import { COMPANY_CATEGORY_IDS, normalizeCompanyTypes } from "../preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
@@ -989,7 +990,10 @@ export async function signOutUser(): Promise<void> {
   markIntentionalSignOut();
   const supabase = createClient();
   try {
-    await supabase.auth.signOut();
+    /* Bounded, because everything after this - the local purge and the exit - is what the reader needs and none of it
+       depends on the server's reply. Four terminal exits await this, and a sign-out that never answers used to leave
+       the reader on a page whose session was already gone. */
+    await awaitWithBound(supabase.auth.signOut(), TERMINAL_BOUND_MS, "Sign out");
   } catch (e) {
     log.warn("Supabase sign out error:", { error: e });
   }

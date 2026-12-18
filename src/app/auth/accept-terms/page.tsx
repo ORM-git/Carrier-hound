@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { awaitWithBound, hardNavigate, TERMINAL_BOUND_MS } from "@/lib/navigation/hardNavigate";
 import GuideHeader from "@/components/GuideHeader";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
@@ -28,12 +29,15 @@ export default function AcceptTermsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  /* The gate's exit, and a terminal one: the reader has accepted and has nothing left to do. The read is bounded and
+     the exit replaces the document, so neither a stalled answer nor a stalled route can hold them on the gate. */
   const goOn = async (supabase: any, userId: string | null | undefined, dest: string) => {
-    try {
-      router.replace(await resolvePostAuthDestination(supabase, userId, dest));
-    } catch {
-      router.replace(onboardingRedirectFor(dest));
-    }
+    const target = await awaitWithBound(
+      resolvePostAuthDestination(supabase, userId, dest),
+      TERMINAL_BOUND_MS,
+      "Post-acceptance destination"
+    ).catch(() => onboardingRedirectFor(dest));
+    hardNavigate(target);
   };
 
   useEffect(() => {

@@ -80,13 +80,13 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 2,
     requiredSnippets: [{ snippet: 'router.replace("/")', count: 2 }],
   },
-  // Google-signup Terms gate (6 sites): leaving /auth/accept-terms (accepted, already accepted, or sent to /login) must not leave a Back-button trap on the gate page
+  // Google-signup Terms gate (4 sites): leaving /auth/accept-terms (already accepted, or sent to /login) must not leave a
+  // Back-button trap on the gate page. The gate's own exit after acceptance is a document replace now (18 Dec 2026), so
+  // its two soft navigations left this file; the guard should see four, not six.
   {
     file: "src/app/auth/accept-terms/page.tsx",
-    expectedCount: 6,
+    expectedCount: 4,
     requiredSnippets: [
-      { snippet: "router.replace(await resolvePostAuthDestination(supabase, userId, dest))", count: 1 },
-      { snippet: "router.replace(onboardingRedirectFor(dest))", count: 1 },
       { snippet: 'router.replace("/login")', count: 2 },
       { snippet: "router.replace(`/login?next=${encodeURIComponent(dest)}`)", count: 1 },
       { snippet: "router.replace(`/login?next=${encodeURIComponent(next)}`)", count: 1 },
@@ -133,9 +133,9 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // Already-authenticated auto-redirect and successful password sign-in on `/login` replace the login screen so Back does not revisit it
   {
     file: "src/app/login/page.tsx",
-    expectedCount: 2,
-    // main renamed the auto-redirect target to `target`; the branch adds the post-sign-in callback replace
-    requiredSnippets: [{ snippet: "router.replace(target)", count: 1 }, { snippet: "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)", count: 1 }],
+    expectedCount: 1,
+    // The post-sign-in auto-redirect is a document replace now (18 Dec 2026), so only the OAuth callback replace is left.
+    requiredSnippets: [{ snippet: "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)", count: 1 }],
   },
   // Successful password reset replaces the one-time reset screen with the post-auth callback
   {
@@ -198,12 +198,9 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 2,
     requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/tracker")', count: 1 }, { snippet: "router.replace(`/pricing?next=", count: 1 }],
   },
-  // Post-sign-out exit in `UserMenu` replaces authenticated entry with `/` so Back stays signed out
-  {
-    file: "src/components/UserMenu.tsx",
-    expectedCount: 1,
-    requiredSnippets: [{ snippet: 'router.replace("/")', count: 1 }],
-  },
+  // `src/components/UserMenu.tsx` had one entry here - its post-sign-out exit. Since 18 Dec 2026 that exit replaces
+  // the document (hardNavigate), so the file has no soft navigation left and no allowlist entry: if a router.replace(
+  // returns to it, the scan fails and it has to be justified again.
   // Cross-tab sign-out `storage` listener replaces stale authenticated view with `/login`
   {
     file: "src/components/shell/LoggedInAppShell.tsx",

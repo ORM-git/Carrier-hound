@@ -14,3 +14,30 @@ export function hardNavigate(url: string): void {
   if (typeof window === "undefined") return;
   window.location.replace(url);
 }
+
+/**
+ * How long a terminal exit waits for the read it depends on before it stops waiting.
+ *
+ * Every terminal exit - sign-in, the Terms gate, sign-out, account deletion, onboarding finish - is a place where the
+ * reader has nothing else to do and no way back. Each of them waits for one network answer first, and a wait with no
+ * bound is the same dead screen as a navigation that never commits.
+ */
+export const TERMINAL_BOUND_MS = 8000;
+
+/**
+ * Resolves with `work`, or rejects once `ms` has passed. The timer is cleared in the same scope it is set in, which is
+ * the shape scripts/test-lifecycle-cleanup.ts pairs.
+ */
+export async function awaitWithBound<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${what} did not answer within ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}

@@ -28,7 +28,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `src/app/admin/layout.tsx` | 31 | Non-admin guard SSR fallback redirect to `/` | `router.replace("/")` | `replace` | Compliant |
 | `src/app/admin/layout.tsx` | 45 | Admin auth check error SSR fallback redirect to `/` | `router.replace("/")` | `replace` | Compliant |
-| `src/app/auth/accept-terms/page.tsx` | 6 | Google-signup Terms gate: leaving the gate (accepted, already accepted, or sent to `/login`) | `router.replace(await resolvePostAuthDestination(...))`, `router.replace(onboardingRedirectFor(dest))`, `router.replace("/login")`, `router.replace(`/login?next=...`)` | `replace` | Compliant |
+| `src/app/auth/accept-terms/page.tsx` | 4 | Google-signup Terms gate: leaving the gate for `/login` (no session, or a failed record) | `router.replace("/login")`, `router.replace(`/login?next=...`)` | `replace` | Compliant - the gate's own exit after acceptance is a document replace (`hardNavigate`) since 18 Dec 2026, because a soft navigation there can be left pending by a stalled network |
 | `src/app/auth/callback/page.tsx` | 39 | Transient OAuth/PKCE callback finishing into `destination` | `router.replace(destination)` | `replace` | Compliant |
 | `src/app/demo/page.tsx` | 19 | Retired guest demo entry redirects to `/jobs` (owner, 15 Dec); a guest's `/jobs` becomes `/login?returnTo=/jobs` in middleware | `router.replace("/jobs")` | `replace` | Compliant |
 | `src/app/dashboard/page.tsx` | 218 | Unauthenticated mount guard on `/dashboard` | `router.replace("/login?returnTo=/dashboard")` | `replace` | Compliant |
@@ -40,7 +40,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/jobs/[id]/skill-what-if/SkillWhatIfClient.tsx` | 45 | Unauthenticated mount guard to `/login` | ``router.replace(`/login?returnTo=/jobs/${jobId}/skill-what-if`)`` | `replace` | Compliant |
 | `src/app/jobs/page.tsx` | 598 | Filter/search/tab/sort URL query param sync (`useEffect`) | `router.replace(newUrl, { scroll: false })` | `replace` | Compliant |
 | `src/app/jobs/page.tsx` | 1312 | Reset all filters clearing query params in place | `router.replace(newUrl, { scroll: false })` | `replace` | Compliant |
-| `src/app/login/page.tsx` | 75 | Already-authenticated auto-redirect off `/login` | `router.replace(next)` | `replace` | Compliant |
+| `src/app/login/page.tsx` | 124 | Already-authenticated auto-redirect off `/login` | `hardNavigate(target)` | `replace (document)` | Compliant - a terminal exit: the reader has signed in and can only wait, so it replaces the document rather than a route a stalled network can leave pending (18 Dec 2026) |
 | `src/app/login/page.tsx` | 129 | Successful email/password sign-in hands off to the shared `/auth/callback` routing | `router.replace(`/auth/callback?returnTo=...`)` | `replace` | Compliant |
 | `src/app/signup/page.tsx` | 126 | Signup that returns an immediate session hands off to `/auth/callback` | `router.replace(`/auth/callback?returnTo=...`)` | `replace` | Compliant |
 | `src/app/auth/reset-password/page.tsx` | 51 | One-time password-reset screen replaced after the new password is saved | `router.replace("/auth/callback?returnTo=%2Fjobs")` | `replace` | Compliant |
@@ -54,7 +54,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/signup/page.tsx` | 90 | Single onboarding-aware, already-authenticated auto-redirect off `/signup` | `router.replace(target)` | `replace` | Compliant |
 | `src/app/tracker/page.tsx` | 105 | Unauthenticated mount guard on `/tracker` | `router.replace("/login?returnTo=/tracker")` | `replace` | Compliant |
 | `src/app/tracker/page.tsx` | 62 | Owner, 17 Dec 2026: a paywall is replaced by the pricing page, so a reader we know is Free is sent there with the tracker as `next=` | `router.replace(`/pricing?next=${...}`)` | `replace` | Compliant (Back must not return to the page that just decided the reader does not belong on it; the destination rides in `next=`) |
-| `src/components/UserMenu.tsx` | 91 | Same-tab sign-out exit away from authenticated view | `router.replace("/")` | `replace` | Compliant |
+| `src/components/UserMenu.tsx` | 91 | Same-tab sign-out exit away from authenticated view | `hardNavigate("/")` | `replace (document)` | Compliant - terminal exit, 18 Dec 2026 |
 | `src/components/shell/LoggedInAppShell.tsx` | 47 | Cross-tab sign-out `storage` listener on protected views | `router.replace("/login")` | `replace` | Compliant |
 
 ### 2B. `router.push(` and `router.back(` Sites (22 sites across 11 files)

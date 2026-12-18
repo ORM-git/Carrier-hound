@@ -2,13 +2,14 @@
 
 import React, { useState, useRef } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Search, Menu, X, ChevronDown } from "lucide-react";
 import BrandIcon from "@/components/BrandIcon";
 import { NavPrefetchLink, prefetchFor, type NavPrefetchMode } from "./AppIconRail";
 import AppNavDrawer from "./AppNavDrawer";
 import AccountMenu from "./AccountMenu";
 import { signOutUser } from "@/lib/auth/session";
+import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import type { User } from "@supabase/supabase-js";
 
 export interface TopBarTab {
@@ -69,15 +70,15 @@ export default function AppTopBar({
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname() || "";
-  const router = useRouter();
   // Owner order 6 Dec (mobile only): the second row goes away on every page except the Jobs feed, which keeps its
   // hamburger + tabs row exactly as before. Elsewhere the hamburger moves up beside the logo.
   const keepSecondRow = Boolean(mobileTabs) || pathname === "/jobs" || pathname.startsWith("/jobs/");
 
   const handleSignOut = async () => {
+    // Terminal exit: replace the document rather than push a route a stalled network can leave pending.
     await signOutUser();
     setDrawerOpen(false);
-    router.push("/");
+    hardNavigate("/");
   };
 
   // Compute initials and display name

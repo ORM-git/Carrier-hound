@@ -19,6 +19,13 @@ import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storag
 import { getTrackedApplications } from "@/lib/tracker/storage";
 import PaymentHistory from "@/components/billing/PaymentHistory";
 import { createClient } from "@/lib/supabase/client";
+import { awaitWithBound, hardNavigate, TERMINAL_BOUND_MS } from "@/lib/navigation/hardNavigate";
+import { setFlashMessage } from "@/lib/ui/flashMessage";
+import {
+  DELETION_FAILED_MESSAGE,
+  interpretDeletionAnswer,
+  interpretDeletionError,
+} from "@/lib/account/deleteOutcome";
 import type { User } from "@supabase/supabase-js";
 import {
   Download,
@@ -300,19 +307,28 @@ function SettingsPageInner() {
         return;
       }
 
-      const res = await fetch("/api/account/delete", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-      });
+      /* The one request in the product where "no answer" is the worst outcome: the account may or may not be gone.
+         Bounded, and the timeout is handled below by leaving rather than by waiting - an account that no longer exists
+         while its page is still on screen is the state this exists to prevent. */
+      const res = await awaitWithBound(
+        fetch("/api/account/delete", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+        TERMINAL_BOUND_MS,
+        "Account deletion"
+      );
 
       const result = await res.json().catch(() => ({}));
 
-      // Only an explicit, confirmed full success clears local state and signs out.
-      if (!res.ok || result.success !== true) {
-        toast.error(result.error || "Failed to delete account. Please contact support.");
+      /* The decision itself lives in src/lib/account/deleteOutcome.ts, where it is tested on its own: an irreversible
+         action's outcome must not be inferred by reading the page. Only a confirmed success clears local state. */
+      const outcome = interpretDeletionAnswer(res, result);
+      if (outcome.kind === "failed") {
+        toast.error(outcome.message);
         return;
       }
 
@@ -324,11 +340,27 @@ function SettingsPageInner() {
         console.warn("Local resume cleanup after account deletion failed", cleanupError);
       }
       await signOutUser();
-      router.push("/");
-      toast.info("Account and all personal data permanently deleted.");
+      /* The document is about to be replaced, so a toast here dies with it (review, 18 Dec 2026: the reader landed on /
+         signed out, told nothing). The sentence is carried in sessionStorage and shown once on the page they land on. */
+      setFlashMessage("Your account and all personal data have been permanently deleted.");
+      // Replace the document: a soft navigation off a deleted account can be left pending, and the reader would be
+      // looking at a page for an account that no longer exists.
+      hardNavigate("/");
     } catch (err: any) {
       console.error("Delete account error:", err);
-      toast.error(err?.message || "An unexpected error occurred while deleting your account.");
+      const outcome = interpretDeletionError(err);
+      // A timed-out deletion is not a failed one: the server may have completed it. Clear the local session and leave,
+      // and say the outcome is unconfirmed rather than leaving the reader on a page that may not exist any more.
+      if (outcome.kind === "unconfirmed") {
+        try {
+          await signOutUser();
+        } catch {}
+        // Same carrier: the sentence that says the account may be gone has to outlive the document replace.
+        setFlashMessage(outcome.message);
+        hardNavigate("/");
+        return;
+      }
+      toast.error(outcome.kind === "failed" ? outcome.message : DELETION_FAILED_MESSAGE);
     }
   };
 
@@ -428,8 +460,9 @@ function SettingsPageInner() {
             <button
               type="button"
               onClick={async () => {
+                // Terminal exit: replace the document so a stalled route cannot leave a signed-out reader on their page.
                 await signOutUser();
-                router.push("/");
+                hardNavigate("/");
               }}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition cursor-pointer min-h-[44px] shrink-0"
             >

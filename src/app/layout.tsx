@@ -14,6 +14,7 @@ import GlobalErrorReporter from "@/components/monitoring/GlobalErrorReporter";
 import { ServiceWorkerRegistrar } from "@/components/pwa/ServiceWorkerRegistrar";
 import BlockedAccountNotice from "@/components/auth/BlockedAccountNotice";
 import CookieNotice from "@/components/CookieNotice";
+import FlashMessage from "@/components/ui/FlashMessage";
 import { getConnectionHints } from "@/lib/seo/structuredData";
 import RouteFocusManager from "@/components/a11y/RouteFocusManager";
 import JsonLd from "@/components/seo/JsonLd";
@@ -142,6 +143,7 @@ export default function RootLayout({
         <GlobalErrorReporter />
         <BlockedAccountNotice />
         <CookieNotice />
+        <FlashMessage />
         <ServiceWorkerRegistrar />
         <BackToTop />
         <ToastContainer
