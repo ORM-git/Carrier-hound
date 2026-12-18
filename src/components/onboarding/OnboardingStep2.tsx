@@ -205,6 +205,9 @@ export default function OnboardingStep2({
     setPendingUploadName(picked?.name ?? null);
     setResumeUploading(true);
 
+    // Declared out here because a `const` inside the try block is not in scope in catch, and the gate below has to
+    // know whether this pick reported a start.
+    let reported = false;
     try {
       const resolved = await resolveResumePick(picked, input);
       if (reqId !== activeUploadRef.current) return;
@@ -215,7 +218,7 @@ export default function OnboardingStep2({
         return;
       }
       const file = resolved.file;
-      const reported = resumeUploadStarted(file, "onboarding", reportedPicksRef.current);
+      reported = resumeUploadStarted(file, "onboarding", reportedPicksRef.current);
       const form = new FormData();
       form.append("file", file);
       const res = await fetch("/api/onboarding/resume", {
@@ -244,7 +247,10 @@ export default function OnboardingStep2({
       if (reqId === activeUploadRef.current) {
         const reason = err?.message || "Couldn't upload your resume.";
         setResumeError(reason);
-        resumeUploadFailed(reason, picked?.type || named?.type || "", "onboarding");
+        // Gated on `reported`, like the completion above: a re-pick of the same file is not a second upload cycle, so
+        // it must not report a terminal event for a cycle the funnel never saw begin. Without this a failure can
+        // outnumber a start, and a funnel number that can do that is one nobody trusts.
+        if (reported) resumeUploadFailed(reason, picked?.type || named?.type || "", "onboarding");
       }
     } finally {
       if (reqId === activeUploadRef.current) {
