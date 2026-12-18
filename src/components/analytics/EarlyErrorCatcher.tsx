@@ -10,5 +10,9 @@
  * no dependencies, and touches nothing on the page.
  */
 export default function EarlyErrorCatcher() {
+  // Synchronous on purpose, and this is the one line the rule is waived for: the script's whole job is to register its
+  // handlers before any other script can fail, so a deferred or async version would load after the bundle it is meant
+  // to outlive and would miss exactly the script-load failures it exists to catch.
+  // eslint-disable-next-line @next/next/no-sync-scripts -- synchronous on purpose: it has to register its handlers before any other script can fail, and a deferred or async version would miss the script-load failures it exists to catch
   return <script src="/early-errors.js" />;
 }
