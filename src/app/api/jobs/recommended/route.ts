@@ -303,7 +303,20 @@ async function getHandler(
       }
     } catch {}
 
-    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    // The network round trip per PostgREST call, as a stage mark. The database says it is idle while requests are slow
+    // (12 of 120 connections, never more than 2 active under a ten-request burst), so the seconds are spent between
+    // asking for a connection and getting one - in front of Postgres, where pg_stat_activity cannot see it. Comparing
+    // `netN` with the server's own execution time separates the connection wait from the query.
+    //
+    // A CALLBACK, not a fetch: this route has a standing negative control asserting it does no network I/O of its own,
+    // and that guard is what makes its failure modes knowable. The timed fetch is built in serviceHandler, where the
+    // client is built, so the instrument lands in the same place without the route naming one. Guarded by marks.on, so
+    // an anonymous read still gets one number.
+    let netSeq = 0;
+    const onNet = (durationMs: number) => {
+      if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}`);
+    };
+    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet });
     // The relaxation ladder (owner 13 Dec). Read once, here, so every branch below asks the same question: the cache
     // bypass, the tier block and the terminal continuation. src/lib/jobs/relaxationLadder.ts owns the order.
     const tierContinuationOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });

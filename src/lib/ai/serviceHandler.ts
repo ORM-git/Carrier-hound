@@ -240,7 +240,14 @@ export function getRuntimeEnv(key: string, envOverrides?: Record<string, any>): 
 
 export function getSupabaseAdminClient(
   envOverrides?: Record<string, any>,
-  allowAnonFallback: boolean = false
+  allowAnonFallback: boolean = false,
+  // An instrument, not a behaviour change: a caller that wants to time the network round trip passes a callback, and
+  // the timed fetch is built HERE, where the client is built. It is deliberately not the caller's fetch to supply -
+  // the recommended route has a standing negative control asserting it does no network I/O of its own, and a fetch in
+  // that file would defeat the property the mark exists to observe. supabase-js sends every PostgREST call through
+  // this, so the difference between the duration reported here and the server's own execution time is the part spent
+  // getting a connection - invisible from inside Postgres, and the one span nobody has measured.
+  opts?: { onNet?: (durationMs: number) => void }
 ) {
   if (process.env.NODE_ENV === "test" && (globalThis as any).__mockSupabaseClient) {
     return (globalThis as any).__mockSupabaseClient;
@@ -265,8 +272,20 @@ export function getSupabaseAdminClient(
     throw new Error(JSON.stringify(missing));
   }
 
+  const onNet = opts?.onNet;
+  const timedFetch: typeof fetch | undefined = onNet
+    ? async (input, init) => {
+        const started = Date.now();
+        try {
+          return await fetch(input as any, init);
+        } finally {
+          onNet(Date.now() - started);
+        }
+      }
+    : undefined;
   return createClient(supabaseUrl, serviceKey!, {
     auth: { persistSession: false },
+    ...(timedFetch ? { global: { fetch: timedFetch } } : {}),
   });
 }
 
