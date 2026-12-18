@@ -287,6 +287,57 @@ export interface CleanupResult {
  * The type list lives in src/lib/jobs/atsSourceTypes.ts so cleanup, ingest and source priority
  * agree on what an employer board is. Legacy rows carry a "-board" suffix ('greenhouse-board').
  */
+/**
+ * What the expiry pass should do with one candidate row.
+ *
+ * Extracted from the loop so the decision can be tested directly, because the decision is what went wrong: the
+ * open-board protection was written as `!skipUnseenCheck && last_seen_at >= unseenCutoff`, tying a corpus-safety
+ * rule to the switch that disables the UNSEEN rule. A `workflow_dispatch` cleanup has no ingest shards behind it,
+ * so its safety check sets skipUnseenCheck and board protection went off with it - the 18 Dec dry run reported it
+ * would expire 322,286 rows past the 45-day rule, of which ~252,730 were jobs a board still listed.
+ *
+ * A row a board still lists is not dead, whatever else is or is not running. That is now its own condition.
+ */
+export interface ExpiryDecision {
+  expire: boolean;
+  reason: string;
+  preserved: boolean;
+}
+
+export function decideExpiry(
+  job: { id?: string; source?: string; source_type?: string; expires_at?: string | null; last_seen_at?: string | null; posted_at?: string | null },
+  ctx: {
+    nowIso: string;
+    unseenCutoff: string;
+    postedCutoff: string;
+    usablePostedFloor: string;
+    skipUnseenCheck: boolean;
+    unseenExpiryDays: number;
+    maxPostedDays: number;
+    isUsablePostedAt: (postedAt: string, floor: string) => boolean;
+  }
+): ExpiryDecision {
+  const keep = { expire: false, reason: "", preserved: false };
+  // 1. Explicit expiration timestamp passed
+  if (job.expires_at && job.expires_at < ctx.nowIso) {
+    return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
+  }
+  // 2. Unseen for unseenExpiryDays (vanished from source / board)
+  if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
+    return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
+  }
+  // 3. posted_at older than maxPostedDays, and inside the usable window
+  if (job.posted_at && job.posted_at < ctx.postedCutoff && ctx.isUsablePostedAt(job.posted_at, ctx.usablePostedFloor)) {
+    // Open ATS board job protection: a job seen recently on the employer's board is an active opening the employer
+    // chose to keep live. NOT gated on skipUnseenCheck - that gate is what let a dispatched run expire live jobs.
+    if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
+      return { expire: false, reason: `Active open board job (last seen ${job.last_seen_at} >= cutoff; employer still listing role)`, preserved: true };
+    }
+    return { expire: true, reason: `posted_at (${job.posted_at}) < ${ctx.postedCutoff} (${ctx.maxPostedDays}d max age)`, preserved: false };
+  }
+  return keep;
+}
+
 export function isAtsJob(job: { source?: string; source_type?: string }): boolean {
   if (job.source_type === 'ats') return true;
   if (!job.source) return false;
@@ -422,45 +473,24 @@ export async function runJobCleanup(
     failures.push({ stage: "select-expired", message: selectExpiredError.message });
   } else if (expiredJobs && expiredJobs.length > 0) {
     for (const job of expiredJobs) {
-      const isAts = isAtsJob(job);
-      let shouldExpire = false;
-      let reason = '';
-
-      // 1. Explicit expiration timestamp passed
-      if (job.expires_at && job.expires_at < nowIso) {
-        shouldExpire = true;
-        reason = `expires_at (${job.expires_at}) < now`;
+      // One decision, in one place, exported so the rule can be tested without a database: see decideExpiry.
+      const decision = decideExpiry(job, {
+        nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt,
+      });
+      if (decision.preserved) {
+        preservedBoardJobs.push({
+          id: job.id,
+          title: job.title,
+          company: job.company,
+          source: job.source,
+          posted_at: job.posted_at,
+          last_seen_at: job.last_seen_at,
+          reason: decision.reason,
+        });
+        continue;
       }
-      // 2. Unseen for unseenExpiryDays (vanished from source / board)
-      else if (!skipUnseenCheck && job.last_seen_at && job.last_seen_at < unseenCutoff) {
-        shouldExpire = true;
-        reason = `last_seen_at (${job.last_seen_at}) < ${unseenCutoff} (${unseenExpiryDays}d unseen)`;
-      }
-      // 3. posted_at older than maxPostedDays, and inside the usable window
-      else if (job.posted_at && job.posted_at < postedCutoff && isUsablePostedAt(job.posted_at, usablePostedFloor)) {
-        if (isAts) {
-          // Open ATS board job protection: If this job was seen recently on the employer's board,
-          // it is an active opening that the employer chose to keep live. Do not expire it!
-          if (!skipUnseenCheck && job.last_seen_at && job.last_seen_at >= unseenCutoff) {
-            preservedBoardJobs.push({
-              id: job.id,
-              title: job.title,
-              company: job.company,
-              source: job.source,
-              posted_at: job.posted_at,
-              last_seen_at: job.last_seen_at,
-              reason: `Active open board job (last seen ${job.last_seen_at} >= cutoff; employer still listing role)`,
-            });
-            continue;
-          }
-        }
-        // Non-ATS sources (or unseen ATS): apply 45-day rule
-        shouldExpire = true;
-        reason = `posted_at (${job.posted_at}) < ${postedCutoff} (${maxPostedDays}d max age)`;
-      }
-
-      if (shouldExpire) {
-        jobsToExpire.push({ ...job, expiration_reason: reason });
+      if (decision.expire) {
+        jobsToExpire.push({ ...job, expiration_reason: decision.reason });
       }
     }
 
@@ -480,7 +510,10 @@ export async function runJobCleanup(
         const totals = summary.reduce((acc, row) => ({
           rows: acc.rows + row.rows, unseen: acc.unseen + row.unseen, maxAge: acc.maxAge + row.maxAge, expiresAt: acc.expiresAt + row.expiresAt,
         }), { rows: 0, unseen: 0, maxAge: 0, expiresAt: 0 });
-        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at.`);
+        // The preserved count is printed beside the expiring one on purpose. A run that keeps 252,730 open board jobs
+        // should say so: on 18 Dec the dry run reported 322,286 expiring and never mentioned the class it was not
+        // protecting, so the number read as "this much is dead" when most of it was alive.
+        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`);
         console.log(`   ${'source'.padEnd(28)} ${'rows'.padStart(7)} ${'unseen'.padStart(8)} ${'max-age'.padStart(8)} ${'expires'.padStart(8)}`);
         for (const row of summary.slice(0, 40)) {
           console.log(`   ${row.source.slice(0, 28).padEnd(28)} ${String(row.rows).padStart(7)} ${String(row.unseen).padStart(8)} ${String(row.maxAge).padStart(8)} ${String(row.expiresAt).padStart(8)}`);
