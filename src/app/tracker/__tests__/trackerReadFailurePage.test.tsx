@@ -31,7 +31,11 @@ vi.mock("@/lib/tracker/storage", () => ({
   deleteApplicationFromTracker: vi.fn(),
   addApplicationToTracker: vi.fn(),
 }));
-vi.mock("@/lib/jobs/service", () => ({ getLiveJobById: async () => null }));
+// The page reads the tracked jobs in one batch as well as one at a time; a mock that omits the batch call makes the
+// page throw inside a promise nobody awaits, which vitest reports as an unhandled error and fails the run even though
+// every assertion here passes (seen 18 Dec, on the base tree too). Stubbed to the empty batch: this file is about the
+// read's failure state, not about job detail.
+vi.mock("@/lib/jobs/service", () => ({ getLiveJobById: async () => null, getLiveJobsByIds: async () => [] }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: any) => <div>{children}</div> }));
 vi.mock("@/components/shell/AppIconRail", () => ({ default: () => null }));
 vi.mock("@/components/shell/AppTopBar", () => ({ default: () => null }));
