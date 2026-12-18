@@ -693,13 +693,17 @@ describe("the guest budget", () => {
     return { res, body: await res.json() };
   }
 
+  // Row 94, 18 Dec: these two cases drive the routes in a loop - eleven mints here, forty-six mints and reads below -
+  // and both were sitting on vitest's 5,000ms default. The second one timed out in CI job 154191772361-style conditions
+  // on a shard that ran 412s with 5,476 of 5,477 passing, blocking merges on PRs that do not touch them. They take
+  // well under a second here; the ceilings below are headroom for a loaded shard, not a measurement of the route.
   it("serves the eleventh mint: the mint guard is a flood guard, not the guest's budget", async () => {
     // Live, 14 Dec: ten mints per ten minutes refused the eleventh category pick, which the tour itself invites.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     for (let i = 0; i < 11; i += 1) {
       expect((await mintFor("engineering")).res.status).toBe(200);
     }
-  });
+  }, 20000);
 
   it("counts a used category once however many times it is read, and refuses a new one past 40", async () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
@@ -719,5 +723,5 @@ describe("the guest budget", () => {
     expect(over.res.status).toBe(429);
     expect(over.body.error).toBe("rate_limited");
     expect(Number(over.res.headers.get("retry-after"))).toBeGreaterThan(0);
-  });
+  }, 20000);
 });
