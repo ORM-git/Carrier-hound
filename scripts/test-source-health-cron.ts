@@ -6,7 +6,9 @@
  *
  * Verifies:
  * 1. .github/workflows/source-health-cron.yml exists and has valid YAML structure.
- * 2. Schedule is set to daily at 04:30 UTC ('30 4 * * *') with workflow_dispatch support.
+ * 2. Schedule is hourly ('30 * * * *') with a first-step gate that skips the hour when today has already been
+ *    judged, and workflow_dispatch support. Changed 18 Dec: the daily '30 4 * * *' was dispatched 7-20 hours late
+ *    with whole days missing, while this repo's hourly crons landed on time.
  * 3. Token permissions are restricted to top-level `contents: read`.
  * 4. Secrets usage matches db-health-probe.yml service-role pattern:
  *    - NEXT_PUBLIC_SUPABASE_URL
@@ -60,10 +62,19 @@ export function validateSourceHealthCronWiring(injectedFailure = false): Validat
     errors.push(`Expected workflow name "Source Health Monitoring", got "${workflowName}"`);
   }
 
-  // Schedule trigger: daily at 04:30 UTC
-  const hasCronSchedule = /cron:\s*['"]30\s+4\s+\*\s+\*\s+\*['"]/.test(workflowContent);
+  // Schedule trigger: hourly, gated to one judgement a day by the first step.
+  const hasCronSchedule = /cron:\s*['"]30\s+\*\s+\*\s+\*\s+\*['"]/.test(workflowContent);
   if (!hasCronSchedule) {
-    errors.push("Missing or invalid cron schedule: expected daily 04:30 UTC ('30 4 * * *')");
+    errors.push("Missing or invalid cron schedule: expected hourly at :30 ('30 * * * *')");
+  }
+
+  // The gate is what makes hourly affordable: a run that finds today already judged must exit before checkout.
+  const hasGate = /id:\s*gate/.test(workflowContent) && /steps\.gate\.outputs\.skip/.test(workflowContent);
+  if (!hasGate) {
+    errors.push("Missing the once-a-day gate: expected a gate step and later steps conditioned on its skip output");
+  }
+  if (!/actions:\s*read/.test(workflowContent)) {
+    errors.push("The gate reads this workflow's own runs: permissions must include actions: read");
   }
 
   // Workflow dispatch trigger
