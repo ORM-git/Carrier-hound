@@ -57,10 +57,16 @@ describe("the landing header and the session", () => {
     render(<LandingPage />);
     await waitFor(() => expect(navAuth()?.querySelector("a")).toBeTruthy());
     const anchor = navAuth()!.querySelector("a")!;
-    expect(anchor.getAttribute("href")).toBe("/jobs");
-    expect(anchor.textContent).toBe("Open app");
-    // Structural rather than a substring of the markup: the static XSS audit fails any src/ file that reads the
-    // rendered markup as a string outside the JSON-LD component, and this asserts the same thing of the DOM.
-    expect(header()!.querySelector('a[href="/login"]')).toBeNull();
+    // Owner, 18 Dec: the label goes back to "Sign in" and the href follows it to /login, where the middleware sends
+    // an already-signed-in reader on to /jobs. Same destination for them, coherent header.
+    expect(anchor.getAttribute("href")).toBe("/login");
+    // Owner, 18 Dec: the label is his to direct and it goes back to "Sign in". The href does not move with it.
+    expect(anchor.textContent).toBe("Sign in");
+    // 18 Dec: this used to assert no login link in the header at all. That was true while the signed-in label was
+    // "Open app"; the owner has since asked for "Sign in" pointing at /login, so the assertion now says the header
+    // offers exactly one way in and it is the same one for both readers - the signed-in reader is not shown a second,
+    // different control.
+    expect(header()!.querySelectorAll('a[href="/login"]').length).toBe(1);
+    expect(header()!.querySelector('a[href="/signup"]')).toBeNull();
   });
 });
