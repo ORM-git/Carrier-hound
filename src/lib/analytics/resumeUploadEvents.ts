@@ -14,6 +14,13 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 export type ResumeSurface = "onboarding" | "profile";
 
+/**
+ * The Set is per component on purpose: onboarding and the profile each hold their own, and a file picked in onboarding
+ * and picked again in profile is TWO uploads, not one - someone who abandoned onboarding and retried in profile has
+ * done it twice and the funnel should say so. Do not thread one Set across surfaces to "dedupe" that: the dedupe is
+ * for the same pick arriving by several routes within one surface, and cross-surface dedupe is a capability nothing
+ * should use.
+ */
 export function resumePickKey(file: { name: string; lastModified: number; size: number }): string {
   return `${file.name}\u0000${file.lastModified}\u0000${file.size}`;
 }

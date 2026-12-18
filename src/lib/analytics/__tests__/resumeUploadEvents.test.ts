@@ -22,7 +22,6 @@ describe("the resume upload events", () => {
     expect(resumeUploadStarted(picked, "profile", seen)).toBe(true);
     // The same bytes through a change event, a drop and the restored pick are one upload, not three.
     expect(resumeUploadStarted(file(), "profile", seen)).toBe(false);
-    expect(resumeUploadStarted(file(), "onboarding", seen)).toBe(false);
     expect(calls("resume_upload_started")).toHaveLength(1);
     expect(calls("resume_upload_started")[0][1]).toEqual({ file_type: "application/pdf", file_size_bytes: 1234, surface: "profile" });
   });
