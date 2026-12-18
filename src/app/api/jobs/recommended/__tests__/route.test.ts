@@ -964,6 +964,104 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 20000);
 
+    it("the windowed rung reads with the indexed eligibility subset, not the full predicate", async () => {
+      // The read this change exists for. eligibilitySubset.test.ts proves the subset can never admit a row the full
+      // predicate excludes; this proves the rung actually uses it. Without this, flipping the switch back to the full
+      // predicate leaves every other test green while the production behaviour the change was made for disappears.
+      // Observed rather than grepped: the third jobs query is the windowed rung (the strict pool and the plain-pool
+      // fallback hang), and its or() clauses are recorded as the route builds them.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "60000";
+      const now = Date.now();
+      const corpus = generateTestCorpus(320);
+      corpus.forEach((j: any, i: number) => {
+        j.posted_at = new Date(now - (i < 40 ? 2 : 40) * 864e5).toISOString();
+        j.created_at = j.posted_at;
+      });
+      state.tables.jobs = corpus;
+      state.tables.jobs_public = corpus;
+
+      const { createClient } = await import("@supabase/supabase-js");
+      const db: any = (createClient as any)();
+      let jobsQueries = 0;
+      const hang = (b: any): any =>
+        new Proxy(b, {
+          get(t, p) {
+            if (p === "then") {
+              return (onF: any, onR: any) =>
+                new Promise((res2, rej2) =>
+                  setTimeout(() => {
+                    try {
+                      Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
+                    } catch (e) {
+                      rej2(e);
+                    }
+                  }, 60000)
+                );
+            }
+            const v = (t as any)[p];
+            if (typeof v !== "function") return v;
+            return (...args: any[]) => {
+              const r = v.apply(t, args);
+              return r && typeof r.then === "function" ? hang(r) : r;
+            };
+          },
+        });
+      const orClauses: Record<number, string[]> = {};
+      (globalThis as any).__mockSupabaseClient = {
+        ...db,
+        from: (table: string) => {
+          const builder = db.from(table);
+          if (table !== "jobs" && table !== "jobs_public") return builder;
+          const n = ++jobsQueries;
+          if (n <= 2) return hang(builder);
+          const wrap = (b: any): any =>
+            new Proxy(b, {
+              get(t, p) {
+                if (p === "or") {
+                  return (clause: string) => {
+                    (orClauses[n] ||= []).push(clause);
+                    return wrap((t as any).or(clause));
+                  };
+                }
+                const v = (t as any)[p];
+                if (typeof v !== "function") return v;
+                return (...args: any[]) => {
+                  const r = v.apply(t, args);
+                  return r === t ? wrap(r) : r;
+                };
+              },
+            });
+          return wrap(builder);
+        },
+      };
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US", "tok-user-no-answers")
+        );
+        expect(res.status).toBe(200);
+        expect(res.headers.get("x-cm-windowed")).toBe("7");
+        const clauses = orClauses[3] || [];
+        // The eligibility clause is the one that opens with the worldwide scope probe; the country filter is a separate
+        // clause and opens with the country code.
+        const eligibilityClause = clauses.find((c) => c.startsWith("remote_scope.eq.worldwide")) ?? "";
+        // The indexed branches, both clauses of the full predicate: the country the reader picked and the worldwide
+        // scope probe. That is what makes the read narrower without changing who is eligible.
+        expect(eligibilityClause).toContain("country_code.eq.US");
+        // The unindexed branch the subset exists to leave out. If it comes back here, the rung is on the full predicate
+        // again and the three expensive serial reads are back with it.
+        expect(eligibilityClause).not.toContain("remote_eligibility.eq.worldwide");
+        // And exactly one clause in the rung may carry that branch at all: the country filter's own, because a remote
+        // row with no country shows for every country. Before this change there were two - the country filter and the
+        // eligibility predicate - and this is what tells them apart.
+        const carrying = clauses.filter((c) => c.includes("remote_eligibility.eq.worldwide"));
+        expect(carrying.length).toBe(1);
+        expect(carrying[0].startsWith("country_code.")).toBe(true);
+      } finally {
+        delete (globalThis as any).__mockSupabaseClient;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 20000);
+
     it("a degraded page's rows carry scores from the reader's answers, and a reader with none gets no number", async () => {
       // The rule this pins, because it rots quietly: a degraded page's rows are scored against the READER, exactly like
       // a healthy page's. The fallback pool is selected without the reader's role or country, so an earlier version of
