@@ -73,7 +73,7 @@ import {
   describeAiEnrichment,
   type AiEnrichmentRunner,
 } from '../src/lib/ingest/aiEnrichment';
-import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -2404,10 +2404,23 @@ async function main() {
       console.log(`✅ [Cleanup Safety] Global unseen expiration ENABLED: ${safetyCheck.reason}`);
     }
 
-    await runJobCleanup(supabase, {
+    const cleanupResult = await runJobCleanup(supabase, {
       dryRun: isDryRun,
       skipUnseenCheck: skipUnseen,
     });
+    // A cleanup that half-ran is a failed run. Until 18 Dec 2026 this path printed "Cleanup complete" whatever the
+    // queries answered, so a timeout was one line in a log and the workflow showed green over 196,000 untouched rows.
+    if (cleanupResult.failures.length > 0) {
+      for (const failure of cleanupResult.failures) {
+        console.error(`❌ [Cleanup] stage failed: ${failure.stage} - ${failure.message}`);
+      }
+      console.error(
+        `\n❌ Cleanup incomplete: ${cleanupResult.failures.length} stage(s) failed. ` +
+          `This run is a failure, not a partial success - the rows those stages cover were not handled.`
+      );
+      process.exitCode = cleanupExitCode(cleanupResult);
+      return;
+    }
     console.log(`\n🎉 Cleanup complete.`);
     return;
   }
@@ -3417,6 +3430,18 @@ async function main() {
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
   writeIngestReport(summary, shardProgress);
+
+  // The same rule on the main path: cleanup runs here too, and a stage that failed means the run did not do its job.
+  const cleanupFailures = (summary.cleanup as any)?.failures ?? [];
+  if (cleanupFailures.length > 0) {
+    for (const failure of cleanupFailures) {
+      console.error(`❌ [Cleanup] stage failed: ${failure.stage} - ${failure.message}`);
+    }
+    console.error(
+      `❌ [Ingest Failure] Cleanup did not complete: ${cleanupFailures.length} stage(s) failed. Exiting non-zero.`
+    );
+    process.exit(1);
+  }
 
   if (shouldFailShard(summary)) {
     console.error(
