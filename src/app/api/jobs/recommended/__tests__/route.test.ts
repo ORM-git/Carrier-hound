@@ -629,18 +629,48 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
     it("stage marks are off by default and name the real waits when the flag is on", async () => {
       // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
-      // find the rest is invisible from outside. These marks are that breakdown, behind a flag so nothing changes for
-      // anyone who has not asked for them. The numbers are elapsed time measured at both ends, never computed.
+      // find the rest is invisible from outside. These marks are that breakdown. The numbers are elapsed time measured
+      // at both ends, never computed.
+      //
+      // A caller asks for them with `x-cm-timing: full`, and the flag has to agree. The owner's decision stands: an
+      // anonymous reader gets one number, so the header alone is not enough and the flag alone is not either - this
+      // case asserts both halves, because either one silently defaulting to on is the failure that matters.
       delete process.env.RECOMMENDED_STAGE_MARKS;
-      const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
-      const offTiming = off.headers.get("Server-Timing") || "";
-      expect(offTiming, `flag off must stay one coarse total: ${offTiming}`).toMatch(/^total;dur=\d+$/);
-      expect(offTiming).not.toContain("prebuilder");
-      expect(offTiming).not.toContain("rung");
+      const noHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      const noHeaderTiming = noHeader.headers.get("Server-Timing") || "";
+      expect(noHeaderTiming, `an anonymous read must stay one coarse total: ${noHeaderTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(noHeaderTiming).not.toContain("prebuilder");
+      expect(noHeaderTiming).not.toContain("rung");
+
+      // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
+      // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
+      // hold, because the "1" case below sets the flag by hand.
+      const headerOnly = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+      );
+      const headerOnlyTiming = headerOnly.headers.get("Server-Timing") || "";
+      expect(headerOnlyTiming, `the header alone must be enough: ${headerOnlyTiming}`).toContain("rung");
+
+      process.env.RECOMMENDED_STAGE_MARKS = "0";
+      const headerButFlagOff = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+      );
+      const headerButFlagOffTiming = headerButFlagOff.headers.get("Server-Timing") || "";
+      expect(headerButFlagOffTiming, `the flag still has to agree: ${headerButFlagOffTiming}`).toMatch(/^total;dur=\d+$/);
 
       process.env.RECOMMENDED_STAGE_MARKS = "1";
       try {
-        const on = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        // The flag on and NO header is the case that makes the header a gate rather than decoration: without this,
+        // removing the header branch entirely leaves every assertion above still true, because the flag alone would
+        // produce the marks and the anonymous case would still see a bare total. This is the one that reddens.
+        const flagOnNoHeader = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const flagOnNoHeaderTiming = flagOnNoHeader.headers.get("Server-Timing") || "";
+        expect(flagOnNoHeaderTiming, `the flag alone must not switch the marks on: ${flagOnNoHeaderTiming}`).toMatch(/^total;dur=\d+$/);
+        expect(flagOnNoHeaderTiming).not.toContain("rung");
+
+        const on = await recommendedRoute(
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+        );
         const onTiming = on.headers.get("Server-Timing") || "";
         expect(onTiming).toContain("prebuilder;dur=");
         expect(onTiming, `flag on must name the rungs: ${onTiming}`).toMatch(/rung1;dur=\d+/);
@@ -662,7 +692,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // Every rung gives up, so the ladder keeps walking: that is the only way to see more than one number.
       (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
       try {
-        const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const res = await recommendedRoute(
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+        );
         const timing = res.headers.get("Server-Timing") || "";
         const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
         expect(rungs.length, `expected more than one rung to run: ${timing}`).toBeGreaterThan(1);

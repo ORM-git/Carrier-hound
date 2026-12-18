@@ -43,6 +43,15 @@ export interface FlagDefinition {
  */
 export const SHIP_ON_FLAGS: readonly { envVar: string; reason: string }[] = [
   {
+    envVar: "RECOMMENDED_STAGE_MARKS",
+    // Owner, 18 Dec, via main: what ships on is the flag's AVAILABILITY, not its output. The route only emits the marks
+    // to a caller that sends `x-cm-timing: full`, so an anonymous reader still gets one number - the owner's 16 Dec
+    // property is untouched. Declared here because the registry requires any flag that evaluates on to be declared,
+    // and a registry that says off while the route hands out marks would be the same lie as a string compare nobody
+    // reads. `0` turns it off without a deploy, which keeps it a flag rather than a constant.
+    reason: "stage marks are gated by the x-cm-timing header, so shipping the flag on changes nothing a reader sees",
+  },
+  {
     envVar: "TIER_CONTINUATION_ENABLED",
     // Owner, 13 Dec, on two screenshots of a filtered feed that ended: "khatam nhi hona chyiye ... ek engineering
     // catagory ke jobs jab tak khatam nhi hota he tab tak dikhate raho filters halki halki loose karte hue". The feed
@@ -155,8 +164,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
-  { envVar: "RECOMMENDED_STAGE_MARKS", rule: "strict_one", defaultEnabled: false, scope: "server",
-    description: "/api/jobs/recommended adds per-stage Server-Timing marks to the degraded shape. Off: the header is unchanged." },
+  { envVar: "RECOMMENDED_STAGE_MARKS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended adds per-stage Server-Timing marks to the degraded shape, and only to a caller that asks with `x-cm-timing: full`. Off, or without the header, the header is one coarse total." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",
