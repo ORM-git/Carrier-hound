@@ -370,7 +370,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const scoredAt = Date.now();
     const idParam = searchParams.get("id");
     // A bounded batch read for the tracker: one request for the rows it tracks instead of one request per row
-    // (src/app/tracker/page.tsx used to fan out up to 60 single-id reads on every load).
+    // (src/components/tracker/TrackerPageInner.tsx used to fan out up to 60 single-id reads on every load).
     const idsParam = searchParams.get("ids");
     if (idParam || idsParam) {
       const requestedIds = idParam

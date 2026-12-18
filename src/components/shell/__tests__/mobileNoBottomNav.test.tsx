@@ -30,7 +30,7 @@ describe("mobile bottom nav removed", () => {
     const detail = readFileSync("src/components/jobs/JobDetailView.tsx", "utf8");
     expect(detail).not.toContain("pb-[calc(var(--cookie-h)+5rem)]");
     expect(detail).toContain("md:pb-[calc(var(--cookie-h)+7rem)]");
-    const tracker = readFileSync("src/app/tracker/page.tsx", "utf8");
+    const tracker = readFileSync("src/components/tracker/TrackerPageInner.tsx", "utf8");
     expect(tracker).toContain("pb-8 md:pb-24 lg:pb-12");
     expect(tracker).not.toMatch(/(?<!:)pb-24/);
     const jobs = readFileSync("src/app/jobs/page.tsx", "utf8");

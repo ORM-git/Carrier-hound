@@ -41,7 +41,7 @@ function runAudit() {
   console.log("==================================================================================");
   console.log(`Mode: ${isNegativeControl ? "NEGATIVE CONTROL (Simulating intentional failure)" : "NORMAL VALIDATION"}\n`);
 
-  const trackerFile = path.resolve(process.cwd(), "src/app/tracker/page.tsx");
+  const trackerFile = path.resolve(process.cwd(), "src/components/tracker/TrackerPageInner.tsx");
   const resumeFile = path.resolve(process.cwd(), "src/app/resume/page.tsx");
   const jobsFile = path.resolve(process.cwd(), "src/app/jobs/page.tsx");
 

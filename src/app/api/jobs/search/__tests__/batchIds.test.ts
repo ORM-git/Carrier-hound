@@ -1,6 +1,6 @@
 // The bounded batch read: one request for a set of job ids, with a hard cap.
 //
-// src/app/tracker/page.tsx used to draw its badges from one single-id read per tracked row - up to 60 requests on one
+// src/components/tracker/TrackerPageInner.tsx used to draw its badges from one single-id read per tracked row - up to 60 requests on one
 // page load, and no badge at all past 60 because every badge cost a request. The route now answers `ids=` as one
 // bounded read. Two things are pinned here: the batch returns the same rows a single read would, and a request above
 // the cap is refused rather than truncated, so a caller can never believe it read a set it did not.

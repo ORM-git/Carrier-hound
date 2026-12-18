@@ -194,7 +194,7 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // just decided the reader does not belong on it. The tracker rides along in next=, so a confirmed payment still
   // returns the reader to the page they asked for.
   {
-    file: "src/app/tracker/page.tsx",
+    file: "src/components/tracker/TrackerPageInner.tsx",
     expectedCount: 2,
     requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/tracker")', count: 1 }, { snippet: "router.replace(`/pricing?next=", count: 1 }],
   },

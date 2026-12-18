@@ -139,8 +139,8 @@ check(
   "Resume: Surfaces 'Retry Upload' button inside parseError alert container"
 );
 
-// 1.5 Tracker Page (src/app/tracker/page.tsx)
-const trackerSrc = fs.readFileSync(path.join(ROOT, "src/app/tracker/page.tsx"), "utf8");
+// 1.5 Tracker Page (src/components/tracker/TrackerPageInner.tsx)
+const trackerSrc = fs.readFileSync(path.join(ROOT, "src/components/tracker/TrackerPageInner.tsx"), "utf8");
 const addAppMatch = trackerSrc.match(/<button[^>]*type="submit"[^>]*>[\s\S]*?Save Application[\s\S]*?<\/button>/);
 check(
   Boolean(addAppMatch && !addAppMatch[0].includes("disabled")),
@@ -161,7 +161,7 @@ check(auditDoc.includes("src/app/login/page.tsx:204-214"), "Audit doc records Lo
 check(auditDoc.includes("src/app/signup/page.tsx:198-208"), "Audit doc records Signup error banner gap");
 check(auditDoc.includes("src/app/settings/page.tsx:430-437"), "Audit doc records Settings save preferences gap");
 check(auditDoc.includes("src/components/resume/ResumeUploadAndConfirm.tsx:417-432"), "Audit doc records ProgressBar gap");
-check(auditDoc.includes("src/app/tracker/page.tsx:1009-1014"), "Audit doc records Tracker Add Application gap");
+check(auditDoc.includes("src/components/tracker/TrackerPageInner.tsx:1009-1014"), "Audit doc records Tracker Add Application gap");
 
 // ---------------------------------------------------------------------------
 // Section 2: Negative Control Validation

@@ -754,7 +754,7 @@ async function runSuite() {
     console.log("\n--- Section 5: Restored Pages, Retired Dashboard, No AI Entry Points ---");
     const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, "..", rel), "utf-8");
 
-    const trackerSrc = read("src/app/tracker/page.tsx");
+    const trackerSrc = read("src/components/tracker/TrackerPageInner.tsx");
     assert.ok(!trackerSrc.includes("ComingSoonView"), "Tracker must not be a Coming Soon placeholder");
     // What this guard protects is that the board still loads applications through the read path and can still move one
     // to a new stage - not the name of the loader. The loader is readTrackedApplications since 18 Dec: the same read,
