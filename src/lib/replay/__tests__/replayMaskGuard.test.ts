@@ -28,7 +28,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { scanFileForUnmaskedPersonalText } from "../replayMaskScan";
+import { scanFileForUnmaskedPersonalText, scanPortalChildren } from "../replayMaskScan";
 
 const ROOT = process.cwd();
 
@@ -92,6 +92,51 @@ function unmaskedPages(): string[] {
     .filter((f) => !coveredByLayout(f));
 }
 
+/** The file a component used in this one comes from, through that file's own import declarations. */
+function resolveLocalComponent(from: string, component: string): string | null {
+  const source = readFileSync(from, "utf8");
+  const patterns = [
+    new RegExp(`import\\s*\\{[^}]*\\b${component}\\b[^}]*\\}\\s*from\\s*["']([^"']+)["']`),
+    new RegExp(`import\\s+${component}\\s+from\\s*["']([^"']+)["']`),
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(source);
+    if (match) return resolveImport(from, match[1]);
+  }
+  return null;
+}
+
+/**
+ * What the portals render, and their own trees.
+ *
+ * A portal renders into document.body, so an ancestor's mask does not cover it - the mask does not follow the React tree
+ * through a portal. The shell's masked <main> is therefore no protection for anything portalled out of it, and /radar
+ * mounts the shell, so neither CmGlobe nor AccountMenu is in the reachable set above. This is the second root set.
+ */
+function portalRoots(): {
+  files: Set<string>;
+  violations: ReturnType<typeof scanPortalChildren>["violations"];
+  opaque: ReturnType<typeof scanPortalChildren>["opaque"];
+} {
+  const files = new Set<string>();
+  const violations: ReturnType<typeof scanPortalChildren>["violations"] = [];
+  const opaque: ReturnType<typeof scanPortalChildren>["opaque"] = [];
+  for (const file of walk(join(ROOT, "src"))) {
+    if (!file.endsWith(".tsx")) continue;
+    const source = readFileSync(file, "utf8");
+    if (!source.includes("createPortal")) continue;
+    const portal = scanPortalChildren(file, source);
+    violations.push(...portal.violations);
+    opaque.push(...portal.opaque);
+    for (const component of portal.components) {
+      const target = resolveLocalComponent(file, component);
+      if (!target) continue;
+      for (const reachable of reachableFrom(target)) files.add(reachable);
+    }
+  }
+  return { files, violations, opaque };
+}
+
 describe("a component that prints a personal value outside every mask", () => {
   const personal = (body: string) => `export function Panel() {\n  return (\n${body}\n  );\n}\n`;
 
@@ -149,6 +194,19 @@ describe("a component that prints a personal value outside every mask", () => {
     expect(scanFileForUnmaskedPersonalText("Panel.tsx", personal(`    <div>{candidate.headline}</div>`))).toHaveLength(1);
   });
 
+  it("judges a portal as its own root, because the mask does not follow the React tree through one", () => {
+    const portalled = (child: string) => `import { createPortal } from "react-dom";\nexport function P() {\n  return createPortal(\n${child}\n  , document.body);\n}\n`;
+    expect(scanPortalChildren("P.tsx", portalled(`    <div>{profile.email}</div>`)).violations).toHaveLength(1);
+    expect(scanPortalChildren("P.tsx", portalled(`    <div data-ph-mask="">{profile.email}</div>`)).violations).toEqual([]);
+    // A component passed to the portal carries the leak one file further in, so its name comes back for the walk.
+    expect(scanPortalChildren("P.tsx", portalled(`    <AccountMenu user={user} />`)).components).toContain("AccountMenu");
+    // A child this scan cannot read is reported, not skipped: a portal is outside the mask, so silence here would be a
+    // blind spot that stays quiet.
+    const opaque = scanPortalChildren("P.tsx", portalled(`    content`)).opaque;
+    expect(opaque).toHaveLength(1);
+    expect(opaque[0].line).toBe(4);
+  });
+
   it("ignores structural attributes, where a value is not page text", () => {
     const structural = personal(`    <button aria-controls={\`panel-\${id}\`} id={\`row-\${user.email}\`}>Open</button>`);
     expect(scanFileForUnmaskedPersonalText("Panel.tsx", structural)).toEqual([]);
@@ -174,5 +232,25 @@ describe("every page that is not under the shell", () => {
     expect(
       violations.map((v) => `${v.file.replace(`${ROOT}/`, "")}:${v.line} ${v.reason} ${v.text}`),
     ).toEqual([]);
+  }, 60000);
+
+  it("renders no personal field outside a mask in what a portal puts in the body", () => {
+    const { files, violations, opaque } = portalRoots();
+    // The walk is worthless if it found nothing to check: AccountMenu is the file that prints the email, and it is
+    // reached only through CmGlobe's portal, which /radar mounts under the shell.
+    expect(files.size).toBeGreaterThan(0);
+    expect([...files].some((f) => f.endsWith("src/components/shell/AccountMenu.tsx"))).toBe(true);
+
+    expect(
+      opaque.map((o) => `${o.file.replace(`${ROOT}/`, "")}:${o.line} portal child is not inline JSX: ${o.text}`),
+    ).toEqual([]);
+
+    const all = [
+      ...violations,
+      ...[...files]
+        .sort()
+        .flatMap((file) => scanFileForUnmaskedPersonalText(file, readFileSync(file, "utf8"))),
+    ];
+    expect(all.map((v) => `${v.file.replace(`${ROOT}/`, "")}:${v.line} ${v.reason} ${v.text}`)).toEqual([]);
   }, 60000);
 });

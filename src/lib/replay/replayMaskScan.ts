@@ -139,6 +139,11 @@ function escapeOnLine(lines: string[], line: number): "none" | "reasoned" | "bar
 /** Scan one file's source for personal text rendered outside a mask. */
 export function scanFileForUnmaskedPersonalText(fileName: string, source: string): Violation[] {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  return scanSubtree(fileName, sf, source, sf, false);
+}
+
+/** Scan one subtree, as if it were the whole file: the portal path, where only the portalled JSX is outside the mask. */
+function scanSubtree(fileName: string, sf: ts.SourceFile, source: string, root: ts.Node, initiallyMasked: boolean): Violation[] {
   const lines = source.split(/\r?\n/);
   const violations: Violation[] = [];
 
@@ -166,6 +171,71 @@ export function scanFileForUnmaskedPersonalText(fileName: string, source: string
     }
     ts.forEachChild(node, (child) => visit(child, nowMasked));
   };
-  visit(sf, false);
+  visit(root, initiallyMasked);
   return violations;
+}
+
+/** A component rendered inside a portal, by the name the JSX uses. */
+export interface PortalChild {
+  /** Capitalised JSX tag names used inside the portalled subtree: components whose own files are outside the mask. */
+  components: string[];
+  /** Personal text rendered inside the portalled subtree without a mask. */
+  violations: Violation[];
+  /**
+   * Portals whose child is not inline JSX: an identifier, a variable, a call.
+   *
+   * Reported rather than skipped. A portal is outside the mask, so a child this scan cannot read is a blind spot, and a
+   * blind spot that stays quiet is the failure mode this whole guard exists to remove. It lands as a red the day
+   * someone writes it, and the answer is either to inline the child or to extend this walk deliberately.
+   */
+  opaque: { file: string; line: number; text: string }[];
+}
+
+/**
+ * The JSX a file portals into the body, scanned as a root of its own.
+ *
+ * A portal renders into `document.body`, so an ancestor's `data-ph-mask` does not cover it: the mask does not follow the
+ * React tree through a portal. The shell's masked <main> is therefore no protection for anything portalled out of it,
+ * and a component passed to `createPortal` has to mask its own output or be reported here. Components referenced inside
+ * the portalled subtree are returned by name so the caller can walk their files too, since the leak is usually one file
+ * further in - CmGlobe's portal renders AccountMenu, and it is AccountMenu that prints the email.
+ */
+export function scanPortalChildren(fileName: string, source: string): PortalChild {
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const components = new Set<string>();
+  const violations: Violation[] = [];
+  const opaque: PortalChild["opaque"] = [];
+
+  const collectComponents = (node: ts.Node) => {
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = node.tagName.getText(sf);
+      // A capitalised tag is a component; a lowercase one is an intrinsic element whose text is scanned in place.
+      if (/^[A-Z]/.test(tag) && !tag.includes(".")) components.add(tag);
+    }
+    ts.forEachChild(node, collectComponents);
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.getText(sf) : "";
+      const child = node.arguments[0];
+      if (name === "createPortal" && child) {
+        if (ts.isJsxElement(child) || ts.isJsxSelfClosingElement(child) || ts.isJsxFragment(child)) {
+          collectComponents(child);
+          violations.push(...scanSubtree(fileName, sf, source, child, false));
+        } else {
+          // Not readable as JSX: name it instead of passing over it.
+          opaque.push({
+            file: fileName,
+            line: sf.getLineAndCharacterOfPosition(child.getStart(sf)).line + 1,
+            text: child.getText(sf).slice(0, 120),
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { components: [...components], violations, opaque };
 }
