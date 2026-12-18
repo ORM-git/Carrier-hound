@@ -41,6 +41,22 @@ function loginEventKey(userId: string, lastSignInAt?: string | null): string {
   return `login:${userId}:${lastSignInAt ?? ""}`;
 }
 
+/**
+ * The browser's effective connection type, when it exposes one.
+ *
+ * Owner, 18 Dec 2026: "was it our fault or their connection" could not be answered because nothing recorded the
+ * network. Safari does not implement navigator.connection, so this is optional by design and never breaks the event.
+ */
+export function effectiveConnectionType(): string | null {
+  try {
+    const conn = (navigator as unknown as { connection?: { effectiveType?: unknown } }).connection;
+    const type = conn?.effectiveType;
+    return typeof type === "string" && type.trim() ? type.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function PostHogProvider() {
   const [mounted, setMounted] = useState(false);
 
@@ -64,6 +80,8 @@ function PostHogProviderInner() {
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
   const lastPageviewRef = useRef<string>("");
+  // One app_ready per page load, not per route change: a route change is a pageview, not a new load.
+  const readySentRef = useRef(false);
 
   // Init on mount when consent already exists, or immediately when it is granted.
   useEffect(() => {
@@ -113,8 +131,46 @@ function PostHogProviderInner() {
     if (!ready) return;
     if (lastPageviewRef.current === url) return;
     lastPageviewRef.current = url;
-    phCapture("$pageview", { $current_url: window.location.origin + url });
+    const connection = effectiveConnectionType();
+    phCapture("$pageview", {
+      $current_url: window.location.origin + url,
+      // Absent on Safari; a missing property means "not exposed", not "unknown network".
+      ...(connection ? { connection_type: connection } : {}),
+    });
   }, [pathname, ready]);
+
+  // Readiness (owner, 18 Dec 2026): the funnel can see a pageview and then nothing, which is the same row whether the
+  // page never rendered or the visitor bounced in three seconds. One app_ready per page load, sent after the route has
+  // painted rather than on mount, makes "no app_ready" mean "this page never became interactive". The route is a
+  // property so one event answers the question for every page.
+  useEffect(() => {
+    if (!ready || !pathname) return;
+    if (pathname.startsWith("/_next") || pathname.startsWith("/api/")) return;
+    if (readySentRef.current) return;
+    // Marked sent only when the event actually goes out. Marking it here instead made an interrupted attempt poison the
+    // count: a route change inside the two-frame window cancelled the frames but left the flag set, so that page load
+    // read as "never became interactive" when it had (18 Dec).
+    const fire = () => {
+      if (readySentRef.current) return;
+      readySentRef.current = true;
+      phCapture("app_ready", { route: pathname });
+    };
+    // After paint: two frames is enough for hydration to have run on this route. Both handles are cancelled on
+    // teardown, so a route change before the frames land cannot send a readiness event for a page nobody is on.
+    let first = 0;
+    let second = 0;
+    if (typeof requestAnimationFrame === "function") {
+      first = requestAnimationFrame(() => {
+        second = requestAnimationFrame(fire);
+      });
+    } else {
+      fire();
+    }
+    return () => {
+      if (first) cancelAnimationFrame(first);
+      if (second) cancelAnimationFrame(second);
+    };
+  }, [ready, pathname]);
 
   // A signup whose SIGNED_IN moment passed before anything could send it. The OAuth callback exchanges the code
   // and replaces the route with /onboarding inside a second, while PostHog only initializes after load + idle, so

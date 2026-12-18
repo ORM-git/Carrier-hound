@@ -145,6 +145,10 @@ async function loadAndInit(): Promise<PostHog | null> {
       // Pageviews are captured manually on app-router route changes (see PostHogProvider);
       // the library's own history listener would double-count hash/filter URL updates.
       capture_pageview: false,
+      // Web vitals (owner, 18 Dec 2026): LCP, CLS, FCP and INP per pageview. They were never captured - the project has
+      // no $web_vitals events at all - so a slow load and a bounce were indistinguishable. Costs nothing at our volume
+      // (exceptions and performance ride their own allowances), and adds no request of ours: the library sends them.
+      capture_performance: true,
       capture_pageleave: true,
       // Session replay (owner, 2 Dec): ON, consent-gated by init timing. Console logs are never
       // recorded. Every input value stays masked (maskAllInputs) and text is masked per container:
