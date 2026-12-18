@@ -62,9 +62,29 @@ describe("open-board protection survives a dispatch-shaped run", () => {
     expect(decision.expire).toBe(true);
   });
 
-  it("still expires on expires_at, which outranks everything", () => {
-    const expired = { ...liveBoardJob, expires_at: "2026-12-01T00:00:00.000Z" };
-    const decision = decideExpiry(expired, ctx(true));
+  it("preserves a live board job whose expires_at has passed, because a date is not proof of death", () => {
+    // 18 Dec 2026: 4,490 of the 4,535 active rows past expires_at had been seen on their board inside seven days,
+    // and five of five sampled were postings the board still listed. This rule used to expire them.
+    // Posted recently, so the 45-day rule cannot fire: this isolates the expires_at branch.
+    const expiredButListed = { ...liveBoardJob, posted_at: "2026-12-15T08:00:00.000Z", expires_at: "2026-12-01T00:00:00.000Z" };
+    const decision = decideExpiry(expiredButListed, ctx(true));
+    expect(decision.expire).toBe(false);
+    expect(decision.preserved).toBe(true);
+    expect(decision.reason).toContain("expires_at");
+  });
+
+  it("still expires on expires_at once the board has stopped listing the job", () => {
+    // The exemption delays the expiry, it does not prevent it: last_seen_at stops moving for a posting the board
+    // dropped, so it becomes eligible again after the window. Without this the exemption would be immortality.
+    const goneFromBoard = { ...liveBoardJob, expires_at: "2026-12-01T00:00:00.000Z", last_seen_at: "2026-11-20T08:00:00.000Z" };
+    const decision = decideExpiry(goneFromBoard, ctx(true));
+    expect(decision.expire).toBe(true);
+    expect(decision.reason).toContain("expires_at");
+  });
+
+  it("still expires a non-ATS row on expires_at, board seen or not", () => {
+    const nonAts = { ...liveBoardJob, source: "rss", source_type: "rss", expires_at: "2026-12-01T00:00:00.000Z" };
+    const decision = decideExpiry(nonAts, ctx(true));
     expect(decision.expire).toBe(true);
     expect(decision.reason).toContain("expires_at");
   });
