@@ -110,6 +110,30 @@ describe("Buy button: a click always ends in a visible outcome", () => {
     expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
   });
 
+  // 18 Dec: a closed Razorpay window left no trace at all. The funnel showed an order created and then nothing, which
+  // is indistinguishable from a silent failure, so dismissal is recorded as its own fact rather than as a failure.
+  it("records a dismissed checkout instead of leaving the funnel silent", async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
+    mockHandleProCheckout.mockImplementation(async (opts: any) => {
+      opts.onDismiss();
+    });
+    await mountPage();
+
+    await act(async () => {
+      buy("weekly").click();
+      await Promise.resolve();
+    });
+
+    expect(mockPhCapture).toHaveBeenCalledWith("checkout_dismissed", {
+      plan: "weekly",
+      mode: "one_time",
+      stage: "checkout",
+      source: "pricing",
+    });
+    // And the lock is released, so the reader can try again.
+    expect(mockToastError).not.toHaveBeenCalled();
+  });
+
   it("tells the user a checkout is already open instead of swallowing the click", async () => {
     mockGetSession.mockResolvedValue({ data: { session: { user: { id: "free-user" } } } });
     mockHandleProCheckout.mockImplementation(() => new Promise(() => {}));
