@@ -642,6 +642,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(noHeaderTiming).not.toContain("prebuilder");
       expect(noHeaderTiming).not.toContain("rung");
 
+      // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
+      // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
+      // hold, because the "1" case below sets the flag by hand.
+      const headerOnly = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+      );
+      const headerOnlyTiming = headerOnly.headers.get("Server-Timing") || "";
+      expect(headerOnlyTiming, `the header alone must be enough: ${headerOnlyTiming}`).toContain("rung");
+
       process.env.RECOMMENDED_STAGE_MARKS = "0";
       const headerButFlagOff = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
