@@ -294,7 +294,22 @@ const INITIAL_COUNTDOWN = offerCountdown(CONFIG.offerMinutes * 60_000);
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
 const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 100));
 
-export default function PricingOffer({ authReady, accessToken }: { authReady: boolean; accessToken: string | null }) {
+export default function PricingOffer({
+  authReady,
+  accessToken,
+  ownsPlan = false,
+}: {
+  authReady: boolean;
+  accessToken: string | null;
+  /**
+   * The reader already holds a plan (the page's own eligibility answer). The discount is a first-purchase incentive:
+   * it cannot be applied to a plan they own, and the only other thing on the page is an upgrade, which this offer is
+   * not validated for. Offering it to a subscriber is offering a discount they cannot use on a plan they already have
+   * (live walk, 18 Dec 2026: a Pro account on Monthly was shown "Unlock your personal plan!" over its own plan), so
+   * the whole offer flow - bar, entry and sheet - does not run for them.
+   */
+  ownsPlan?: boolean;
+}) {
   const started = useRef(false);
   /**
    * True once the server has told us this account has no live offer (expired, used, or the read failed).
@@ -305,6 +320,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
   const [offerLocked, setOfferLocked] = useState(false);
   const lockedRef = useRef(false);
   const startFired = useRef(false);
+  // Read by the imperative flow, which is created once and must see the latest answer.
+  const ownsPlanRef = useRef(ownsPlan);
+  ownsPlanRef.current = ownsPlan;
   /**
    * True while the page has a checkout open. Razorpay's checkout is drawn over this page, so a drawer opening on top
    * of it would cover the payment screen - the one thing that must not happen (owner, 14 Dec, and 17 Dec: the drawer
@@ -513,6 +531,37 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       resultSheet = $("cmResultSheet");
     const scrim = $("cmScrim"),
       scrim2 = $("cmScrim2");
+
+    /* Owner's standing rule (18 Dec 2026, live walk): the discount sheet opens ONCE per session. It was on every
+       pricing visit from 17 Dec, and that is what put a full-viewport scrim over the plan selector on every arrival -
+       a reader who tapped "Buy Monthly" while it was up hit the scrim, not the button. Only the automatic open is
+       gated: the page's own "Try your luck" entry and a reset are explicit requests and still open it. */
+    const AUTO_SHEET_KEY = "cm_offer_autosheet";
+
+    /* A closed sheet must leave the tab order and the accessibility tree. All three sat off-screen with
+       aria-modal="true" and their buttons still focusable, so a keyboard reader could tab into a drawer that was not
+       on screen and a screen reader was told three modal dialogs were open. inert + aria-hidden while closed,
+       aria-modal only while open. */
+    function setSheetState(sheet: Element, open: boolean) {
+      sheet.classList.toggle("show", open);
+      if (open) {
+        sheet.removeAttribute("inert");
+        sheet.removeAttribute("aria-hidden");
+        sheet.setAttribute("aria-modal", "true");
+      } else {
+        sheet.setAttribute("inert", "");
+        sheet.setAttribute("aria-hidden", "true");
+        sheet.removeAttribute("aria-modal");
+      }
+    }
+
+    /* The scrim's state is derived from the sheets, never tracked beside them: a scrim that outlives its sheet is a
+       full-viewport blocker with nothing on it, which is the shape of the Buy Monthly no-op. */
+    function syncScrim() {
+      scrim.classList.toggle("show", choiceSheet.classList.contains("show") || wheelSheet.classList.contains("show"));
+      scrim2.classList.toggle("show", resultSheet.classList.contains("show"));
+    }
+
     let angle = 0,
       spun = false,
       spinning = false;
@@ -522,15 +571,15 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
-      scrim.classList.add("show");
-      wheelSheet.classList.add("show");
+      setSheetState(wheelSheet, true);
+      syncScrim();
       runBulbs(600);
     }
     // Only closes after the spin (via Claim, or when the offer expires)
     function closeWheel() {
       if (!spun || spinning) return;
-      wheelSheet.classList.remove("show");
-      scrim.classList.remove("show");
+      setSheetState(wheelSheet, false);
+      syncScrim();
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
       clearInterval(bulbTimer);
@@ -538,6 +587,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Entry choice: shown where the wheel used to auto-open. "Try your luck" opens the wheel exactly as before;
        "Use promo code" closes this sheet and tells the page to bring the promo box into view. */
     const choiceSheet = $("cmChoiceSheet");
+    // Closed until something opens them: the markup must not ship three focusable modal dialogs.
+    [choiceSheet, wheelSheet, resultSheet].forEach((sheet) => setSheetState(sheet, sheet.classList.contains("show")));
+    syncScrim();
 
     /* Centre the sheets on the pricing column instead of the viewport. The column is
        laid out inside the app shell's content area, so its centre and the viewport's
@@ -555,22 +607,43 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     }
     window.addEventListener("resize", syncSheetCentre);
 
-    function openChoice() {
-      if (checkoutOpenRef.current) return;
+    /* The automatic open, and only that one: once per session (see AUTO_SHEET_KEY). The session's one open is spent
+       only when a sheet actually opened - an open checkout refuses it, and that refusal must not cost the reader the
+       visit after it (the drawer belongs to the pricing visit, not to the payment). */
+    function autoOpenChoice() {
+      try {
+        if (sessionStorage.getItem(AUTO_SHEET_KEY)) return;
+      } catch (e) {
+        // Storage blocked (private mode, cookie refusal): open it, because a reader who cannot be remembered must
+        // still be offered the discount. The gate is a courtesy, not a promise.
+      }
+      if (!openChoice()) return;
+      try {
+        sessionStorage.setItem(AUTO_SHEET_KEY, "1");
+      } catch {
+        // Storage blocked: the sheet still opened, it just will not be remembered. Nothing to report.
+      }
+    }
+    /** Returns whether a sheet opened. */
+    function openChoice(): boolean {
+      if (checkoutOpenRef.current) return false;
+      // A subscriber has nothing to discount: no sheet, whether it was the timer or a tap that asked.
+      if (ownsPlanRef.current) return false;
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
-      scrim.classList.add("show");
-      choiceSheet.classList.add("show");
+      setSheetState(choiceSheet, true);
+      syncScrim();
       // The offer had no analytics at all: every other surface on this page is instrumented and this one, the one the
       // rage clicks are about, was not. Without it "the wheel was not there" and "the wheel was there and nobody
       // touched it" are the same data point.
       phCapture("pricing_offer_shown", { surface: "choice", offer: CONFIG.offer });
+      return true;
     }
     function closeChoice(keepLock: boolean) {
-      choiceSheet.classList.remove("show");
+      setSheetState(choiceSheet, false);
+      syncScrim();
       if (keepLock) return;
-      scrim.classList.remove("show");
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
     }
@@ -625,12 +698,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const openResult = () => {
       if (lockedRef.current) return;
       syncSheetCentre();
-      scrim2.classList.add("show");
-      resultSheet.classList.add("show");
+      setSheetState(resultSheet, true);
+      syncScrim();
     };
     const closeResult = () => {
-      resultSheet.classList.remove("show");
-      scrim2.classList.remove("show");
+      setSheetState(resultSheet, false);
+      syncScrim();
     };
 
     scrim2.addEventListener("click", closeResult);
@@ -691,11 +764,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       // A page left open from before this state was known must not hand out a claim either.
       document.body.classList.remove("cm-locked");
       document.body.style.overflow = "";
-      scrim.classList.remove("show");
-      scrim2.classList.remove("show");
-      choiceSheet.classList.remove("show");
-      wheelSheet.classList.remove("show");
-      resultSheet.classList.remove("show");
+      setSheetState(choiceSheet, false);
+      setSheetState(wheelSheet, false);
+      setSheetState(resultSheet, false);
+      syncScrim();
       barNote.textContent =
         kind === "expired" ? "Your 40% offer has expired. Regular prices apply."
         : kind === "used" ? "Your 40% offer has already been used. Regular prices apply."
@@ -978,6 +1050,24 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     };
     document.addEventListener("cm:offer-revoked", onRevoked);
 
+    /* The plan answer is a separate read and can land after this flow started. A subscriber must not be left holding a
+       discount they cannot use, so the page says so and everything the offer put on screen comes down. */
+    const onSuppress = () => {
+      if (autoOpenTimer !== undefined) clearTimeout(autoOpenTimer);
+      if (eligibleAutoOpenTimer !== undefined) clearTimeout(eligibleAutoOpenTimer);
+      if (claimedRestoreTimer !== undefined) clearTimeout(claimedRestoreTimer);
+      setSheetState(choiceSheet, false);
+      setSheetState(wheelSheet, false);
+      setSheetState(resultSheet, false);
+      syncScrim();
+      document.body.classList.remove("cm-locked");
+      document.body.style.overflow = "";
+      bar.classList.remove("show", "expired", "urgent", "note");
+      setBarSpace(false);
+      announceEligible(false);
+    };
+    document.addEventListener("cm:offer-suppress", onSuppress);
+
     /* Start: signed-in users get the server's one offer; guests get the local flow. */
     const localStart = () => {
       // A signed-out reader can always spin: the offer is local until the claim sends them to login.
@@ -991,7 +1081,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+      autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -1032,7 +1122,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           // included. Owner, 18 Dec: applying to a job opens the payment screen WITH the offer, and the return
           // destination rides in the URL untouched, so the reader still goes back to the job after paying. A checkout
           // that is already open is the one thing the drawer stays behind - openChoice refuses while it is (14 Dec).
-          autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+          autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
           return;
         }
         if (o && o.status === "used") {
@@ -1050,11 +1140,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           // had their one spin. An Apply arrival is no longer an exception (owner, 18 Dec): the drawer opens, and a
           // checkout already on screen still keeps it behind the entry through openChoice's own guard.
           announceEligible(false);
-          autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+          autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
           return;
         }
         announceEligible(true);
-        eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
+        eligibleAutoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 
@@ -1093,6 +1183,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       scrim.removeEventListener("click", onScrimClick);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("cm:offer-revoked", onRevoked);
+      document.removeEventListener("cm:offer-suppress", onSuppress);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
       if (barHideTimer !== undefined) clearTimeout(barHideTimer);
       if (claimCloseTimer !== undefined) clearTimeout(claimCloseTimer);
@@ -1110,10 +1201,21 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
 
   // Start once the page's auth state is known (guest vs signed-in decides the flow).
   useEffect(() => {
-    if (!authReady || startFired.current) return;
+    if (!authReady) return;
+    if (ownsPlan) {
+      // Whether this is the first render or an answer that arrived late, the outcome is the same: nothing to sell.
+      document.dispatchEvent(new CustomEvent("cm:offer-suppress"));
+    }
+    if (startFired.current) return;
     startFired.current = true;
+    if (ownsPlan) {
+      // Nothing to sell them: no bar, no clock, no entry, no sheet. The page's own "Try your luck" entry renders from
+      // the eligibility announcement, so it is told there is nothing to offer.
+      document.dispatchEvent(new CustomEvent("cm:offer-eligible", { detail: { eligible: false } }));
+      return;
+    }
     startImpl.current(tokenRef.current);
-  }, [authReady]);
+  }, [authReady, ownsPlan]);
 
   return (
     <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>
@@ -1143,8 +1245,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           Get my plan
         </button>
       </div>
-      <div className="cm-scrim" id="cmScrim"></div>
-      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
+      <div className="cm-scrim" id="cmScrim" aria-hidden="true"></div>
+      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-labelledby="cmChoiceTitle">
         <button className="cm-close" id="cmChoiceClose" type="button" aria-label="Close">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
             <path d="M1 1 L13 13 M13 1 L1 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -1166,7 +1268,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           </button>
         </div>
       </section>
-      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-modal="true" aria-labelledby="cmTitle" hidden={offerLocked}>
+      <section className="cm-sheet" id="cmWheelSheet" role="dialog" aria-labelledby="cmTitle" hidden={offerLocked}>
         <h2 className="cm-title" id="cmTitle">
           Spin to unlock your <em>personal plan!</em>
         </h2>
@@ -1183,8 +1285,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </button>
       </section>
 
-      <div className="cm-scrim light" id="cmScrim2"></div>
-      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-modal="true" aria-labelledby="cmWinTitle" hidden={offerLocked}>
+      <div className="cm-scrim light" id="cmScrim2" aria-hidden="true"></div>
+      <section className="cm-sheet" id="cmResultSheet" role="dialog" aria-labelledby="cmWinTitle" hidden={offerLocked}>
         <div className="cm-handle"></div>
         <h2 id="cmWinTitle">Woo hoo! 🥳</h2>
         <div className="cm-win-box">

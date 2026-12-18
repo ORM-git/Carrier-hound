@@ -122,10 +122,14 @@ export default function AppTopBar({
             href="/"
             aria-label="Career Monke home"
             data-testid="app-mobile-brand"
-            className="inline-flex items-center min-h-[44px] shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+            /* Live walk, 18 Dec: at 390 with a guest's Log in / Get started / profile trio in the row, the wordmark
+               ran under the Log in pill - measured brand link 56-187, Log in 157-220. The row is justify-between with
+               two shrink-0 groups, so the brand could not give up a pixel and painted over its neighbour. The brand
+               is the only element here that may shrink; the taps keep their 44px. */
+            className="inline-flex items-center min-h-[44px] min-w-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
           >
             {/* The brand wordmark logo (same asset as the rail and drawer). */}
-            <BrandIcon variant="full" height={28} className="h-7 w-auto" priority />
+            <BrandIcon variant="full" height={28} className="h-7 w-auto max-w-full" priority />
           </Link>
         </div>
         <div className="flex items-center gap-1 shrink-0">

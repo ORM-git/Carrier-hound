@@ -186,12 +186,9 @@ export default function PricingPage() {
   const [promoInput, setPromoInput] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoMsg, setPromoMsg] = useState("");
-  useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem("cm_promo_input");
-      if (saved) { setPromoInput(saved); sessionStorage.removeItem("cm_promo_input"); }
-    } catch {}
-  }, []);
+  /* A code typed on an earlier visit used to be restored into this field, so a reader could press Apply on a code they
+     had not typed today (live walk, 18 Dec). The field starts empty and stays empty until someone types in it. */
+  const [promoNeedsSignIn, setPromoNeedsSignIn] = useState(false);
   function removePromo() {
     setPromoCode(null);
     setOffer(null);
@@ -202,9 +199,18 @@ export default function PricingPage() {
     if (!code || promoBusy) return;
     setPromoBusy(true);
     setPromoMsg("");
+    setPromoNeedsSignIn(false);
     try {
       const { data: { session } } = await createClient().auth.getSession();
-      if (!session) { try { sessionStorage.setItem("cm_promo_input", code); } catch {} setPromoBusy(false); window.location.href = `/login?next=${encodeURIComponent("/pricing")}`; return; }
+      if (!session) {
+        /* A guest's code cannot be checked: /api/billing/promo/check needs their session. This used to send them to
+           /login with no word, which reads as "your code was rejected" (live walk, 18 Dec: ZZZ999 produced a silent
+           bounce and the code was still in the field on the way back). Say what is true, and offer the door. */
+        setPromoMsg("Promo codes are checked against your account. Sign in to apply this code.");
+        setPromoNeedsSignIn(true);
+        setPromoBusy(false);
+        return;
+      }
       const res = await fetch("/api/billing/promo/check", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
@@ -660,9 +666,25 @@ export default function PricingPage() {
       {isBillingEnabled && !promoCode && (
         <form className="md:-mt-8 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
           <label htmlFor="promo-code" className="sr-only md:not-sr-only text-slate-600 dark:text-slate-400">Have a promo code?</label>
-          <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
+          <input id="promo-code" value={promoInput} onChange={(e) => { setPromoInput(e.target.value); if (promoMsg) { setPromoMsg(""); setPromoNeedsSignIn(false); } }} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
           <button type="submit" disabled={promoBusy || !promoInput.trim()} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
-          {promoMsg && <p role="status" className="w-full text-center text-xs text-red-600">{promoMsg}</p>}
+          {promoMsg && (
+            <p role="status" data-testid="pricing-promo-message" className="w-full text-center text-xs text-red-600">
+              {promoMsg}
+              {promoNeedsSignIn && (
+                <>
+                  {" "}
+                  <Link
+                    data-testid="pricing-promo-signin"
+                    href={`/login?next=${encodeURIComponent("/pricing")}`}
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Sign in
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
         </form>
       )}
       {isBillingEnabled && !promoCode && offerEligible && (
@@ -736,9 +758,14 @@ export default function PricingPage() {
           const durationDays = PLAN_PRICING[plan.id].duration_days;
           const planRank = (OWNED_PLAN_RANK as Record<string, number>)[plan.id] ?? 0;
           const ownedRank = ownedPlan ? OWNED_PLAN_RANK[ownedPlan] : 0;
-          // Plan-lock UI (owner decision 4 Dec): owned or lower plans disabled, higher plans show "Upgrade".
-          const planLocked = ownedRank > 0 && planRank <= ownedRank;
-          const planUpgrade = ownedRank > 0 && planRank > ownedRank;
+          /* Plan-lock UI (owner decision 4 Dec): owned or lower plans disabled, higher plans show "Upgrade".
+             One decision drives both the card's badge and its button, so the two cannot disagree. Live walk, 18 Dec, on
+             a Pro account: the header read "Pro until 17 Jan 2027" while all three cards still offered a live-looking
+             "Buy ..." - including the plan the reader was already on - and no card said which plan that was. */
+          const planState: "buy" | "current" | "lower" | "upgrade" =
+            ownedRank <= 0 ? "buy" : planRank === ownedRank ? "current" : planRank < ownedRank ? "lower" : "upgrade";
+          const planLocked = planState === "current" || planState === "lower";
+          const planUpgrade = planState === "upgrade";
 
           return (
             <article
@@ -759,6 +786,14 @@ export default function PricingPage() {
               )}
               <div className="hidden items-center justify-between gap-2 min-h-[28px] min-[0px]:min-h-0">
                 <h2 className="text-xl min-[0px]:leading-[normal] font-semibold text-[#090E34] dark:text-white">{plan.name}</h2>
+                {planState === "current" && (
+                  <span
+                    data-testid="pricing-current-plan"
+                    className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300"
+                  >
+                    Your current plan
+                  </span>
+                )}
                 {isPopular && (
                   <span className="hidden inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#2563EB] text-white">
                     Most popular
@@ -869,8 +904,10 @@ export default function PricingPage() {
                   >
                     {loadingCheckout === plan.id ? (
                       "Opening checkout..."
-                    ) : planLocked ? (
-                      <>Buy {plan.name}</>
+                    ) : planState === "current" ? (
+                      "Your current plan"
+                    ) : planState === "lower" ? (
+                      "Included in your plan"
                     ) : offer && !planUpgrade ? (
                       `Buy ${plan.name} \u00B7 ${formatPriceINR(offerPriceINR(plan.price, offer.offer))}`
                     ) : planUpgrade ? (
@@ -966,7 +1003,7 @@ export default function PricingPage() {
     <LoggedInAppShell pageLabel="PRICING" user={user} isPro={isPro} hasOwnPageHeading maskContent={false}>
       <BreadcrumbJsonLd trail={[{ name: "Home", path: "/" }, { name: "Pricing", path: "/pricing" }]} />
       {pricingContent}
-      <PricingOffer authReady={authReady} accessToken={accessToken} />
+      <PricingOffer authReady={authReady} accessToken={accessToken} ownsPlan={ownedPlanState?.status === "owned"} />
     </LoggedInAppShell>
   );
 }

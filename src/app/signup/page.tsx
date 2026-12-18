@@ -288,7 +288,10 @@ export default function SignupPage() {
    * scripts/test-auth-presentation.ts); what was missing is the reason, and the reason already has a sentence.
    * Not shown on an empty form: nothing is missing yet, and an empty form has no disabled button to explain.
    */
-  const showTermsHint = !termsAccepted && email.trim().length > 0 && password.length > 0;
+  /* Live walk, 18 Dec: at 390 the button was disabled with nothing on screen saying why. The old gate needed BOTH
+     fields filled before it explained itself, so the state a reader actually lands in - empty form, unticked box,
+     dead button - said nothing. The reason is now shown for as long as it is the reason. */
+  const showTermsHint = !termsAccepted;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between relative overflow-x-hidden">
@@ -512,10 +515,13 @@ export default function SignupPage() {
                 )}
 
 
-                {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text */}
+                {/* Primary button: 48px high, 8px radius, our blue #2563EB, white semibold text.
+                    aria-describedby: the button is disabled by the tick, so the tick's sentence is its description -
+                    a screen reader reaching a dead button hears why instead of nothing. */}
                 <button
                   type="submit"
                   disabled={loading || googleLoading || !termsAccepted}
+                  aria-describedby={!termsAccepted ? "signup-terms-hint" : undefined}
                   className="au-go"
                 >
                   {loading ? (
