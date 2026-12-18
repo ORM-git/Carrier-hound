@@ -81,6 +81,9 @@ vi.mock("@/lib/resume/storage", () => ({
   clearCandidateProfileMemoryCache: vi.fn(),
 }));
 
+const mockPhCapture = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/analytics/posthog", () => ({ phCapture: (...a: any[]) => mockPhCapture(...a) }));
+
 vi.mock("@/lib/analytics/funnel", () => ({
   trackFunnelEvent: vi.fn(),
   // The callback page asks before it records anything: without this export the page throws on the import and the
@@ -530,6 +533,27 @@ describe("AuthCallbackPage completion-aware redirect (email + Google, every succ
       expect(decodeURIComponent(dest)).toContain("Could not complete sign-in. Please try again.");
       await advance(10_000);
       expect(mockReplace).toHaveBeenCalledTimes(1);
+    });
+
+    it("records the provider error code, and only the code", async () => {
+      // The console line was the only record and nothing collects console.error, so this failure was unmeasurable.
+      mockPhCapture.mockClear();
+      mountAt("/auth/callback?error=bad_oauth_state&error_description=OAuth%20state%20not%20found%20or%20expired&provider=google&returnTo=%2Fprofile");
+      await settle();
+      expect(mockPhCapture).toHaveBeenCalledTimes(1);
+      const [name, props] = mockPhCapture.mock.calls[0];
+      expect(name).toBe("auth_callback_provider_error");
+      expect(props.error).toBe("bad_oauth_state");
+      expect(props.provider).toBe("google");
+      // The description can carry a URL with a state value in it, and a state is a credential fragment.
+      expect(JSON.stringify(props)).not.toContain("OAuth state not found");
+    });
+
+    it("records nothing on a sign-in that succeeds", async () => {
+      mockPhCapture.mockClear();
+      mountAt("/auth/callback");
+      await settle();
+      expect(mockPhCapture.mock.calls.filter((c) => c[0] === "auth_callback_provider_error")).toHaveLength(0);
     });
 
     it("a late answer after the deadline never causes a second navigation", async () => {
