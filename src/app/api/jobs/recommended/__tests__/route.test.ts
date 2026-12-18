@@ -2035,6 +2035,93 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
     }, 25000);
 
 
+    it("a cursor page carries a continuation mark that a page-1 request does not", async () => {
+      // Instrumentation, not behaviour (18 Dec): the continuation reads sit between `strict` and `compose`, and before
+      // this mark nothing named them - measured live, page 3 with a cursor 1548ms against 6ms for the same request with
+      // the cursor stripped. The mark has to exist exactly where the reads run: page 1's continuation window is null
+      // because the pool already covers the page, so page 1 does no continuation read and carries no mark.
+      const prev = process.env.TIER_CONTINUATION_ENABLED;
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      try {
+        const cursor = await signFeedTailCursor(
+          { at: new Date().toISOString(), id: "00000000-0000-4000-8000-000000000001" },
+          process.env.SUPABASE_SERVICE_ROLE_KEY || null,
+        );
+        const cursorPage = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=3&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        );
+        const cursorTiming = cursorPage.headers.get("Server-Timing") || "";
+        expect(cursorTiming, `cursor page header: ${cursorTiming}`).toMatch(/continuation;dur=\d+/);
+        // The counts are the part that says what the number means: the duration alone cannot, because the work is a
+        // variable number of serial reads (live, 18 Dec: 1035ms at pageSize 5 against 365ms at 10 and 1062ms at 25).
+        expect(cursorTiming, `cursor page header: ${cursorTiming}`).toMatch(/continuation;dur=\d+;desc="reads=[1-9]\d*,rounds=\d+/);
+
+        const plain = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=25&sortBy=match", "tok-user-no-answers")
+        );
+        const plainTiming = plain.headers.get("Server-Timing") || "";
+        expect(plainTiming, `page 1 header: ${plainTiming}`).not.toContain("continuation;dur=");
+      } finally {
+        if (prev === undefined) delete process.env.TIER_CONTINUATION_ENABLED;
+        else process.env.TIER_CONTINUATION_ENABLED = prev;
+      }
+    }, 25000);
+
+    it("the continuation mark counts the cap backfill rounds, not just the time", async () => {
+      // The duration alone cannot explain itself. Live, 18 Dec, the same cursor cost 1035ms at pageSize 5, 365ms at 10
+      // and 1062ms at 25 against 4ms stripped - not per-row work, and not a fixed bound: a variable number of serial
+      // reads. One employer's bulk import is what makes a page read on (the per-company cap keeps 3 of the first read's
+      // rows), so the mark has to say how many rounds that took, or the next spread gets guessed at again.
+      const prev = process.env.TIER_CONTINUATION_ENABLED;
+      process.env.TIER_CONTINUATION_ENABLED = "true";
+      const rows = Array.from({ length: 40 }, (_, i) => ({
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        title: `Backend Engineer ${i + 1}`,
+        company: "Same Employer Pvt Ltd",
+        company_id: "11111111-1111-4111-8111-111111111111",
+        country_code: "IN",
+        country: "India",
+        location: "Bengaluru, India",
+        status: "active",
+        is_active: true,
+        verified: true,
+        posted_at: new Date(Date.now() - (i + 1) * 60000).toISOString(),
+        created_at: new Date(Date.now() - (i + 1) * 60000).toISOString(),
+        salary_min: 100000, salary_max: 150000, currency: "INR", salary_period: "year", salary_text: "INR 10L - 15L",
+        apply_url: `https://careers.example.com/${i + 1}`,
+        description: `Description ${i + 1}`,
+        skills: ["Python"],
+        logo_url: `https://cdn.example.com/${i + 1}.png`,
+      }));
+      const prevJobs = state.tables.jobs;
+      const prevPublic = state.tables.jobs_public;
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      try {
+        const cursor = await signFeedTailCursor(
+          { at: new Date(Date.now() + 60000).toISOString(), id: "00000000-0000-4000-8000-000000000000" },
+          process.env.SUPABASE_SERVICE_ROLE_KEY || null,
+        );
+        const res = await recommendedRoute(
+          req(`http://localhost/api/jobs/recommended?page=3&pageSize=25&sortBy=match&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
+        );
+        const timing = res.headers.get("Server-Timing") || "";
+        const mark = timing.match(/continuation;dur=\d+;desc="reads=(\d+),rounds=(\d+)"/);
+        expect(mark, `cursor page header: ${timing}`).toBeTruthy();
+        const reads = Number(mark![1]);
+        const rounds = Number(mark![2]);
+        expect(rounds, `cap-heavy page must read on, header: ${timing}`).toBeGreaterThanOrEqual(1);
+        // The counters have to agree with each other: one first read, one per round, plus the retry if it ran (which is
+        // why this is a floor and not an equality - reads beyond 1 + rounds is the retry, and needs no field of its own).
+        expect(reads, `header: ${timing}`).toBeGreaterThanOrEqual(1 + rounds);
+      } finally {
+        state.tables.jobs = prevJobs;
+        state.tables.jobs_public = prevPublic;
+        if (prev === undefined) delete process.env.TIER_CONTINUATION_ENABLED;
+        else process.env.TIER_CONTINUATION_ENABLED = prev;
+      }
+    }, 25000);
+
     it("a page that serves nothing and whose tail read fails ends the list instead of asking again", async () => {
       // Owner, 15 Dec: a short honest page beats an infinite one. With no rows in hand there is no position to advance
       // to, so the answer is the end of the list - no cursor, hasNextPage false - not the incoming cursor again.

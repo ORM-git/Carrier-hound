@@ -2116,6 +2116,15 @@ async function getHandler(
         skipTierContinuation = tierBudgetLeftMs <= 0;
       }
       if (!rungWalk && window && anchorRow) {
+        // The continuation reads below - the strict keyset read, its retry, and the cap backfill rounds - are the only
+        // work a cursor page does that a page-1 request does not: page 1's window is null because the pool already
+        // covers the page, while a cursor's window is unconditional. None of that work appeared in Server-Timing:
+        // `strict` closes at the pool read and `tier` opens after this block, so the gap between them held all of it.
+        // Measured live, 18 Dec: page 3 with a cursor 1548ms against 6ms for the same request with the cursor stripped.
+        // This mark is that gap, so the cost can be attributed instead of inferred.
+        const continuationStart = Date.now();
+        let continuationReads = 0;
+        let continuationRounds = 0;
         const readStrictContinuation = (budgetMs: number) => withQueryBudget(
           buildPoolQuery(
             answers, false, false,
@@ -2124,6 +2133,7 @@ async function getHandler(
           ),
           budgetMs,
         );
+        continuationReads += 1;
         let strictOutcome = await readStrictContinuation(Math.min(1200, TIER_QUERY_CAP_MS));
         // A continuation read that did not answer is NOT "the reader's filters are finished" (keeper, 15 Dec, live:
         // the same cursor answered 200 + zero rows + hasNextPage false with no x-cm-degraded, then 24 rows on the next
@@ -2131,6 +2141,7 @@ async function getHandler(
         // budget rather than the same 1200ms, so the retry can succeed where the first attempt could not; then a marked
         // state that keeps the cursor, never an unmarked empty page.
         if (strictOutcome.kind !== "ok" || strictOutcome.result?.error) {
+          continuationReads += 1;
           strictOutcome = await readStrictContinuation(Math.max(1200, FALLBACK_RESERVE_MS));
         }
         if (strictOutcome.kind === "ok" && !strictOutcome.result?.error) {
@@ -2160,6 +2171,8 @@ async function getHandler(
             // ladder takes it from there) - reading on for that would change a decision that is not this change's.
             if (cappedSoFar.page.length === admitted.length) break;
             const backfillTake = window.need * 2;
+            continuationReads += 1;
+            continuationRounds += 1;
             const moreOutcome = await withQueryBudget(
               buildPoolQuery(
                 answers, false, false,
@@ -2231,6 +2244,13 @@ async function getHandler(
             budgetMs: Math.max(1200, FALLBACK_RESERVE_MS),
           });
         }
+        // One mark for the whole continuation, pushed whether the reads answered or not: a read that ran to its cap is
+        // exactly the case worth seeing. The duration alone cannot say what a cursor page costs, because the work is a
+        // variable number of SERIAL reads rather than per-row work - live, 18 Dec, the same cursor cost 1035ms at
+        // pageSize 5, 365ms at 10 and 1062ms at 25, against 4ms with the cursor stripped. So the mark carries the count
+        // of reads and how many of them were cap-backfill rounds: `reads=2,rounds=1` is a page that needed one backfill,
+        // `reads=1,rounds=0` a page that needed none, and reads beyond 1 + rounds is the retry, so it needs no field.
+        serverTiming.push(`continuation;dur=${Date.now() - continuationStart};desc="reads=${continuationReads},rounds=${continuationRounds}"`);
       }
     }
     if (strictSlow && !skipTierContinuation) {
