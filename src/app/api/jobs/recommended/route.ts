@@ -383,8 +383,40 @@ async function getHandler(
       const token = authHeader.replace("Bearer ", "").trim();
       try {
         const authStart = Date.now();
-        const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        // The one call in this prepool block that had no budget of its own: a slow or hung auth server held the whole
+        // feed request open, while every read beside it falls back on PREPOOL_READ_BUDGET_MS (18 Dec). It takes the
+        // same budget now. What it cannot take is the same fallback: "continue without the decoration" is right for a
+        // preferences row and wrong for an identity, because a guest-shaped answer to a Pro reader shows them locked
+        // rows and no scores - a wrong statement about their own account. So a session that cannot be verified in time
+        // answers a retryable 503, which the feed already renders as its Retry card.
+        const authOutcome = await settleWithin(
+          supabaseAdmin.auth.getUser(token),
+          PREPOOL_READ_BUDGET_MS,
+          null as null | { data: { user: any }; error: any }
+        );
         prepoolAuthMs = Date.now() - authStart;
+        if (authOutcome === null) {
+          log.warn("session check exceeded the prepool budget; answering retryable", { budgetMs: PREPOOL_READ_BUDGET_MS });
+          return respond(
+            {
+              error: "We could not check your session in time. Please try again.",
+              retryAfter: 2,
+              jobs: [],
+              totalCount: null,
+              hasNextPage: false,
+              degraded: "auth-timeout",
+            },
+            {
+              status: 503,
+              headers: {
+                "Retry-After": "2",
+                "x-cm-degraded": "auth-timeout",
+                "Server-Timing": `prepoolauth;dur=${prepoolAuthMs};desc="timeout"`,
+              },
+            }
+          );
+        }
+        const { data: { user } } = authOutcome;
         if (user) {
           timingReader = true;
           // GET owns the post-handler marks and the deadline fallback is a different function, so the verdict travels
