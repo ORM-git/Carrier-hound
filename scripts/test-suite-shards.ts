@@ -9,7 +9,17 @@
  *
  * Run: npx tsx scripts/test-suite-shards.ts
  */
-import { SUITES, parseShard, selectShard } from "./suite-runner";
+import {
+  DEFAULT_SUITE_SECONDS,
+  HEAVY_SUITES,
+  HEAVY_SUITES_MEASURED_AT,
+  MAX_PREDICTED_SPREAD,
+  SUITES,
+  WEIGHTS_STALE_AFTER_DAYS,
+  parseShard,
+  selectShard,
+  suiteWeightSeconds,
+} from "./suite-runner";
 
 let passed = 0;
 let failed = 0;
@@ -35,9 +45,18 @@ for (const total of SHARD_COUNTS) {
     `${total} shards cover all ${SUITES.length} registered suites exactly once`,
     assigned.length === SUITES.length && unique.size === SUITES.length
   );
+  // A COST split, not a count split: shard sizes are allowed to differ now, because the deal puts the heavy suites
+  // where the room is. What must hold instead is that no shard is predicted to run much longer than another - a
+  // count-balanced split put four suites worth 197 seconds into one 424-second shard, and no size assertion saw it.
+  const loads = [];
+  for (let index = 1; index <= total; index++) {
+    const slice = selectShard(SUITES, { index, total });
+    loads.push(slice.reduce((sum, suite) => sum + suiteWeightSeconds(suite.name), 0));
+  }
+  const spread = Math.max(...loads) / Math.min(...loads);
   check(
-    `${total} shards differ in size by at most one (${Math.min(...sizes)}-${Math.max(...sizes)})`,
-    Math.max(...sizes) - Math.min(...sizes) <= 1
+    `${total} shards are predicted to finish within ${MAX_PREDICTED_SPREAD}x of each other (spread ${spread.toFixed(2)}x, loads ${loads.map((l) => Math.round(l)).join("/")})`,
+    spread <= MAX_PREDICTED_SPREAD
   );
   check(`${total} shards leave no shard empty`, Math.min(...sizes) > 0);
 }
@@ -64,6 +83,23 @@ for (const bad of ["0/6", "7/6", "1/0", "6", "a/b", "", "-1/6"]) {
   try { parseShard(["--shard", bad]); } catch { threw = true; }
   check(`rejects invalid --shard value ${JSON.stringify(bad)}`, threw);
 }
+
+// Every declared heavy suite must still be a registered suite: a typo would silently do nothing and the split would
+// quietly go back to being alphabetical for that entry.
+const registered = new Set(SUITES.map((suite) => suite.name));
+for (const heavy of HEAVY_SUITES) {
+  check(`heavy suite ${heavy.name} is registered`, registered.has(heavy.name));
+}
+
+// The weights are a measurement with a date on them, and a stale measurement is how a list that was right in December
+// goes quietly wrong in March.
+const measuredAt = Date.parse(`${HEAVY_SUITES_MEASURED_AT}T00:00:00Z`);
+const ageDays = (Date.now() - measuredAt) / 86_400_000;
+check(
+  `the declared suite weights were measured within ${WEIGHTS_STALE_AFTER_DAYS} days (measured ${HEAVY_SUITES_MEASURED_AT}, ${Math.floor(ageDays)} days ago)`,
+  Number.isFinite(measuredAt) && ageDays <= WEIGHTS_STALE_AFTER_DAYS
+);
+check("the default suite weight is a positive number of seconds", DEFAULT_SUITE_SECONDS > 0);
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
