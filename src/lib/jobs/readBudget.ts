@@ -11,6 +11,6 @@ import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
  * 1500ms is about six times typical auth latency and two and a half times the slowest observed; the 200ms floor
  * stops a misconfigured env from making every read time out.
  */
-export function prepoolReadBudgetMs(cfEnv?: Record<string, any> | null): number {
+export function prepoolReadBudgetMs(cfEnv?: Record<string, any>): number {
   return Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_PREPOOL_BUDGET_MS", cfEnv) || "1500", 10) || 1500);
 }
