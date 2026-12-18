@@ -271,14 +271,6 @@ const CONFIG = {
  */
 const INITIAL_COUNTDOWN = offerCountdown(CONFIG.offerMinutes * 60_000);
 
-/**
- * True when the page was opened from Apply (?next=<job path>). That reader came here to pay, so the wheel stays
- * behind the "Try your luck" entry instead of covering the plans (owner, 14 Dec: applying to a job opens the
- * payment screen). The discount is still reachable; it just does not ambush the payment.
- */
-const arrivedToPay = () =>
-  typeof window !== "undefined" && Boolean(new URLSearchParams(window.location.search).get("next"));
-
 /* Signed-out fallback for the first payment: derived from the offer percent exactly as in the
    owner's HTML (round(799 x 0.6) = 479); signed-in amounts come from the server only. */
 const GUEST_FIRST_MONTH_INR = Math.round(CONFIG.monthly * (1 - CONFIG.offer / 100));
@@ -958,7 +950,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+      autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -995,10 +987,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             announce();
             startTimer(serverDeadline(o));
           }, 0);
-          // Already claimed: the bar shows the countdown and the drawer opens like every other visit - except on an
-          // Apply arrival, where it would cover the payment the reader came to finish (arrivedToPay, above). Try your
-          // luck still takes that reader back to the claim they already hold, so nothing is offered twice.
-          if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+          // Already claimed: the bar shows the countdown and the drawer opens like every other visit, an Apply arrival
+          // included. Owner, 18 Dec: applying to a job opens the payment screen WITH the offer, and the return
+          // destination rides in the URL untouched, so the reader still goes back to the job after paying. A checkout
+          // that is already open is the one thing the drawer stays behind - openChoice refuses while it is (14 Dec).
+          autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
           return;
         }
         if (o && o.status === "used") {
@@ -1013,14 +1006,14 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           showOfferState(o.status);
           // Lapsed without a payment. Same relay: "Anyone who has not paid with the offer stays eligible, and keeps
           // getting the drawer on every pricing visit" - with the promo path only, because this reader has already
-          // had their one spin. An Apply arrival is the one exception the gates make: there the drawer waits behind
-          // the entry rather than opening over the payment screen (owner, 18 Dec: not over a checkout already open).
+          // had their one spin. An Apply arrival is no longer an exception (owner, 18 Dec): the drawer opens, and a
+          // checkout already on screen still keeps it behind the entry through openChoice's own guard.
           announceEligible(false);
-          if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+          autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
           return;
         }
         announceEligible(true);
-        if (!arrivedToPay()) eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
+        eligibleAutoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs); // no offer yet: eligible
       })();
     };
 

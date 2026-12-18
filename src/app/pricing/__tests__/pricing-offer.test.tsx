@@ -170,10 +170,10 @@ describe("pricing offer + mobile per-day design", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
   });
 
-  it("does not auto-open on an Apply arrival, and the page's entry still reopens it", async () => {
-    // arrivedToPay (owner, 14 Dec): a reader who came from Apply is here to pay, so the drawer must not open over the
-    // plans. Owner, 18 Dec: that reader keeps the page's own "Try your luck" entry, so a dismissal is still
-    // recoverable without a reload - the drawer is reachable, it just does not ambush the payment.
+  it("auto-opens on an Apply arrival and keeps the destination the reader came to pay for", async () => {
+    // Owner, 18 Dec: applying to a job opens the payment screen WITH the offer. The old behaviour held the drawer back
+    // whenever the URL carried a destination (arrivedToPay, 14 Dec), which contradicted the confirmed scope. What must
+    // not change is the destination itself: the reader still goes back to the job after paying.
     window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3Dfx-1");
     act(() => root?.unmount());
     container.remove();
@@ -189,7 +189,9 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    // The destination survived the drawer opening: opening it must not strip the reader's way back.
+    expect(window.location.search).toContain("next=%2Fjobs%3Fid%3Dfx-1");
 
     const entry = container.querySelector('[data-testid="pricing-try-luck"]') as HTMLButtonElement | null;
     expect(entry).not.toBeNull();
