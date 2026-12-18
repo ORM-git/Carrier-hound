@@ -3147,6 +3147,8 @@ function JobsPageInner() {
     }
   };
 
+  // Which page the save happened on: /demo is the same component, so the pathname is the only honest source.
+  const saveSurface: "jobs" | "demo" = (demoPathname ?? "").startsWith("/demo") ? "demo" : "jobs";
   const handleSaveJob = async (job: LiveJob) => {
     if (!user) {
       toast.info("Please create a free account or sign in to like and track jobs.");
@@ -3164,6 +3166,10 @@ function JobsPageInner() {
         try {
           await removeApplicationFromTracker(job.id);
           setSavedJobIds((prev) => prev.filter((id) => id !== job.id));
+          // After the write resolved, never on the optimistic change: a save that failed is not a save. The branch is
+          // the answer to "was it saved before this click", and inFlightSaveRef above is what stops a double-click
+          // reporting two.
+          phCapture("job_unsaved", { jobId: job.id, surface: saveSurface, was_saved: true });
           toast.info(`Removed "${job.title}" from Liked Jobs.`);
         } catch {
           toast.error("Could not update saved job.");
@@ -3183,6 +3189,7 @@ function JobsPageInner() {
           stage: "saved",
         });
         setSavedJobIds((prev) => [...prev, job.id]);
+        phCapture("job_saved", { jobId: job.id, surface: saveSurface, was_saved: false });
         toast.success(`Liked "${job.title}"! Saved to your tracker.`);
       } catch {
         toast.error("Could not save job.");

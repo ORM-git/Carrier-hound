@@ -14,6 +14,8 @@ import { funnelMock as funnelSurface } from "@/lib/analytics/__tests__/funnelMoc
 export type Transport = (opts: any) => Promise<GetJobsResult>;
 
 export const h = {
+  /** Opt-in for the save path: the tracker write the page performs when a reader saves a job. */
+  allowTrackerWrites: false,
   /** The page's own auth listener, captured by supabaseClientMock so a test can fire it. */
   authCallback: null as null | ((event: string, session: any) => void),
   user: null as null | { id: string; email: string },
@@ -40,6 +42,10 @@ export const h = {
 };
 
 export function resetHarness() {
+  // The tracker write door is default-off, and a default that a reset does not restore is a door a test leaves open for
+  // the rest of the file: the mock then stops throwing, and the failure reads as a passing test. Closing it here scopes
+  // an opt-in to the test that opted in, by construction rather than by everyone remembering an afterEach.
+  h.allowTrackerWrites = false;
   h.user = null;
   h.isPro = false;
   h.proDefinitive = true;
@@ -91,8 +97,12 @@ export const trackerMock = async () => {
   return {
     ...actual,
     getTrackedApplications: async () => h.apps,
-    addApplicationToTracker: vi.fn(async () => {
-      throw new Error("FIXTURE: tracker writes are not allowed in tests");
+    // Writes stay blocked by default: a test that only reads must not be able to change the tracker by accident. A test
+    // that asserts what a SAVE reports sets h.allowTrackerWrites, which is the smallest door that lets the real handler
+    // run its own branch.
+    addApplicationToTracker: vi.fn(async (record: any) => {
+      if (!h.allowTrackerWrites) throw new Error("FIXTURE: tracker writes are not allowed in tests");
+      h.apps = [...(h.apps || []), { id: `tracked-${record?.jobId}`, jobId: record?.jobId, stage: record?.stage ?? "saved" }];
     }),
     removeApplicationFromTracker: vi.fn(),
     // The page's undo path: clear the applied mark by deleting the same record. Keep h.apps in step so a test can
