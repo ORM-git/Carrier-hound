@@ -18,7 +18,8 @@ import ts from "typescript";
 export interface RouterReplaceAllowlistEntry {
   file: string;
   expectedCount: number;
-  requiredSnippets: string[];
+  /** Each snippet must match EXACTLY this many call sites, so a navigation cannot be swapped for another. */
+  requiredSnippets: { snippet: string; count: number }[];
 }
 
 export interface RouterReplaceMatch {
@@ -40,7 +41,7 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   {
     file: "src/components/profile/MobileProfileSources.tsx",
     expectedCount: 2,
-    requiredSnippets: ['router.replace("/login?returnTo=/profile")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/profile")', count: 2 }],
   },
   // The sign-in branch (owner, 16 Dec 2026: a signed-in reader whose signup is not finished gets Sign up / View
   // demo). Every redirect replaces rather than push, so Back cannot return to a page that has just decided the reader
@@ -53,58 +54,65 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     // continue to the reader's own destination instead of asking them anything - the failed status read, the resolved
     // Jobs bypass, and the catch. Each is a replace for the same reason as the rest of this file: Back must not return
     // to a page that has just decided the reader belongs somewhere else.
+    // 18 Dec 2026: ten, not eight. The four go() calls are visible now that the scan follows the helper, and #2757
+    // added two navigations of its own - the deadline's fallback and the loop guard's login door. Lowering the number
+    // to match what a text scan could see would have blinded this guard to half the file; the number went up because
+    // the file really does navigate from more places.
     file: "src/app/start/page.tsx",
-    expectedCount: 8,
+    expectedCount: 10,
     requiredSnippets: [
-      "router.replace(`/login?returnTo=",
-      'router.replace("/settings?tab=privacy&state=deletion_pending")',
-      'router.replace("/jobs")',
-      "router.replace(`/onboarding?next=",
-      "router.replace(`/pricing?next=",
-      "router.replace(returnTo)",
+      { snippet: "router.replace(`/login?returnTo=", count: 2 },
+      { snippet: 'router.replace("/settings?tab=privacy&state=deletion_pending")', count: 1 },
+      { snippet: 'router.replace("/jobs")', count: 1 },
+      { snippet: "router.replace(`/onboarding?next=", count: 1 },
+      { snippet: "router.replace(`/pricing?next=", count: 1 },
+      { snippet: "router.replace(returnTo)", count: 4 },
     ],
   },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop
   {
     file: "src/app/admin/layout.tsx",
     expectedCount: 2,
-    requiredSnippets: ['router.replace("/")'],
+    requiredSnippets: [{ snippet: 'router.replace("/")', count: 2 }],
   },
   // Google-signup Terms gate (6 sites): leaving /auth/accept-terms (accepted, already accepted, or sent to /login) must not leave a Back-button trap on the gate page
   {
     file: "src/app/auth/accept-terms/page.tsx",
     expectedCount: 6,
     requiredSnippets: [
-      "router.replace(await resolvePostAuthDestination(supabase, userId, dest))",
-      "router.replace(onboardingRedirectFor(dest))",
-      'router.replace("/login")',
-      "router.replace(`/login?next=${encodeURIComponent(dest)}`)",
-      "router.replace(`/login?next=${encodeURIComponent(next)}`)",
+      { snippet: "router.replace(await resolvePostAuthDestination(supabase, userId, dest))", count: 1 },
+      { snippet: "router.replace(onboardingRedirectFor(dest))", count: 1 },
+      { snippet: 'router.replace("/login")', count: 2 },
+      { snippet: "router.replace(`/login?next=${encodeURIComponent(dest)}`)", count: 1 },
+      { snippet: "router.replace(`/login?next=${encodeURIComponent(next)}`)", count: 1 },
     ],
   },
   // PKCE/OAuth callback completion removes one-time `/auth/callback` token URL from browser history
   {
+    // 18 Dec 2026: the scan now follows a pass-through helper to its callers instead of stopping at the helper's own
+    // body, so this file's TWO navigations are both visible. It was allowlisted as one because only the body was seen -
+    // the guard was undercounting, not the file.
     file: "src/app/auth/callback/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ["router.replace(destination)"],
+    expectedCount: 2,
+    requiredSnippets: [{ snippet: "router.replace(destination)", count: 1 }, { snippet: "router.replace(startRedirectFor(next))", count: 1 }],
   },
   // Retired Dashboard: legacy /dashboard replaces itself with Jobs (no Back-button trap to a dead page)
   {
     file: "src/app/dashboard/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/jobs")'],
+    requiredSnippets: [{ snippet: 'router.replace("/jobs")', count: 1 }],
   },
   // Legacy `/job-detail` redirect shim replaces deprecated route with canonical `/jobs` URL
   {
     file: "src/app/job-detail/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ["router.replace(`/jobs${search}`)"],
+    requiredSnippets: [{ snippet: "router.replace(`/jobs${search}`)", count: 1 }],
   },
   // Legacy `/job-search/all` redirect shim replaces deprecated route with canonical `/jobs` URL
   {
     file: "src/app/job-search/all/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ["router.replace(target)"],
+    requiredSnippets: [{ snippet: "router.replace(target)", count: 1 }],
   },
   // State-only filter/reset URL sync (2 sites) on `/jobs`, plus the guest demo's own redirect: a reader who already
   // has a session and lands on /demo is moved to their own feed, and replace (not push) means Back does not drop them
@@ -113,8 +121,8 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     file: "src/app/jobs/page.tsx",
     expectedCount: 3,
     requiredSnippets: [
-      "router.replace(newUrl, { scroll: false })",
-      'router.replace("/jobs")',
+      { snippet: "router.replace(newUrl, { scroll: false })", count: 2 },
+      { snippet: 'router.replace("/jobs")', count: 1 },
     ],
   },
   // Already-authenticated auto-redirect and successful password sign-in on `/login` replace the login screen so Back does not revisit it
@@ -122,58 +130,58 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     file: "src/app/login/page.tsx",
     expectedCount: 2,
     // main renamed the auto-redirect target to `target`; the branch adds the post-sign-in callback replace
-    requiredSnippets: ["router.replace(target)", "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)"],
+    requiredSnippets: [{ snippet: "router.replace(target)", count: 1 }, { snippet: "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)", count: 1 }],
   },
   // Successful password reset replaces the one-time reset screen with the post-auth callback
   {
     file: "src/app/auth/reset-password/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/auth/callback?returnTo=%2Fjobs")'],
+    requiredSnippets: [{ snippet: 'router.replace("/auth/callback?returnTo=%2Fjobs")', count: 1 }],
   },
   // Unauthenticated mount guard (guest login) and completed-account auto-redirect on `/onboarding` replace protected URL
   {
     file: "src/app/onboarding/page.tsx",
     expectedCount: 2,
     requiredSnippets: [
-      "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)",
-      "router.replace(next)",
+      { snippet: "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)", count: 1 },
+      { snippet: "router.replace(next)", count: 1 },
     ],
   },
   // Unauthenticated mount guard on `/profile` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/profile/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/profile")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/profile")', count: 1 }],
   },
   // Unauthenticated mount guard on `/radar` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/radar/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/radar")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/radar")', count: 1 }],
   },
   // Unauthenticated mount guard on `/resume` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/resume/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/resume")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/resume")', count: 1 }],
   },
   // Unauthenticated mount guard on `/resume/manual` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/resume/manual/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/resume/manual")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/resume/manual")', count: 1 }],
   },
   // Unauthenticated mount guard on `/settings` replaces protected URL to prevent Back-button loop
   {
     file: "src/app/settings/page.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login?returnTo=/settings")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/settings")', count: 1 }],
   },
   // Already-authenticated auto-redirect on `/signup`, and signup with an immediate session (email confirmation off), replace /signup
   {
     file: "src/app/signup/page.tsx",
     expectedCount: 2,
-    requiredSnippets: ["router.replace(target)", "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)"],
+    requiredSnippets: [{ snippet: "router.replace(target)", count: 1 }, { snippet: "router.replace(`/auth/callback?returnTo=${encodeURIComponent(next)}`)", count: 1 }],
   },
   // Unauthenticated mount guard on `/tracker` replaces protected URL to prevent Back-button loop.
   // Owner, 17 Dec 2026: a paywall is replaced by the pricing page, so a reader we know is Free who opens /tracker is
@@ -183,19 +191,19 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   {
     file: "src/app/tracker/page.tsx",
     expectedCount: 2,
-    requiredSnippets: ['router.replace("/login?returnTo=/tracker")', "router.replace(`/pricing?next="],
+    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/tracker")', count: 1 }, { snippet: "router.replace(`/pricing?next=", count: 1 }],
   },
   // Post-sign-out exit in `UserMenu` replaces authenticated entry with `/` so Back stays signed out
   {
     file: "src/components/UserMenu.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/")'],
+    requiredSnippets: [{ snippet: 'router.replace("/")', count: 1 }],
   },
   // Cross-tab sign-out `storage` listener replaces stale authenticated view with `/login`
   {
     file: "src/components/shell/LoggedInAppShell.tsx",
     expectedCount: 1,
-    requiredSnippets: ['router.replace("/login")'],
+    requiredSnippets: [{ snippet: 'router.replace("/login")', count: 1 }],
   },
 ];
 
@@ -233,6 +241,51 @@ export function findRouterReplaceInSource(fileRelPath: string, content: string):
   const kind = fileRelPath.endsWith(".tsx") || fileRelPath.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(fileRelPath, content, ts.ScriptTarget.Latest, true, kind);
 
+  // A file may wrap its navigation in a local helper - `const go = (path) => router.replace(path)` - and then call it
+  // from the branches. Scanning only for `router.replace(` makes those calls invisible, and the guard's coverage
+  // silently halves: the count can be lowered to match and the build goes green while half the navigations in the file
+  // stop being reviewed. So the helper is resolved instead of ignored: a call to it is reported as the navigation it
+  // performs, and its own body is not counted twice.
+  const helperNames = new Set<string>();
+  const helperBodies = new Map<string, ts.Node>();
+  function collectHelpers(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const init = node.initializer;
+      const fn = ts.isArrowFunction(init) || ts.isFunctionExpression(init) ? init : null;
+      const body = fn ? fn.body : null;
+      // A pass-through helper takes ONE destination and navigates to it. A helper that takes more (a supabase client, a
+      // user id, a destination) is doing work of its own and its body already contains the router.replace the scan
+      // counts; treating its callers as navigations too would count each one twice and rewrite the snippet wrongly.
+      const singleDestination = fn !== null && fn.parameters.length === 1;
+      const oneReplace = body ? body.getText(sourceFile).split("router.replace(").length - 1 === 1 : false;
+      if (body && singleDestination && oneReplace) {
+        helperNames.add(node.name.text);
+        helperBodies.set(node.name.text, body);
+      }
+    }
+    ts.forEachChild(node, collectHelpers);
+  }
+  collectHelpers(sourceFile);
+  // An arrow that calls router.replace is only a helper if something calls it; otherwise it is just a navigation site
+  // and counting its callers would double-count nothing while hiding the site itself.
+  for (const name of Array.from(helperNames)) {
+    let called = false;
+    (function findCall(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) called = true;
+      ts.forEachChild(node, findCall);
+    })(sourceFile);
+    if (!called) {
+      helperNames.delete(name);
+      // Its body is a navigation site after all - keep it counted rather than skipped.
+      helperBodies.delete(name);
+    }
+  }
+
+  function report(node: ts.Node, text: string) {
+    const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    matches.push({ file: fileRelPath, line: line + 1, snippet: text.replace(/\s+/g, " ").trim() });
+  }
+
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const expr = node.expression;
@@ -241,14 +294,15 @@ export function findRouterReplaceInSource(fileRelPath: string, content: string):
         ts.isIdentifier(expr.expression) &&
         expr.expression.text === "router"
       ) {
-        const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        const normalized = node.getText(sourceFile).replace(/\s+/g, " ").trim();
-        matches.push({
-          file: fileRelPath,
-          line: line + 1,
-          snippet: normalized,
-        });
+        // The helper's own body is the indirection, not a navigation site; its callers are counted instead.
+        const insideHelper = Array.from(helperBodies.values()).some((b) => node.getStart(sourceFile) >= b.getStart(sourceFile) && node.getEnd() <= b.getEnd());
+        if (!insideHelper) report(node, node.getText(sourceFile));
       }
+    }
+    // A call to the local helper counts as the navigation it performs, written as the router.replace it resolves to so
+    // the allowlist's snippets keep matching without being rewritten.
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && helperNames.has(node.expression.text)) {
+      report(node, `router.replace(${node.arguments.map((a) => a.getText(sourceFile)).join(", ")})`);
     }
     ts.forEachChild(node, visit);
   }
@@ -305,14 +359,24 @@ export function validateRouterReplaceMatches(
       );
     }
 
+    const norm = (t: string) => t.replace(/\s+/g, " ");
     for (const m of fileMatches) {
-      const normalizedSnippet = m.snippet.replace(/\s+/g, " ");
-      const recognized = entry.requiredSnippets.some((req) =>
-        normalizedSnippet.includes(req.replace(/\s+/g, " "))
-      );
+      const normalizedSnippet = norm(m.snippet);
+      const recognized = entry.requiredSnippets.some((req) => normalizedSnippet.includes(norm(req.snippet)));
       if (!recognized) {
         violations.push(
           `Unrecognized router.replace( argument in ${file}:${m.line} -> ${m.snippet}`
+        );
+      }
+    }
+    // Every snippet must match EXACTLY its allowlisted count. Presence alone is not enough: without the count, one
+    // navigation can be deleted and another added with the same text, the file's total stays the same, every snippet
+    // still matches, and the guard reports nothing. That swap is the case this dimension exists for.
+    for (const req of entry.requiredSnippets) {
+      const found = fileMatches.filter((m) => norm(m.snippet).includes(norm(req.snippet))).length;
+      if (found !== req.count) {
+        violations.push(
+          `Snippet count drift in ${file}: "${req.snippet}" matched ${found} call site(s), allowlisted ${req.count}`
         );
       }
     }
@@ -442,6 +506,26 @@ function main() {
         (v) => v.includes("src/app/dashboard/page.tsx") && v.includes("Unexpected extra router.replace(")
       ),
       "Validator must reject unexpected additional router.replace( inside an allowlisted file"
+    );
+  });
+
+  // 6. A swap is the case the snippet counts exist for: delete one allowlisted navigation and add a different one, so
+  // the file's total is unchanged, every remaining snippet still matches, and only the per-snippet count can see it.
+  check("Validator rejects a swap that removes one navigation and adds another in the same file", () => {
+    const startFile = "src/app/start/page.tsx";
+    const startMatches = realMatches.filter((m) => m.file === startFile);
+    const removed = startMatches.find((m) => m.snippet.includes("router.replace(returnTo)"));
+    assert.ok(removed, "Fixture requires a router.replace(returnTo) site in the allowlisted /start page");
+    const swapped = [
+      ...realMatches.filter((m) => m !== removed),
+      // The replacement is a legitimate-looking navigation using a snippet that is ALREADY allowlisted for this file,
+      // so "unrecognized argument" cannot be what catches it - only the count can.
+      { file: startFile, line: removed!.line, snippet: 'router.replace("/jobs")' },
+    ];
+    const result = validateRouterReplaceMatches(swapped);
+    assert.ok(
+      result.violations.some((v) => v.includes(startFile) && v.includes("Snippet count drift")),
+      "Validator must reject a swap via the per-snippet count, not only via an unrecognized argument"
     );
   });
 
