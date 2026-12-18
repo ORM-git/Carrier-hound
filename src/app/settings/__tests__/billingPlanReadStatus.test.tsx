@@ -76,30 +76,52 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("Settings billing tab: a plan is only stated when the read answered", () => {
-  it("a failed subscription read shows neither the Free plan nor the upgrade CTA", async () => {
+  // Row 91 (17 Dec) changed the CTA half of these two cases, deliberately. Hiding the control on an unknown plan left
+  // this tab with no route to pricing at all, so a reader who wanted to pay was shown nothing while the read was slow.
+  // The plan statement still may not be made, which is what row 39 was about; the CTA is now visible and disabled, so
+  // it can neither claim a plan nor invite a second payment. Asserted on the disabled attribute and on a click that
+  // does not navigate, so re-gating it on planKnown turns these red.
+  it("a failed subscription read states no plan, and the upgrade CTA is present but inert", async () => {
     billing.readUserSubscription.mockResolvedValue({ subscription: null, status: "error" });
     // The old path: getUserSubscription() collapses a failure into null.
     billing.getUserSubscription.mockResolvedValue(null);
     await openBillingTab();
 
     expect(screen.queryByText("Free Plan")).toBeNull();
-    expect(screen.queryByText("Upgrade to Pro")).toBeNull();
     expect(screen.queryByText("Career Monke Free Tier")).toBeNull();
     expect(screen.getByText("Could not load your plan")).toBeTruthy();
     expect(screen.getByText("Plan unknown")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    const cta = screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement;
+    expect(cta.disabled).toBe(true);
   });
 
-  it("a slow subscription read shows neither the Free plan nor the upgrade CTA", async () => {
+  it("a slow subscription read states no plan, and the upgrade CTA is present but inert", async () => {
     billing.readUserSubscription.mockReturnValue(new Promise(() => {}));
     billing.getUserSubscription.mockReturnValue(new Promise(() => {}));
     await openBillingTab();
 
     expect(screen.queryByText("Free Plan")).toBeNull();
-    expect(screen.queryByText("Upgrade to Pro")).toBeNull();
     expect(screen.queryByText("Career Monke Free Tier")).toBeNull();
     expect(screen.getByText("Checking your plan")).toBeTruthy();
     expect(screen.getByText("Checking plan")).toBeTruthy();
+    const cta = screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement;
+    expect(cta.disabled).toBe(true);
+  });
+
+  it("the inert CTA becomes the real one when the read answers Free", async () => {
+    // The same control, in the same place, before and after the read: that is what makes this a loading state rather
+    // than a second surface. Disabled while the plan is unknown, enabled once it is known and not Pro.
+    let answer: (value: any) => void = () => {};
+    billing.readUserSubscription.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    await openBillingTab();
+
+    const before = screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement;
+    expect(before.disabled).toBe(true);
+
+    answer({ subscription: null, status: "ready" });
+    await waitFor(() => expect((screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByText("Free Plan")).toBeTruthy();
   });
 
   it("a genuinely free account still shows the Free plan and the upgrade CTA", async () => {

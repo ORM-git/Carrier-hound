@@ -736,11 +736,17 @@ function SettingsPageInner() {
                   </button>
                 )}
 
-                {planKnown && !isPro && (
+                {/* Row 91 (17 Dec): gated on planKnown, so a slow or failed plan read left this tab with no route to
+                    pricing at all - the only one was the top-bar pill. The control now renders for every account that is
+                    not known to be Pro, and while the plan is unknown it is disabled: visible, so the reader can see
+                    where paying lives, and inert, so it cannot read as a downgrade or invite a second payment (row 39).
+                    No copy, no element and no position is added; the disabled state is the design system's own. */}
+                {!isPro && (
                   <button
                     type="button"
                     onClick={() => router.push(`/pricing?next=${encodeURIComponent("/settings")}`)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer"
+                    disabled={!planKnown}
+                    className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition shadow-xs cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     Upgrade to Pro
                   </button>
