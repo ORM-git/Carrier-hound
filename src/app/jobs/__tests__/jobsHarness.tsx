@@ -14,6 +14,8 @@ import { funnelMock as funnelSurface } from "@/lib/analytics/__tests__/funnelMoc
 export type Transport = (opts: any) => Promise<GetJobsResult>;
 
 export const h = {
+  /** The page's own auth listener, captured by supabaseClientMock so a test can fire it. */
+  authCallback: null as null | ((event: string, session: any) => void),
   user: null as null | { id: string; email: string },
   isPro: false,
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
@@ -117,7 +119,13 @@ export const supabaseClientMock = () => ({
     auth: {
       getSession: async () => ({ data: { session: h.session }, error: null }),
       getUser: async () => ({ data: { user: null }, error: null }),
-      onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+      // Captured so a test can deliver the event auth really delivers when a session appears after the first paint.
+      // The page re-reads getAuthUser() on it (jobs/page.tsx:1500), which is the mid-render user-id change the
+      // search_performed dedupe has to survive.
+      onAuthStateChange: (cb: (event: string, session: any) => void) => {
+        h.authCallback = cb;
+        return { data: { subscription: { unsubscribe() {} } } };
+      },
     },
     from: () => {
       throw new Error("FIXTURE: no database access from the jobs page tests");

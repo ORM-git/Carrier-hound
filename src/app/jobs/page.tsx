@@ -753,6 +753,29 @@ function JobsPageInner() {
   // /demo and a client-side arrival from /signup, /start or any in-app link have to enter demo mode the same way; the
   // capture above only ever protects the arrival's own params from the filter-sync rewrite.
   const demoPathname = usePathname();
+  // Owner, 18 Dec: search_performed. The debounced value and the count are the two facts a search has, and they only
+  // exist together once a response has landed - which is why this keys on both instead of firing from the debounce (no
+  // count yet) or from the three setTotalCount paths (three copies of one event). Once per query+sort+surface: the ref
+  // holds the last one fired so a re-render cannot repeat it, and $insert_id makes a replay harmless even across a
+  // remount. Nothing here reads or changes what the page shows.
+  const lastSearchEventRef = useRef<string | null>(null);
+  useEffect(() => {
+    const query = debouncedSearch.trim();
+    if (!query || totalCount === null) return;
+    const surface = (demoPathname ?? "").startsWith("/demo") ? "demo" : "jobs";
+    const fired = `${query}\u0000${sortBy}\u0000${surface}`;
+    if (lastSearchEventRef.current === fired) return;
+    lastSearchEventRef.current = fired;
+    phCapture("search_performed", {
+      query,
+      query_length: query.length,
+      result_count: totalCount,
+      has_results: totalCount > 0,
+      surface,
+      sort: sortBy,
+      $insert_id: `search:${user?.id ?? "anon"}:${query}:${totalCount}`,
+    });
+  }, [debouncedSearch, totalCount, sortBy, demoPathname, user?.id]);
   const demoFirstCommitRef = useRef(true);
   useEffect(() => {
     const { demo: onDemoRoute, entry } = resolveDemoArrival({
