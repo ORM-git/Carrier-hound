@@ -155,6 +155,9 @@ describe("a windowed search cut short by its budget", () => {
     const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // The budget ran out with nothing in hand, so the ladder never ran: no x-cm-ladder. That absence is the other
+    // half of the distinction, and it is what makes the header worth having.
+    expect(res.headers.get("x-cm-ladder")).toBeNull();
     const body = await res.json();
     expect(body.degraded).toBe(true);
     expect(body.jobs).toEqual([]);

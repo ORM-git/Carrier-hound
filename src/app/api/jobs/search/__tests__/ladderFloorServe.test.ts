@@ -162,6 +162,8 @@ describe("a first window that times out with nothing in hand still gets one narr
     // It says what it is: a page from a narrower time slice, not the whole feed.
     expect(body.partial).toBe(true);
     expect(body.partialReason).toBe("budget");
+    // The success side of the same branch is already named by the partial header; the ladder header belongs to the 503.
+    expect(res.headers.get("x-cm-ladder")).toBeNull();
     expect(body.windowed).toBe(true);
     expect(body.windowDays).toBe(30);
     expect(res.headers.get("x-cm-windowed")).toBe("30");
@@ -180,9 +182,14 @@ describe("a first window that times out with nothing in hand still gets one narr
   it("stays the honest 503 when the narrowed window has nothing either", async () => {
     // A short page with no rows on it reads as "no jobs", which is worse than saying the search could not be answered.
     state.narrowedRows = 0;
-    const res = await GET(new Request(URL_NASHIK));
+    const res = await GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } }));
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // The branch says so, in a header and in the debug trace: without these, "the ladder ran and found nothing" and
+    // "the ladder never ran" are the same 503 to a reader and to every monitor.
+    expect(res.headers.get("x-cm-ladder")).toBe("empty");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_attempt");
+    expect(res.headers.get("x-cm-timing")).toContain("ladder_empty");
     const body = await res.json();
     expect(body.degraded).toBe(true);
     expect(body.jobs).toEqual([]);
@@ -201,6 +208,8 @@ describe("a first window that times out with nothing in hand still gets one narr
 
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    // A floor that expires is the same branch: the attempt ran, the read was abandoned, nothing came back.
+    expect(res.headers.get("x-cm-ladder")).toBe("empty");
     // It waited the floor, and answered at it rather than when the slow read finally came back.
     expect(elapsed).toBeGreaterThan(1300);
     expect(elapsed).toBeLessThan(2400);
