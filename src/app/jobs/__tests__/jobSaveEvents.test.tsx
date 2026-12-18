@@ -42,6 +42,19 @@ afterEach(() => {
   window.history.replaceState(null, "", "/jobs");
 });
 
+it("a reset closes the tracker write door a test opened, so an opt-in cannot leak into the next test", async () => {
+  // A default-off door that a reset does not close stays open for the rest of the file, and the way it fails is a mock
+  // that stops throwing - a failure that looks like a passing test. Opting in is scoped to the test that opts in.
+  const { addApplicationToTracker } = await import("@/lib/tracker/storage");
+  h.allowTrackerWrites = true;
+  await addApplicationToTracker({ jobId: "door-open" } as any);
+  expect((h.apps || []).some((a: any) => a.jobId === "door-open")).toBe(true);
+
+  resetHarness();
+  expect(h.allowTrackerWrites).toBe(false);
+  await expect(addApplicationToTracker({ jobId: "door-closed" } as any)).rejects.toThrow(/not allowed in tests/);
+});
+
 /** The save control on the first card, found by its label rather than its position. */
 async function saveFirstCard() {
   render(<JobsPage />);

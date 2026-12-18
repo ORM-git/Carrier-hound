@@ -42,6 +42,10 @@ export const h = {
 };
 
 export function resetHarness() {
+  // The tracker write door is default-off, and a default that a reset does not restore is a door a test leaves open for
+  // the rest of the file: the mock then stops throwing, and the failure reads as a passing test. Closing it here scopes
+  // an opt-in to the test that opted in, by construction rather than by everyone remembering an afterEach.
+  h.allowTrackerWrites = false;
   h.user = null;
   h.isPro = false;
   h.proDefinitive = true;
