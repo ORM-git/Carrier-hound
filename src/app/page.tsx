@@ -9,7 +9,7 @@
 // (owner, 5 Dec 2026, new tab + noopener); founder mail -> support@careermonke.com (owner call, 12 Nov 2026).
 import { VIEW_JOBS_AUTH_HREF } from "@/lib/landing/viewJobsHref";
 import { useViewJobsHref } from "@/lib/landing/useViewJobsHref";
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import "@/styles/sora-local.css";
 import "@/styles/careermonke-landing-v2.css";
 import CmJobHub from "@/components/landing/CmJobHub";
@@ -18,6 +18,18 @@ import { initCareerMonkeLandingV2 } from "@/components/landing/careermonke-landi
 export default function HomePage() {
   const viewJobsHref = useViewJobsHref(VIEW_JOBS_AUTH_HREF);
   useEffect(() => initCareerMonkeLandingV2(), []);
+  // The session module is imported DYNAMICALLY, inside the effect: a static import pulled it and the Supabase client into
+  // the landing route's first-load bundle (962,896 bytes against an 840,000 budget). This fetches it after paint, so the
+  // first-load bundle is untouched. null means "not answered yet", which is the state that renders no link at all.
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    import("@/lib/auth/session")
+      .then((session) => session.getAuthUser())
+      .then((u) => { if (!cancelled) setSignedIn(Boolean(u)); })
+      .catch(() => { if (!cancelled) setSignedIn(false); });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     // Owner globe (his HTML): cobe is bundled inside this static module, no npm dependency or CDN.
     let stop: (() => void) | undefined;
@@ -68,7 +80,14 @@ export default function HomePage() {
 <div className="wrap nav-in">
 <a className="logo" href="/" aria-label="Career Monke home"><svg viewBox="0 0 1600 342" aria-hidden="true"><use href="#cm-logo" /></svg></a>
 <a className="nav-link" href="/pricing">Pricing</a>
-<a className="nav-btn" href="/login">Sign in</a>
+{/* The one control that has to know the session (owner, 18 Dec: a signed-in reader was told "Sign in" and sent to a
+    login they did not need). It renders NOTHING until the answer arrives - a flash of "Sign in" for a signed-in reader
+    is the same bug, faster - and the slot's width is reserved in CSS so the Pricing link cannot move when it fills. */}
+<span className="nav-auth">
+{signedIn === null ? null : signedIn
+  ? <a className="nav-btn" href="/jobs">Open app</a>
+  : <a className="nav-btn" href="/login">Sign in</a>}
+</span>
 </div>
 </header>
 
