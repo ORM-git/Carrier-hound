@@ -67,29 +67,37 @@ describe("/tracker header and a plan it has not read", () => {
     expect(plans.every((p) => p === "unknown")).toBe(true);
   });
 
-  it("clears the skeleton even when the billing read never answers", async () => {
+  // Main, 19 Dec 2026: "Hold the skeleton until the plan answers, but with a hard bound, and when the bound expires
+  // treat the plan as unknown-but-paywalled... On a revenue surface the default has to be closed." So the skeleton is
+  // held, and the exit when the bound runs out is the paywall - never the board, which would give Pro away to anyone
+  // whose billing read is slow. These three replace the tests that pinned the old "could not confirm your plan" panel,
+  // which is the shape a cold first visit actually saw instead of the paywall.
+  it("holds the skeleton while the plan is still being read", async () => {
     h.hang = true;
     render(<TrackerPage />);
 
-    await screen.findByTestId("tracker-plan-retry");
+    await screen.findByText("TRACKER", { exact: false }).catch(() => null);
+    expect(document.querySelectorAll(".animate-pulse").length).toBeGreaterThan(0);
+    expect(h.replace).not.toHaveBeenCalled();
+  });
+
+  it("fails closed to the paywall when the billing read never answers", async () => {
+    h.hang = true;
+    render(<TrackerPage />);
+
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Ftracker"), { timeout: 6000 });
     expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
     expect(screen.queryByTestId("pro-lock")).toBeNull();
   });
 
-  it("says it could not confirm the plan instead of holding a skeleton that never fills", async () => {
+  it("pays an unknown plan through rather than painting the board", async () => {
     h.pro = { isPro: false, isDefinitive: false, isLoading: true };
     render(<TrackerPage />);
 
-    await screen.findByTestId("tracker-plan-retry");
-    expect(document.querySelectorAll(".animate-pulse").length).toBe(0);
-  });
-
-  it("paints no upgrade promo while the plan is unknown, and no lock either", async () => {
-    h.pro = { isPro: false, isDefinitive: false, isLoading: true };
-    render(<TrackerPage />);
-
-    await screen.findByTestId("tracker-plan-retry");
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Ftracker"), { timeout: 6000 });
     expect(screen.queryByTestId("pro-lock")).toBeNull();
+    // The board's own furniture must not be on screen: an unknown plan is not a licence to show Pro content.
+    expect(screen.queryByTestId("tracker-plan-retry")).toBeNull();
   });
 
   // Owner, 17 Dec 2026: a paywall is replaced by the pricing page. A reader we know is Free is sent there, with the
