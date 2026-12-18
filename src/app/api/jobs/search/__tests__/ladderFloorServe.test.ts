@@ -3,7 +3,7 @@
 // statement timeout with nothing accumulated, and the narrowed posted_at ladder was the only read that could still
 // answer it - but it gave up the moment the search budget was spent. These tests pin the two halves: the narrowed
 // window's rows are served as a partial page, and a narrowed window that returns nothing stays the honest 503.
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_RESPONSE_DEADLINE_MS,
   SEARCH_LADDER_FLOOR_MS,
@@ -12,7 +12,7 @@ import {
   resolveWindowedBudgetMs,
 } from "@/lib/api/responseDeadline";
 
-const state = vi.hoisted(() => ({ calls: 0, narrowedRows: 0, narrowedDelayMs: 80, firstDelayMs: 1200 }));
+const state = vi.hoisted(() => ({ calls: 0, narrowedRows: 0, narrowedDelayMs: 80, firstDelayMs: 1200, firstError: "statement" as "statement" | "budget" }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@supabase/supabase-js", () => {
@@ -56,8 +56,11 @@ vi.mock("@supabase/supabase-js", () => {
           // The first window runs past the search budget and then hits the statement timeout with nothing in hand.
           // The narrowed posted_at window is the next read, and what it returns is the variable under test.
           if (state.calls === 1) {
-            // The first window spends the budget and then times out.
-            return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: statementTimeout }), state.firstDelayMs)).then(res);
+            // The first window spends the budget and then answers with an error. Which error is the variable: a
+            // statement timeout (57014) is the case this file was written for, and a budget abort is the case a
+            // reader actually hit at 4.3s on 18 Dec - the route's own AbortSignal, not Postgres.
+            const err = state.firstError === "statement" ? statementTimeout : { name: "AbortError", message: "The operation was aborted", code: "ABORT_ERR" };
+            return new Promise((resolve) => setTimeout(() => resolve({ data: null, count: null, error: err }), state.firstDelayMs)).then(res);
           }
           // Call two is the ladder's narrowed read, not the estimated-count retry: that retry re-runs the same scan for
           // a count a cut page never reports, so the route now skips it once the scan's budget is spent (18 Dec), which
@@ -140,6 +143,7 @@ beforeEach(() => {
   state.narrowedRows = 0;
   state.narrowedDelayMs = 80;
   state.firstDelayMs = 1200;
+  state.firstError = "statement";
 });
 afterAll(() => {
   delete process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS;
@@ -221,4 +225,42 @@ describe("the floor fits inside the reserve the windowed budget holds back", () 
     // If the floor ever grows past what is held back, this fails here instead of throwing the rows away at 6.6s.
     expect(SEARCH_LADDER_FLOOR_MS + SEARCH_SEND_RESERVE_MS).toBeLessThanOrEqual(SEARCH_WINDOWED_RESERVE_MS);
   });
+});
+
+describe("a first window cut by this route's own budget", () => {
+  afterEach(() => { process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "2600"; });
+  it("enters the ladder and serves the narrowed window's rows instead of the empty 503", async () => {
+    // 18 Dec, live: the reader's first window was cut by our AbortSignal at 4,300ms - the trace reads issued at 246,
+    // resolved 4055, total 4301, i.e. the budget expiry to the millisecond - and the answer was a 503 with an empty
+    // list while 1,500ms of the request's own budget sat reserved for a ladder read the route refused to attempt on a
+    // first window. This is that read, now attempted.
+    // A deadline long enough that the budget is derived rather than clamped (4,000 - 2,200 = 1,800), which is the
+    // condition that earns the ladder: the reserve was actually held back. A real abort rejects at the budget instant,
+    // so the first read settles at 1,800 with the full reserve still ahead of it.
+    process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "4000";
+    state.firstError = "budget";
+    state.firstDelayMs = 1800;
+    state.narrowedRows = 25;
+    const res = await GET(new Request(URL_NASHIK));
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.jobs.length).toBe(25);
+    expect(body.partial).toBe(true);
+    expect(body.nextCursor).toBeTruthy();
+    expect(res.headers.get("x-cm-degraded")).toBeNull();
+    expect(body.degraded).toBeUndefined();
+  }, 20000);
+
+  it("still answers the honest 503 when the narrowed read comes back empty", async () => {
+    process.env.JOBS_SEARCH_RESPONSE_DEADLINE_MS = "4000";
+    state.firstError = "budget";
+    state.firstDelayMs = 1800;
+    state.narrowedRows = 0;
+    const res = await GET(new Request(URL_NASHIK));
+    const body = await res.json();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    expect(body.jobs).toEqual([]);
+  }, 20000);
 });
