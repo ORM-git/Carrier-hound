@@ -283,6 +283,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     expectedHeaderSnippet: '"Cache-Control": "no-store"',
     needsRemediation: false,
   },
+  "src/app/api/billing/promo/redeem/route.ts": {
+    filePath: "src/app/api/billing/promo/redeem/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: '"Cache-Control": "no-store"',
+    needsRemediation: false,
+  },
   "src/app/api/admin/runtime-controls/route.ts": {
     filePath: "src/app/api/admin/runtime-controls/route.ts",
     authRequirement: "Admin Auth (Bearer)",

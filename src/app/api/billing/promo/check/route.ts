@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { resolveOrderPricing } from "@/lib/billing/quota";
 import { validatePromoForOrder } from "@/lib/billing/promoCodes";
-import { discountedPaise } from "@/lib/billing/offers";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimitStrict } from "@/lib/api/sharedRateLimit";
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
@@ -78,7 +77,9 @@ async function handle(req: Request) {
       return fail(check.status, check.code, "This promo code cannot be applied");
     }
     return NextResponse.json(
-      { ok: true, percent: check.percent, plan: pricing.code, regularPaise: check.regularPaise, discountedPaise: discountedPaise(check.regularPaise, check.percent) },
+      // The validator already priced the code. Recomputing it here would run a 100% full grant through the
+      // discount arithmetic, which refuses that percent by design, and the pricing page would never see its 100 branch.
+      { ok: true, percent: check.percent, plan: pricing.code, regularPaise: check.regularPaise, discountedPaise: check.amountPaise },
       { status: 200, headers: HEADERS }
     );
   } catch (err: any) {
