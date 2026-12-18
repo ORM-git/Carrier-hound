@@ -119,7 +119,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number | null; rowsCacheMs?: number | null; rowsCacheHit?: boolean }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -151,6 +151,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
+      // A Supabase RPC round trip on every request, inside `serialized` and outside `db`. It has a name now so a fixed
+      // per-request cost can be told apart from the scan (18 Dec: a query that matched nothing still took 1125ms).
+      const stopRateLimit = startTiming();
       const ipLimit = await checkSharedRateLimit(
         `search:ip:${clientIp}`,
         FEED_RATE_LIMIT.maxRequests,
@@ -163,6 +166,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             FEED_RATE_LIMIT.windowSeconds * 1000
           )
       );
+      dbTiming.rateLimitMs = stopRateLimit();
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -1225,10 +1229,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A session page serves its own frozen ids: it neither reads nor writes the shared rows cache (its rows are not the keyset page for this query).
     // The shared rows cache holds rows fetched by whoever filled it, and those rows may carry no `skills` column, so
     // an exclusion could not be applied to them. A request with exclusions neither reads nor writes it.
+    // The shared rows cache read, timed and named: a page served from it runs no scan, so without this mark its cost
+    // sat in `serialized` with nothing to say it was a cache read rather than the query it replaced (18 Dec).
+    const rowsCacheReadStart = sessionServed !== null || needsSkillsForExclusion ? null : Date.now();
     const rowsCache = sessionServed !== null || needsSkillsForExclusion ? { hit: null, store: async () => {} } as Awaited<ReturnType<typeof signedInRowsCache>> : await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
       tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
       eligibilityActive: isEligibilityFilterActive,
     });
+    if (rowsCacheReadStart !== null) {
+      dbTiming.rowsCacheMs = Date.now() - rowsCacheReadStart;
+      dbTiming.rowsCacheHit = Boolean(rowsCache.hit);
+    }
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -1586,7 +1597,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
-        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        // Counted like every other list query. Without this the plain scan returned the builder un-wrapped, so the
+        // request that did the most database work reported `db;dur=0` - measured live 18 Dec: a page of rows in 1.7s
+        // with db 0, and a query that matched nothing in 1.1s with db 0. The mark was not lying about the database; it
+        // was never told about the scan.
+        if (!idFirstPage) return withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter));
         const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
@@ -2640,7 +2655,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0 };
+  const timing: { dbMs: number; rateLimitMs?: number | null; rowsCacheMs?: number | null; rowsCacheHit?: boolean } = { dbMs: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -2689,6 +2704,10 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   }
   const res = outcome.res;
   appendServerTiming(res, "db", timing.dbMs);
+  // Both of these happen before the scan and outside it: the limiter on every request, the cache read whenever the
+  // rows come from the shared cache instead of a query. Named separately so `db;dur=0` stops being read as "cheap".
+  if (timing.rateLimitMs !== null && timing.rateLimitMs !== undefined) appendServerTiming(res, "ratelimit", timing.rateLimitMs);
+  if (timing.rowsCacheMs !== null && timing.rowsCacheMs !== undefined) appendServerTiming(res, "rowscache", timing.rowsCacheMs, timing.rowsCacheHit ? "hit" : "miss");
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);
