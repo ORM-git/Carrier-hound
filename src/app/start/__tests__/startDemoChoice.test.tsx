@@ -32,8 +32,11 @@ void React;
 import { DEMO_SEEN_KEY } from "@/lib/demo/demoFunnel";
 import { JUST_SIGNED_UP_KEY } from "@/lib/auth/justSignedUp";
 
-const PRICING_HREF = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs";
-const ONBOARDING_HREF = "/onboarding?next=%2Fjobs";
+const PRICING_HREF = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fsettings";
+// The path a brand-new signup takes when their destination is Jobs. Pinned separately because the Jobs bypass must
+// never swallow it: that is the conversion path, not a popup.
+const PRICING_HREF_FOR_JOBS = "/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs";
+const ONBOARDING_HREF = "/onboarding?next=%2Fsettings";
 
 beforeEach(() => {
   nav.replace.mockClear();
@@ -42,7 +45,8 @@ beforeEach(() => {
   account.token = "token";
   window.localStorage.clear();
   window.sessionStorage.clear();
-  window.history.replaceState({}, "", "/start?next=%2Fjobs");
+  // A destination that is NOT the Jobs path: the chooser is what these cases are about, and Jobs no longer shows it.
+  window.history.replaceState({}, "", "/start?next=%2Fsettings");
   globalThis.fetch = (async () => ({ ok: true, status: 200, json: async () => ({ onboardingCompleted: false }) })) as unknown as typeof fetch;
 });
 
@@ -74,6 +78,36 @@ describe("the sign-in branch after the demo", () => {
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
 
+  it("does not show the chooser to a signed-in reader whose destination is Jobs", async () => {
+    // Owner, 18 Dec 2026: a signed-in visitor who lands on Jobs goes straight to the feed. The chooser, both options
+    // and every other destination are untouched; this is the one path where it does not appear.
+    window.history.replaceState({}, "", "/start?next=%2Fjobs");
+    render(<StartPage />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs"));
+    expect(screen.queryByTestId("start-signup")).toBeNull();
+    expect(screen.queryByTestId("start-demo")).toBeNull();
+    expect(screen.queryByText("How do you want to start?")).toBeNull();
+  });
+
+  it("does not show the chooser for a job page under Jobs either", async () => {
+    // The bypass is the Jobs path, and a job under it is part of that path.
+    window.history.replaceState({}, "", "/start?next=%2Fjobs%2Fabc123");
+    render(<StartPage />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/jobs/abc123"));
+    expect(screen.queryByTestId("start-signup")).toBeNull();
+  });
+
+  it("still sends a brand-new signup heading for Jobs through pricing and onboarding", async () => {
+    // The ordering that matters: the Jobs bypass must not run before this branch. A reader who just finished signup
+    // and is on their way to Jobs goes pricing -> onboarding -> Jobs, unpaid and un-onboarded only until they get
+    // there. Removing the ordering (bypass placed before the marker check) fails exactly this case.
+    window.history.replaceState({}, "", "/start?next=%2Fjobs");
+    window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
+    render(<StartPage />);
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith(PRICING_HREF_FOR_JOBS));
+    expect(nav.replace).not.toHaveBeenCalledWith("/jobs");
+  });
+
   it("continues a reader who just finished signup at the callback, and consumes the marker", async () => {
     window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
     render(<StartPage />);
@@ -103,7 +137,7 @@ describe("the sign-in branch after the demo", () => {
   it("still sends a reader with no session to the login door, carrying where they were going", async () => {
     account.token = null;
     render(<StartPage />);
-    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/login?returnTo=%2Fjobs"));
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/login?returnTo=%2Fsettings"));
   });
 
   it("still sends an account with a deletion pending to the privacy settings, not to the chooser", async () => {

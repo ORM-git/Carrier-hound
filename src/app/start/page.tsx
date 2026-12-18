@@ -26,6 +26,17 @@ import AppLoadScreen from "@/components/auth/AppLoadScreen";
 
 type Phase = "checking" | "choose" | "complete";
 
+/**
+ * True when the reader is on their way to the Jobs path - the feed itself or a job under it.
+ *
+ * Owner, 18 Dec 2026: this chooser is not for that reader. A signed-in visitor who lands on Jobs goes straight to the
+ * feed; the chooser stays exactly as it is for every other destination, which is why this is a check on the path and
+ * not a change to the page.
+ */
+function isJobsPath(path: string): boolean {
+  return path === "/jobs" || path.startsWith("/jobs?") || path.startsWith("/jobs/");
+}
+
 /** A same-site absolute path, validated the way every other return path in the app validates one. */
 function safeReturnPath(raw: string | null): string {
   const requested = raw || "";
@@ -60,8 +71,17 @@ export default function StartPage() {
         }
         const res = await fetch("/api/account/status", { headers: { Authorization: `Bearer ${token}` } });
         if (!res.ok) {
-          // A read that failed is not evidence about the reader: show the choice rather than deciding for them.
-          if (!cancelled) setPhase("choose");
+          // A read that failed is not evidence about the reader: show the choice rather than deciding for them - except
+          // on the Jobs path, where the chooser is not shown at all. There the feed's own gate decides, which is the
+          // same gate a reader who never passed through this page meets.
+          if (!cancelled) {
+            if (isJobsPath(returnTo)) {
+              setPhase("complete");
+              router.replace(returnTo);
+            } else {
+              setPhase("choose");
+            }
+          }
           return;
         }
         const status = await res.json();
@@ -98,9 +118,25 @@ export default function StartPage() {
           router.replace(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
           return;
         }
+        // Owner, 18 Dec 2026: a signed-in reader heading for Jobs does not get the chooser - but only once their
+        // funnel is settled. This sits AFTER the just-signed-up branch on purpose: a brand-new signup whose
+        // destination is Jobs still goes pricing, then onboarding, then Jobs. Putting it earlier sent that reader
+        // straight to the feed, unpaid and un-onboarded, which is the conversion path rather than a popup.
+        if (isJobsPath(returnTo)) {
+          setPhase("complete");
+          router.replace(returnTo);
+          return;
+        }
         setPhase("choose");
       } catch {
-        if (!cancelled) setPhase("choose");
+        if (!cancelled) {
+          if (isJobsPath(returnTo)) {
+            setPhase("complete");
+            router.replace(returnTo);
+          } else {
+            setPhase("choose");
+          }
+        }
       }
     })();
     return () => {
