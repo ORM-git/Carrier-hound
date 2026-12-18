@@ -49,7 +49,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
-import { orderByExactCategory, resolvedCategoryKey, splitByExactCategory } from "@/lib/jobs/exactCategory";
+import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { computeDetailRequirementChecks } from "@/lib/matcher/detailRequirementChecks";
@@ -73,7 +73,7 @@ import {
   parseExperienceLevels,
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
-import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { categoryPickLabel } from "@/lib/jobs/jobFunctions";
 import { reportClientError } from "@/components/monitoring/GlobalErrorReporter";
 import { reportNonDeadlineDegradedAnswer } from "@/app/jobs/degradedServeReport";
 import {
@@ -2837,8 +2837,9 @@ function JobsPageInner() {
   const categoryBoundaryLabel = useMemo(
     // The label names the same category the split used: a URL carrying a display slug ("marketing-and-growth") would
     // otherwise label the boundary with that slug instead of the chip's words.
-    // jobFunctionLabel already guards against a non-string or a prototype key coming back as a React child.
-    () => jobFunctionLabel(resolvedCategoryKey(selectedCategory)),
+    // categoryPickLabel goes through jobFunctionLabel, which guards against a non-string or a prototype key coming
+    // back as a React child, and then falls back to the taxonomy's name before the raw value.
+    () => categoryPickLabel(selectedCategory),
     [selectedCategory],
   );
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
@@ -3551,7 +3552,7 @@ function JobsPageInner() {
     { label: "Search", value: search.trim() },
     { label: "Country", value: selectedCountryCode },
     { label: "Location", value: selectedLocation },
-    { label: "Category", value: jobFunctionLabel(resolvedCategoryKey(selectedCategory)) },
+    { label: "Category", value: categoryPickLabel(selectedCategory) },
     { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
     { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },

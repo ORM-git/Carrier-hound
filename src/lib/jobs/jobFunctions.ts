@@ -11,6 +11,7 @@
  * UNMAPPED_JOB_FUNCTION_GROUPS and deliberately not rendered.
  */
 import { ONBOARDING_CATEGORIES } from "@/data/onboardingCategories";
+import { categoryDisplayName, resolveCategorySlug } from "@/lib/taxonomy";
 
 /** Subgroup name -> job `category` id the search API resolves. */
 const SUBGROUP_FILTER_VALUE: Record<string, string> = {
@@ -179,6 +180,34 @@ export function jobFunctionLabel(value: string): string {
   // a string ever comes back.
   if (typeof value !== "string" || !value) return "";
   return Object.prototype.hasOwnProperty.call(JOB_FUNCTION_VALUE_LABELS, value) ? JOB_FUNCTION_VALUE_LABELS[value] : value;
+}
+
+/**
+ * The words a category pick wears, in the order that keeps the reader's own statement first.
+ *
+ * A pick can arrive as the picker's value ("ai"), as an alias ("ml"), as a canonical slug ("ai-ml") or as the chip's
+ * slugified display name ("marketing-and-growth"), and the surfaces that label it used to resolve it to the canonical
+ * slug and then look that up in the picker's map - which does not carry 24 of the 25 canonical slugs. The strip then
+ * read "Category ai-ml" while the same page read "AI & Machine Learning" in Suggested Searches (owner's row 95, 17 Dec;
+ * the same class as row 74, which was closed by adding one value to the map by hand).
+ *
+ * So: the picker's wording for the value it submits, then the picker's wording for the canonical it resolves to, then
+ * the taxonomy's own name, then the value as given. Every step only ever replaces a raw slug, so a value that already
+ * has a label keeps it.
+ */
+export function categoryPickLabel(value: string | null | undefined): string {
+  const raw = typeof value === "string" ? value.trim() : "";
+  if (!raw) return "";
+  const own = jobFunctionLabel(raw);
+  if (own !== raw) return own;
+  const canonical = resolveCategorySlug(raw);
+  if (canonical) {
+    const canonicalLabel = jobFunctionLabel(canonical);
+    if (canonicalLabel && canonicalLabel !== canonical) return canonicalLabel;
+    const name = categoryDisplayName(canonical);
+    if (name) return name;
+  }
+  return raw;
 }
 
 /** Every value the picker can submit (for selected-state matching in simple lists). */
