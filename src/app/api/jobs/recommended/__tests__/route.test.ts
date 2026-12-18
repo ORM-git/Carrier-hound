@@ -3472,6 +3472,63 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     }
   });
 
+  it("matches the legacy guest country pool and page with adaptive equality reads", async () => {
+    const make = (i: number, code = "US", job_type = "full-time") => mk(`slice-${String(i).padStart(5, "0")}`, `Engineer ${i}`, {
+      country_code: code, job_type, location: "San Francisco, California", country: "United States",
+      posted_at: "2026-12-01T00:00:00.000Z",
+    });
+    const corpus = [...Array.from({ length: 1100 }, (_, i) => make(i + 100)), make(1, "XX", "full_time"), make(2, "US", "full_time")];
+    state.tables.jobs = state.tables.jobs_public = corpus;
+    const url = "http://localhost/api/jobs/recommended?location=San%20Francisco&country=US&jobType=full-time&pageSize=25";
+    vi.stubEnv("CM_COUNTRY_EQUALITY_ONLY", "true");
+    try {
+      const baselineStart = state.queries.length;
+      const legacy = await recommendedRoute(new Request(url));
+      const legacyBody = await legacy.json();
+      const original = state.queries.slice(baselineStart).find((q) => q.ids.length === 1000);
+      expect(original?.ids).toHaveLength(1000);
+      vi.stubEnv("RECOMMENDED_COUNTRY_POOL_SLICES", "1");
+      const start = state.queries.length;
+      const sliced = await recommendedRoute(new Request(url));
+      const slicedBody = await sliced.json();
+      expect(sliced.status).toBe(200);
+      expect(slicedBody.jobs.length).toBeGreaterThan(0);
+      expect(slicedBody.jobs.map((j: any) => j.id)).toEqual(legacyBody.jobs.map((j: any) => j.id));
+      const newReads = state.queries.slice(start);
+      expect(newReads.map((q) => q.rows)).toEqual(expect.arrayContaining([250, 750]));
+      const ids = newReads.filter((q) => q.ids.length === 250 || q.ids.length === 750).flatMap((q) => q.ids);
+      expect(ids).toEqual(original!.ids);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps plain fallback rows that neither strict arm admits when slices are on", async () => {
+    const extra = mk("worldwide-extra", "Worldwide Engineer", {
+      country_code: "CA", remote: false, remote_scope: "worldwide", location: "San Francisco, California",
+    });
+    const local = mk("local-country", "Local Engineer", { country_code: "US", location: "San Francisco, California" });
+    state.tables.jobs = state.tables.jobs_public = [extra, local];
+    const url = "http://localhost/api/jobs/recommended?location=San%20Francisco&country=US&jobType=full-time&pageSize=25";
+    vi.stubEnv("CM_COUNTRY_EQUALITY_ONLY", "true");
+    vi.stubEnv("RECOMMENDED_COUNTRY_POOL_SLICES", "1");
+    const hook = Symbol.for("careermonke.queryBudgetRace");
+    let calls = 0;
+    (globalThis as any)[hook] = (work: Promise<unknown>, _ms: number, timeout: unknown) => ++calls === 1 ? Promise.resolve(timeout) : work;
+    try {
+      const response = await recommendedRoute(new Request(url));
+      const body = await response.json();
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
+      expect(body.jobs.map((j: any) => j.id)).toContain(extra.id);
+      expect(state.reads.some((r) => r.clauses.some((clause) => clause.includes("country_code.in.")
+        && clause.includes("remote.eq.true") && clause.includes("remote_scope.eq.worldwide")))).toBe(true);
+    } finally {
+      delete (globalThis as any)[hook];
+      vi.unstubAllEnvs();
+    }
+  });
+
   const ids = (jobs: any[]) => new Set(jobs.map((j) => j.id));
   const expectEligibleMasked = (jobs: any[]) => {
     const got = ids(jobs);
