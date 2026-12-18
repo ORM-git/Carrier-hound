@@ -85,6 +85,7 @@ import {
   filterValuesLabel,
   salaryFloorLabel,
 } from "@/lib/jobs/filterValueLabels";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import FirstJobsWelcome from "@/components/jobs/FirstJobsWelcome";
 import { isRemoteOnlyWorkModel, matchesJobTypeFilter, matchesWorkModelFilter } from "@/lib/jobs/jobFilters";
 import { appendPage, createNextPageLoader, FEED_PAGE_SIZE, isStalledCursor, nextContinuation, nextRefillTarget, PREFETCH_PAGES, refillTarget, type PageLoadOutcome } from "@/lib/jobs/pagination";
@@ -522,6 +523,19 @@ function JobsPageInner() {
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
   const [resumeState, setResumeState] = useState<ResumeState>("loading");
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+
+  /* The currency the salary floor is read in: what the request said, then the profile, then the profile's country,
+     then USD. One value feeds the slider's range, the chip and every search this page sends, so the number the reader
+     picks and the number the server compares cannot disagree. Owner-reported, 18 Dec 2026: an INR profile got a USD
+     slider, and the request carried minSalary=250000&country_code=IN with no currency at all - the server read it as
+     dollars. */
+  const salaryFloorCurrency = resolveFloorCurrency({
+    saved: preferences?.salaryCurrency,
+    country: preferences?.country,
+    countryCode:
+      queryCountryCode && queryCountryCode !== "all" ? queryCountryCode : preferences?.countryCode,
+  }) ?? null;
+
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.
   const accountFilterDisplay = savedControlDisplay(preferences);
@@ -1846,7 +1860,7 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-      salaryCurrency: preferences?.salaryCurrency ?? null,
+      salaryCurrency: salaryFloorCurrency,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -1996,7 +2010,7 @@ function JobsPageInner() {
       salaryMin: selectedSalaryMin,
       belowFloor,
       // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-      salaryCurrency: preferences?.salaryCurrency ?? null,
+      salaryCurrency: salaryFloorCurrency,
       sourceType: selectedSourceType,
       company: selectedCompany,
       excludedTitles: selectedExcludedTitles,
@@ -2159,7 +2173,7 @@ function JobsPageInner() {
             salaryMin: selectedSalaryMin,
       belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-            salaryCurrency: preferences?.salaryCurrency ?? null,
+            salaryCurrency: salaryFloorCurrency,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2300,7 +2314,7 @@ function JobsPageInner() {
             salaryMin: selectedSalaryMin,
       belowFloor,
             // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-            salaryCurrency: preferences?.salaryCurrency ?? null,
+            salaryCurrency: salaryFloorCurrency,
             sourceType: selectedSourceType,
             company: selectedCompany,
             excludedTitles: selectedExcludedTitles,
@@ -2852,6 +2866,21 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  /* A salary floor is a comparison, and a row with no salary has nothing to compare: the card prints "Unlisted" in
+     the salary slot (src/lib/jobs/jobFacts.ts) and the floor keeps it rather than hiding it (owner decision recorded
+     in src/lib/salary/minFilter.ts: unknown is not too low, and 82.5% of active rows carry no salary at all).
+     That makes one sentence unsafe. "There are no more jobs at or above your salary floor" sits directly under the
+     cards, so it reads as a claim about them, and a page of Unlisted rows makes it false - measured on a Pro feed,
+     19 Dec: Country IN, full-time, "AECOM", past 24 hours, Min Salary $250k+, fifteen cards all reading Unlisted
+     with that line under the last one. The claim is only printed when every row above it carries a salary that could
+     be compared; when any row has none, the line says what is actually true of those rows instead. */
+  const floorClaimOverUnlistedRows = proFieldsVisible && displayedJobs.some(
+    // Read the row's own salary field, not jobFacts(job): that runs the card's six-fact derivation over every row
+    // outside FeedRowBoundary, and one malformed row (a numeric title is enough) then takes the whole page down
+    // instead of its own card (src/app/jobs/__tests__/jobsMalformedRowNoErrorPage.test.tsx). The card prints
+    // UNKNOWN_SALARY ("Unlisted") exactly when this field is empty, so this is the same test without the throw.
+    (job) => job.comp_masked !== true && !String(job.salary ?? "").trim()
+  );
   // One card per role, not one per requisition (owner, 13 Dec). The grouping is a view over the same list:
   // ordering, paging and every count that reads displayedJobs are unchanged, and each row of a group keeps its
   // own id, location and apply link inside the card's opened list.
@@ -3592,7 +3621,7 @@ function JobsPageInner() {
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
     { label: "Posted", value: selectedDatePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, selectedDatePosted) : "" },
     { label: "Experience", value: selectedExperience },
-    { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, preferences?.salaryCurrency) },
+    { label: "Salary", value: salaryFloorLabel(selectedSalaryMin, salaryFloorCurrency) },
     { label: "Source", value: selectedSourceType ? filterValueLabel(SOURCE_TYPE_FILTER_LABELS, selectedSourceType) : "" },
     { label: "Excluded titles", value: selectedExcludedTitles.join(", ") },
     {
@@ -3718,7 +3747,7 @@ function JobsPageInner() {
     experience: selectedExperience,
     salaryMin: selectedSalaryMin,
     // The number carries the currency it was entered in, so the server does not read an INR target as USD.
-    salaryCurrency: preferences?.salaryCurrency ?? null,
+    salaryCurrency: salaryFloorCurrency,
     sourceType: selectedSourceType,
     company: selectedCompany,
     excludedTitles: selectedExcludedTitles,
@@ -3738,13 +3767,16 @@ function JobsPageInner() {
     selectedDatePosted,
     selectedExperience,
     selectedSalaryMin,
+    // The floor's currency is part of the filter value, so a change of currency is a change of filters: without this
+    // the chip and the request keep the currency they were built with when the profile loads after the first render.
+    salaryFloorCurrency,
     selectedSourceType,
     selectedCompany,
     selectedExcludedTitles,
     selectedIncludedCompanies,
     selectedExcludedCompanies,
     selectedYears,
-    viewHiddenJobs,
+    // viewHiddenJobs is not read here; effectiveViewHiddenJobs is, and it is already listed.
     effectiveViewHiddenJobs,
     sortBy,
   ]);
@@ -4153,6 +4185,7 @@ function JobsPageInner() {
                   isPro={isPro}
                   planUnknown={planUnknown}
                   categoryTier={categoryTier}
+                  salaryCurrency={salaryFloorCurrency}
                   onLockedFilterTap={handleLockedFilterTap}
                 />
 
@@ -4556,7 +4589,11 @@ function JobsPageInner() {
                           reader asked for them, so nothing appears below the floor unannounced. */}
                       {activeTab === "recommended" && belowFloorAvailable && !belowFloor && displayedJobs.length > 0 && (
                         <div className="pt-4 text-center [overflow-anchor:none]" data-testid="jobs-below-floor">
-                          <p className="text-xs text-[#475569] pb-2">There are no more jobs at or above your salary floor.</p>
+                          <p className="text-xs text-[#475569] pb-2">
+                            {floorClaimOverUnlistedRows
+                              ? "Some jobs here don't list a salary, so they can't be measured against your floor."
+                              : "There are no more jobs at or above your salary floor."}
+                          </p>
                           <button
                             type="button"
                             onClick={() => setBelowFloor(true)}
@@ -4566,7 +4603,12 @@ function JobsPageInner() {
                           </button>
                         </div>
                       )}
-                      {activeTab === "recommended" && belowFloor && displayedJobs.length > 0 && (
+                      {/* The same claim, after the widening. "Showing jobs below your salary floor, as you asked" says the
+                          rows now on screen are below the floor, and over Unlisted rows it says something the reader can
+                          see is not true - in the 19 Dec reproduction the widened set did not change at all, because the
+                          unlisted rows were never what the floor was filtering. Gated on the same signal as the line
+                          above: any row that prints Unlisted, and neither sentence appears. */}
+                      {activeTab === "recommended" && belowFloor && !floorClaimOverUnlistedRows && displayedJobs.length > 0 && (
                         <p className="pt-4 text-center text-xs text-[#475569]" data-testid="jobs-below-floor-on">
                           Showing jobs below your salary floor, as you asked.
                         </p>
