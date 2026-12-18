@@ -1,3 +1,4 @@
+import { isFlagEnabled } from "@/lib/flags/flags";
 import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/continuationGate";
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
@@ -1446,9 +1447,16 @@ async function getHandler(
      */
     //
     // 18 Dec (owner): stage marks for the DEGRADED shape, which is an anonymous request - exactly the reader the
-    // resolved-reader gate above excludes. Off by default: RECOMMENDED_STAGE_MARKS=1 turns them on and nothing else
-    // changes. Every value is a real elapsed time measured with Date.now() at the two ends; none is derived.
-    const stageMarksOn = getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) === "1";
+    // resolved-reader gate above excludes. Every value is a real elapsed time measured with Date.now() at the two
+    // ends; none is derived.
+    //
+    // Read through the flag registry, not as a string compare against "1". The registry is where a flag's default
+    // lives, and this one now ships ON via SHIP_ON_FLAGS - so a direct compare would have read unset as OFF and made
+    // the registry entry a description of behaviour that did not exist. That is the same lie as a guard that still
+    // describes a deleted file. The env record is resolved first so the Cloudflare binding and process.env both reach
+    // it, and "0" still turns the marks off without a deploy.
+    const flagEnv = { RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) };
+    const stageMarksOn = isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
     const stageMarks: string[] = [];
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were

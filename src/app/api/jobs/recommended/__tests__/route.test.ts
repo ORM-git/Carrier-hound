@@ -631,10 +631,18 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
       // find the rest is invisible from outside. These marks are that breakdown, behind a flag so nothing changes for
       // anyone who has not asked for them. The numbers are elapsed time measured at both ends, never computed.
+      // The flag ships ON, so unset is the ON case now - and the header it produces has to be asserted, or the flip
+      // is untested and the registry entry becomes a description of behaviour nothing checks. "0" is the off case,
+      // which is the property that makes this a flag rather than a constant.
       delete process.env.RECOMMENDED_STAGE_MARKS;
+      const byDefault = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      const defaultTiming = byDefault.headers.get("Server-Timing") || "";
+      expect(defaultTiming, `unset must now carry the marks: ${defaultTiming}`).toContain("rung");
+
+      process.env.RECOMMENDED_STAGE_MARKS = "0";
       const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
       const offTiming = off.headers.get("Server-Timing") || "";
-      expect(offTiming, `flag off must stay one coarse total: ${offTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(offTiming, `an explicit 0 must still turn them off: ${offTiming}`).toMatch(/^total;dur=\d+$/);
       expect(offTiming).not.toContain("prebuilder");
       expect(offTiming).not.toContain("rung");
 
