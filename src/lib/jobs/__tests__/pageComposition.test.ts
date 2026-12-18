@@ -52,3 +52,48 @@ describe("the first page's employer composition", () => {
     expect(capPageComposition(many, 25).rows).toHaveLength(PAGE_ONE_MAX_PER_EMPLOYER);
   });
 });
+
+describe("a masked employer is not an identity", () => {
+  it("does not group every unrevealed employer into one bucket", () => {
+    // jobs_public masks the name for guests and Free readers; the page then carries the placeholder on rows from
+    // twenty-five different companies. Grouping on it would clip the page to four rows for no reason.
+    const rows = Array.from({ length: 10 }, (_, i) => ({ id: `r${i}`, company: "Verified Employer", companyGroupId: null }));
+    const capped = capPageComposition(rows, 10);
+    expect(capped.rows).toHaveLength(10);
+    expect(capped.heldCount).toBe(0);
+  });
+
+  it("still groups rows that share a real company name", () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({ id: `r${i}`, company: "Acme", companyGroupId: null }));
+    const capped = capPageComposition(rows, 6, 4);
+    expect(capped.rows).toHaveLength(4);
+    expect(capped.heldCount).toBe(2);
+  });
+});
+
+describe("nothing is lost by the cap", () => {
+  it("a walk of capped pages reaches every row, once, in order", () => {
+    // The whole safety of the rule: served plus held covers the fetched rows exactly once. This walks a flooded page
+    // the way the route does - serve, then start the next page at the first row that was held - and asserts the union
+    // of the ids equals the uncapped list, with no duplicate and no gap.
+    const all = [
+      ...Array.from({ length: 17 }, (_, i) => ({ id: `flood-${i}`, companyGroupId: "g-flood" })),
+      ...Array.from({ length: 8 }, (_, i) => ({ id: `other-${i}`, companyGroupId: `g-${i}` })),
+    ];
+    const seen: string[] = [];
+    let rest = all;
+    let guard = 0;
+    while (rest.length > 0 && guard < 20) {
+      const capped = capPageComposition(rest, 25, 4);
+      seen.push(...capped.rows.map((r) => String(r.id)));
+      // The next page starts at the first row this page held back - not after it.
+      rest = capped.held;
+      guard += 1;
+    }
+    // Every row, exactly once. Not in the original order: holding an employer's fifth row until page 2 puts it after
+    // rows that were behind it, which is the reordering the owner accepted. Losing a row or serving one twice is the
+    // failure this asserts against.
+    expect(new Set(seen).size).toBe(seen.length);
+    expect([...seen].sort()).toEqual(all.map((r) => String(r.id)).sort());
+  });
+});

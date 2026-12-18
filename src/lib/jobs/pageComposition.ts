@@ -16,7 +16,19 @@
  * starving someone genuinely inside a narrow filter.
  */
 
+import { MASKED_COMPANY_PLACEHOLDER as MASKED_COMPANY } from "@/lib/jobs/radarCompanies";
+
 export const PAGE_ONE_MAX_PER_EMPLOYER = 4;
+
+/**
+ * How many extra rows page 1 fetches so the cap can backfill rather than serve a short page.
+ *
+ * The cap holds an employer to four rows; without extra rows behind them a flooded hour would serve 12 cards instead of
+ * 25, and a first page that looks thin is its own defect (owner, 18 Dec). Bounded on purpose: page 1 reads
+ * `pageSize + 1 + this`, which is 51 rows for the default page - the width page 1 already had before the cap - and 76
+ * for the widest allowed page. The ceiling that guards the hottest read moves by exactly this number and no further.
+ */
+export const PAGE_ONE_BACKFILL_ROWS = 25;
 
 export type EmployerKeyed = Record<string, unknown>;
 
@@ -30,8 +42,15 @@ export type EmployerKeyed = Record<string, unknown>;
 export function employerKeyOf(row: EmployerKeyed, index: number): string {
   const group = row.companyGroupId;
   if (typeof group === "string" && group.trim()) return `group:${group.trim()}`;
+  // A masked employer is not an identity. jobs_public hands guests and Free readers the placeholder instead of the name,
+  // so grouping on it would put every unrevealed employer on the page into one bucket and clip a page of twenty-five
+  // different companies to four rows - the opposite of what this rule is for. Treated as its own employer, the same way
+  // openingsByCard already treats it. In production those rows carry companyGroupId anyway; this is the case where they
+  // do not.
   const company = row.company;
-  if (typeof company === "string" && company.trim()) return `company:${company.trim().toLowerCase()}`;
+  if (typeof company === "string" && company.trim() && company.trim().toLowerCase() !== MASKED_COMPANY.toLowerCase()) {
+    return `company:${company.trim().toLowerCase()}`;
+  }
   return `row:${index}`;
 }
 
