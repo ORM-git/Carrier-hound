@@ -10,6 +10,15 @@ const m = vi.hoisted(() => ({
   post: vi.fn(async () => true),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: m.replace, push: vi.fn() }) }));
+/**
+ * The gate's exit is a terminal one: the reader has accepted and has nothing left to do, so it leaves by replacing the
+ * document. m.replace still covers the page's own session redirects.
+ */
+const mHard = vi.hoisted(() => ({ navigate: vi.fn() }));
+vi.mock("@/lib/navigation/hardNavigate", async (importOriginal) => {
+  const real = (await importOriginal()) as Record<string, unknown>;
+  return { ...real, hardNavigate: (url: string) => mHard.navigate(url) };
+});
 vi.mock("@/components/GuideHeader", () => ({ default: () => null }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: m.session } }), signOut: m.signOut } }),
@@ -35,7 +44,7 @@ describe("/auth/accept-terms", () => {
     m.session = { access_token: "tok", user: { ...NEW, created_at: "2026-11-01T00:00:00Z" } };
     window.history.replaceState(null, "", "/auth/accept-terms?returnTo=%2Fjobs");
     render(<AcceptTermsPage />);
-    await waitFor(() => expect(m.replace).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(mHard.navigate).toHaveBeenCalledWith("/jobs"));
     expect(screen.queryByTestId("accept-terms-card")?.querySelector("input")).toBeNull();
   });
   it("a new account sees the checkbox; Continue stays disabled until it is ticked, then records and continues", async () => {
@@ -48,7 +57,7 @@ describe("/auth/accept-terms", () => {
     expect(go.disabled).toBe(false);
     fireEvent.click(go);
     await waitFor(() => expect(m.post).toHaveBeenCalledWith("tok"));
-    await waitFor(() => expect(m.replace).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(mHard.navigate).toHaveBeenCalledWith("/jobs"));
     expect(m.signOut).not.toHaveBeenCalled();
   });
   it("a failed save shows an error and does not continue", async () => {
