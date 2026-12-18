@@ -67,6 +67,9 @@ describe("a city reads the same way on every card", () => {
     expect(cityLabel("McAllen")).toBe("McAllen");
     expect(cityLabel("US")).toBe("US");
     expect(cityLabel("St. Louis")).toBe("St. Louis");
+    // A word carrying a digit or an ampersand is left alone: without this rule "A&M" becomes "A&m" and "3M" becomes "3m".
+    expect(cityLabel("Texas A&M, United States")).toBe("Texas A&M");
+    expect(cityLabel("3M")).toBe("3M");
   });
 
   it("still falls back to the country when the row has no place", () => {
