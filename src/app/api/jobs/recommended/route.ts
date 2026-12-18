@@ -904,7 +904,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -961,8 +961,16 @@ async function getHandler(
     // scorer's all-zero rejection is exactly where the 50% cards came from (eligibility.ts:713 and the seniority
     // gates). The predicate is proven never to drop a row isJobEligible admits (eligibilityPredicate.test.ts); the JS
     // filter after the query stays the authority for the two branches SQL cannot express.
+    // Owner, 18 Dec: a read that may not finish (the degraded window rungs below) asks for the INDEXED subset of this
+    // predicate instead of the whole of it. Every clause of eligibilityIndexedFilter is one of eligibilityOrFilter's own
+    // clauses - same generators, same country codes and names - and both are OR-joins over the same rows, so a rung can
+    // admit only rows the full predicate admits. It cannot admit an ineligible row, and the JS authority after the
+    // query (applyEligibilityFilter) still decides. Proven by eligibilitySubset.test.ts, which evaluates both filters
+    // over the real corpus sample rather than trusting the argument.
     if (isEligibilityActive && eligibilityCodes.length > 0) {
-      query = query.or(eligibilityOrFilter(eligibilityCodes, eligibilityNames));
+      query = query.or(eligibilitySubset
+        ? eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)
+        : eligibilityOrFilter(eligibilityCodes, eligibilityNames));
     }
 
     // T7 (owner 9 Dec): the other-countries tier holds worldwide/open remote rows only - never a
@@ -1396,6 +1404,21 @@ async function getHandler(
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // Owner, 18 Dec (via main): the indexed probe gets a budget of its own, and it is only started when the request can
+    // pay for it. It used to be CHEAP_FALLBACK_BUDGET_MS through cappedBy, and cappedBy refuses to shorten a stage when
+    // less than CONTINUATION_QUERY_FLOOR_MS of room is left - so on a loaded machine the probe kept a 2,000ms budget the
+    // request did not have, ran past the response deadline, and the wrapper answered with the deadline page while the
+    // probe's rows were thrown away. Work already done and already paid for, discarded.
+    //
+    // The number is chosen from the read's shape, not measured: no probe sample exists. The probe asks for
+    // pageSize + 2 rows (26 by default) through indexes - the partial btree on remote_scope, the partial btree on
+    // country_code, the GIN trigram on location - ordered by posted_at DESC, which idx_jobs_active_posted_at_desc
+    // serves. The route's rung reads, which carry the FULL eligibility predicate and a date floor, measured
+    // 1,696-1,685ms; the subset probe asks for far less. 1,200ms sits above the 800ms floor CHEAP_FALLBACK_BUDGET_MS
+    // can shrink to and below the 2,000ms it gets by default, so a normal request gives the probe its own budget
+    // instead of a share of the total. The clamp is for the test override, where TOTAL_QUERY_BUDGET_MS is deliberately
+    // smaller than any real request; it is not a derivation from the total.
+    const PROBE_BUDGET_MS = Math.min(1200, Math.max(600, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
     // A ceiling only ever shortens a stage that still has room to run. When less than a stage's own floor is left,
     // the stage keeps its own budget: the wrapper's expiry path answers that request, and turning the wait into an
     // instant timeout would race it to a 503 instead of the page of real cards it serves.
@@ -1768,7 +1791,7 @@ async function getHandler(
         log.warn("Recommended pool queries exceeded the tier budget; trying the windowed pool", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized, windowDays: days });
         const windowedStart = Date.now();
         const outcome = await withQueryBudget(
-          buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent, false, { limit: pageSize + 1 }),
+          buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, postedAfter, undefined, poolIntent, false, { limit: pageSize + 1 }, true),
           undefined,
           queryDeadline
         );
@@ -1812,18 +1835,29 @@ async function getHandler(
         let cheapOutcome: { kind: "ok"; result: any } | { kind: "timeout" } = { kind: "timeout" };
         let cheap: any[] = [];
         if (isEligibilityActive && eligibilityCodes.length > 0) {
-          const probeStart = Date.now();
-          const probe = await withQueryBudget(
-            buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)),
-            undefined,
-            cappedBy(Date.now() + CHEAP_FALLBACK_BUDGET_MS)
-          );
-          const probeRows = probe.kind === "ok" && !probe.result?.error && Array.isArray(probe.result?.data) ? probe.result.data : [];
-          probedRows = probeRows;
-          serverTiming.push(`cheapprobe;dur=${Date.now() - probeStart}`);
-          if (probeFillsThePage(probeRows.length, neededRows)) {
-            cheapOutcome = probe as { kind: "ok"; result: any };
-            cheap = probeRows;
+          // Started only when the request can pay for it (owner, 18 Dec, via main). A probe that cannot finish inside
+          // the response ceiling is not a cheap first try - it is work the wrapper abandons, and the answer the reader
+          // gets then is the deadline page, which the cheap read below does not change. Skipping it loses nothing that
+          // was not already lost, and stops the route spending the reader's last second on rows it will never send.
+          const probeRoomMs = responseDeadline - Date.now();
+          if (probeRoomMs >= PROBE_BUDGET_MS) {
+            const probeStart = Date.now();
+            const probe = await withQueryBudget(
+              buildCheapRecentQuery(true, eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)),
+              undefined,
+              Math.min(Date.now() + PROBE_BUDGET_MS, responseDeadline)
+            );
+            const probeRows = probe.kind === "ok" && !probe.result?.error && Array.isArray(probe.result?.data) ? probe.result.data : [];
+            probedRows = probeRows;
+            serverTiming.push(`cheapprobe;dur=${Date.now() - probeStart}`);
+            if (probeFillsThePage(probeRows.length, neededRows)) {
+              cheapOutcome = probe as { kind: "ok"; result: any };
+              cheap = probeRows;
+            }
+          } else {
+            // Named rather than silent: a walk has to be able to tell "the probe was not tried" from "the probe was
+            // tried and came up short", because only the second says anything about the predicate.
+            serverTiming.push(`cheapprobe;dur=0;desc="skipped,${Math.max(0, Math.round(probeRoomMs))}ms-left"`);
           }
         }
         if (cheap.length === 0) {
