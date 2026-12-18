@@ -263,8 +263,6 @@ const CONFIG = {
   fullTurns: 6,
   storageKey: "cm_offer_v1",
 };
-// The entry choice auto-opens at most once per browser session.
-const CHOICE_SEEN_KEY = "cm_offer_choice_seen_v1";
 
 /**
  * The bar's clock before the first 250ms tick paints, rendered from the same formatter and the same window the
@@ -296,6 +294,12 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
   const [offerLocked, setOfferLocked] = useState(false);
   const lockedRef = useRef(false);
   const startFired = useRef(false);
+  /**
+   * True while the page has a checkout open. Razorpay's checkout is drawn over this page, so a drawer opening on top
+   * of it would cover the payment screen - the one thing that must not happen (owner, 14 Dec, and 17 Dec: the drawer
+   * belongs to the pricing visit, not to the payment).
+   */
+  const checkoutOpenRef = useRef(false);
   const startImpl = useRef<(token: string | null) => void>(() => {});
   const tokenRef = useRef<string | null>(null);
   tokenRef.current = accessToken;
@@ -360,10 +364,9 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       },
     };
     if (/[?&]resetoffer\b/.test(location.search)) {
+      // The once-per-session gate is gone (owner, 17 Dec 2026: the drawer opens on every pricing visit), so there is
+      // no session key left to clear here - only the saved spin.
       store.clear();
-      try {
-        sessionStorage.removeItem(CHOICE_SEEN_KEY);
-      } catch (e) {}
     }
 
     /* Haptics: Vibration API on Android; hidden native switch on iOS 18+ Safari */
@@ -541,14 +544,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     }
     window.addEventListener("resize", syncSheetCentre);
 
-    function openChoice(force = false) {
-      if (lockedRef.current) return;
-      if (!force) {
-        try {
-          if (sessionStorage.getItem(CHOICE_SEEN_KEY)) return;
-          sessionStorage.setItem(CHOICE_SEEN_KEY, "1");
-        } catch {}
-      }
+    function openChoice() {
+      if (checkoutOpenRef.current) return;
       syncSheetCentre();
       document.body.classList.add("cm-locked");
       document.body.style.overflow = "hidden";
@@ -576,10 +573,18 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     const usePromoBtn = $("cmUsePromoBtn");
     tryLuckBtn.addEventListener("click", onTryLuck);
     usePromoBtn.addEventListener("click", onUsePromo);
+
     /* The pricing page's own entry, outside this widget's sheets: a click is an explicit request, so it
        reopens the choice even in a session that already saw it once. */
-    const onPageTryLuck = () => openChoice(true);
+    const onPageTryLuck = () => openChoice();
     document.addEventListener("cm:try-luck", onPageTryLuck);
+
+    /* The page owns the checkout, so it tells us when one is open. Without this the 1.2s timer can fire over a
+       checkout a reader opened in the meantime. */
+    const onCheckoutOpen = () => { checkoutOpenRef.current = true; };
+    const onCheckoutClosed = () => { checkoutOpenRef.current = false; };
+    document.addEventListener("cm:checkout-open", onCheckoutOpen);
+    document.addEventListener("cm:checkout-closed", onCheckoutClosed);
 
     /* Issue #1515: three exits, because the sheet covers the Buy button and its only
        previous exits were the two choices. The sheet is a sibling of the scrim, so a
@@ -953,7 +958,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           startTimer(saved.expiresAt);
         }, 0);
       }
-      if (!(CONFIG.showOncePerUser && saved) && !arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+      if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
     };
     startImpl.current = (token: string | null) => {
       if (!token) {
@@ -990,10 +995,28 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
             announce();
             startTimer(serverDeadline(o));
           }, 0);
-          return; // already claimed: bar shows, wheel stays closed
+          // Already claimed: the bar shows the countdown and the drawer opens like every other visit - except on an
+          // Apply arrival, where it would cover the payment the reader came to finish (arrivedToPay, above). Try your
+          // luck still takes that reader back to the claim they already hold, so nothing is offered twice.
+          if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
+          return;
         }
-        if (o && (o.status === "used" || o.status === "expired")) {
+        if (o && o.status === "used") {
+          // Paid with the offer. Her words (relayed 17 Dec, 20:15): "Anyone who has paid with the offer must not be
+          // shown the drawer, the wheel or the promo option for it." So no drawer and no entry to reopen one - the
+          // bar states it. The mechanism-aware drawer, where a wheel-spent reader still has the promo path, is a
+          // separate change and is not in this one.
           showOfferState(o.status); // one offer per user, and this one is spent: say it, do not invite a spin
+          return;
+        }
+        if (o && o.status === "expired") {
+          showOfferState(o.status);
+          // Lapsed without a payment. Same relay: "Anyone who has not paid with the offer stays eligible, and keeps
+          // getting the drawer on every pricing visit" - with the promo path only, because this reader has already
+          // had their one spin. An Apply arrival is the one exception the gates make: there the drawer waits behind
+          // the entry rather than opening over the payment screen (owner, 18 Dec: not over a checkout already open).
+          announceEligible(false);
+          if (!arrivedToPay()) autoOpenTimer = setTimeout(() => openChoice(), CONFIG.autoOpenDelayMs);
           return;
         }
         announceEligible(true);
@@ -1030,6 +1053,8 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       tryLuckBtn.removeEventListener("click", onTryLuck);
       usePromoBtn.removeEventListener("click", onUsePromo);
       document.removeEventListener("cm:try-luck", onPageTryLuck);
+      document.removeEventListener("cm:checkout-open", onCheckoutOpen);
+      document.removeEventListener("cm:checkout-closed", onCheckoutClosed);
       choiceCloseBtn.removeEventListener("click", onChoiceClose);
       scrim.removeEventListener("click", onScrimClick);
       document.removeEventListener("keydown", onKeyDown);
@@ -1085,7 +1110,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </button>
       </div>
       <div className="cm-scrim" id="cmScrim"></div>
-      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle" hidden={offerLocked}>
+      <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-modal="true" aria-labelledby="cmChoiceTitle">
         <button className="cm-close" id="cmChoiceClose" type="button" aria-label="Close">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
             <path d="M1 1 L13 13 M13 1 L1 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -1097,9 +1122,11 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </h2>
         <p className="cm-sub">Pick how you want your discount.</p>
         <div className="cm-choice-btns">
-          <button className="cm-cta" id="cmTryLuckBtn" type="button">
-            Try your luck
-          </button>
+          {!offerLocked && (
+            <button className="cm-cta" id="cmTryLuckBtn" type="button">
+              Try your luck
+            </button>
+          )}
           <button className="cm-cta ghost" id="cmUsePromoBtn" type="button">
             Use promo code
           </button>

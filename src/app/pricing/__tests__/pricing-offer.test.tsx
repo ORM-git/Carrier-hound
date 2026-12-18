@@ -15,7 +15,13 @@ vi.mock("@/lib/billing/checkout", () => ({
   openRazorpaySubscription: (...a: any[]) => mockOpenSubscription(...a),
 }));
 const mockAuth = vi.hoisted(() => ({ session: null as any }));
-vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ auth: { getSession: async () => ({ data: { session: mockAuth.session } }) } }) }));
+const mockFrom = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/supabase/client", () => ({
+  createClient: () => ({
+    auth: { getSession: async () => ({ data: { session: mockAuth.session } }) },
+    from: (...a: any[]) => mockFrom(...a),
+  }),
+}));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => ({ isPro: false }) }));
 vi.mock("@/components/shell/LoggedInAppShell", () => ({ default: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) }));
 vi.mock("@/components/Footer", () => ({ default: () => null }));
@@ -112,7 +118,7 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
-  it("the choice auto-opens at most once per session", async () => {
+  it("the choice auto-opens on every pricing visit, not once per session", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
     });
@@ -130,8 +136,91 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
+    // Owner, 17 Dec 2026: the drawer opens on every pricing visit, a repeat one included.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
+  it("does not open over an open checkout, and opens on the next visit once the checkout closes", async () => {
+    // Owner, 17 Dec 2026: the drawer belongs to the pricing visit, not to the payment screen. Razorpay's checkout is
+    // drawn over this page, so a drawer opening on top of it would cover the payment.
+    act(() => {
+      document.dispatchEvent(new CustomEvent("cm:checkout-open"));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-    expect(document.body.style.overflow).toBe("");
+
+    act(() => {
+      document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
+    });
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
+  it("does not auto-open on an Apply arrival, and the page's entry still reopens it", async () => {
+    // arrivedToPay (owner, 14 Dec): a reader who came from Apply is here to pay, so the drawer must not open over the
+    // plans. Owner, 18 Dec: that reader keeps the page's own "Try your luck" entry, so a dismissal is still
+    // recoverable without a reload - the drawer is reachable, it just does not ambush the payment.
+    window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3Dfx-1");
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+
+    const entry = container.querySelector('[data-testid="pricing-try-luck"]') as HTMLButtonElement | null;
+    expect(entry).not.toBeNull();
+    await act(async () => {
+      entry!.click();
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+
+    window.history.replaceState({}, "", "/");
+  });
+
+  it("does not open over a payment the page is still confirming after a refresh", async () => {
+    // A refresh during a payment restores it from sessionStorage and puts up the confirmation panel. That panel is a
+    // payment screen too, so the drawer holds back for it exactly as it does for the checkout sheet.
+    act(() => root?.unmount());
+    container.remove();
+    document.body.style.overflow = "";
+    sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingPage));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    // The panel is up, so the guard had something to hold back: the drawer is shut for a reason, not by default.
+    expect(container.textContent).toContain("Payment confirmation pending");
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
   });
 
   it("the offer sheets centre on the pricing column, not the viewport, and keep the slide-up", async () => {
@@ -388,6 +477,12 @@ describe("signed-in offer (server API)", () => {
     localStorage.clear();
     sessionStorage.clear();
     mockFetch.mockReset();
+    // The page reads the owner's recorded order after a refresh; nothing is paid unless a test says so.
+    mockFrom.mockReset();
+    mockFrom.mockImplementation(() => {
+      const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: null, error: null }) };
+      return q;
+    });
     vi.stubGlobal("fetch", mockFetch);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
@@ -444,40 +539,137 @@ describe("signed-in offer (server API)", () => {
       vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     // A dead wheel that looks alive is worse than no wheel: the state is stated in one line.
     expect(container.querySelector("#cmBar")!.className).toContain("note");
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("already been used");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).toContain("₹799");
-    // The page's own entry is for a reader who can still spin; a spent offer must not advertise one.
-    expect(container.querySelector('[data-testid="pricing-try-luck"]')).toBeNull();
+    // Paid with the offer, and she ruled the drawer out for this reader: "must not be shown the drawer, the wheel or
+    // the promo option for it". The bar states it, and there is no entry to reopen one.
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
   });
 
-  it("an eligible reader keeps a Try your luck entry after the sheet has been dismissed", async () => {
+  it("clicking the real Buy button is what tells the drawer a checkout is open", async () => {
+    // The guard in the drawer is only worth anything if the page still announces its checkout. This drives the real
+    // button, so deleting either dispatch line in the page fails here rather than passing 26 green tests.
     mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
     await mount();
-    await act(async () => {
-      vi.advanceTimersByTime(1300);
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
+    expect(buy.disabled).toBe(false);
+    act(() => {
+      buy.click();
     });
-    // The sheet opens once for this session; dismiss it the way a reader would.
+    // No assertion on the click itself: a click that does nothing announces nothing, so the drawer opens and the
+    // assertion at the end of this test is what fails. That is the check this test exists for.
     await act(async () => {
-      container.querySelector<HTMLButtonElement>("#cmChoiceClose")!.click();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    // This test drove a real checkout; leave the spy as the next test expects to find it.
+    mockHandleProCheckout.mockClear();
+  });
 
-    // The page's own entry outlives the dismissal, so the discount is still reachable on demand.
-    const entry = container.querySelector<HTMLButtonElement>('[data-testid="pricing-try-luck"]');
-    expect(entry).not.toBeNull();
-    expect(entry!.textContent).toBe("Try your luck");
+  it("a checkout that fails hands the visit back, so the drawer can still open", async () => {
+    // The close announcement is what clears the guard. If it is dropped the flag sticks true and the drawer never
+    // opens again for the rest of the visit - a quiet failure nobody would report as a bug.
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    mockHandleProCheckout.mockImplementation(async (opts: any) => {
+      opts.onError("CHECKOUT_FAILED");
+    });
+    await mount();
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
+    expect(buy.disabled).toBe(false);
+    act(() => {
+      buy.click();
+    });
     await act(async () => {
-      entry!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    mockHandleProCheckout.mockReset();
+  });
+
+  it("a pending payment found when Buy is pressed keeps the drawer shut for the rest of the visit", async () => {
+    // The restore effect catches a pending payment that was there when the page loaded. This is the one that shows
+    // up after it, so the handler announces it too instead of relying on the restore having run.
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    await mount();
+    sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
+    const buy = container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!;
+    expect(buy.disabled).toBe(false);
+    act(() => {
+      buy.click();
     });
-    expect(container.querySelector("#cmWheelSheet")!.className).toContain("show");
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLButtonElement>('[data-plan-code="monthly"]')!.disabled).toBe(true);
+  });
+
+  const settle = async () => {
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+        vi.advanceTimersByTime(1500);
+      });
+    }
+  };
+
+  it("a pending payment for another account hands the visit back to the drawer", async () => {
+    // The recovery effect closes the guard when the pending payment belongs to an account this page is no longer
+    // showing. Drop that close and the flag sticks true: the drawer never opens again for the rest of the visit.
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
+    await mount();
+    expect(container.textContent).toContain("Payment confirmation pending");
+    mockAuth.session = { user: { id: "second-user" }, access_token: "tok-2" };
+    await act(async () => {
+      window.dispatchEvent(new Event("careermonke_auth_updated"));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(container.textContent).not.toContain("Payment confirmation pending");
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
+  it("a payment confirmed after a refresh hands the visit back to the drawer", async () => {
+    // Same shape: the retry that finds the order paid closes the guard. Without that close the drawer stays shut for
+    // the whole visit even though nothing is pending any more.
+    const previousKey = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = "rzp_test_fixture";
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ offer: null }) });
+    sessionStorage.setItem("cm_pending_payment:fixture-user", JSON.stringify({ orderId: "order_pending", paymentId: "pay_pending" }));
+    mockFrom.mockImplementation(() => {
+      const q: any = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { status: "paid" }, error: null }) };
+      return q;
+    });
+    await mount();
+    const check = Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Check payment status") as HTMLButtonElement;
+    expect(check).toBeTruthy();
+    await act(async () => {
+      check.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(container.textContent).not.toContain("Payment confirmation pending");
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = previousKey;
   });
 
   it("expired offer: no wheel, and the page says the offer has expired", async () => {
@@ -487,7 +679,10 @@ describe("signed-in offer (server API)", () => {
       vi.advanceTimersByTime(2000);
     });
     expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    // Lapsed without a payment, so this reader has not paid with the offer and keeps the drawer: "Anyone who has not
+    // paid with the offer stays eligible, and keeps getting the drawer on every pricing visit." No spin to offer.
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
   });
@@ -603,10 +798,13 @@ describe("signed-in offer (server API)", () => {
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
-    // The bar said "expired" while the wheel stayed laid out underneath it. Both read the same state now.
-    for (const id of ["cmChoiceSheet", "cmWheelSheet", "cmResultSheet"]) {
+    // The bar said "expired" while the wheel stayed laid out underneath it. Both read the same state now:
+    // the wheel and the result are out of the layout, and the drawer is what the reader is shown.
+    for (const id of ["cmWheelSheet", "cmResultSheet"]) {
       expect(container.querySelector(`#${id}`)!.hasAttribute("hidden")).toBe(true);
     }
+    expect(container.querySelector("#cmChoiceSheet")!.hasAttribute("hidden")).toBe(false);
+    expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
     expect(container.querySelector("#cm-offer")!.getAttribute("data-cm-offer-locked")).toBe("true");
     expect(container.querySelector("#cmBar")!.className).toContain("note");
 

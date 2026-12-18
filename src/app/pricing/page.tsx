@@ -306,6 +306,7 @@ export default function PricingPage() {
   useEffect(() => {
     if (recoveryOwnerRef.current && recoveryOwnerRef.current !== pendingKey) {
       setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
+      if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
     }
     recoveryOwnerRef.current = pendingKey;
     setRecoveryReadyKey(pendingKey);
@@ -320,6 +321,8 @@ export default function PricingPage() {
     } catch { return; }
     checkoutLockRef.current = true;
     setLoadingCheckout("confirmation");
+    // The confirmation panel is a payment screen too, so the drawer is told a checkout is open while it is up.
+    if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-open"));
     setPendingPayment({...refs, retry: async () => {
       // After a refresh the signature is deliberately gone. Read the owner's recorded order only.
       let data: {status?:string; plan_code?:string|null; addon_code?:string|null}|null = null, error: unknown = null;
@@ -335,6 +338,7 @@ export default function PricingPage() {
         // order, with $insert_id. A client copy of the same fact would double count every browser checkout.
         try {sessionStorage.removeItem(pendingKey)} catch {}
         setPendingPayment(null);checkoutLockRef.current=false;setLoadingCheckout(null);
+        if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
         window.dispatchEvent(new Event("careermonke_pro_updated"));
       }
     }});
@@ -372,10 +376,13 @@ export default function PricingPage() {
     }
     checkoutLockRef.current = true;
     setLoadingCheckout(planCode);
+    // Tell the offer drawer a checkout is open, so it cannot open over Razorpay's payment sheet.
+    if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-open"));
 
     const resetLock = () => {
       checkoutLockRef.current = false;
       setLoadingCheckout(null);
+      if (typeof document !== "undefined") document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
     };
 
     let currentUser = user;
@@ -403,6 +410,9 @@ export default function PricingPage() {
       if (sessionStorage.getItem(`cm_pending_payment:${currentUser.id}`)) {
         checkoutLockRef.current = true;
         setLoadingCheckout("confirmation");
+        // No announcement here: this handler already told the drawer a checkout was open before it read the storage,
+        // and this branch returns with the lock still held, so the drawer stays shut for the panel below. Removing
+        // that line changes no test outcome - checked by mutation - which is how we know it is the same fact.
         phCapture("payment_click_blocked", { reason: "pending_payment", plan: planCode });
         toast.error("A payment is already being confirmed. Use the panel below to check it.");
         return;
@@ -620,7 +630,7 @@ export default function PricingPage() {
         </p>
       )}
       {isBillingEnabled && !promoCode && (
-        <form className="md:-mt-6 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
+        <form className="md:-mt-8 mx-auto flex w-full max-w-[520px] flex-nowrap md:flex-wrap items-center justify-center gap-2 text-sm" onSubmit={(e) => { e.preventDefault(); void applyPromo(); }}>
           <label htmlFor="promo-code" className="sr-only md:not-sr-only text-slate-600 dark:text-slate-400">Have a promo code?</label>
           <input id="promo-code" value={promoInput} onChange={(e) => setPromoInput(e.target.value)} maxLength={24} autoComplete="off" placeholder="Promo code" className="w-full min-w-0 flex-1 md:w-40 md:flex-none rounded-md border border-slate-300 bg-white px-3 py-1.5 text-slate-900 dark:bg-transparent dark:text-white" />
           <button type="submit" disabled={promoBusy || !promoInput.trim()} className="shrink-0 rounded-md border border-slate-300 px-3 py-1.5 font-medium text-slate-800 disabled:opacity-50 dark:text-white">Apply</button>
@@ -643,7 +653,7 @@ export default function PricingPage() {
 
       {/* Mobile (<md): one radio group picks the plan; only the selected card (and its Buy button) shows.
           md+: the three cards side by side, unchanged. */}
-      <fieldset data-testid="mobile-plan-picker" className=" md:-mb-6 max-w-[520px] mx-auto w-full">
+      <fieldset data-testid="mobile-plan-picker" className="md:-mt-8 md:-mb-6 max-w-[520px] mx-auto w-full">
         <legend className="sr-only">Choose a plan</legend>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Choose a plan">
           {paidPlansToDisplay.map((plan) => {
