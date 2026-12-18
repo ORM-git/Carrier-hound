@@ -9,5 +9,10 @@
  * src/lib/monitoring/sentryClient.ts.
  */
 import { scheduleSentryClientLoad } from "@/lib/monitoring/sentryClient";
+import { installErrorCapture } from "@/lib/analytics/errorCapture";
 
 scheduleSentryClientLoad();
+// The funnel needs to know a visitor hit an error before they left, which Sentry alone cannot answer (18 Dec). This is
+// additive: Sentry keeps every error it already reported, and the capture is bounded and consent-gated in its own
+// module. Installed once, at the same point the Sentry loader is scheduled.
+installErrorCapture();
