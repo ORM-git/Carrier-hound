@@ -261,9 +261,11 @@ export function isDemoOriginTarget(target: string | null | undefined): boolean {
 }
 
 /**
- * Is this destination the demo's own onboarding arrival? It is what the funnel's sign-up now lands on, and the auth
- * hand-off must leave it exactly as it is: wrapping it again would send a reader through onboarding twice, the second
- * time without the resume requirement that the first pass enforced.
+ * Is this destination the demo's own onboarding arrival? It is what the funnel's sign-up lands on.
+ *
+ * Owner, 18 Dec: the resume now comes after payment on this path too, so the /onboarding handler gates this arrival like
+ * every other one - it is sent to /start carrying itself, pays, and comes back to the same step. What still honours the
+ * exemption is the public-route block above, where this predicate is one of two demo exemptions that stay as they were.
  */
 export function isDemoOnboardingTarget(target: string | null | undefined): boolean {
   if (!target) return false;
