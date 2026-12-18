@@ -49,14 +49,19 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // resume, and a reader who has already been through the demo is continued to pricing without being offered the demo
   // a second time (owner, 16 Dec 2026: after the demo, straight to signup and payment).
   {
+    // 18 Dec 2026: a signed-in reader whose destination is Jobs no longer gets the chooser, so three branches now
+    // continue to the reader's own destination instead of asking them anything - the failed status read, the resolved
+    // Jobs bypass, and the catch. Each is a replace for the same reason as the rest of this file: Back must not return
+    // to a page that has just decided the reader belongs somewhere else.
     file: "src/app/start/page.tsx",
-    expectedCount: 5,
+    expectedCount: 8,
     requiredSnippets: [
       "router.replace(`/login?returnTo=",
       'router.replace("/settings?tab=privacy&state=deletion_pending")',
       'router.replace("/jobs")',
       "router.replace(`/onboarding?next=",
       "router.replace(`/pricing?next=",
+      "router.replace(returnTo)",
     ],
   },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop

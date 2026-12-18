@@ -97,6 +97,9 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/start/page.tsx` | 57 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
 | `src/app/start/page.tsx` | 63 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
 | `src/app/start/page.tsx` | 81 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(`/onboarding?next=${...}`)` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 80 | The status read failed and the destination is Jobs -> the feed, whose own gate decides, because the chooser is not shown on the Jobs path (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 127 | Signed-in reader whose funnel is settled and whose destination is Jobs -> the feed, without the sign-up / view-demo chooser (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 135 | The status read threw and the destination is Jobs -> the feed, the same rule as the failed read above | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
 
 ### 2D. Appendix: Direct `window.location.*` Navigations (Informational)
 
