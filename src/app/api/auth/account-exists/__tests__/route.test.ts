@@ -4,13 +4,17 @@
 // well-formed address, it answers "no" only on a definite user_not_found, and everything else stays unknown.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const generateLink = vi.fn();
+// Typed as a one-argument call, which is how the route uses it: a spread of `any[]` into a bare vi.fn() is what
+// TS2556 rejects, and vitest never sees it because it strips types rather than checking them.
+const generateLink = vi.fn(async (_args: { type: string; email: string }) => ({ data: null, error: null }) as any);
 vi.mock("@supabase/supabase-js", () => ({
-  createClient: () => ({ auth: { admin: { generateLink: (...a: any[]) => generateLink(...a) } } }),
+  createClient: () => ({ auth: { admin: { generateLink: (args: { type: string; email: string }) => generateLink(args) } } }),
 }));
 
 // The shared limiter is a network call in production; here it must not be.
-const shared = vi.fn(async () => ({ allowed: true, retryAfter: 0 }));
+// Rest-parameterised so a mockImplementation that takes the limiter's real four arguments is assignable: the
+// loose four-argument arrow was TS2345 against a mock declared with none.
+const shared = vi.fn(async (..._args: any[]) => ({ allowed: true, retryAfter: 0 }));
 vi.mock("@/lib/api/sharedRateLimit", () => ({ checkSharedRateLimit: (...a: any[]) => shared(...a) }));
 
 import { POST } from "@/app/api/auth/account-exists/route";
