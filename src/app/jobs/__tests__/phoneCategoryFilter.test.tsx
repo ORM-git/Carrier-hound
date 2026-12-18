@@ -139,8 +139,9 @@ describe("a phone category pick applies the page's category filter", () => {
 
     // 1. The URL param - the same one the All Filters drawer writes.
     await waitFor(() => expect(lastUrl()).toContain("category=retail"));
-    // 2. The filter bar's category control shows the pick, the same chip the All Filters drawer sets.
-    await waitFor(() => expect(screen.getByRole("button", { name: "Job category filter: retail" })).toBeTruthy());
+    // 2. The filter bar's category control shows the pick, the same chip the All Filters drawer sets - named by the
+    // label a reader sees ("Retail"), not the stored slug, which is what the control now reads (18 Dec).
+    await waitFor(() => expect(screen.getByRole("button", { name: "Job category filter: Retail" })).toBeTruthy());
     // 3. The feed request is a hard category filter, not a re-rank.
     await waitFor(() => expect(h.calls.at(-1)?.category).toBe("retail"));
     // 4. Nothing was written to the saved preferences: the row is a filter now, not a stored preference.

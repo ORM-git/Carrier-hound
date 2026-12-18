@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import { filtersLocked } from "@/lib/jobs/filterLock";
-import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import { categoryPickLabel } from "@/lib/jobs/jobFunctions";
 import { EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
 import {
   DATE_POSTED_FILTER_LABELS,
@@ -494,14 +494,14 @@ export default function JobFilterBar({
                 type="button"
                 onClick={() => handleOpenPopover("role")}
                 aria-expanded={activePopover === "role"}
-                aria-label={`Job category filter: ${filters.category || "All"}`}
+                aria-label={`Job category filter: ${filters.category ? categoryPickLabel(filters.category) : "All"}`}
                 className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
                   filters.category
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span className="whitespace-nowrap">{filters.category ? jobFunctionLabel(filters.category) : "Category"}</span>
+                <span className="whitespace-nowrap">{filters.category ? categoryPickLabel(filters.category) : "Category"}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
@@ -1431,7 +1431,7 @@ export default function JobFilterBar({
 
           {filters.category && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{jobFunctionLabel(filters.category)}</span>
+              <span>{categoryPickLabel(filters.category)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ category: "" })}
