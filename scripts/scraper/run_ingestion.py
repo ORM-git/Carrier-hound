@@ -1222,8 +1222,25 @@ def finish_ingest_run(credentials, row_id: str | None, status: str, *, error: st
     return True
 
 
+STALE_CLOSE_NOTE = (
+    "no finish recorded: the run process died before it could close the run. finished_at is when the reaper "
+    "noticed it, not when the run ended, so no duration is recorded"
+)
+
+
 def close_stale_ingest_runs(credentials, *, max_age_minutes: int = RUN_RECORD_STALE_AFTER_MINUTES) -> bool:
-    """Close a row a killed process left "running", so the next run does not inherit an open attempt.
+    """Close a row a killed process left open, so the next run does not inherit an open attempt.
+
+    Two kinds of row reach this sweep with no finish recorded, and they are closed differently:
+
+      * ``running`` - the process died mid-run. The status becomes ``interrupted``, which is what happened to it.
+      * ``failed``  - the process recorded the failure and then died before it could write the finish. The status
+        stays ``failed``: the failure is the fact, and rewriting it as ``interrupted`` would lose it. Three rows from
+        14 Dec sat in exactly this shape and were invisible to a sweep that only looked for ``running``.
+
+    In both cases ``finished_at`` is the moment the sweep noticed, not the moment the run ended, the error text says
+    so, and ``duration_seconds`` is left alone rather than computed from a time nobody knows. A duration invented from
+    the reaper's clock would read as a real measurement for the rest of the table's life.
 
     Only rows older than any run this pipeline makes, so a live concurrent cohort is never touched.
     """
@@ -1231,26 +1248,29 @@ def close_stale_ingest_runs(credentials, *, max_age_minutes: int = RUN_RECORD_ST
         return False
     base_url, service_key = credentials[0], credentials[1]
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=max_age_minutes)
-    query = f"status=eq.running&finished_at=is.null&started_at=lt.{quote(cutoff.isoformat(), safe='')}"
-    body = {
-        "status": "interrupted",
-        "finished_at": datetime.now(timezone.utc).isoformat(),
-        "error": "no finish recorded: the run process was killed",
-    }
-    try:
-        resp = httpx.patch(
-            f"{base_url}/rest/v1/ingest_runs?{query}",
-            headers=_ingest_runs_headers(service_key),
-            json=body,
-            timeout=20.0,
-        )
-    except Exception as exc:
-        print(f"::warning::ingest: stale ingest_runs close failed: {type(exc).__name__}", file=sys.stderr)
-        return False
-    if resp.status_code >= 300:
-        print(f"::warning::ingest: stale ingest_runs close failed: HTTP {resp.status_code}", file=sys.stderr)
-        return False
-    return True
+    finished_at = datetime.now(timezone.utc).isoformat()
+    ok = True
+    for status, body in (
+        ("running", {"status": "interrupted", "finished_at": finished_at, "error": STALE_CLOSE_NOTE}),
+        # No status key: a failed row stays failed, it only gains the finish it never got.
+        ("failed", {"finished_at": finished_at, "error": STALE_CLOSE_NOTE}),
+    ):
+        query = f"status=eq.{status}&finished_at=is.null&started_at=lt.{quote(cutoff.isoformat(), safe='')}"
+        try:
+            resp = httpx.patch(
+                f"{base_url}/rest/v1/ingest_runs?{query}",
+                headers=_ingest_runs_headers(service_key),
+                json=body,
+                timeout=20.0,
+            )
+        except Exception as exc:
+            print(f"::warning::ingest: stale ingest_runs close failed ({status}): {type(exc).__name__}", file=sys.stderr)
+            ok = False
+            continue
+        if resp.status_code >= 300:
+            print(f"::warning::ingest: stale ingest_runs close failed ({status}): HTTP {resp.status_code}", file=sys.stderr)
+            ok = False
+    return ok
 
 
 def _close_run(state: dict[str, Any], status: str, error: str | None = None) -> bool:
