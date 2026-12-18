@@ -2,7 +2,7 @@
  * Offline payment flow pack (row 5 remainder). Fully mocked: no network, no real keys, no live payment.
  *
  * Two layers, both as the code stands today (asserts ACTUAL behaviour, fixes nothing):
- *   1. netlify/functions/billing-razorpay-webhook.ts via its BillingWebhookDeps seam (fake Supabase admin).
+ *   1. the webhook route (src/app/api/billing/razorpay/webhook/route.ts) via its __testDeps seam (fake Supabase admin).
  *      The webhook only forwards to SQL RPCs; the RPC results below are mocked to the shapes the
  *      migrations 20261115a/20261120b return (status / cancel_at_period_end / grace_period_end).
  *   2. src/lib/billing/serverEntitlement.ts getServerEntitlement(), the server gate used by the Pro routes,

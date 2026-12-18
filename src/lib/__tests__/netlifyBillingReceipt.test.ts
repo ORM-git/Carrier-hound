@@ -267,15 +267,32 @@ describe("netlify routing and posture", () => {
     expect(b).toContain('to = "/.netlify/functions/billing-razorpay-receipt"');
     expect(b).toContain("status = 200");
     expect(b).toContain("force = true");
-    for (const name of ["order", "subscription", "verify", "webhook"]) {
+    // The webhook is not in this list any more: its Netlify function is deleted, because that host serves the static
+    // export and 404s on every function path. Its redirect went with the function.
+    for (const name of ["order", "subscription", "verify"]) {
       expect(toml).toContain(`from = "/api/billing/razorpay/${name}"`);
     }
   });
 
-  it("every Next billing route has a Netlify function and a forced redirect", () => {
+  it("every Next billing route that has a Netlify function also has a forced redirect", () => {
+    // This case used to assert that EVERY Next billing route has a Netlify function. The webhook disproves that premise:
+    // its function is deleted, because the Netlify host serves the static export and 404s on every function path, so
+    // the function could never be reached from it. The invariant that is still true, and still worth pinning, is the
+    // pairing - a function and its forced redirect exist together or not at all, so one cannot be removed while the
+    // other is left pointing at nothing. The webhook is listed by name so that a reinstated redirect without a
+    // function behind it reddens here rather than shipping.
     const dir = path.join(ROOT, "src", "app", "api", "billing", "razorpay");
+    const hasNoFunction = new Set(["webhook"]);
     for (const name of fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, "route.ts")))) {
-      expect(fs.existsSync(path.join(ROOT, "netlify", "functions", `billing-razorpay-${name}.ts`)), `function for ${name}`).toBe(true);
+      const fn = path.join(ROOT, "netlify", "functions", `billing-razorpay-${name}.ts`);
+      if (hasNoFunction.has(name)) {
+        expect(fs.existsSync(fn), `the webhook function is deleted on purpose; do not reinstate it`).toBe(false);
+        expect(toml, `the webhook must not be redirected to a function that does not exist`).not.toContain(
+          `to = "/.netlify/functions/billing-razorpay-${name}"`
+        );
+        continue;
+      }
+      expect(fs.existsSync(fn), `function for ${name}`).toBe(true);
       expect(toml, `redirect for ${name}`).toContain(`to = "/.netlify/functions/billing-razorpay-${name}"`);
     }
   });

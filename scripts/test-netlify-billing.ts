@@ -4,7 +4,7 @@
  * Comprehensive offline verification suite for Netlify serverless billing functions:
  * 1. netlify/functions/billing-razorpay-order.ts
  * 2. netlify/functions/billing-razorpay-verify.ts
- * 3. netlify/functions/billing-razorpay-webhook.ts
+ * 3. the webhook route (src/app/api/billing/razorpay/webhook/route.ts)
  *
  * Verifies all core security requirements:
  * - Flag off (503 BILLING_DISABLED when NEXT_PUBLIC_BILLING_ENABLED !== "true")

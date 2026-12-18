@@ -2,7 +2,7 @@
  * The record-only incident rule on the LIVE webhook route (src/app/api/billing/razorpay/webhook/route.ts).
  *
  * #908 put payment.failed / refund.* / payment.dispute.* on a record-only incident path, but only in
- * netlify/functions/billing-razorpay-webhook.ts. Production is Cloudflare Pages, so the live route still answered
+ * the deleted Netlify function. Production is Cloudflare Pages, so the live route still answered
  * these events with "recorded and ignored" and wrote no incident flag at all: the owner review the feature exists
  * for never saw a failed payment. These tests pin the rule on the live route and pin the two handlers to the same
  * answer for the same event, so they cannot drift apart again.

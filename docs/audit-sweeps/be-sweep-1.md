@@ -53,7 +53,7 @@
 - **Verdict**: `GAP`
 - **Classification**: `Code`
 - **Evidence on `main`**:
-  - Table & handler: `supabase/migrations/20261019_webhook_events.sql` creates `public.webhook_events`; `netlify/functions/billing-razorpay-webhook.ts` verifies HMAC-SHA256 signatures, deduplicates via `webhook_events`, calls `fulfil_payment_order`, and sends fulfillment errors to `failed_events` via `recordFailedEvent` (`src/lib/events/failedEvents.ts`).
+  - Table & handler: `supabase/migrations/20261019_webhook_events.sql` creates `public.webhook_events`; `src/app/api/billing/razorpay/webhook/route.ts` verifies HMAC-SHA256 signatures, deduplicates via `webhook_events`, calls `fulfil_payment_order`, and sends fulfillment errors to `failed_events` via `recordFailedEvent` (`src/lib/events/failedEvents.ts`).
   - Admin replay & tests: `src/app/api/admin/replay/route.ts`, plus registered `scripts/test-failed-events-dead-letter.ts` and `scripts/test-razorpay-mode-isolation.ts` in `scripts/suite-runner.ts`.
 - **Remaining Gap**:
   - **Code**: `public.webhook_events` stores only minimal post-success/ignored idempotency metadata (`event_id`, `provider`, `event_type`, `processed_at`). Rejected webhook requests (`400` missing/invalid signature, `400` invalid JSON, `400` mode mismatch, `404` missing order) and full sanitized delivery request/response history (headers, status codes, payloads) are not persisted. `POST /api/admin/replay` replays only `failed_events` rows rather than arbitrary webhook deliveries, and there is no Next.js/Cloudflare Pages Razorpay webhook handler under `src/app/api/billing/razorpay/` (only `order` and `verify` routes exist).
@@ -105,7 +105,7 @@
 - **Classification**: `Code + Owner step`
 - **Evidence on `main`**:
   - Outbox schema & worker helpers: `docs/outbox-queue.md`, `supabase/migrations/20261107c_outbox_queue.sql`, `supabase/migrations/20261107e_outbox_fencing.sql`, `src/lib/queue/outbox.ts` (`enqueueOutbox`, `claimOutboxBatch`, `ackOutbox`, `failOutbox`), and registered `scripts/test-outbox-queue.ts` in `scripts/suite-runner.ts`.
-  - Webhook fulfillment: `netlify/functions/billing-razorpay-webhook.ts` and `src/app/api/billing/razorpay/verify/route.ts` checked by `scripts/test-resilience-posture.ts`.
+  - Webhook fulfillment: `src/app/api/billing/razorpay/webhook/route.ts` and `src/app/api/billing/razorpay/verify/route.ts` checked by `scripts/test-resilience-posture.ts`.
 - **Remaining Gap**:
   - **Code**: `docs/outbox-queue.md` states *"Nothing enqueues, claims or consumes anything; no caller is wired"* and notes there is no automatic cleanup/retention for `done` or `dead` outbox rows.
   - **Owner step**: Both outbox migrations (`20261107c_outbox_queue.sql` and `20261107e_outbox_fencing.sql`) remain explicitly marked `NOT APPLIED` in `docs/outbox-queue.md`.
