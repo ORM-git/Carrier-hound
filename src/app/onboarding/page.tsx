@@ -16,6 +16,7 @@ import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
+import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import OnboardingStep2, { ResumeParseSummary } from "@/components/onboarding/OnboardingStep2";
@@ -24,6 +25,29 @@ import { isOnboardingActive } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
 import { DEMO_REQUIRE_RESUME_PARAM, requiresResumeOnboarding } from "@/lib/demo/demoFunnel";
+
+/**
+ * How long Finish waits for the preferences save before it stops waiting. The answers are usually already saved by the
+ * early save that starts when step 2 opens, so this bound only ever fires on a request that is genuinely stuck - and
+ * a reader must not sit on a disabled button because of one (live walk, 18 Dec 2026: "Saving your preferences" with no
+ * navigation, no error and no way forward for 45s).
+ */
+const FINISH_SAVE_BOUND_MS = 8000;
+
+/** Resolves with `work`, or rejects with `message` once `ms` has passed. The timer is cleared in the same scope. */
+async function awaitWithBound<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(message)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
 
 function OnboardingPageInner() {
   const router = useRouter();
@@ -341,7 +365,11 @@ function OnboardingPageInner() {
     setProcessingError(null);
 
     try {
-      await savePreferencesOnce();
+      await awaitWithBound(
+        savePreferencesOnce(),
+        FINISH_SAVE_BOUND_MS,
+        "We couldn't confirm your preferences were saved. Your answers are kept - try again."
+      );
 
       // The click is what marks the account onboarded: the early save deliberately left that alone, because the
       // demo and the "already onboarded" redirect both hang off onboarding_completed_at. A failure here is not
@@ -370,8 +398,13 @@ function OnboardingPageInner() {
           : "Preferences saved! Showing recommended jobs for your profile."
       );
 
-      // Straight to the feed. The 400ms delay that used to sit here was a reader watching a dead button.
-      router.push(next);
+      /* Straight to the feed, by replacing the document rather than by a client-side route change. A soft navigation
+         only commits once the destination's RSC payload arrives; on a stalled network it does not fail and does not
+         time out, it leaves the reader here with the button already disabled - measured live 18 Dec 2026 on a
+         finished account: 45 seconds on "Saving your preferences", no navigation, no error, no way forward, while the
+         saved answers were already on the account. This is the same mechanism that held /start on "Checking where you
+         left off", and it takes the same fix. */
+      hardNavigate(next);
     } catch (err: any) {
       setProcessingError(err?.message || "Failed to save your preferences. Please try again.");
       toast.error(err?.message || "Failed to save preferences.");

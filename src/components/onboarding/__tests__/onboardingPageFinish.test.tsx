@@ -4,7 +4,7 @@
 // edit mode -> no marker; safe explicit returnTo honored; double click -> one save request.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { WORK_AUTH_OPTIONS } from "@/data/onboardingCategories";
 import { hasFirstJobsMarker } from "../onboardingMarkers";
 
@@ -15,6 +15,13 @@ let completed = false;
 const track = vi.fn();
 
 vi.mock("next/navigation", () => ({ useRouter: () => router, useSearchParams: () => search }));
+/**
+ * The finish exit replaces the document (window.location.replace) instead of pushing a route. A soft navigation only
+ * commits when the destination's RSC payload arrives, and on a stalled network it leaves the reader on this page with
+ * the button already disabled - the live 18 Dec 2026 report. Mocked so the exit is observable.
+ */
+const hardNavigate = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/navigation/hardNavigate", () => ({ hardNavigate: (url: string) => hardNavigate(url) }));
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession: async () => ({ data: { session: { access_token: "fixture-token" } } }) } }),
 }));
@@ -66,6 +73,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   router.push.mockReset();
+  hardNavigate.mockReset();
   router.replace.mockReset();
   router.prefetch.mockReset();
   track.mockReset();
@@ -85,7 +93,7 @@ describe("Onboarding page finish", () => {
     render(<OnboardingPage />);
     await waitFor(() => expect(router.prefetch).toHaveBeenCalledWith("/tracker"), { timeout: 2000 });
     expect(router.prefetch).not.toHaveBeenCalledWith("/jobs");
-    expect(router.push).not.toHaveBeenCalled();
+    expect(hardNavigate).not.toHaveBeenCalled();
   });
 
   it("warms the route it will land on, and does not navigate there by itself", async () => {
@@ -93,14 +101,14 @@ describe("Onboarding page finish", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(<OnboardingPage />);
     await waitFor(() => expect(router.prefetch).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
-    expect(router.push).not.toHaveBeenCalled();
+    expect(hardNavigate).not.toHaveBeenCalled();
   });
 
   it("first run: accepted save publishes the marker, tracks completion and goes to /jobs", async () => {
     const fetchMock = vi.fn(async () => saveOk());
     vi.stubGlobal("fetch", fetchMock);
     fireEvent.click(await reachFinish());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
     // The warm-up is present and is not a navigation: the finish path still writes its two records and lands on /jobs.
     expect(router.prefetch).toHaveBeenCalledWith("/jobs");
     expect(hasFirstJobsMarker(USER_ID)).toBe(true);
@@ -114,7 +122,7 @@ describe("Onboarding page finish", () => {
     // Let the background save settle while the reader is still on the step, as they are in real use.
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     fireEvent.click(finish);
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -132,10 +140,10 @@ describe("Onboarding page finish", () => {
     expect(await screen.findByText("Invalid preferences")).toBeTruthy();
     expect(hasFirstJobsMarker(USER_ID)).toBe(false);
     expect(track).not.toHaveBeenCalledWith("onboarding_completed", expect.anything());
-    expect(router.push).not.toHaveBeenCalled();
+    expect(hardNavigate).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId("btn-onboarding-finish")); // retry
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(hasFirstJobsMarker(USER_ID)).toBe(true);
   });
@@ -153,7 +161,7 @@ describe("Onboarding page finish", () => {
     // Finish is what marks the account onboarded, and it still does it with no network at all.
     vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
     fireEvent.click(finish);
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"));
     expect(vi.mocked(markAccountOnboardingCompleted)).toHaveBeenCalledTimes(1);
   });
 
@@ -162,7 +170,7 @@ describe("Onboarding page finish", () => {
     completed = true;
     vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
     fireEvent.click(await reachFinish());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
     expect(hasFirstJobsMarker(USER_ID)).toBe(false);
     expect(track).not.toHaveBeenCalledWith("onboarding_completed", expect.anything());
   });
@@ -171,13 +179,14 @@ describe("Onboarding page finish", () => {
     search = new URLSearchParams("returnTo=/tracker");
     vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
     fireEvent.click(await reachFinish());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/tracker"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/tracker"), { timeout: 2000 });
 
     cleanup();
     router.push.mockReset();
+  hardNavigate.mockReset();
     search = new URLSearchParams("returnTo=/dashboard");
     fireEvent.click(await reachFinish());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
   });
 
   it("double click on finish sends exactly one save request", async () => {
@@ -189,7 +198,7 @@ describe("Onboarding page finish", () => {
     fireEvent.click(finish);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     release(saveOk());
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
   });
 });
 
@@ -211,7 +220,7 @@ describe("Onboarding finish does not wait on the completion marker", () => {
     const finish = await reachFinish();
     fireEvent.click(finish);
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"));
     // the marker is still pending at this point, and it was still asked for
     expect(markAccountOnboardingCompleted).toHaveBeenCalledTimes(1);
     expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID);
@@ -223,7 +232,7 @@ describe("Onboarding finish does not wait on the completion marker", () => {
     const finish = await reachFinish();
     fireEvent.click(finish);
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"));
     await waitFor(() => expect(markAccountOnboardingCompleted).toHaveBeenCalledWith(expect.anything(), USER_ID));
   });
 
@@ -236,12 +245,53 @@ describe("Onboarding finish does not wait on the completion marker", () => {
     const finish = await reachFinish();
     fireEvent.click(finish);
 
-    await waitFor(() => expect(router.push).toHaveBeenCalledWith("/jobs"));
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"));
     await waitFor(() =>
       expect(errSpy).toHaveBeenCalledWith("[onboarding] completion marker failed after Finish", expect.anything())
     );
     // ...and the analytics event, which is the trace that survives in production.
     await waitFor(() => expect(ph.capture).toHaveBeenCalledWith("onboarding_completion_marker_failed"));
     errSpy.mockRestore();
+  });
+});
+
+/**
+ * Live walk, 18 Dec 2026, QA account at 390: "Continue to Jobs" replaced the page with "Saving your preferences" and
+ * stayed there - 45 seconds, no navigation, no error, no console message, URL unchanged - while the answers had in fact
+ * been saved (navigating to /jobs by hand showed them as three filter chips). The exit was a router.push, which on a
+ * stalled network neither commits nor fails, and the button was already disabled by then. Two things now hold:
+ * the exit replaces the document, and the wait for the save has a bound, so a stuck request ends in a message and a
+ * retry instead of an inert screen.
+ */
+describe("Onboarding finish never leaves the reader on a dead screen", () => {
+  it("leaves by replacing the document, not by a client-side route change", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => saveOk()));
+    fireEvent.click(await reachFinish());
+    await waitFor(() => expect(hardNavigate).toHaveBeenCalledWith("/jobs"), { timeout: 2000 });
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it("gives up on a save that never settles, and hands the reader a message and a live button", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      // A save that never answers: the request is in flight for ever.
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+      render(<OnboardingPage />);
+      await act(async () => {});
+      fireEvent.click(screen.getByTestId("btn-onboarding-step1-next"));
+      await act(async () => {});
+      const finish = screen.getByTestId("btn-onboarding-finish");
+      fireEvent.click(finish);
+      expect(finish).toBeDisabled();
+      await act(async () => {
+        vi.advanceTimersByTime(9000);
+      });
+      const alert = screen.getByRole("alert");
+      expect(alert.textContent).toContain("couldn't confirm your preferences were saved");
+      expect(screen.getByTestId("btn-onboarding-finish")).toBeEnabled();
+      expect(hardNavigate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
