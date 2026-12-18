@@ -3,7 +3,7 @@ import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/cont
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { MIN_RESPONSE_DEADLINE_MS, RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -185,6 +185,15 @@ const CHEAP_READ_MS = 2000;
  * late: past the budget the page is composed without scores rather than not composed at all.
  */
 const DEGRADED_ANSWERS_READ_MS = 400;
+/**
+ * What the deadline answer may spend once the deadline itself has fired: the plan, the answers, and the one cheap read.
+ *
+ * Named as one number because it is the difference between the deadline and the ceiling. The request's ceiling is
+ * deadline + this allowance + transfer, and today that is 6500 + 3100 = 9600ms. Reducing the allowance is how the
+ * ceiling comes down, and that is a reader-visible trade (a complete page later against a degraded page sooner), so it
+ * is decided on its merits rather than by editing this line.
+ */
+const FALLBACK_ALLOWANCE_MS = DEADLINE_ENTITLEMENT_MS + DEGRADED_ANSWERS_READ_MS + CHEAP_READ_MS;
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
 // their profile, not between two page loads.
 const ANSWERS_CACHE_TTL_SECONDS = 60;
@@ -3518,7 +3527,12 @@ async function cheapDegradedResponse(
   // built. Passed in rather than reached for, so this function stays free of the handler's internals - and so that
   // "read once, never wait" is visible at the call site rather than implied.
   marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  // The absolute moment this answer's own reads must be done by: the request deadline plus the fallback's allowance.
+  // Stated as an instant rather than as "time left", because "time left" measured from the deadline that just fired is
+  // zero on every expiry, which would silently stop the signed-in answer resolving the plan and the answers at all.
+  fallbackDeadlineAt?: number,
 ): Promise<Response> {
+  const fallbackRoomMs = () => (typeof fallbackDeadlineAt === "number" ? Math.max(0, fallbackDeadlineAt - Date.now()) : Number.POSITIVE_INFINITY);
   // Owner, 14 Dec: this answer is composed before the entitlement read has completed, so the one thing it can know is
   // whether the request carried a session. A signed-in reader gets no Free verdict from it. Measured live: a signed-in
   // Pro request that hit this deadline came back isPro:false with 0 of 25 rows scored, so a paying reader was told they
@@ -3579,7 +3593,7 @@ async function cheapDegradedResponse(
             const entitlement = await getServerEntitlementOrNull(user.id, adminForEntitlement);
             return entitlement === null ? ("unknown" as const) : entitlement;
           })().catch(() => "unknown" as const),
-          new Promise<"unknown">((resolve) => { timer = setTimeout(() => resolve("unknown"), DEADLINE_ENTITLEMENT_MS); }),
+          new Promise<"unknown">((resolve) => { timer = setTimeout(() => resolve("unknown"), Math.min(DEADLINE_ENTITLEMENT_MS, fallbackRoomMs())); }),
         ]);
         if (verdict !== "unknown") deadlineIsPro = Boolean((verdict as any).isPro);
       } finally {
@@ -3639,7 +3653,7 @@ async function cheapDegradedResponse(
     // with no number on them, and it cannot hang this answer: it gets DEGRADED_ANSWERS_READ_MS, then the page is
     // composed without it. Owner, 16 Dec: no card reaches a reader who can be scored without a score.
     if (!scoreAnswers && !answersResolved && resolved?.userId && hasServiceKey) {
-      scoreAnswers = await withinBudget(loadDisplayScoreAnswers(admin, resolved.userId, cfEnv), DEGRADED_ANSWERS_READ_MS);
+      scoreAnswers = await withinBudget(loadDisplayScoreAnswers(admin, resolved.userId, cfEnv), Math.min(DEGRADED_ANSWERS_READ_MS, fallbackRoomMs()));
     }
     // The one reference instant for this answer, the same rule the handler follows: every score and revision below is
     // computed at it, never at a fresh Date.now() per row.
@@ -3700,7 +3714,7 @@ async function cheapDegradedResponse(
       try {
         return await Promise.race([
           query.then((result: any) => result),
-          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), CHEAP_READ_MS); }),
+          new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.min(CHEAP_READ_MS, fallbackRoomMs())); }),
         ]);
       } finally {
         if (timer !== undefined) clearTimeout(timer);
@@ -3844,6 +3858,20 @@ export async function GET(req: Request) {
   // client, on a route whose own handler reported 5-7ms, and no Server-Timing entry could show it. The read is still
   // awaited before anything is served, so a paused platform cannot answer from a cold isolate.
   const stopApp = startTiming();
+  // The deadline's clock starts HERE, before the platform flag read, and not at the wrapper below.
+  //
+  // It used to start after this read: the flag was awaited at the top of GET, the wrapper armed its timer once the
+  // read returned, and the read's cost was therefore outside the only bound the request has. Measured on the deadline
+  // path (18 Dec): 6500ms of handler deadline produced an 8490ms wall, and the flag read's own note records 345ms
+  // from a browser and 0.9-1.7s from an independent client. A deadline that starts after an unbounded await does not
+  // bound the request; it bounds whatever happens to be left.
+  let cfEnvEarly: Record<string, any> | undefined;
+  try {
+    const ctx: any = getRequestContext();
+    if (ctx?.env) cfEnvEarly = ctx.env as Record<string, any>;
+  } catch {}
+  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnvEarly));
+  const deadlineAt = Date.now() + deadlineMs;
   const stopFlagRead = startTiming();
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
   const flagMs = stopFlagRead();
@@ -3862,7 +3890,9 @@ export async function GET(req: Request) {
         // rate-limit reads above the pool watchdog can each wait forever, and a request that never settles leaves
         // the feed on skeletons. On expiry the answer is a cheap page of real jobs, never an empty list.
         const timing = recommendationTiming(req.headers.get("cf-ray"));
-        const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnv));
+        // What is left of the request's deadline after the flag read, never a fresh one: the clock above is the
+        // request's clock, and this is the part of it the handler may still spend.
+        const remainingMs = Math.max(MIN_RESPONSE_DEADLINE_MS, deadlineAt - Date.now());
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
         const resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null };
@@ -3871,8 +3901,8 @@ export async function GET(req: Request) {
         // a snapshot of everything collected before the deadline fired without reaching into the handler.
         const marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
-          async () => ({ kind: "handler", res: await getHandler(req, timing, deadlineMs, resolved, abandoned, marks) }),
-          deadlineMs,
+          async () => ({ kind: "handler", res: await getHandler(req, timing, remainingMs, resolved, abandoned, marks) }),
+          remainingMs,
           (elapsedMs) => {
             // The answer below is this request's answer. Whatever the handler is still doing is now abandoned.
             abandoned.value = true;
@@ -3882,7 +3912,7 @@ export async function GET(req: Request) {
           timingReader = Boolean(resolved.timingReader);
           return outcome.kind === "handler"
             ? outcome.res
-            : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved, marks);
+            : cheapDegradedResponse(req, timing, outcome.elapsedMs, deadlineMs, cfEnv, resolved, marks, deadlineAt + FALLBACK_ALLOWANCE_MS);
         });
     });
   });
