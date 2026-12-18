@@ -154,7 +154,7 @@ describe("PostHogProvider", () => {
     render(<PostHogProvider />);
     await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("oauth-1");
-    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
+    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed", expect.objectContaining({ $insert_id: expect.stringMatching(/^signup:/) }));
   });
 
   it("does not spend the sign-in claim when tracking cannot send yet", async () => {
@@ -167,7 +167,7 @@ describe("PostHogProvider", () => {
       })
     );
     await flush();
-    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed");
+    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed", expect.anything());
     expect(localStorage.getItem("cm_signin_seen:posthog")).toBeNull();
   });
 
@@ -178,7 +178,43 @@ describe("PostHogProvider", () => {
     act(() => authCb?.("SIGNED_IN", { user: oldUser }));
     await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("u-old");
-    expect(facade.phCapture).toHaveBeenCalledWith("login");
+    expect(facade.phCapture).toHaveBeenCalledWith("login", expect.objectContaining({ $insert_id: expect.stringMatching(/^login:/) }));
+  });
+
+  // 18 Dec: signup_completed fired 252 times for 119 people in a week, one person 21 times in 1.5 seconds across
+  // /jobs, /login, /auth/callback and /. The claim that should stop it is per browser and dies with localStorage, so
+  // every page load inside the two-minute signup window fired again. The count is now made right where it is counted:
+  // one $insert_id per account, which PostHog collapses. This case reproduces the storage-blocked reload and asserts
+  // the two fires carry the SAME key, which is the only thing that makes them one event.
+  it("sends the same $insert_id for every fire of one account's signup, so repeats count once", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage blocked");
+    });
+    const user = { id: "u-repeat", created_at: new Date().toISOString(), last_sign_in_at: null };
+
+    // First load.
+    mocks.auth.session = { user };
+    const first = render(<PostHogProvider />);
+    await flush();
+    await flush();
+    first.unmount();
+
+    // A reload with the in-memory claim gone and storage still blocked: the browser-side claim cannot stop it.
+    __resetSignInOnceForTests();
+    mocks.auth.session = { user };
+    const second = render(<PostHogProvider />);
+    await flush();
+    await flush();
+    second.unmount();
+
+    setItem.mockRestore();
+
+    const keys = facade.phCapture.mock.calls
+      .filter((c) => c[0] === "signup_completed")
+      .map((c) => (c[1] as any)?.$insert_id);
+    expect(keys.length).toBeGreaterThan(1);
+    expect(new Set(keys).size).toBe(1);
+    expect(keys[0]).toBe("signup:u-repeat");
   });
 
   it("a just-created user signing in is recorded as signup_completed", async () => {
@@ -189,7 +225,7 @@ describe("PostHogProvider", () => {
     act(() => authCb?.("SIGNED_IN", { user: freshUser }));
     await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("u-new");
-    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed");
+    expect(facade.phCapture).toHaveBeenCalledWith("signup_completed", expect.objectContaining({ $insert_id: expect.stringMatching(/^signup:/) }));
   });
 
   it("repeated SIGNED_IN for the same sign-in (refocus, session recovery) records login once", async () => {
@@ -245,7 +281,7 @@ describe("PostHogProvider", () => {
     act(() => authCb?.("SIGNED_IN", { user }));
     await flush();
     expect(facade.phIdentify).toHaveBeenCalledWith("u-customer");
-    expect(facade.phCapture).toHaveBeenCalledWith("login");
+    expect(facade.phCapture).toHaveBeenCalledWith("login", expect.objectContaining({ $insert_id: expect.stringMatching(/^login:/) }));
   });
 
   it("marks an existing session on INITIAL_SESSION without claiming a sign-in", async () => {
@@ -258,7 +294,7 @@ describe("PostHogProvider", () => {
     expect(facade.phIdentify).toHaveBeenCalledWith("u-owner2");
     expect(facade.phIdentify).toHaveBeenCalledWith("u-owner2", { $internal_or_test_user: true });
     expect(facade.phCapture).not.toHaveBeenCalledWith("login");
-    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed");
+    expect(facade.phCapture).not.toHaveBeenCalledWith("signup_completed", expect.anything());
   });
 
   it("asks the server about the addresses the browser cannot know, and marks the person when it says internal", async () => {

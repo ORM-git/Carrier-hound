@@ -95,6 +95,14 @@ function OnboardingPageInner() {
     }
   }, [isEditMode]);
 
+  // Which step the reader actually reached (18 Dec). onboarding_started and onboarding_completed bound the whole flow,
+  // and between them the drop could only be read from button clicks - 123 people started it and 81 finished, with no way
+  // to say whether the loss was at the first screen or the second. One event per step, once per arrival at it.
+  useEffect(() => {
+    if (isEditMode) return;
+    phCapture("onboarding_step_viewed", { step: currentStep, path: "/onboarding" });
+  }, [currentStep, isEditMode]);
+
   // Auth gate & existing preferences check
   useEffect(() => {
     let isMounted = true;

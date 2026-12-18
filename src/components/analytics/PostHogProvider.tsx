@@ -25,6 +25,22 @@ import { claimNewSignup, claimSignIn } from "@/lib/analytics/signInOnce";
  * above the fold, and no useSearchParams hook is used, so static prerendering, hydration and
  * LCP are unaffected (query strings are read from window.location after mount).
  */
+/**
+ * The dedupe key for a signup, and for a login.
+ *
+ * PostHog collapses events that carry the same $insert_id, which is the only place the count can be made right: the
+ * browser-side claim is per device and dies with localStorage, so an account created on a phone with storage blocked
+ * fired one event per page load. A signup is one per account; a login is one per sign-in, and last_sign_in_at is what
+ * moves between them.
+ */
+function signupEventKey(userId: string): string {
+  return `signup:${userId}`;
+}
+
+function loginEventKey(userId: string, lastSignInAt?: string | null): string {
+  return `login:${userId}:${lastSignInAt ?? ""}`;
+}
+
 export default function PostHogProvider() {
   const [mounted, setMounted] = useState(false);
 
@@ -117,7 +133,12 @@ function PostHogProviderInner() {
         if (cancelled || !user?.id) return;
         if (claimNewSignup("posthog", user) !== "signup") return;
         phIdentify(user.id);
-        phCapture("signup_completed");
+        // One $insert_id per account, so PostHog counts this once however many page loads fire it (18 Dec). The claim
+        // above is per browser and depends on localStorage; where storage is blocked - private mode, an in-app webview
+        // from an ad, a browser with third-party storage off - every load inside the two-minute signup window fired
+        // again, which is how one person produced 21 signup_completed events in 1.5 seconds across four routes. The
+        // dedupe belongs on the server that counts, not only in the browser that sends.
+        phCapture("signup_completed", { $insert_id: signupEventKey(user.id) });
       } catch {
         // fail-open: a missing session or a storage error is not a reason to break the page
       }
@@ -149,7 +170,10 @@ function PostHogProviderInner() {
             // customers we care about. Identify first with what we have, unconditionally.
             try {
               phIdentify(userId);
-              if (kind) phCapture(kind === "signup" ? "signup_completed" : "login");
+              // Same dedupe as the catch-up above: a signup is one per account, and a login is one per sign-in
+              // (last_sign_in_at moves on the next real sign-in, so the next one is a new event).
+              if (kind === "signup") phCapture("signup_completed", { $insert_id: signupEventKey(userId) });
+              else if (kind === "login") phCapture("login", { $insert_id: loginEventKey(userId, session.user.last_sign_in_at) });
             } catch {
               // fail-open
             }
