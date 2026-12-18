@@ -152,9 +152,18 @@ describe("live webhook route: record-only provider incidents", () => {
   });
 
   it("records the incident even when analytics capture throws", async () => {
-    // The incident row is the record of a failed payment - the thing the owner reviews. Analytics is a billing fact
-    // that travels beside it, and a capture that throws must not be able to take the record with it. Asserting the
-    // response alone would not prove this: the row could be written and then lost to a throw before the reply.
+    // THIS IS A GUARD, NOT A DESCRIPTION OF A LIVE FAILURE. A PostHog outage cannot reach this assertion today: the
+    // capture path wraps its fetch and returns ok:false, recordCaptureFailure has its own catch, and
+    // resolvePostHogConfig is pure - so the cause is caught twice before it could ever get here. Saying otherwise
+    // would send the next person to verify it against a real outage, find it never fires, and conclude the guard is
+    // broken rather than the comment.
+    //
+    // What is reachable is a future change to the capture - the route's own `await getCloudflareEnv()` in the
+    // argument list, or anything a later edit adds ahead of it. The case exists so that a capture failure cannot take
+    // the record with it, and it will bite the day someone removes one of those two internal catches.
+    //
+    // The incident row is the record of a failed payment - the thing the owner reviews. Asserting the response alone
+    // would not prove this: the row could be written and then lost to a throw before the reply.
     const db = fakeAdmin(matchedOrder);
     h.capture.mockImplementationOnce(() => {
       throw new Error("posthog unreachable");
