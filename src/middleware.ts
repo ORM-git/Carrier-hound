@@ -9,7 +9,7 @@ import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingG
 import { DEMO_ROUTE, isDemoOnboardingTarget, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
-import { MIDDLEWARE_TIMING_HEADER, startTiming } from "@/lib/observability/serverTiming";
+import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
 
 const log = createLogger({ context: { module: "middleware" } });
 
@@ -1052,6 +1052,20 @@ export async function middleware(request: NextRequest) {
   }
 
   response.headers.set(REQUEST_ID_HEADER, requestId);
+  // Pages had no reader for the middleware's own cost (the API routes republish x-cm-mw-ms themselves), so a page's
+  // Server-Timing is the only place it can be seen from outside. Appended, never replaced, and never duplicated.
+  //
+  // PAGE RESPONSES ONLY, and that is a correctness rule rather than a tidiness one (keeper, 18 Dec). On an API route that
+  // publishes no timing of its own, a middleware mark here would be the only Server-Timing on the response, and a reader
+  // would take it for the request's whole cost. A header that lies on some routes is worse than no header, and this
+  // change exists to make request cost trustworthy. The jobs routes only escaped because they overwrite the header
+  // themselves, which is luck rather than design.
+  if (!new URL(request.url).pathname.startsWith("/api/")) {
+    response.headers.set(
+      "Server-Timing",
+      withMiddlewareTiming(response.headers.get("Server-Timing"), middlewareMs)
+    );
+  }
   return withInternalSessionMarker(request, response);
 }
 
