@@ -33,7 +33,7 @@ function runAudit(corruptions: {
   const detailPath = path.resolve(process.cwd(), "src/components/jobs/JobDetailView.tsx");
   const profilePath = path.resolve(process.cwd(), "src/app/profile/page.tsx");
   const pricingPath = path.resolve(process.cwd(), "src/app/pricing/page.tsx");
-  const trackerPath = path.resolve(process.cwd(), "src/app/tracker/page.tsx");
+  const trackerPath = path.resolve(process.cwd(), "src/components/tracker/TrackerPageInner.tsx");
   const modalPath = path.resolve(process.cwd(), "src/components/Modal.tsx");
   const topTenPath = path.resolve(process.cwd(), "src/components/dashboard/TopTenCompatibleJobs.tsx");
   const whyMatchPath = path.resolve(process.cwd(), "src/components/dashboard/WhyMatchPanel.tsx");

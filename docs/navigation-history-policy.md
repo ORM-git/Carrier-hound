@@ -52,8 +52,8 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/resume/manual/page.tsx` | 13 | Unauthenticated mount guard on `/resume/manual` | `router.replace("/login?returnTo=/resume/manual")` | `replace` | Compliant |
 | `src/app/settings/page.tsx` | 64 | Unauthenticated mount guard on `/settings` | `router.replace("/login?returnTo=/settings")` | `replace` | Compliant |
 | `src/app/signup/page.tsx` | 90 | Single onboarding-aware, already-authenticated auto-redirect off `/signup` | `router.replace(target)` | `replace` | Compliant |
-| `src/app/tracker/page.tsx` | 105 | Unauthenticated mount guard on `/tracker` | `router.replace("/login?returnTo=/tracker")` | `replace` | Compliant |
-| `src/app/tracker/page.tsx` | 62 | Owner, 17 Dec 2026: a paywall is replaced by the pricing page, so a reader we know is Free is sent there with the tracker as `next=` | `router.replace(`/pricing?next=${...}`)` | `replace` | Compliant (Back must not return to the page that just decided the reader does not belong on it; the destination rides in `next=`) |
+| `src/components/tracker/TrackerPageInner.tsx` | 161 | Unauthenticated mount guard on `/tracker` | `router.replace("/login?returnTo=/tracker")` | `replace` | Compliant |
+| `src/components/tracker/TrackerPageInner.tsx` | 76 | Owner, 17 Dec 2026: a paywall is replaced by the pricing page, so a reader we know is Free is sent there with the tracker as `next=` | `router.replace(`/pricing?next=${...}`)` | `replace` | Compliant (Back must not return to the page that just decided the reader does not belong on it; the destination rides in `next=`) |
 | `src/components/UserMenu.tsx` | 91 | Same-tab sign-out exit away from authenticated view | `hardNavigate("/")` | `replace (document)` | Compliant - terminal exit, 18 Dec 2026 |
 | `src/components/shell/LoggedInAppShell.tsx` | 47 | Cross-tab sign-out `storage` listener on protected views | `router.replace("/login")` | `replace` | Compliant |
 

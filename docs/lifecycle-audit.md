@@ -101,7 +101,7 @@ Entries allowlisted in `scripts/test-lifecycle-cleanup.ts` (`LIFECYCLE_ALLOWLIST
 | `src/app/profile/page.tsx` | `window.addEventListener("careermonke_profile_updated", "scroll")`; `requestAnimationFrame`; `scrollTimerRef` `setTimeout` | `window.removeEventListener` (both); `cancelAnimationFrame`; `clearTimeout` | CLEAN |
 | `src/app/resume/page.tsx` | `document.addEventListener("mousedown")`; `window.addEventListener("careermonke_profile_updated")` | `document.removeEventListener`; `window.removeEventListener` | CLEAN |
 | `src/app/signup/page.tsx` | `window.addEventListener("keydown")`; `setInterval` cooldown | `window.removeEventListener`; `clearInterval` | CLEAN |
-| `src/app/tracker/page.tsx` | `window.addEventListener("careermonke_tracker_updated")` | `window.removeEventListener` | CLEAN |
+| `src/components/tracker/TrackerPageInner.tsx` | `window.addEventListener("careermonke_tracker_updated")` | `window.removeEventListener` | CLEAN |
 | `src/components/BackToTop.tsx` | `window.addEventListener("scroll")` | `window.removeEventListener` | CLEAN |
 | `src/components/CategoryPillBar.tsx` | `document.addEventListener("mousedown", "keydown")` | `document.removeEventListener` (both) | CLEAN |
 | `src/components/CookieNotice.tsx` | `window.addEventListener(COOKIE_CONSENT_EVENT, "resize")`; `MutationObserver`; height `window.addEventListener("resize")` | `window.removeEventListener` (all 3); `observer.disconnect()` | CLEAN |

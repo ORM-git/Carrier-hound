@@ -15,7 +15,7 @@ function run() {
   const sidebarLibPath = path.resolve(process.cwd(), "src/lib/sidebar.ts");
   const dashboardPath = path.resolve(process.cwd(), "src/app/dashboard/page.tsx");
   const jobsPath = path.resolve(process.cwd(), "src/app/jobs/page.tsx");
-  const trackerPath = path.resolve(process.cwd(), "src/app/tracker/page.tsx");
+  const trackerPath = path.resolve(process.cwd(), "src/components/tracker/TrackerPageInner.tsx");
   const resumePath = path.resolve(process.cwd(), "src/app/resume/page.tsx");
   const settingsPath = path.resolve(process.cwd(), "src/app/settings/page.tsx");
 

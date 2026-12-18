@@ -120,35 +120,35 @@ This audit is conducted strictly as an offline static code analysis audit of rep
 
 ---
 
-### 5. Tracker Actions (`src/app/tracker/page.tsx`)
+### 5. Tracker Actions (`src/components/tracker/TrackerPageInner.tsx`)
 - **Mutating Actions**:
   - `handleCreateApplication` (Manual application creation dialog)
   - `handleSaveNotes` (Application notes update dialog)
   - `handleDrop` / `handleStageSelect` (Kanban column transitions)
   - `handleDelete` (Application deletion)
 - **Criterion (a) Submit Control Disabled / Pending**:
-  - Add Application Modal Submit Button (`src/app/tracker/page.tsx:1009-1014`):
+  - Add Application Modal Submit Button (`src/components/tracker/TrackerPageInner.tsx:1009-1014`):
     - The `<button type="submit">Save Application</button>` lacks a `disabled` attribute or pending spinner during async creation.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:1009-1014`
-  - Notes Editor Save Button (`src/app/tracker/page.tsx:1063-1069`):
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:1009-1014`
+  - Notes Editor Save Button (`src/components/tracker/TrackerPageInner.tsx:1063-1069`):
     - The `<button type="button" onClick={handleSaveNotes}>Save Notes</button>` lacks a `disabled` attribute or pending spinner.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:1063-1069`
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:1063-1069`
 - **Criterion (b) Resume Upload Progress Bar**:
   - Not applicable to application tracking.
   - **Status**: **N/A**
 - **Criterion (c) Failed Mutation Retry Affordance**:
-  - Application Creation Failure (`src/app/tracker/page.tsx:249-251`):
+  - Application Creation Failure (`src/components/tracker/TrackerPageInner.tsx:249-251`):
     - Dispatches `toast.error("Failed to add application.")` with no inline retry action.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:249-251`
-  - Notes Update Failure (`src/app/tracker/page.tsx:210-213`):
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:249-251`
+  - Notes Update Failure (`src/components/tracker/TrackerPageInner.tsx:210-213`):
     - Dialog closes optimistically (`setActiveNotesApp(null)` on line 205); failed updates display toast only.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:210-213`
-  - Stage Movement Failure (`src/app/tracker/page.tsx:161-164`, `174-177`):
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:210-213`
+  - Stage Movement Failure (`src/components/tracker/TrackerPageInner.tsx:161-164`, `174-177`):
     - Optimistic revert with toast notice; no inline retry button.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:161-164` and `src/app/tracker/page.tsx:174-177`
-  - Delete Application Failure (`src/app/tracker/page.tsx:186-189`):
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:161-164` and `src/components/tracker/TrackerPageInner.tsx:174-177`
+  - Delete Application Failure (`src/components/tracker/TrackerPageInner.tsx:186-189`):
     - Toast error with reload; no retry affordance.
-    - **Status**: **GAP** at `src/app/tracker/page.tsx:186-189`
+    - **Status**: **GAP** at `src/components/tracker/TrackerPageInner.tsx:186-189`
 
 ---
 
@@ -164,6 +164,6 @@ This audit is conducted strictly as an offline static code analysis audit of rep
 | **Settings** | Delete Account | GAP | N/A | GAP | `src/app/settings/page.tsx:606-614`, `188-204` |
 | **Resume Upload** | Document Parse | WIRED | GAP (Indeterminate spinner only) | WIRED (Retry button) | `src/components/resume/ResumeUploadAndConfirm.tsx:417-451` |
 | **Resume Upload** | Save Confirmed Profile | WIRED | N/A | GAP (Console only) | `src/components/resume/ResumeUploadAndConfirm.tsx:358-362` |
-| **Tracker** | Create Application Modal | GAP | N/A | GAP | `src/app/tracker/page.tsx:1009-1014`, `249-251` |
-| **Tracker** | Save Notes Modal | GAP | N/A | GAP | `src/app/tracker/page.tsx:1063-1069`, `210-213` |
-| **Tracker** | Stage Transitions & Delete | Optimistic | N/A | GAP | `src/app/tracker/page.tsx:161-189` |
+| **Tracker** | Create Application Modal | GAP | N/A | GAP | `src/components/tracker/TrackerPageInner.tsx:1009-1014`, `249-251` |
+| **Tracker** | Save Notes Modal | GAP | N/A | GAP | `src/components/tracker/TrackerPageInner.tsx:1063-1069`, `210-213` |
+| **Tracker** | Stage Transitions & Delete | Optimistic | N/A | GAP | `src/components/tracker/TrackerPageInner.tsx:161-189` |
