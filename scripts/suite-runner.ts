@@ -443,16 +443,70 @@ export function parseShard(argv: string[]): ShardSpec | null {
 }
 
 /**
+ * Measured CI suite time, longest first.
+ *
+ * MEASURED 2026-12-18 from run 50250091045 (#2744): each shard's raw log prints `[PASS] <suite> (Xs)`, and these are
+ * the suites that dominate their shard. A declared weight is a measurement, not a fact - test-suite-shards.ts fails
+ * once this date is more than WEIGHTS_STALE_AFTER_DAYS old, so a list that was right in December cannot go quietly
+ * wrong in March.
+ */
+export const HEAVY_SUITES: ReadonlyArray<{ name: string; seconds: number }> = [
+  { name: "scripts/test-ingest-pglite-integration.ts", seconds: 75.72 },
+  { name: "scripts/test-ats-adapters.ts", seconds: 74.39 },
+  { name: "scripts/test-careerplug-adapter.ts", seconds: 58.6 },
+  { name: "scripts/test-lint-config.ts", seconds: 47.39 },
+  { name: "scripts/test-company-logos-and-caps.ts", seconds: 32.84 },
+  { name: "scripts/test-successfactors-adapter.ts", seconds: 24.62 },
+  { name: "scripts/test-country-eligibility-and-currency.ts", seconds: 23.64 },
+  { name: "scripts/test-launch-scope-controls.ts", seconds: 18.19 },
+];
+export const HEAVY_SUITES_MEASURED_AT = "2026-12-18";
+/** Every suite not on the heavy list: the 864 seconds the three shards spent, minus the declared weights, over the rest. */
+export const DEFAULT_SUITE_SECONDS = 1.6;
+/** The predicted longest shard may be at most this much longer than the shortest. */
+export const MAX_PREDICTED_SPREAD = 1.25;
+export const WEIGHTS_STALE_AFTER_DAYS = 90;
+
+/** Seconds a suite is expected to take, from the declared weights. */
+export function suiteWeightSeconds(name: string): number {
+  const declared = HEAVY_SUITES.find((heavy) => heavy.name === name);
+  return declared ? declared.seconds : DEFAULT_SUITE_SECONDS;
+}
+
+/**
  * The slice of suites this shard owns; the whole list when no shard is given.
  *
- * Membership is round-robin over the list sorted by suite name: deterministic
- * for a given list, independent of array order, and even in count so no shard
- * carries a visibly larger share of the suites.
+ * Longest-processing-time, because name order has nothing to do with cost: round-robin over an alphabetical list put
+ * four suites worth 197 seconds into one 424-second shard purely because their names happened to share a residue.
+ *
+ * Every suite is sorted by declared weight, longest first (name breaks ties), and dealt to whichever shard is
+ * currently predicted to finish first. The heaviest three therefore land in three different shards, and the cheap
+ * suites then top up whichever shard is behind rather than being spread by name. Membership is deterministic for a
+ * given list and weights, and independent of array order.
+ *
+ * Which suites run is unchanged - this decides which job runs each one, and every registered suite still runs once.
  */
 export function selectShard<T extends { name: string }>(suites: T[], shard: ShardSpec | null): T[] {
   if (!shard) return suites;
-  const ordered = [...suites].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return ordered.filter((_, position) => position % shard.total === shard.index - 1);
+  const ordered = [...suites].sort((a, b) => {
+    const weight = suiteWeightSeconds(b.name) - suiteWeightSeconds(a.name);
+    if (weight !== 0) return weight;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
+
+  const buckets: T[][] = Array.from({ length: shard.total }, () => []);
+  const load = new Array<number>(shard.total).fill(0);
+
+  for (const suite of ordered) {
+    let target = 0;
+    for (let index = 1; index < shard.total; index++) {
+      if (load[index] < load[target]) target = index;
+    }
+    buckets[target].push(suite);
+    load[target] += suiteWeightSeconds(suite.name);
+  }
+
+  return buckets[shard.index - 1];
 }
 
 function main() {
