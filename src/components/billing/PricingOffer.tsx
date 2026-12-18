@@ -779,6 +779,10 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
     /* Spin */
     const pointer = $("cmPointer"),
       spinBtn = $("cmSpinBtn") as HTMLButtonElement;
+    // The ring is a child of the button, so writing the label with textContent would delete it - which is exactly what
+    // happened on the live build: the class and aria-busy survived and the ring never rendered. The label has its own
+    // node now, and a test asserts the ring element exists mid-spin rather than only the class.
+    const spinLabel = () => spinBtn.querySelector(".cm-spin-label") as HTMLElement;
     const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 
     function spin() {
@@ -797,7 +801,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       spinBtn.disabled = true;
       spinBtn.classList.add("is-busy");
       spinBtn.setAttribute("aria-busy", "true");
-      spinBtn.textContent = "Spinning…";
+      spinLabel().textContent = "Spinning…";
       runBulbs(110);
 
       const idx = CONFIG.segments.indexOf(CONFIG.offer);
@@ -843,7 +847,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         spinBtn.disabled = false;
         spinBtn.classList.remove("is-busy");
         spinBtn.removeAttribute("aria-busy");
-        spinBtn.textContent = "Claim my discount";
+        spinLabel().textContent = "Claim my discount";
       }, 450);
     };
 
@@ -875,7 +879,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
               spinBtn.disabled = false;
               spinBtn.classList.remove("is-busy");
               spinBtn.removeAttribute("aria-busy");
-              spinBtn.textContent = "Spin";
+              spinLabel().textContent = "Spin";
               closeResult();
               showOfferState(o.status);
               return;
@@ -888,7 +892,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           spinBtn.disabled = false;
           spinBtn.classList.remove("is-busy");
           spinBtn.removeAttribute("aria-busy");
-          spinBtn.textContent = "Spin";
+          spinLabel().textContent = "Spin";
           runBulbs(600);
           toast.error("Couldn't create your offer right now. Please try again.");
           return;
@@ -981,7 +985,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       const saved = store.get();
       if (saved && !saved.expired && saved.expiresAt > Date.now()) {
         spun = true;
-        spinBtn.textContent = "Claim my discount";
+        spinLabel().textContent = "Claim my discount";
         restoreTimer = setTimeout(() => {
           announce();
           startTimer(saved.expiresAt);
@@ -1018,7 +1022,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
           current = { offer: CONFIG.offer, firstMonth: o.discountedPaise / 100, regular: o.regularPaise / 100, offerId: o.id };
           applyValues(current);
           spun = true;
-          spinBtn.textContent = "Claim my discount";
+          spinLabel().textContent = "Claim my discount";
           announceEligible(false); // a live offer already has its own entry in the bar
           claimedRestoreTimer = setTimeout(() => {
             announce();
@@ -1064,7 +1068,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
       angle = 0;
       wheel.style.transform = "rotate(0deg)";
       spinBtn.disabled = false;
-      spinBtn.textContent = "Spin";
+      spinLabel().textContent = "Spin";
       ctx?.clearRect(0, 0, canvas.width, canvas.height);
       closeResult();
       document.dispatchEvent(new CustomEvent("cm:offer-reset"));
@@ -1175,7 +1179,7 @@ export default function PricingOffer({ authReady, accessToken }: { authReady: bo
         </div>
         <button className="cm-cta" id="cmSpinBtn" type="button">
           <span className="cm-spin-ring" aria-hidden="true" />
-          Spin
+          <span className="cm-spin-label">Spin</span>
         </button>
       </section>
 
