@@ -36,7 +36,12 @@ describe("browser Supabase client", () => {
   });
 
   it("the lock runs the work under the Web Locks API when the browser has it", async () => {
-    const request = vi.fn(async (_name: string, cb: () => Promise<unknown>) => cb());
+    // The lock passes an options object now (it aborts its queued request when it stops waiting), so the fake takes
+    // both call shapes: (name, cb) and (name, options, cb).
+    const request = vi.fn(async (_name: string, a: unknown, b?: unknown) => {
+      const cb = (typeof a === "function" ? a : b) as () => Promise<unknown>;
+      return cb();
+    });
     vi.stubGlobal("navigator", { ...globalThis.navigator, locks: { request } });
     const { createClient } = await import("@/lib/supabase/client");
     createClient();
@@ -48,7 +53,7 @@ describe("browser Supabase client", () => {
 
   it("runs the work unlocked when another tab holds the lock past the timeout", async () => {
     // A lock that rejected on timeout would turn a rare logout into a common one; the work runs anyway.
-    const request = vi.fn(() => new Promise(() => {})); // never settles: another tab holds it
+    const request = vi.fn(() => new Promise(() => {})); // never settles: another tab holds it (options ignored)
     vi.stubGlobal("navigator", { ...globalThis.navigator, locks: { request } });
     const { createClient } = await import("@/lib/supabase/client");
     createClient();

@@ -134,6 +134,10 @@ function PostHogProviderInner() {
     const connection = effectiveConnectionType();
     phCapture("$pageview", {
       $current_url: window.location.origin + url,
+      // The route on its own, so a funnel that filters by path cannot read zero while the URL carries a query. PostHog
+      // derives this from $current_url for the pageviews its own SDK sends; a manually captured one is not guaranteed
+      // that treatment, and a missing property is indistinguishable from a page nobody visited (18 Dec).
+      $pathname: pathname,
       // Absent on Safari; a missing property means "not exposed", not "unknown network".
       ...(connection ? { connection_type: connection } : {}),
     });

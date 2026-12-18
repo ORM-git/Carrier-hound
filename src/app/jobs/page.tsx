@@ -145,7 +145,7 @@ import {
   type DemoFlags,
   type DemoPhase,
 } from "@/lib/demo/demoFunnel";
-import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import JobFunctionPicker, { type CategoryTier } from "@/components/jobs/JobFunctionPicker";
 import {
   consumeFirstRunMarker,
   isTourDismissed,
@@ -493,6 +493,10 @@ function JobsPageInner() {
   // the feed reports as entitlementUnknown - the Pro furniture is not rendered, and neither is a lock: a lock that
   // unlocks is the same wrong claim in the other direction. planUnknown marks that window and the plan-gated slots
   // stay empty until a real answer arrives.
+  // The reader's tier for the funnel, resolved here because the page owns both answers: the session and the plan.
+  // A guest is a guest whatever the plan read says; a signed-in reader whose plan read failed is "unknown", never
+  // "free" - the same rule planUnknown follows, so the funnel cannot count an unanswered read as a Free reader.
+  const categoryTier: CategoryTier = !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
   const planUnknown = !isProDefinitive || entitlementUnknown;
   const proFieldsVisible = isPro && !planUnknown;
   // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" and "ye wala page kisi bhi keemat me aur dikhna
@@ -3931,6 +3935,7 @@ function JobsPageInner() {
             </p>
             <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm">
               <JobFunctionPicker
+                tier={categoryTier}
                 value={demoCategory}
                 onChange={(picked) => {
                   const next = (picked || "").trim();
@@ -4147,6 +4152,7 @@ function JobsPageInner() {
                   savedDisplay={savedDisplay}
                   isPro={isPro}
                   planUnknown={planUnknown}
+                  categoryTier={categoryTier}
                   onLockedFilterTap={handleLockedFilterTap}
                 />
 
@@ -4163,6 +4169,7 @@ function JobsPageInner() {
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
+                  categoryTier={categoryTier}
                   yearsControl={{
                     ready: yearsFilterReady === true,
                     // Both feeds apply required years: the search route calls applyRequiredYears on the same

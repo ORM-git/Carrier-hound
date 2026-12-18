@@ -93,13 +93,21 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/components/JobRadarGlobe.tsx` | 358 | Syncing 4 light radar filters (`country`, `cat`, `remote`, `internship`) to URL | `window.history.replaceState(null, "", newUrl)` | `replaceState` | Compliant |
 | `src/components/JobRadarGlobe.tsx` | 372 | `handleResetAllFilters` resetting URL to `/radar` | `window.history.replaceState(null, "", "/radar")` | `replaceState` | Compliant |
 
-| `src/app/start/page.tsx` | 46 | No session on the sign-in branch -> `/login?returnTo=<the reader's own next>` | `router.replace(`/login?returnTo=${...}`)` | `replace` | Compliant (carries the destination) |
-| `src/app/start/page.tsx` | 57 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
-| `src/app/start/page.tsx` | 63 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
-| `src/app/start/page.tsx` | 81 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(`/onboarding?next=${...}`)` | `replace` | Compliant |
-| `src/app/start/page.tsx` | 80 | The status read failed and the destination is Jobs -> the feed, whose own gate decides, because the chooser is not shown on the Jobs path (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
-| `src/app/start/page.tsx` | 127 | Signed-in reader whose funnel is settled and whose destination is Jobs -> the feed, without the sign-up / view-demo chooser (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
-| `src/app/start/page.tsx` | 135 | The status read threw and the destination is Jobs -> the feed, the same rule as the failed read above | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 125 | No session on the sign-in branch -> `/login?returnTo=<the reader's own next>` | `router.replace(`/login?returnTo=${...}`)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 137 | The status read failed and the destination is Jobs -> the feed, whose own gate decides, because the chooser is not shown on the Jobs path (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+| `src/app/start/page.tsx` | 146 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 152 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 185 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(`/onboarding?next=${...}`)` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 197 | Signup started, not yet paid, just signed up -> pricing, carrying the onboarding destination | `router.replace(`/pricing?next=${...}`)` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 206 | Signed-in reader whose funnel is settled and whose destination is Jobs -> the feed, without the sign-up / view-demo chooser (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+
+Three navigations left this file on 18 Dec 2026, and the count above went down with them rather than the guard being
+loosened. The deadline's fallback and the loop guard's login door no longer navigate at all: the page renders a screen
+with a Continue and a Sign in again, because a soft navigation on a stalled network does not fail and does not time
+out - it leaves the reader on the page they were on (measured: no `$pageleave`, no `$pageview`, no new document for
+seven minutes). The two Jobs branches that leave a client which is already misbehaving - the plan-read timeout and the
+catch - now replace the document through `hardNavigate` (`src/lib/navigation/hardNavigate.ts`, lines 177 and 217
+here), which is a `window.location.replace` and is recorded in 2D.
 
 ### 2D. Appendix: Direct `window.location.*` Navigations (Informational)
 
@@ -113,6 +121,7 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/components/profile/MobileProfileSources.tsx` | 76 | LinkedIn save with no session redirects to `/login?returnTo=/profile` | `router.replace("/login?returnTo=/profile")` | `replace` | Compliant |
 | `src/components/profile/MobileProfileSources.tsx` | 86 | Same redirect from the mobile sources sheet | `router.replace("/login?returnTo=/profile")` | `replace` | Compliant |
 | `src/components/jobs/JobAiToolsPanel.tsx` | 99 | User clicks Tailor without resume -> `/resume` | `window.location.href = decision.destination \|\| "/resume"` | View transition |
+| `src/lib/navigation/hardNavigate.ts` | 15 | The one place a stalled client leaves a screen: the /start deadline's screen (both buttons) and the two Jobs branches that run after a read failed or timed out | `window.location.replace(url)` | Compliant (`replace`, and the caller chooses the document) |
 
 ---
 

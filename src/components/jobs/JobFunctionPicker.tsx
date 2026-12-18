@@ -6,6 +6,22 @@ import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
 import { useCategoryCatalog } from "./useCategoryCatalog";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
+import { phCapture } from "@/lib/analytics/posthog";
+
+/**
+ * Who the reader is, as the page resolved it from the server's own answer. "unknown" is its own state on purpose: a
+ * plan read that failed is not evidence that the reader is Free, and the two must not be counted together.
+ */
+export type CategoryTier = "guest" | "free" | "paid" | "unknown";
+
+/**
+ * Which surface the picker is sitting on. The demo route re-exports the feed's page, so the path is the only thing
+ * that says which one the reader is looking at; deriving it here means every surface that mounts the picker reports
+ * itself, including the ones added later, without each having to remember to pass a prop.
+ */
+function pickerSurface(): "demo" | "feed" {
+  return typeof window !== "undefined" && window.location.pathname.startsWith("/demo") ? "demo" : "feed";
+}
 
 /**
  * Canonical Job Function picker (owner, 5 Dec; PC surfaces): selected chip with x, a search input,
@@ -27,11 +43,18 @@ export default function JobFunctionPicker({
   value,
   onChange,
   idPrefix = "job-function",
+  tier = "unknown",
 }: {
   /** Currently submitted category value ("" = all). */
   value: string;
   onChange: (value: string) => void;
   idPrefix?: string;
+  /**
+   * Owner, 18 Dec 2026: choosing a category produced no event at all, so a pageview funnel read the chooser as zero -
+   * the pageview effect keys on pathname and ignores query-only churn, by design. The pick is the funnel's first
+   * interactive step, so it is captured where the selection commits, which is here, and not at each call site.
+   */
+  tier?: CategoryTier;
 }) {
   const [query, setQuery] = useState("");
 
@@ -109,7 +132,18 @@ export default function JobFunctionPicker({
                 type="button"
                 role="option"
                 aria-selected={active}
-                onClick={() => onChange(active ? "" : opt.id)}
+                onClick={() => {
+                  // Clearing the pick is not a selection: it takes the reader back to "all", which is the absence of
+                  // this step rather than a category chosen.
+                  if (active) {
+                    onChange("");
+                    return;
+                  }
+                  // The id, never the label: the label is display text and can change, the id is what the filter
+                  // submits. No free text and nothing about the reader beyond the tier the page already resolved.
+                  phCapture("category_selected", { category: opt.id, surface: pickerSurface(), tier });
+                  onChange(opt.id);
+                }}
                 className={`w-full px-3 py-2.5 text-left text-[13px] transition cursor-pointer ${
                   active ? "bg-[#DBEAFE] text-[#1D4ED8] font-semibold" : "text-[#0F172A] hover:bg-[#F1F5F9]"
                 }`}

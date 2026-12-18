@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { phCapture } from "@/lib/analytics/posthog";
 
 /**
  * Browser-side Supabase client.
@@ -22,6 +23,15 @@ let browserClient: ReturnType<typeof createBrowserClient> | null = null;
  * (name, acquireTimeoutMs, fn). Web Locks releases a lock when its tab unloads, so a tab that dies while
  * refreshing cannot hold this one forever and no heartbeat is needed here.
  */
+
+/**
+ * How long a caller waits for the lock before it stops waiting and runs the work itself, when the caller passes no
+ * bound of its own. A caller with no bound is a caller that can wait for ever behind a refresh that never finishes:
+ * measured 18 Dec against a spec-faithful fake, one hung refresh left every later auth call not failed and not timed
+ * out but simply never run.
+ */
+export const LOCK_ACQUIRE_FALLBACK_MS = 5000;
+
 const crossTabRefreshLock = async <T>(
   name: string,
   acquireTimeoutMs: number | undefined,
@@ -30,25 +40,39 @@ const crossTabRefreshLock = async <T>(
   const hasLocks = typeof navigator !== "undefined" && "locks" in navigator && navigator.locks;
   if (!hasLocks) return fn();
 
-  const request = () => navigator.locks.request(name, () => fn()) as Promise<T>;
-  // A timeout means another tab is still holding the lock. Run the work unlocked rather than reject: a lock that
-  // fails the refresh turns a rare logout into a common one, and a double refresh is the cheaper mistake. The cost is
-  // that fn can run twice if the lock arrives after the timeout - acceptable for a token refresh, which is idempotent
-  // apart from the rotation itself.
-  if (!acquireTimeoutMs || acquireTimeoutMs <= 0) return request();
+  const bound = acquireTimeoutMs && acquireTimeoutMs > 0 ? acquireTimeoutMs : LOCK_ACQUIRE_FALLBACK_MS;
+  // The request is abortable so that "stop waiting" can mean stop. Without this the queued request stays in the
+  // queue, is granted when the holder finishes, and runs fn a second time - and with a rotating refresh token the
+  // second run is the one that spends the token and destroys the session, which is the failure the lock exists to
+  // prevent. Measured 18 Dec against a spec-faithful fake: a refresh slower than the acquire timeout ran twice.
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const request = () =>
+    (controller
+      ? navigator.locks.request(name, { signal: controller.signal }, () => fn())
+      : navigator.locks.request(name, () => fn())) as Promise<T>;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), acquireTimeoutMs);
+    timer = setTimeout(() => resolve("timeout"), bound);
   });
   try {
     const requestPromise = request().then((value) => ({ value }));
-    // When the timeout wins, the lock request keeps running - and it runs fn(), which for a refresh that lost a
-    // rotation race is exactly the call that rejects. Nobody awaits it at that point, so its rejection would surface
-    // as an unhandled promise rejection in the bundle; swallow it here, where the decision to stop waiting was made.
+    // When the timeout wins, the lock request would otherwise run fn() a second time; its rejection must not surface
+    // as an unhandled promise rejection in the bundle either. Swallow it here, where the decision to stop waiting was
+    // made.
     requestPromise.catch(() => {});
     const outcome = await Promise.race([requestPromise, timedOut]);
-    return outcome === "timeout" ? fn() : outcome.value;
+    if (outcome !== "timeout") return outcome.value;
+    // Timed out: abort the queued request before running the work unlocked, so one refresh is one execution.
+    controller?.abort();
+    phCapture("supabase_lock_timeout", { lock: name });
+    // If the lock was granted in the same tick as the timeout, fn still runs a second time. That is the double
+    // refresh, and the next report should show it rather than hide it.
+    requestPromise.then(
+      () => phCapture("supabase_lock_ran_after_timeout", { lock: name }),
+      () => {}
+    );
+    return fn();
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }

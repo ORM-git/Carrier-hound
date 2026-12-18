@@ -7,7 +7,7 @@ import { X, ChevronRight, ChevronDown, Search, Building, Plus, Eraser, Lock } fr
 import { JobFilterValues } from "./JobFilterBar";
 import { activeFilterGroupCount } from "@/lib/jobs/activeFilterCount";
 import { CANONICAL_EXPERIENCE_LEVELS, EXPERIENCE_LEVEL_LABELS } from "@/lib/jobs/experienceLevels";
-import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
+import JobFunctionPicker, { type CategoryTier } from "@/components/jobs/JobFunctionPicker";
 import { SETTLE_BOUND_MS } from "@/lib/jobs/feedBootstrapGate";
 import { useSettlesAfter } from "@/lib/ui/useSettlesAfter";
 import { jobFunctionLabel } from "@/lib/jobs/jobFunctions";
@@ -120,6 +120,8 @@ interface AllFiltersDrawerProps {
    * explicit one of the same value, so Apply leaves the feed exactly where it was.
    */
   savedFallback?: { countryCode?: string };
+  /** The reader's tier as the page resolved it, carried onto category_selected. */
+  categoryTier?: CategoryTier;
 }
 
 export default function AllFiltersDrawer({
@@ -140,6 +142,7 @@ export default function AllFiltersDrawer({
   capabilities,
   accountPlan = "unknown",
   savedFallback,
+  categoryTier,
 }: AllFiltersDrawerProps) {
   // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
   const seedDraft = (f: JobFilterValues): JobFilterValues => ({
@@ -695,6 +698,7 @@ export default function AllFiltersDrawer({
                   value={draft.category}
                   onChange={(v) => setDraft((p) => ({ ...p, category: v }))}
                   idPrefix="af-job-category"
+                  tier={categoryTier}
                 />
               </div>
 
