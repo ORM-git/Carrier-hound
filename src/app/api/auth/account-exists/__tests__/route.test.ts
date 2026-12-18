@@ -71,4 +71,35 @@ describe("the account-exists check", () => {
     expect(keys.some((k) => k.startsWith("acct-exists:addr:"))).toBe(true);
     expect(keys.join(" ")).not.toContain("someone@example.com");
   });
+
+  it("calls the limiter with the numbers that were approved, not just some numbers", async () => {
+    generateLink.mockResolvedValue({ data: {}, error: null });
+    await post({ email: "numbers@example.com" });
+    const calls = shared.mock.calls as any[];
+    const client = calls.find((c) => String(c[0]).startsWith("acct-exists:ip:"));
+    const address = calls.find((c) => String(c[0]).startsWith("acct-exists:addr:"));
+    // Keeper, 18 Dec: widening these to 300 left every test green, so the limits were a comment. These two
+    // assertions are what make them a constraint.
+    expect([client?.[1], client?.[2]]).toEqual([10, 900]);
+    expect([address?.[1], address?.[2]]).toEqual([3, 900]);
+  });
+
+  it("counts through the local fallback when the shared limiter is unavailable, and refuses on the numbers", async () => {
+    generateLink.mockResolvedValue({ data: {}, error: null });
+    // The shared limiter hands its own work to the thunk it is given: this is the path production takes when Redis
+    // is down, and until now nothing exercised it.
+    shared.mockImplementation(async (_key: string, _max: number, _win: number, fallback: () => any) => fallback());
+
+    // 3 per address: the fourth is refused, with the retry the limiter computed.
+    const answers: number[] = [];
+    for (let i = 0; i < 4; i++) answers.push((await post({ email: "fallback-address@example.com" })).status);
+    expect(answers).toEqual([200, 200, 200, 429]);
+    const refused = await post({ email: "fallback-address@example.com" });
+    expect(refused.headers.get("retry-after")).toBeTruthy();
+
+    // 10 per client: a different address from the same IP still runs out, because the client key is the IP.
+    for (let i = 0; i < 6; i++) await post({ email: `fallback-${i}@example.com` });
+    const last = await post({ email: "fallback-last@example.com" });
+    expect(last.status).toBe(429);
+  });
 });
