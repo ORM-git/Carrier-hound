@@ -318,9 +318,22 @@ export function decideExpiry(
   }
 ): ExpiryDecision {
   const keep = { expire: false, reason: "", preserved: false };
+  // An open board job seen inside the window is alive, whichever date field says otherwise. Set here rather than
+  // returned, so the rules below still get their say: a job that is ALSO unseen or past max age is judged by them.
+  let preservedByBoard = false;
   // 1. Explicit expiration timestamp passed
   if (job.expires_at && job.expires_at < ctx.nowIso) {
-    return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
+    // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
+    // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
+    // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
+    // openings to close a handful that were genuinely finished. A job the board has dropped stops updating
+    // last_seen_at, so it becomes eligible here once the window passes - the exemption delays that, it does not
+    // prevent it.
+    if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
+      preservedByBoard = true;
+    } else {
+      return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
+    }
   }
   // 2. Unseen for unseenExpiryDays (vanished from source / board)
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
@@ -334,6 +347,13 @@ export function decideExpiry(
       return { expire: false, reason: `Active open board job (last seen ${job.last_seen_at} >= cutoff; employer still listing role)`, preserved: true };
     }
     return { expire: true, reason: `posted_at (${job.posted_at}) < ${ctx.postedCutoff} (${ctx.maxPostedDays}d max age)`, preserved: false };
+  }
+  if (preservedByBoard) {
+    return {
+      expire: false,
+      reason: `Active open board job (expires_at ${job.expires_at} passed, but last seen ${job.last_seen_at} >= cutoff; employer still listing role)`,
+      preserved: true,
+    };
   }
   return keep;
 }
