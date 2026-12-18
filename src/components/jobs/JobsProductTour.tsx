@@ -68,7 +68,7 @@ export interface JobsProductTourProps {
    * The funnel needs it because step 5 is a card click and steps 1-4 are not, so a card click cannot be told
    * apart from a step change without the index (owner's funnel lane, 14 Dec). Completion stays the fallback.
    */
-  onStepChange?: (index: number, total: number) => void;
+  onStepChange?: (index: number, total: number, stepId: string) => void;
   /** True when filters other than category open the paywall for this reader (see FILTERS_STEP_LOCKED_DESCRIPTION). */
   filtersLocked?: boolean;
 }
@@ -207,10 +207,14 @@ export default function JobsProductTour({
 
   // One report per active step, including the first one on mount, so the caller's index always matches what the
   // reader is looking at.
+  // The id, not just the index: the visible step list is filtered at runtime (getVisibleSteps drops a step whose anchor
+  // is missing), so a reader of index alone would name the wrong step whenever one is unanchored. Derived here rather
+  // than read inside the effect, so the effect keeps depending on two primitives instead of the whole array.
+  const activeStepId = availableSteps[currentStepIndex]?.id ?? "";
   useEffect(() => {
     if (!isActive || availableSteps.length === 0) return;
-    onStepChangeRef.current?.(currentStepIndex, availableSteps.length);
-  }, [isActive, currentStepIndex, availableSteps.length]);
+    onStepChangeRef.current?.(currentStepIndex, availableSteps.length, activeStepId);
+  }, [isActive, currentStepIndex, availableSteps.length, activeStepId]);
 
   // Capture previous focus on activate
   useEffect(() => {

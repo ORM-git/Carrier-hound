@@ -250,11 +250,12 @@ describe("JobsProductTour Component", () => {
 
     // Fired once on mount for the first step.
     expect(onStepChange).toHaveBeenCalledTimes(1);
-    expect(onStepChange).toHaveBeenLastCalledWith(0, 5);
+    // The third argument is the step id: the index alone cannot name a step on a surface where one anchor is missing.
+    expect(onStepChange).toHaveBeenLastCalledWith(0, 5, "score");
 
     for (let i = 1; i <= 4; i++) {
       fireEvent.click(screen.getByRole("button", { name: /Next/i }));
-      expect(onStepChange).toHaveBeenLastCalledWith(i, 5);
+      expect(onStepChange).toHaveBeenLastCalledWith(i, 5, TOUR_STEPS[i].id);
     }
     expect(onStepChange.mock.calls.map((c) => c[0])).toEqual([0, 1, 2, 3, 4]);
     expect(onStepChange.mock.calls.every((c) => c[1] === 5)).toBe(true);
@@ -452,6 +453,25 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
     expect(screen.getByText(/1 of 2|1 \/ 2|Step 1 of 2/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Next/i }));
     expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+  });
+
+  it("reports the step id alongside the index, so the funnel can name the step it reached", async () => {
+    // The index alone cannot name a step: the visible list is filtered at runtime, so index 1 is "filters" here and
+    // would be "company" on a surface where the filters anchor is missing. The id is the only stable name.
+    anchor("tour-score");
+    anchor("tour-filters");
+    const seen: Array<{ index: number; total: number; id: string }> = [];
+    render(
+      <JobsProductTour
+        isActive
+        onComplete={vi.fn()}
+        onExit={vi.fn()}
+        onStepChange={(index, total, id) => seen.push({ index, total, id })}
+      />
+    );
+    await waitFor(() => expect(seen.length).toBeGreaterThan(0));
+    expect(seen[0]).toMatchObject({ index: 0, total: 2, id: "score" });
+    expect(seen.every((s) => TOUR_STEPS.some((step) => step.id === s.id))).toBe(true);
   });
 
   it("skips absent targets and renumbers", () => {
