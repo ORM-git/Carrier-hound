@@ -28,6 +28,7 @@ vi.mock("@/lib/billing/subscription", () => ({
 }));
 vi.mock("@/lib/tracker/storage", () => ({
   getTrackedApplications: async () => [],
+  readTrackedApplications: async () => ({ apps: [], readFailed: false }),
   updateApplicationStage: vi.fn(),
   updateApplicationNotes: vi.fn(),
   deleteApplicationFromTracker: vi.fn(),
