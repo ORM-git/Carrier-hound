@@ -989,7 +989,10 @@ async function middlewareImpl(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|data/ne_110m_land\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)",
+    // `e/` is the PostHog reverse proxy on our own origin. It is excluded because these requests carry our session
+    // cookies (same origin) and would otherwise pay a Supabase auth round trip plus rate limiting on every analytics
+    // event, session-recording chunk and flag poll - and a rate limit on the proxy would drop analytics silently.
+    "/((?!_next/static|_next/image|favicon.ico|e/|data/ne_110m_land\\.json|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|txt|xml)$).*)",
   ],
 };
 
