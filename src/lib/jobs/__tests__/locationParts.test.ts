@@ -46,3 +46,30 @@ describe("cityLabel", () => {
     expect(cityLabel("London | Manchester", "United Kingdom")).toBe("London");
   });
 });
+
+
+describe("a city reads the same way on every card", () => {
+  // Row 89, found live at 390: Bengaluru on one card and bangalore on the next, from two sources. The card's city
+  // comes from cityLabel, so this is where the display form is decided - and the rule is conservative on purpose,
+  // because a display fix must not become a data rewrite or a naming decision.
+  it("title-cases what sources send, and leaves a city that is already right", () => {
+    expect(cityLabel("bangalore")).toBe("Bangalore");
+    expect(cityLabel("BENGALURU")).toBe("Bengaluru");
+    expect(cityLabel("Bengaluru")).toBe("Bengaluru");
+    expect(cityLabel("new delhi")).toBe("New Delhi");
+    expect(cityLabel("PUNE, India")).toBe("Pune");
+  });
+
+  it("does not turn Remote into remote, or mangle casing that means something", () => {
+    expect(cityLabel("Remote")).toBe("Remote");
+    expect(cityLabel("remote")).toBe("Remote");
+    // Interior capitals and short acronyms are deliberate: re-casing them would be the same bug in the other direction.
+    expect(cityLabel("McAllen")).toBe("McAllen");
+    expect(cityLabel("US")).toBe("US");
+    expect(cityLabel("St. Louis")).toBe("St. Louis");
+  });
+
+  it("still falls back to the country when the row has no place", () => {
+    expect(cityLabel(null, "india")).toBe("India");
+  });
+});
