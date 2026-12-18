@@ -179,9 +179,14 @@ describe("payment before onboarding", () => {
     expect(second.status).toBe(200);
   });
 
-  it("leaves the demo funnel's own onboarding arrival alone while that surface keeps the 14 Dec order", async () => {
+  it("sends the demo funnel's own onboarding arrival to payment first, and carries the arrival with it", async () => {
+    // Owner, 18 Dec: the resume comes after payment on every new-account route, the demo's included. This arrival used
+    // to be the exemption; it is not any more. The demo surface did not move - only the resume did - and the arrival
+    // travels as `next`, so payment hands the reader back to exactly this onboarding step.
     const res = await run("/onboarding?requireResume=1&next=%2Fpricing%3Fdemo%3D1");
-    expect(res.headers.get("location")).toBeNull();
-    expect(res.status).toBe(200);
+    const location = res.headers.get("location");
+    expect(location, "a demo arrival must reach payment before onboarding").not.toBeNull();
+    expect(location).toContain("/start?next=");
+    expect(decodeURIComponent(location!)).toContain("/onboarding?requireResume=1");
   });
 });
