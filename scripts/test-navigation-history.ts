@@ -53,8 +53,12 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     // continue to the reader's own destination instead of asking them anything - the failed status read, the resolved
     // Jobs bypass, and the catch. Each is a replace for the same reason as the rest of this file: Back must not return
     // to a page that has just decided the reader belongs somewhere else.
+    // 18 Dec 2026: ten, not eight. The four go() calls are visible now that the scan follows the helper, and #2757
+    // added two navigations of its own - the deadline's fallback and the loop guard's login door. Lowering the number
+    // to match what a text scan could see would have blinded this guard to half the file; the number went up because
+    // the file really does navigate from more places.
     file: "src/app/start/page.tsx",
-    expectedCount: 8,
+    expectedCount: 10,
     requiredSnippets: [
       "router.replace(`/login?returnTo=",
       'router.replace("/settings?tab=privacy&state=deletion_pending")',
@@ -84,9 +88,12 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   },
   // PKCE/OAuth callback completion removes one-time `/auth/callback` token URL from browser history
   {
+    // 18 Dec 2026: the scan now follows a pass-through helper to its callers instead of stopping at the helper's own
+    // body, so this file's TWO navigations are both visible. It was allowlisted as one because only the body was seen -
+    // the guard was undercounting, not the file.
     file: "src/app/auth/callback/page.tsx",
-    expectedCount: 1,
-    requiredSnippets: ["router.replace(destination)"],
+    expectedCount: 2,
+    requiredSnippets: ["router.replace(destination)", "router.replace(startRedirectFor(next))"],
   },
   // Retired Dashboard: legacy /dashboard replaces itself with Jobs (no Back-button trap to a dead page)
   {
@@ -233,6 +240,51 @@ export function findRouterReplaceInSource(fileRelPath: string, content: string):
   const kind = fileRelPath.endsWith(".tsx") || fileRelPath.endsWith(".jsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(fileRelPath, content, ts.ScriptTarget.Latest, true, kind);
 
+  // A file may wrap its navigation in a local helper - `const go = (path) => router.replace(path)` - and then call it
+  // from the branches. Scanning only for `router.replace(` makes those calls invisible, and the guard's coverage
+  // silently halves: the count can be lowered to match and the build goes green while half the navigations in the file
+  // stop being reviewed. So the helper is resolved instead of ignored: a call to it is reported as the navigation it
+  // performs, and its own body is not counted twice.
+  const helperNames = new Set<string>();
+  const helperBodies = new Map<string, ts.Node>();
+  function collectHelpers(node: ts.Node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const init = node.initializer;
+      const fn = ts.isArrowFunction(init) || ts.isFunctionExpression(init) ? init : null;
+      const body = fn ? fn.body : null;
+      // A pass-through helper takes ONE destination and navigates to it. A helper that takes more (a supabase client, a
+      // user id, a destination) is doing work of its own and its body already contains the router.replace the scan
+      // counts; treating its callers as navigations too would count each one twice and rewrite the snippet wrongly.
+      const singleDestination = fn !== null && fn.parameters.length === 1;
+      const oneReplace = body ? body.getText(sourceFile).split("router.replace(").length - 1 === 1 : false;
+      if (body && singleDestination && oneReplace) {
+        helperNames.add(node.name.text);
+        helperBodies.set(node.name.text, body);
+      }
+    }
+    ts.forEachChild(node, collectHelpers);
+  }
+  collectHelpers(sourceFile);
+  // An arrow that calls router.replace is only a helper if something calls it; otherwise it is just a navigation site
+  // and counting its callers would double-count nothing while hiding the site itself.
+  for (const name of Array.from(helperNames)) {
+    let called = false;
+    (function findCall(node: ts.Node) {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === name) called = true;
+      ts.forEachChild(node, findCall);
+    })(sourceFile);
+    if (!called) {
+      helperNames.delete(name);
+      // Its body is a navigation site after all - keep it counted rather than skipped.
+      helperBodies.delete(name);
+    }
+  }
+
+  function report(node: ts.Node, text: string) {
+    const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    matches.push({ file: fileRelPath, line: line + 1, snippet: text.replace(/\s+/g, " ").trim() });
+  }
+
   function visit(node: ts.Node) {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const expr = node.expression;
@@ -241,14 +293,15 @@ export function findRouterReplaceInSource(fileRelPath: string, content: string):
         ts.isIdentifier(expr.expression) &&
         expr.expression.text === "router"
       ) {
-        const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        const normalized = node.getText(sourceFile).replace(/\s+/g, " ").trim();
-        matches.push({
-          file: fileRelPath,
-          line: line + 1,
-          snippet: normalized,
-        });
+        // The helper's own body is the indirection, not a navigation site; its callers are counted instead.
+        const insideHelper = Array.from(helperBodies.values()).some((b) => node.getStart(sourceFile) >= b.getStart(sourceFile) && node.getEnd() <= b.getEnd());
+        if (!insideHelper) report(node, node.getText(sourceFile));
       }
+    }
+    // A call to the local helper counts as the navigation it performs, written as the router.replace it resolves to so
+    // the allowlist's snippets keep matching without being rewritten.
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && helperNames.has(node.expression.text)) {
+      report(node, `router.replace(${node.arguments.map((a) => a.getText(sourceFile)).join(", ")})`);
     }
     ts.forEachChild(node, visit);
   }
