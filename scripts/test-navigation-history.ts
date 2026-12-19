@@ -75,8 +75,15 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
       { snippet: "router.replace(`/login?returnTo=", count: 1 },
       { snippet: 'router.replace("/settings?tab=privacy&state=deletion_pending")', count: 1 },
       { snippet: 'router.replace("/jobs")', count: 1 },
-      { snippet: "router.replace(`/onboarding?next=", count: 1 },
-      { snippet: "router.replace(`/pricing?next=", count: 1 },
+      // 19 Dec 2026: the two hand-composed funnel strings are gone. `go(withOnboardingStep(returnTo))` and
+      // `go(signupFunnelHref(returnTo))` used to build their destination inline, and building it inline is what nested
+      // the chain one level deeper on every pass (owner, live walk: /pricing?next=/onboarding?next=/onboarding?next=...).
+      // The scanner follows the pass-through helper, so these are still reviewed as the two navigation sites they are;
+      // what changed is that the destination is now composed in one place, and that place is pinned by
+      // NAVIGATION_HELPER_POLICY below. Two call sites that cannot be read on their own are a weaker gate than two that
+      // can, so the helper file is inspected too rather than trusted.
+      { snippet: "router.replace(withOnboardingStep(returnTo))", count: 1 },
+      { snippet: "router.replace(signupFunnelHref(returnTo))", count: 1 },
       { snippet: "router.replace(returnTo)", count: 3 },
     ],
   },
@@ -214,6 +221,107 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     requiredSnippets: [{ snippet: 'router.replace("/login")', count: 1 }],
   },
 ];
+
+export interface NavigationHelperFunctionPolicy {
+  name: string;
+  /** Snippets that must appear inside the function body, in this order. */
+  orderedSnippets: string[];
+}
+
+export interface NavigationHelperPolicyEntry {
+  file: string;
+  functions: NavigationHelperFunctionPolicy[];
+}
+
+/**
+ * Files whose whole job is to compose a destination.
+ *
+ * A reviewed `router.replace(helper(x))` call site is only as reviewed as the helper. Anyone can add a fourth return
+ * path inside `signupFunnelHref` and no call site would look different, which is exactly the hole that opening the
+ * allowlist to helper calls would otherwise cut. So the helper's own definitions are pinned here: each function, the
+ * destinations it produces, and the order it composes them in.
+ *
+ * The order is the point, not decoration. The funnel is payment outside, onboarding inside, then the destination -
+ * `withPricingStep(withOnboardingStep(safe))`. Swapping those two calls still compiles, still returns a plausible URL,
+ * and sends a paying reader to onboarding before payment. A set of snippets would accept the swap; a sequence does not.
+ * The idempotence guard is pinned the same way: `pathOf(safe) === "/onboarding"` must come before the wrap that adds
+ * the step, or composing twice nests the chain again and this file stops doing the one thing it exists for.
+ */
+export const NAVIGATION_HELPER_POLICY: NavigationHelperPolicyEntry[] = [
+  {
+    file: "src/lib/navigation/nextChain.ts",
+    functions: [
+      {
+        name: "withOnboardingStep",
+        orderedSnippets: [
+          'pathOf(safe) === "/onboarding"',
+          "return `/onboarding?next=${encodeURIComponent(safe)}`;",
+        ],
+      },
+      {
+        name: "withPricingStep",
+        orderedSnippets: [
+          'pathOf(safe) === "/pricing"',
+          "return `/pricing?next=${encodeURIComponent(safe)}`;",
+        ],
+      },
+      {
+        name: "signupFunnelHref",
+        orderedSnippets: [
+          'pathOf(safe) === "/pricing"',
+          "return withPricingStep(withOnboardingStep(safe));",
+        ],
+      },
+    ],
+  },
+];
+
+/**
+ * Checks one helper file against its policy: every pinned function still exists, still contains the snippets that say
+ * which destination it produces, and still contains them in the order that makes the funnel the funnel.
+ */
+export function inspectNavigationHelperFile(repoRoot: string, entry: NavigationHelperPolicyEntry): string[] {
+  const violations: string[] = [];
+  const abs = path.resolve(repoRoot, entry.file);
+  if (!fs.existsSync(abs)) return [`Navigation helper file is missing: ${entry.file}`];
+  const content = fs.readFileSync(abs, "utf8");
+  const sourceFile = ts.createSourceFile(entry.file, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const norm = (t: string) => t.replace(/\s+/g, " ").trim();
+
+  for (const fn of entry.functions) {
+    let bodyText = "";
+    (function visit(node: ts.Node) {
+      if (bodyText) return;
+      if (ts.isFunctionDeclaration(node) && node.name && node.name.text === fn.name && node.body) {
+        bodyText = norm(node.body.getText(sourceFile));
+      }
+      ts.forEachChild(node, visit);
+    })(sourceFile);
+
+    if (!bodyText) {
+      violations.push(`${entry.file} no longer defines ${fn.name}()`);
+      continue;
+    }
+
+    let cursor = -1;
+    for (const snippet of fn.orderedSnippets) {
+      const needle = norm(snippet);
+      const at = bodyText.indexOf(needle);
+      if (at === -1) {
+        violations.push(`${entry.file}: ${fn.name}() no longer contains "${needle}"`);
+        cursor = -1;
+        break;
+      }
+      if (at < cursor) {
+        violations.push(`${entry.file}: ${fn.name}() composes its destination out of order - "${needle}" now comes before what used to precede it`);
+        break;
+      }
+      cursor = at;
+    }
+  }
+
+  return violations;
+}
 
 const SOURCE_EXTENSIONS = new Set([".ts", ".tsx", ".js", ".jsx"]);
 
@@ -481,6 +589,41 @@ function main() {
         `Policy doc is missing audit table entry for ${entry.file}`
       );
     }
+    // The helper files are part of the policy now, so the doc has to name them too: a destination composed in a file
+    // the policy document does not mention is the same blind spot in a different place.
+    for (const entry of NAVIGATION_HELPER_POLICY) {
+      assert.ok(
+        docText.includes(entry.file),
+        `Policy doc is missing the navigation helper entry for ${entry.file}`
+      );
+    }
+  });
+
+  // 3b. The helpers a reviewed call site delegates to are pinned themselves: destination, and order.
+  check("Navigation helpers compose the pinned destinations, in the pinned order", () => {
+    const violations = NAVIGATION_HELPER_POLICY.flatMap((entry) => inspectNavigationHelperFile(repoRoot, entry));
+    assert.strictEqual(violations.length, 0, `Navigation helper policy violations:\n  ${violations.join("\n  ")}`);
+  });
+
+  // 3c. The helper pin has to bite. A funnel that composes payment inside onboarding is the swap this dimension exists
+  // for, and a set-of-snippets check would accept it.
+  check("Helper inspection rejects a funnel that composes its steps in the wrong order", () => {
+    const swapped = inspectNavigationHelperFile(repoRoot, {
+      file: "src/lib/navigation/nextChain.ts",
+      functions: [
+        {
+          name: "signupFunnelHref",
+          orderedSnippets: [
+            "return withOnboardingStep(withPricingStep(safe));",
+            'pathOf(safe) === "/pricing"',
+          ],
+        },
+      ],
+    });
+    assert.ok(
+      swapped.some((v) => v.includes("out of order") || v.includes("no longer contains")),
+      "Helper inspection must reject a funnel whose steps are composed in the wrong order"
+    );
   });
 
   // 4. Negative control verification via the exact scanner + validator code path

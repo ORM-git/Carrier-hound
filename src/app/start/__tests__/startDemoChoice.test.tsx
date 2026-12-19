@@ -81,6 +81,18 @@ describe("the sign-in branch after the demo", () => {
     expect(nav.push).toHaveBeenCalledWith("/demo");
   });
 
+  it("does not nest the destination when it is already an onboarding path", async () => {
+    // Owner, 19 Dec 2026, live walk: Sign up on the chooser produced
+    // /pricing?next=%2Fonboarding%3Fnext%3D%252Fonboarding%253Fnext%253D%25252Fjobs - each pass through the funnel
+    // appended another onboarding level. The reader's destination here already carries the step, so the button must
+    // carry it on rather than wrap it again.
+    window.history.replaceState({}, "", "/start?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    render(<StartPage />);
+    const signup = await screen.findByTestId("start-signup");
+    fireEvent.click(signup);
+    expect(nav.push).toHaveBeenCalledWith("/pricing?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+  });
+
   it("keeps the chooser when the check has settled, instead of replacing it with the deadline card", async () => {
     // Owner, 19 Dec 2026, live walk on a brand-new account: the chooser appeared, and about fifteen seconds later the
     // deadline card replaced it - "This is taking longer than usual ... We couldn't finish checking your account" -
