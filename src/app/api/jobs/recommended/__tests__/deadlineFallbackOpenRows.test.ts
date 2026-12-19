@@ -56,7 +56,7 @@ function fakeClient(rows: any[]) {
 
 async function fallback(req: Request, resolved: any, rows = jobRows()) {
   (globalThis as any).__mockSupabaseClient = fakeClient(rows);
-  const { cheapDegradedResponse } = await import("@/app/api/jobs/recommended/route");
+  const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
   const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
   const timing = recommendationTiming(null);
   const res = await cheapDegradedResponse(
