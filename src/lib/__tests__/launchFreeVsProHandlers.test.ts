@@ -145,10 +145,20 @@ beforeEach(() => {
 describe("real listing + detail handlers: free vs Pro", () => {
   it("free user: listing masks company and apply but shows salary (owner, 24 Nov)", async () => {
     const res = await search(req("http://localhost/api/jobs/search", "tok-free"));
-    const job = (await res.json()).jobs[0];
-    expect(job.company).toBe("Verified Employer");
-    expect(job.salary).not.toBe("");
-    expect(job.applyUrl).toBe("");
+    const jobs = (await res.json()).jobs;
+    expect(jobs.length).toBeGreaterThan(0);
+    // Owner, 19 Dec: the first five rows of page 1 are open for a signed-in Free reader, so the masked contract is
+    // asserted per row against the row's own state: an open row names its employer, a masked row does not, and both
+    // show the salary and withhold the apply link.
+    expect(jobs.filter((j: any) => j.comp_masked === false).length, "the first five rows are open on page 1").toBe(
+      Math.min(5, jobs.length)
+    );
+    for (const job of jobs) {
+      expect(job.salary).not.toBe("");
+      expect(job.applyUrl).toBe("");
+      if (job.comp_masked === false) expect(job.company).not.toBe("Verified Employer");
+      else expect(job.company).toBe("Verified Employer");
+    }
   });
 
   it("anonymous visitor gets the same masked listing", async () => {

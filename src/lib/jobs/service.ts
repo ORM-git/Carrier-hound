@@ -34,6 +34,7 @@ import {
   type CompanyCategory,
   type RoleCategory,
 } from "@/lib/jobs/highVolumeEnrichment";
+import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 import {
   rankJobsByRecommendation,
   rankContinuation,
@@ -1842,6 +1843,26 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         await unlockProJobDetails(mappedJobs, { rankedScores });
       }
 
+      // The pool path decides its own rows, so it also has to ask which of them are open. One request carrying this
+      // reader's own query, first page only, signed-in Free only; a guest and a Pro reader make none.
+      if (page === 1 && mappedJobs.length > 0) {
+        const openParams = new URLSearchParams({
+          q: (search || "").trim(),
+          page: "1",
+          pageSize: String(OPEN_ROWS_PER_CATEGORY),
+        });
+        if (category && category !== "all") openParams.set("category", category);
+        if (remoteOnly) openParams.set("remoteOnly", "true");
+        if (location && location !== "all") openParams.set("location", location);
+        if (jobType && jobType !== "all") openParams.set("jobType", jobType);
+        if (workModel && workModel !== "all") openParams.set("workModel", workModel);
+        if (effectiveDatePosted) openParams.set("datePosted", effectiveDatePosted);
+        if (countryCode && countryCode !== "all") openParams.set("country_code", countryCode);
+        if (salaryMin) openParams.set("salaryMin", String(salaryMin));
+        if (sortBy) openParams.set("sortBy", sortBy);
+        await openFirstRowsForFreeReader(mappedJobs, openParams, { isPro, signedIn: signedInSession });
+      }
+
       const isInternCat = category && category.toLowerCase().trim() === "internships";
       const filteredJobs = isInternCat
         ? mappedJobs.filter((j) => isGenuineInternshipJob(j.title, j.type))
@@ -1880,6 +1901,70 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     jobs: [],
     totalCount: null,
   };
+}
+
+/**
+ * The five open rows on a page this browser built itself.
+ *
+ * Owner, 19 Dec (via main): a reader with a resume is served by the client-side pool path - the browser reads
+ * jobs_public and ranks locally - and that path never asked the server which rows are open, so a signed-in Free
+ * reader there saw every card masked (measured on build 1618c5854024, account cmwalk1610: 75 of 75, then 250 of 250).
+ *
+ * The reader's own query is what this sends: the same terms, filters and sort the pool used, page one, five rows.
+ * No ids travel, so a row outside the answer to their own query is not reachable - the rule is five open per view,
+ * never five open per targeted id. The server decides which rows open (signed in, not Pro, page one) and answers
+ * only what an open card renders: the employer, the place and the salary.
+ *
+ * The merge is across the whole page, not its first five: the server picks its five by its own ranking of the same
+ * query and the pool picks its own by the browser's local ranking, so the two sets generally do not coincide. Matching
+ * only the first five of this page against the server's five opened nothing whenever they differed (keeper, 19 Dec:
+ * zero open when the server's five were the browser's rows 6-10), which is the same 75-of-75 shape in a green suite.
+ * The five open cards are therefore the server's five for the reader's own query, and which five is the server's call.
+ *
+ * Fails soft on every path: a request that does not answer leaves the rows exactly as masked as they were.
+ */
+export async function openFirstRowsForFreeReader(
+  jobs: LiveJob[],
+  params: URLSearchParams,
+  opts: { isPro: boolean; signedIn: boolean }
+): Promise<void> {
+  // The gate lives here, not only at the call site: a Pro reader sees everything already, and a guest has no session
+  // to ask with. Exported so the tests can hold both of those lines - they are the ones a leak would ship through.
+  if (opts.isPro || !opts.signedIn) return;
+  if (jobs.length === 0) return;
+  let token: string | undefined;
+  try {
+    const { data: { session } } = await createClient().auth.getSession();
+    token = session?.access_token;
+  } catch {
+    return;
+  }
+  if (!token) return;
+  try {
+    const res = await fetch(`/api/jobs/search?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const body = await res.json();
+    const open = new Map<string, any>(
+      (Array.isArray(body?.jobs) ? body.jobs : [])
+        .filter((row: any) => row?.comp_masked === false)
+        .map((row: any) => [String(row.id), row])
+    );
+    if (open.size === 0) return;
+    for (const job of jobs) {
+      const row = open.get(String(job.id));
+      if (!row) continue;
+      if (row.company) job.company = stripHtmlAndExecutableMarkup(row.company);
+      if (row.location) job.location = stripHtmlAndExecutableMarkup(row.location);
+      if (row.salary) job.salary = stripHtmlAndExecutableMarkup(row.salary);
+      if (row.salary_display !== undefined) job.salary_display = row.salary_display ?? null;
+      if (row.salary_original !== undefined) job.salary_original = row.salary_original ?? null;
+      job.comp_masked = false;
+    }
+  } catch {
+    // Fail soft: the rows keep the masked shape they had before this call.
+  }
 }
 
 /**

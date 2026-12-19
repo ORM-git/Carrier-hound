@@ -32,6 +32,7 @@ import {
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
+import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -2270,7 +2271,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
     }
 
-    const formattedJobs = rows.map((row: any) => {
+    // Owner, 19 Dec (via main): this route served a signed-in Free reader every card masked - no open row at all -
+    // because the five the feed opens were only ever built on /api/jobs/recommended. A reader whose sort is not
+    // "match" lands here (service.ts:702), and Load more does too, so the rule has to hold at this response boundary
+    // as well. Same helper, same count, one place.
+    const openRowIdSet = new Set<string>(openRowIdsForPage(rows as any[], { enabled: Boolean(userId) && !isPro, page }));
+
+    let formattedJobs = rows.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -2355,7 +2362,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       // Guest / Free preview format — ZERO paid data leakage
-      return withLockedFields({
+      const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
         company: "Verified Employer",
@@ -2399,6 +2406,45 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         logo_url: null,
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(String(row.id)) } : {}),
       }, lockOn, false);
+
+      // A signed-in reader below their five is told, on the row itself, that this card is masked: the same flag the
+      // recommended route sets, so the card reads one signal instead of inferring from an empty field.
+      if (!openRowIdSet.has(String(row.id))) {
+        return userId && !isPro ? { ...maskedRow, comp_masked: true } : maskedRow;
+      }
+      // The open rows are read back from the row the server just withheld: the employer's name is the one identity a
+      // masked card invents, so it comes from the row itself and nothing here is fabricated. comp_masked false is what
+      // the card reads to show the employer, the place and the pay for this row alone.
+      return {
+        ...maskedRow,
+        company: row.company || "Verified Employer",
+        location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
+        salary: displaySalary || originalSalary || "",
+        salary_display: displaySalary,
+        salary_original: originalSalary,
+        comp_masked: false,
+      };
+    });
+
+    // The count is the rule, not this builder's opinion: for a signed-in Free reader exactly OPEN_ROWS_PER_CATEGORY
+    // rows of page one stay open and every other row is masked, whatever the map above decided. Pro is untouched and a
+    // guest's page carries no open row, because only a row this route marked comp_masked false can be affected.
+    // A new array rather than an in-place edit: this list can be the object a shared response cache is holding.
+    formattedJobs = enforceOpenRowCount(formattedJobs, {
+      paid: isPro,
+      signedIn: Boolean(userId),
+      page,
+      mask: (job: any) => ({
+        ...job,
+        company: "Verified Employer",
+        comp_masked: true,
+        logoUrl: null,
+        logo_url: null,
+        applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
+        description: "",
+        skills: [],
+      }),
     });
 
     log.info("search_timing", {

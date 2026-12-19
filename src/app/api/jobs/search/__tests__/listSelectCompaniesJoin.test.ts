@@ -99,7 +99,10 @@ const list = async (token?: string) => {
 const listSelects = () => state.selects.filter((s) => s.cols.includes("posted_at") && !s.cols.includes("status, is_active"));
 
 describe("search list select: companies join only for Pro", () => {
-  it("Free list select has no companies join and keeps company_id; output is unchanged (masked company, no logo)", async () => {
+  // Owner, 19 Dec: a signed-in Free reader's page-one rows are open now, so this row carries its own employer name.
+  // What this test pins is unchanged - the Free select joins no companies and keeps company_id - so the logo stays
+  // null (there is no companies row to read one from) and the employer comes from the row's own column.
+  it("Free list select has no companies join and keeps company_id; the open row carries its own company and no logo", async () => {
     const jobs = await list("tok-free");
     const sel = listSelects();
     expect(sel.length).toBeGreaterThan(0);
@@ -107,7 +110,8 @@ describe("search list select: companies join only for Pro", () => {
       expect(s.cols).not.toContain("companies(");
       expect(s.cols).toContain("company_id");
     }
-    expect(jobs[0].company).toBe("Verified Employer");
+    expect(jobs[0].company).toBe("Acme Corp");
+    expect(jobs[0].comp_masked).toBe(false);
     expect(jobs[0].logoUrl).toBeNull();
   });
   it("guest list select has no companies join", async () => {

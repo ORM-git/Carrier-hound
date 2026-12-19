@@ -274,14 +274,12 @@ describe.each([
     // Owner, 19 Dec: the filter is about which rows come back, and every row still respects the entitlement. The five
     // open rows a signed-in Free reader gets on page 1 name their employers and are pinned here: every row of this body
     // up to five, marked comp_masked: false, and each one a row the filter itself admitted.
-    const open = _name === "recommended" ? body.jobs.filter((j: any) => j.comp_masked === false) : [];
-    if (_name === "recommended") {
-      expect(open.length, "the first five open cards on page 1").toBe(Math.min(5, body.jobs.length));
-      for (const j of open) expect(j.company).not.toBe("Verified Employer");
-    } else {
-      // Search never opens a card: the one-open-card rule is the recommended feed's, and this pins that it stays there.
-      expect(body.jobs.filter((j: any) => j.comp_masked === false), "search has no open card").toHaveLength(0);
-    }
+    // The same five on both routes (owner, 19 Dec, via main): five open rows per page one is the rule everywhere a
+    // Free reader sees the feed, so the search route having no open card was the gap, not the contract. This test used
+    // to pin that gap on purpose; it is inverted here rather than worked around.
+    const open = body.jobs.filter((j: any) => j.comp_masked === false);
+    expect(open.length, "the first five open cards on page 1").toBe(Math.min(5, body.jobs.length));
+    for (const j of open) expect(j.company).not.toBe("Verified Employer");
     for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) expect(j.company).toBe("Verified Employer");
   });
 });

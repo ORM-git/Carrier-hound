@@ -194,8 +194,17 @@ describe("Level facet OR through the real search handlers", () => {
     expect(titles(free)).toEqual(titles(guest));
     expect(titles(pro)).toEqual(titles(guest));
     const leaks = (b: any) => (b.jobs as any[]).some((j) => String(j.company || "").startsWith("Company "));
+    // The detector, kept as it was, but run only over rows that are not open: that is where a leak would hide.
+    const leaksOutsideOpen = (b: any) =>
+      (b.jobs as any[]).filter((j) => j.comp_masked !== false).some((j) => String(j.company || "").startsWith("Company "));
     expect(leaks(guest)).toBe(false);
-    expect(leaks(free)).toBe(false);
+    // Owner, 19 Dec: five open rows on page one is the rule everywhere a Free reader sees the feed, so a Free body is
+    // allowed identity on its open rows and nowhere else. The open rows are pinned, and the detector still runs over
+    // every masked row below them.
+    const openFree = (free.jobs as any[]).filter((j) => j.comp_masked === false);
+    expect(openFree, "the first five rows are open on page 1").toHaveLength(Math.min(5, (free.jobs as any[]).length));
+    for (const j of openFree) expect(String(j.company || "")).toMatch(/^Company /);
+    expect(leaksOutsideOpen(free)).toBe(false);
     expect(leaks(pro)).toBe(true);
   });
 
