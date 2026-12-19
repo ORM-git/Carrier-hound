@@ -144,6 +144,14 @@ describe("describeResumeParse", () => {
     expect(said).toMatch(/re-export it and upload it again/);
   });
 
+  it("says the file's text could not be decoded when it is an encoding artifact", () => {
+    const said = describeResumeParse({ status: "failed", reason: "garbled_text" })!;
+    expect(said).toMatch(/not make words of it/);
+    expect(said).toMatch(/Re-export it as a PDF/);
+    expect(said).not.toMatch(/couldn't read details/);
+    expect(said).not.toMatch(/scanned image/);
+  });
+
   it("keeps the scanned and the generic sentences apart from both", () => {
     expect(describeResumeParse({ status: "failed", reason: "scanned_pdf" })).toMatch(/scanned image/);
     expect(describeResumeParse({ status: "failed", reason: "parse_error" })).toMatch(/couldn't read details/);

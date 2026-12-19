@@ -13,7 +13,7 @@
 
 import { executeAiCore } from "@/lib/ai/serviceHandler";
 import { createLogger } from "@/lib/observability/logger";
-import { extractResumeText, type ResumeTextFailure } from "./resumeText";
+import { extractResumeText, isLineBreakArtifact, repairLineBreakArtifact, type ResumeTextFailure } from "./resumeText";
 import {
   EMPTY_RESUME_PROFILE,
   hasProfileSignal,
@@ -117,8 +117,21 @@ export async function parseOnboardingResume(
     if (extracted.failure || !extracted.text) return failed(extracted.failure ?? "no_text");
 
     const now = deps.now ?? new Date();
-    const rules = parseResumeProfileRules(extracted.text, now);
-    const aiResult = ai ? await runAi(extracted.text, ai, deps) : null;
+    /* A text that came out one glyph per line is an encoding artifact, not a document. Repair it first - joining the
+       lines is the only reading of that shape there is - and only if the repaired text still carries no CV signal does
+       the file get a reason of its own. The measured file (14 Dec 2026) is the second case: 5,385 characters of
+       mojibake that no join can turn into words. */
+    let text = extracted.text;
+    const artifact = isLineBreakArtifact(text);
+    if (artifact) {
+      text = repairLineBreakArtifact(text);
+      log.info("Resume text came out one glyph per line; repaired before parsing", { chars: text.length });
+    }
+    const rules = parseResumeProfileRules(text, now);
+    if (artifact && !hasProfileSignal(rules)) {
+      return failed("garbled_text");
+    }
+    const aiResult = ai ? await runAi(text, ai, deps) : null;
     const profile = aiResult ? mergeAiProfile(aiResult, rules, now) : rules;
 
     /* Readable and empty of resume content: an application form, a cover letter, a template. This used to be reported

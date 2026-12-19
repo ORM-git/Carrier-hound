@@ -69,6 +69,9 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       // forward instead of telling them their CV is not a CV.
       return "This file doesn't look like a resume - we couldn't find job titles, skills or dates in it. Your file is saved, and recommendations will use your preferences. If it is a resume, re-export it and upload it again.";
     }
+    if (p.reason === "garbled_text") {
+      return "We could read this file but not make words of it - it looks like a font or encoding problem. Re-export it as a PDF and upload it again; your file is saved either way.";
+    }
     return "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
   }
   // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.

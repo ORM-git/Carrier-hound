@@ -192,6 +192,48 @@ export function normalizeExtractedText(text: string): string {
     .slice(0, MAX_TEXT_CHARS);
 }
 
+/**
+ * True when the extracted text came out one glyph per line - the shape a font or encoding problem leaves behind.
+ *
+ * Measured file, 14 Dec 2026: 5,385 characters, one per line, mojibake from a font or encoding problem. Because the
+ * text was not empty the document was never classified as unreadable: the rules read the glyphs as words and the AI
+ * was handed the same soup. The threshold is deliberately extreme - hundreds of non-empty lines, nearly all of them
+ * one or two characters - because a narrow table, a list of initials or a two-column export is not this shape, and a
+ * document that really is laid out one character per line does not exist.
+ */
+export function isLineBreakArtifact(text: string): boolean {
+  const lines = text.split("\n").filter((l) => l.trim().length > 0);
+  if (lines.length < 200) return false;
+  const tiny = lines.filter((l) => l.trim().length <= 2).length;
+  return tiny / lines.length >= 0.9;
+}
+
+/**
+ * The same text with the per-glyph line breaks removed.
+ *
+ * A blank line is the only trace a space leaves in that stream: the extractor emits a space as its own glyph and then
+ * starts a new line, so after normalization it is an empty line between two characters. So an empty line becomes the
+ * space it was, and every other line break is dropped. This cannot recover a document whose spaces were never emitted
+ * as glyphs - that text joins into one long token, carries no signal, and is classified as garbled instead.
+ */
+export function repairLineBreakArtifact(text: string): string {
+  let out = "";
+  let blanks = 0;
+  let started = false;
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (!t) {
+      blanks++;
+      continue;
+    }
+    if (started && blanks > 0) out += " ";
+    blanks = 0;
+    out += t;
+    started = true;
+  }
+  return out;
+}
+
 function meaningfulLength(text: string): number {
   // Whitespace, ASCII punctuation, Latin-1 symbols and general punctuation do not count.
   return text.replace(/[\s!-/:-@[-`{-~ -¿ -⁯]/g, "").length;

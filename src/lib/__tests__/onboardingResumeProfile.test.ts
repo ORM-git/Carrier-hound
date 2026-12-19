@@ -214,6 +214,44 @@ describe("parseOnboardingResume (extract + rules + existing AI operation)", () =
     expect(out).toMatchObject({ status: "failed", failureReason: "not_a_resume" });
   });
 
+  /**
+   * A PDF whose text came out one glyph per line, which is the shape a font or encoding problem leaves behind. Each
+   * character is its own Tj followed by a Td with a y move, so the extractor starts a new line per glyph; a space is
+   * emitted as its own glyph, which is the only trace a word break leaves in that stream.
+   */
+  const glyphPerLinePdf = (text: string): Uint8Array => {
+    const ops: string[] = ["BT", "/F1 12 Tf", "72 760 Td"];
+    for (const ch of text) {
+      const escaped = ch.replace(/[()\\]/g, (m) => `\\${m}`);
+      ops.push(`(${escaped}) Tj`, "0 -12 Td");
+    }
+    ops.push("ET");
+    const pdfText = ops.join("\n");
+    // Latin-1, one byte per character: the stream length in the dictionary is bytes, and a UTF-8 encode of non-ASCII
+    // glyphs would make it disagree and the page fail to parse at all.
+    const latin1 = (v: string) => Uint8Array.from(v, (c) => c.charCodeAt(0) & 0xff);
+    return latin1(
+      `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n` +
+        `3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n` +
+        `4 0 obj\n<< /Length ${pdfText.length} >>\nstream\n${pdfText}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`
+    );
+  };
+
+  it("classifies a glyph-per-line text that no join can turn into words as garbled_text", async () => {
+    // Latin-1-range mojibake, the shape a UTF-8 stream read as single bytes leaves: glyphs, not words.
+    const mojibake = "Ã©Ã¨Ã Ã¬Ã²Ã¹Ã±Ã¼Ã§Ã¦Ã¸Ã¥Ã¦".repeat(80).slice(0, 1200);
+    const out = await parseOnboardingResume(glyphPerLinePdf(mojibake), "pdf", null, { now: NOW });
+    expect(out).toMatchObject({ status: "failed", failureReason: "garbled_text" });
+  });
+
+  it("repairs a glyph-per-line document whose words survived, instead of failing it", async () => {
+    const cv =
+      "Frontend Engineer Jan 2020 - Present. Skills: React TypeScript Node.js CSS HTML Git Jest Figma " +
+      "Senior Developer Mar 2018 - Dec 2019. Skills: JavaScript Redux Sass Webpack Docker SQL ".repeat(3);
+    const out = await parseOnboardingResume(glyphPerLinePdf(cv), "pdf", null, { now: NOW });
+    expect(out.status).toBe("parsed");
+    expect(typeof out.profile.yearsOfExperience).toBe("number");
+  });
 });
 
 /** Table-aware fake of the service-role client for the two onboarding tables. */
