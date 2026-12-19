@@ -33,6 +33,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
@@ -2275,7 +2276,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // because the five the feed opens were only ever built on /api/jobs/recommended. A reader whose sort is not
     // "match" lands here (service.ts:702), and Load more does too, so the rule has to hold at this response boundary
     // as well. Same helper, same count, one place.
-    const openRowIdSet = new Set<string>(openRowIdsForPage(rows as any[], { enabled: Boolean(userId) && !isPro, page }));
+    const openRowIdSet = new Set<string>(openRowIdsForPage(rows as any[], { enabled: Boolean(userId) && !isPro, page, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
 
     let formattedJobs = rows.map((row: any) => {
       const resolvedLogo =

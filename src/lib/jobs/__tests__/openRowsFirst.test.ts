@@ -5,6 +5,7 @@
 // rows first, and only ever a reorder.
 import fs from "node:fs";
 import path from "node:path";
+import { openRowIdsForPage } from "../openRows";
 import { describe, expect, it } from "vitest";
 import { openRowsFirst } from "@/lib/jobs/openRows";
 
@@ -74,5 +75,35 @@ describe("open rows are the first rows a reader sees", () => {
     expect(categoryAt).toBeGreaterThan(-1);
     expect(openAt).toBeGreaterThan(categoryAt);
     expect(returnAt).toBeGreaterThan(openAt);
+  });
+});
+
+describe("the five open rows are five distinct roles (owner, 19 Dec, via main)", () => {
+  const rows = [
+    { id: "a", role: "insightec/clinical application specialist" },
+    { id: "b", role: "insightec/clinical application specialist" }, // same role as a: one card, not two
+    { id: "c", role: "ramp/field and events marketing manager" },
+    { id: "d", role: "ace/verkoopmedewerker" },
+    { id: "e", role: "onezero/techops manager" },
+    { id: "f", role: "insightec/clinical application specialist" }, // a third row of that role, further down
+    { id: "g", role: "other/engineer" },
+  ];
+  const roleKey = (row: { role: string }) => row.role;
+
+  it("without a role key the second row of a role spends one of the five", () => {
+    expect(openRowIdsForPage(rows, { enabled: true, page: 1 })).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("with a role key the five are the first row of five different roles", () => {
+    expect(openRowIdsForPage(rows, { enabled: true, page: 1, roleKey })).toEqual(["a", "c", "d", "e", "g"]);
+  });
+
+  it("a page that cannot fill five roles opens what it has", () => {
+    expect(openRowIdsForPage(rows.slice(0, 2), { enabled: true, page: 1, roleKey })).toEqual(["a"]);
+  });
+
+  it("page two and a disabled gate still open nothing", () => {
+    expect(openRowIdsForPage(rows, { enabled: true, page: 2, roleKey })).toEqual([]);
+    expect(openRowIdsForPage(rows, { enabled: false, page: 1, roleKey })).toEqual([]);
   });
 });
