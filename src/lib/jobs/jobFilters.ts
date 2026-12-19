@@ -40,12 +40,33 @@ function jobTypeKeys(value?: string | null): Array<{ key: string; exact: string[
 // They filter by equality, which a partial index can serve; ilike '%part%' forced a Seq Scan over every active row.
 const EQUALITY_ONLY_TYPES = new Set(["part", "full", "contract", "intern"]);
 
+/**
+ * The stored value for "this posting did not state a type".
+ *
+ * Owner, 19 Dec, via main, from the database: 450,022 of 744,919 active rows carry the literal 'job' in job_type - 60.4%
+ * of the corpus, from every ATS adapter, because it is what they write when a posting states no employment type. A
+ * Full-time filter that excludes those rows hides 450,022 roles that are overwhelmingly full-time, and the reader sees
+ * an empty or thin feed for a filter the corpus can answer.
+ *
+ * So a Full-time selection admits the unstated rows. That makes the filter mean "typed full-time OR unstated", which is
+ * a widening and is named as one here rather than discovered by the next reader:
+ * - a genuinely part-time role stored as 'job' will NOT appear under a part-time filter, and WILL appear under a
+ *   full-time one. That is the cost of the trade, and it is the smaller lie: a posting that states nothing is far more
+ *   often full-time than part-time, and the reader can recover from a mis-typed row by reading it.
+ * - no other selection admits them. Part-time, contract and internship still mean exactly what they say.
+ */
+export const UNSTATED_JOB_TYPE = "job";
+
 export function jobTypeOrClause(value?: string | null): string | null {
-  const parts = jobTypeKeys(value).flatMap(({ key, exact }) =>
+  const keys = jobTypeKeys(value);
+  const parts = keys.flatMap(({ key, exact }) =>
     EQUALITY_ONLY_TYPES.has(key)
       ? exact.map((e) => `job_type.eq.${e}`)
       : [`job_type.ilike.%${key}%`, ...exact.map((e) => `job_type.eq.${e}`)]
   );
+  // Full-time admits the rows that state no type (see UNSTATED_JOB_TYPE). Added only for the full-time selection, so
+  // every other type keeps meaning exactly what it says.
+  if (keys.some(({ key }) => key === "full")) parts.push(`job_type.eq.${UNSTATED_JOB_TYPE}`);
   return parts.length ? parts.join(",") : null;
 }
 
@@ -54,6 +75,10 @@ export function matchesJobTypeFilter(type: string | null | undefined, value?: st
   const keys = jobTypeKeys(value);
   if (!keys.length) return true;
   const t = (type || "").toLowerCase();
+  // The client mirror of the clause above, including the widening: a Full-time selection admits a row that states no
+  // type. Without this the server returns those rows and the page's own filter hides them again, which is the failure
+  // mode where a filter looks broken in one direction only.
+  if (t === UNSTATED_JOB_TYPE && keys.some(({ key }) => key === "full")) return true;
   return Boolean(t) && keys.some(({ key }) => t.includes(key));
 }
 
