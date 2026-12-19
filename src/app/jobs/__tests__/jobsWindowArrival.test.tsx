@@ -112,6 +112,25 @@ describe("a reader the gate served with a category already picked", () => {
     expect(document.cookie).toContain("cm_demo_category=engineering");
   });
 
+  it("gives a reader who has already finished the tour the one-open state, not the five-open window", async () => {
+    // Owner, 19 Dec 2026 (via main): the same reader, the same abandoned payment, the same state whichever way they
+    // come back. This reader pressed Done (so the funnel's browser marker is set) and is arriving on /jobs.
+    localStorage.setItem("cm.demo.tourDone.v1", "1");
+    setCookie("cm_demo_window", "1");
+    setCookie("cm_demo_category", "engineering");
+    stubDemoRoutes();
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(calls.some((c) => c.url.includes("/api/jobs/demo?"))).toBe(true));
+    // The single-id read is the one-open return state, and it is the last demo read. A tour list read can go out once
+    // before the session lands, because the downgrade cannot run until it knows who is asking.
+    await waitFor(() => {
+      const reads = calls.filter((c) => c.url.includes("/api/jobs/demo?"));
+      expect(reads[reads.length - 1].url).toContain("id=");
+    });
+  });
+
   // The half that keeps the test above honest: without the gate's mark, a signed-in unpaid reader is exactly where they
   // were - the ordinary feed, no demo window, no demo reads.
   it("leaves a reader without the mark on the ordinary feed", async () => {

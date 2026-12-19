@@ -897,11 +897,37 @@ function JobsPageInner() {
     // returning guest there handed them 74 masked cards and no way on (main, live on a467bcb5). A guest stays in the
     // tour phase, which is the demo's own three rows; the tour overlay is suppressed below by the same marker, so the
     // return visit is three cards and the sign-in line rather than the tour a second time.
-    const takenOnce =
-      phase === "tour" && Boolean(user) && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
-    setDemoPhase(takenOnce ? "post_pricing" : phase);
+    //
+    // The "taken once" downgrade is not applied here any more. This effect runs on [demo] alone, and on a cold load the
+    // session resolves after it, so `user` was still null when it read the marker and the rule never fired - measured
+    // 19 Dec: Browser Back from the pricing screen reopened the five-open tour list while the pricing page's own
+    // Back-to-jobs link landed on the one-open return state. The rule is its own effect below, keyed on the session.
+    setDemoPhase(phase);
     setDemoResolved(true);
   }, [demo]);
+
+  /**
+   * The one-open state is the state after pricing, whichever way the reader comes back (owner, 19 Dec 2026, via main).
+   *
+   * The marker is written by the funnel's completion path (exitDemoToPricing) before it hands the reader to payment, so
+   * a browser that has finished the tour carries it. The entry effect above cannot apply the rule - it runs before the
+   * session is known - so this one does, and it is the only place that moves a "tour" arrival to "post_pricing".
+   *
+   * It only ever downgrades, never puts a phase back, so an in-session category pick cannot be undone by it: a reader
+   * who has already finished the tour gets the return state whether they arrive by Browser Back, by /jobs, or by the
+   * pricing page's own link. Without the marker nothing here runs, which is what keeps the five-open tour for a reader
+   * who has not finished it.
+   */
+  useEffect(() => {
+    if (!demo || demoPhase !== "tour" || !user) return;
+    if (typeof window === "undefined") return;
+    try {
+      if (window.localStorage.getItem(GUEST_DEMO_DONE_KEY) !== "1") return;
+    } catch {
+      return;
+    }
+    setDemoPhase("post_pricing");
+  }, [demo, demoPhase, user]);
 
   // The reader has made the demo's choice, so /start stops offering them the demo again (owner, 16 Dec 2026). One
   // place, keyed on the phase, so every way into the tour records it - the category click and a URL that names one.

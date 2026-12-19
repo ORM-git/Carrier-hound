@@ -292,6 +292,26 @@ describe("the controls around the tour", () => {
     expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
   });
 
+  it("lands a reader who finished the tour on the one-open state when they come back by Browser Back", { timeout: 25000 }, async () => {
+    // Owner, 19 Dec 2026 (via main): back from pricing is one card open and the rest masked, whichever way the reader
+    // comes back. The return-state rule used to run inside the entry effect, before the session was known, so it never
+    // fired on a cold load: Browser Back reopened the five-open tour list while pricing's own Back-to-jobs link landed
+    // on one open. This cell renders with the session arriving after the demo effect, which is the cold-load order.
+    h.user = { id: "user-back", email: "reader@example.com" } as never;
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    // The last demo read is the single-id one, which is the one-open return state. A tour list read can go out once
+    // before the session lands, because the downgrade cannot run until it knows who is asking; what this cell pins is
+    // the state the reader is left in.
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads[reads.length - 1].url).toContain("id=demo-1");
+    });
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+  });
+
   it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
     // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
     // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),
