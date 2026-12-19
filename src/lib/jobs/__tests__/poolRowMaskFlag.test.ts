@@ -14,7 +14,7 @@ vi.mock("@/lib/supabase/client", () => ({
   createClient: () => ({ auth: { getSession } }),
 }));
 
-const { compMaskedFromRow, openRowsRequestParams } = await import("@/lib/jobs/service");
+const { compMaskedFromRow, openRowsRequestParams, poolRowToLiveJob } = await import("@/lib/jobs/service");
 const { openRowsFirst, OPEN_ROWS_PER_CATEGORY } = await import("@/lib/jobs/openRows");
 
 beforeEach(() => {
@@ -80,5 +80,37 @@ describe("openRowsRequestParams", () => {
     expect(params.get("sortBy")).toBe("match");
     expect(params.get("remoteOnly")).toBe("true");
     expect(params.get("location")).toBeNull();
+  });
+});
+
+describe("the pool mapper on a row shaped the way jobs_public serves it", () => {
+  // This is the cell the keeper asked for: it drives the REAL mapper with a row that has no comp_masked column at all,
+  // so putting the mapper line back to `row.comp_masked === true` reds it. A helper-only test stayed green through that
+  // revert, which is exactly how the bug shipped.
+  const viewRow = {
+    id: "cm-1",
+    title: "Director, Customer Onboarding",
+    company: "Verified Employer",
+    location: "",
+    remote: true,
+    salary_text: null,
+    category: "other",
+    country_code: "IL",
+    job_type: "full-time",
+    verified: true,
+  };
+
+  it("maps a row with no mask column to a masked row, never to an opened one", () => {
+    const mapped = poolRowToLiveJob(viewRow, { isPro: false, scoredAt: Date.now() });
+    expect(mapped.comp_masked).not.toBe(false);
+    expect(mapped.comp_masked).toBeNull();
+  });
+
+  it("so the row the server really opened is the only one that can lead", () => {
+    const masked = poolRowToLiveJob(viewRow, { isPro: false, scoredAt: Date.now() });
+    const opened = poolRowToLiveJob({ ...viewRow, id: "cm-2" }, { isPro: false, scoredAt: Date.now() });
+    // The server's answer for a row it opened: comp_masked false on the wire (openFirstRowsForFreeReader's filter).
+    opened.comp_masked = false;
+    expect(openRowsFirst([masked, opened]).map((r) => r.id)).toEqual(["cm-2", "cm-1"]);
   });
 });

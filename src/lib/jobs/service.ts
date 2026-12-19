@@ -1794,56 +1794,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // The pool read's clause is a substring prefilter, so it also returns rows from other places whose text contains
       // the pattern. The same authority the routes use decides what this path serves, before anything is ranked.
       const admittedPoolRows = filterRowsByLocation(data || [], location);
-      const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) => {
-        const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
-          ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
-          : null;
-        // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
-        const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
-        return {
-          id: row.id,
-          title: row.title || "Untitled Position",
-          company: (isPro && row.company && row.company !== "Verified Employer")
-            ? row.company
-            : "Verified Employer",
-          companyId: row.company_id || row.companyId || null,
-          company_id: row.company_id || row.companyId || null,
-          location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
-          date: formatPostedDate(row.posted_at || row.created_at),
-          salary: "",
-          // Three-valued, never two. The pool reads the `jobs_public` view and that view has no comp_masked column at
-          // all, so `row.comp_masked === true` answered FALSE for every pool row - and false is the card's signal for
-          // "the server opened this row for you" (JobCardContent.tsx:179). Every masked pool card therefore took the
-          // readable branch, printed the mapper's substitutes (place "Remote", pay "Unlisted") instead of blurring
-          // them, and openRowsFirst (openRows.ts:78) found no masked row to separate, so the rows the server really
-          // opened could not lead the page. Measured live 19 Dec on build 460578e642e9: ten masked cards, no blur,
-          // place "Remote", pay "Unlisted". Absent now stays absent: only an explicit true masks, only an explicit
-          // false opens.
-          comp_masked: compMaskedFromRow(row),
-          category: row.category || "other",
-          role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
-          top_keywords: resolvedKeywords,
-          remote: Boolean(row.remote),
-          is_remote: Boolean(row.is_remote ?? row.remote),
-          remoteScope: row.remote_scope || undefined,
-          remoteEligibility: row.remote_eligibility || undefined,
-          country: displayCountry(row.country_code, row.country),
-          type: wireJobType(row.job_type),
-          directSource: Boolean(row.verified),
-          applyUrl: "",
-          applyDestination: classifyApplyDestination(""),
-          description: "",
-          skills: [],
-          postedAt: row.posted_at || row.created_at,
-          firstSeenAt: row.first_seen_at ?? null,
-          logoUrl: resolvedLogo,
-          logo_url: resolvedLogo,
-          scoreRevision: scoreInputRevision(row, isPro, scoredAt),
-          // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
-          // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
-          matchScore: isPro ? null : freeCardScore(row),
-        };
-      });
+      const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) =>
+        poolRowToLiveJob(row, { isPro, scoredAt, freeCardScore })
+      );
 
       // If user is verified as Pro on the client, fetch unlocked details from server endpoint.
       if (isPro && mappedJobs.length > 0) {
@@ -2078,6 +2031,67 @@ export function openRowsRequestParams(input: {
   if (input.salaryMin) params.set("salaryMin", String(input.salaryMin));
   if (input.sortBy) params.set("sortBy", input.sortBy);
   return params;
+}
+
+/**
+ * One `jobs_public` row as the pool path's card reads it.
+ *
+ * Extracted from the mapper so a test can drive the REAL mapping with a row shaped the way the view actually serves it -
+ * no `comp_masked` column at all - instead of only exercising a helper beside it. Reverting the mask line below to
+ * `row.comp_masked === true` reds that test; nothing else in the suite notices, which is how the bug shipped.
+ */
+export function poolRowToLiveJob(
+  row: any,
+  opts: { isPro: boolean; scoredAt: any; freeCardScore?: (row: any) => number | null }
+): LiveJob {
+  const isPro = opts.isPro;
+  const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
+    ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
+    : null;
+  // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
+  const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
+  return {
+    id: row.id,
+    title: row.title || "Untitled Position",
+    company: (isPro && row.company && row.company !== "Verified Employer")
+      ? row.company
+      : "Verified Employer",
+    companyId: row.company_id || row.companyId || null,
+    company_id: row.company_id || row.companyId || null,
+    location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
+    date: formatPostedDate(row.posted_at || row.created_at),
+    salary: "",
+    // Three-valued, never two. The pool reads the `jobs_public` view and that view has no comp_masked column at all, so
+    // `row.comp_masked === true` answered FALSE for every pool row - and false is the card's signal for "the server
+    // opened this row for you" (JobCardContent.tsx:179). Every masked pool card therefore took the readable branch,
+    // printed the mapper's substitutes (place "Remote", pay "Unlisted") instead of blurring them, and openRowsFirst
+    // (openRows.ts:78) found no masked row to separate, so the rows the server really opened could not lead the page.
+    // Measured live 19 Dec on build 460578e642e9: ten masked cards, no blur, place "Remote", pay "Unlisted". Absent
+    // stays absent here: only an explicit true masks, only an explicit false opens.
+    comp_masked: compMaskedFromRow(row),
+    category: row.category || "other",
+    role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
+    top_keywords: resolvedKeywords,
+    remote: Boolean(row.remote),
+    is_remote: Boolean(row.is_remote ?? row.remote),
+    remoteScope: row.remote_scope || undefined,
+    remoteEligibility: row.remote_eligibility || undefined,
+    country: displayCountry(row.country_code, row.country),
+    type: wireJobType(row.job_type),
+    directSource: Boolean(row.verified),
+    applyUrl: "",
+    applyDestination: classifyApplyDestination(""),
+    description: "",
+    skills: [],
+    postedAt: row.posted_at || row.created_at,
+    firstSeenAt: row.first_seen_at ?? null,
+    logoUrl: resolvedLogo,
+    logo_url: resolvedLogo,
+    scoreRevision: scoreInputRevision(row, isPro, opts.scoredAt),
+    // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
+    // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
+    matchScore: isPro ? null : (opts.freeCardScore ? opts.freeCardScore(row) : null),
+  };
 }
 
 export async function openFirstRowsForFreeReader(
