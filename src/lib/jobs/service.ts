@@ -2013,7 +2013,7 @@ export function openRowsRequestParams(input: {
   workModel?: string | null;
   datePosted?: string | null;
   countryCode?: string | null;
-  salaryMin?: number | null;
+  salaryMin?: string | number | null;
   sortBy?: string | null;
 }): URLSearchParams {
   const params = new URLSearchParams({
