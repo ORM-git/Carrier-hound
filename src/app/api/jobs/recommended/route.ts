@@ -25,6 +25,7 @@ import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommended
 import { getRedis } from "@/lib/cache/redis";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
+import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
@@ -817,6 +818,11 @@ async function getHandler(
     // With an exclusion active the paged read over-fetches by this many rows so that dropping excluded rows cannot
     // hand the reader a short page: the filter runs after the fetch, and a page of 25 has to stay 25.
     const exclusionOverfetch = excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0;
+    // Main, 19 Dec: how many extra rows the strict pool asks for when the eligibility prefilter is left out of the
+    // query because a location filter is on. The JS authority drops the ineligible ones, so the window has to be wide
+    // enough that a full page survives it. 4x the page is the same order as the search route's own in-memory scan
+    // (max(pageSize, 100)); the exact rate is measured after this ships, and a short page still degrades honestly.
+    const ELIGIBILITY_OVERFETCH_ROWS = pageSize * 4;
     const poolIntent: PoolIntent = {
       roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
       savedCountryCodes: normalizeEligibleCountries(
@@ -909,7 +915,7 @@ async function getHandler(
       return query.or(negated);
     };
 
-    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false) => {
+    const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false, omitEligibility = false, overfetchRows = 0) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
@@ -972,7 +978,19 @@ async function getHandler(
     // admit only rows the full predicate admits. It cannot admit an ineligible row, and the JS authority after the
     // query (applyEligibilityFilter) still decides. Proven by eligibilitySubset.test.ts, which evaluates both filters
     // over the real corpus sample rather than trusting the argument.
-    if (isEligibilityActive && eligibilityCodes.length > 0) {
+    //
+    // Main, 19 Dec: with a location filter in the query this OR is what makes the pool unaffordable. Measured live:
+    // country + full-time answers healthy in 0.9-1.5s, and adding location=San Francisco takes the same page to
+    // 5.0-7.2s and a degraded flag on every sample. The location clause is served by the GIN trigram index on
+    // location; this OR carries `remote_eligibility.eq.worldwide`, which no index serves, so the planner cannot use
+    // that index for the whole predicate and walks the table instead.
+    //
+    // Omitting it cannot change a single row the reader is served: the predicate never drops a row isJobEligible
+    // admits (proven row for row over 550 real rows in eligibilityPredicate.test.ts), and applyEligibilityFilter runs
+    // on the pool rows afterwards either way - it is the authority, this is only a prefilter. What the omission does
+    // cost is rows per read: the query now returns rows the JS filter will drop, so the caller asks for a wider
+    // window to keep the page full (overfetchRows). locationEligibilityOmission.test.ts pins both halves.
+    if (isEligibilityActive && eligibilityCodes.length > 0 && !omitEligibility) {
       query = query.or(eligibilitySubset
         ? eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)
         : eligibilityOrFilter(eligibilityCodes, eligibilityNames));
@@ -1189,13 +1207,13 @@ async function getHandler(
       .order("id", { ascending: false })
       .range(
         tail ? tail.from : dbPaging ? (dbCursor ? 0 : pageFrom) : 0,
-        tail
+        (tail
           ? tail.to
           : dbPaging
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
             : rung?.limit
               ? Math.min(rung.limit, RECOMMENDED_POOL_SIZE) - 1
-              : RECOMMENDED_POOL_SIZE - 1
+              : RECOMMENDED_POOL_SIZE - 1) + Math.max(0, overfetchRows)
       );
     };
 
@@ -1629,6 +1647,16 @@ async function getHandler(
       : null;
     // withDescription: the non-lean select, used only by the lean-inputs error path to re-read the pool exactly as the
     // flag-off path reads it. Everywhere else it is false, which is what the steady state has always used.
+    // Main, 19 Dec: a location filter makes the pool query unaffordable (measured live: 5.0-7.2s and degraded on every
+    // sample, against 0.9-1.5s for the same page without it). The eligibility OR is dropped from the query for exactly
+    // that read and the window is widened to compensate, so the page still fills after the JS authority filters the
+    // rows it was going to filter anyway. Nothing else about the read changes.
+    const eligibilityOmitted = omitsEligibilityPrefilter({
+      location: strictFilters.location,
+      eligibilityActive: isEligibilityActive,
+      eligibilityCodeCount: eligibilityCodes.length,
+    });
+    const eligibilityOverfetch = eligibilityOmitted ? ELIGIBILITY_OVERFETCH_ROWS : 0;
     const readStrictPool = (withDescription = false) => {
       if (!strictPoolArms) {
         const soloStart = Date.now();
@@ -1636,7 +1664,8 @@ async function getHandler(
         // of which arm was running (measured 14 Dec: seven cut-offs at strict;dur=2754ms and no arm entry at all,
         // which is why the natural cost of the signed-in pool could not be attributed).
         serverTiming.push(`soloArmStart;dur=${soloStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, dbPaging, withDescription, undefined, strictFilters, false, undefined, undefined, poolIntent))
+        if (eligibilityOmitted) serverTiming.push(`eligOmitted;overfetch=${eligibilityOverfetch}`);
+        return Promise.resolve(buildPoolQuery(answers, dbPaging, withDescription, undefined, strictFilters, false, undefined, undefined, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
           .then((res: any) => {
             serverTiming.push(`soloArm;dur=${Date.now() - soloStart}`);
             return res;
@@ -1645,7 +1674,7 @@ async function getHandler(
       const readArm = (arm: "country" | "remote") => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent))
+        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
           .then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
             serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);

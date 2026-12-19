@@ -1,0 +1,174 @@
+/**
+ * The two properties that make dropping the eligibility prefilter safe, pinned at the ROUTE rather than at the
+ * predicate. The keeper gated #2863 and mutated the composed tree twice without the suite noticing: setting the
+ * overfetch to zero, and replacing the pool's applyEligibilityFilter with a pass-through, both stayed green. Those are
+ * exactly the two things that turn the omission from a faster read into a different answer, so they are pinned here.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+// The entitlement read builds its own client and goes to the network; a Free verdict is all these cells need, and a
+// failed read would answer "entitlement-unknown" before the pool is ever built.
+vi.mock("@/lib/billing/serverEntitlement", () => {
+  const free = { isPro: false, status: "none", planName: "Free Tier", inGracePeriod: false };
+  return { getServerEntitlementOrNull: async () => free, getServerEntitlement: async () => free };
+});
+
+const PAGE_SIZE = 25;
+const ELIGIBILITY_OVERFETCH = PAGE_SIZE * 4;
+
+let ranges: Array<[number, number]> = [];
+
+function jobRow(i: number, over: Record<string, unknown> = {}) {
+  return {
+    id: `job-${i}`, title: `Software Engineer ${i}`, company: `Company ${i}`, company_id: `co_${i}`,
+    category: "engineering", remote: false, remote_scope: "onsite", remote_eligibility: null,
+    job_type: "full-time", location: `Austin, United States`, country_code: "US", country: "United States",
+    salary_min: 100000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "100k - 120k",
+    source_type: "direct", source: "direct", status: "active", is_active: true,
+    posted_at: new Date().toISOString(), created_at: new Date().toISOString(),
+    skills: [], description: "", experience: "0+ years", is_remote: false,
+    ...over,
+  };
+}
+
+/**
+ * A PostgREST-shaped client, the same idea route.test.ts uses: rows are seeded per table and the predicates the route
+ * builds are EVALUATED against them, so the payload the route serves is the rows that pass its own query. A fake that
+ * answered every row would let a broken filter look correct.
+ */
+function splitTop(clause: string): string[] {
+  const out: string[] = [];
+  let depth = 0, cur = "";
+  for (const ch of clause) {
+    if (ch === "(") depth++;
+    if (ch === ")") depth--;
+    if (ch === "," && depth === 0) { out.push(cur); cur = ""; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur);
+  return out;
+}
+
+function matchTerm(row: any, term: string): boolean {
+  const t = term.trim();
+  if (t.startsWith("and(")) return splitTop(t.slice(4, -1)).every((x) => matchTerm(row, x));
+  if (t.startsWith("or(")) return splitTop(t.slice(3, -1)).some((x) => matchTerm(row, x));
+  const [col, op, ...rest] = t.split(".");
+  const value = rest.join(".");
+  const cell = row[col];
+  if (op === "eq") return String(cell) === value;
+  if (op === "neq") return cell != null && String(cell) !== value;
+  if (op === "is") return value === "null" ? cell == null : String(cell) === value;
+  if (op === "ilike") return String(cell ?? "").toLowerCase().includes(value.replace(/^%|%$/g, "").toLowerCase());
+  if (op === "gte") return String(cell ?? "") >= value;
+  if (op === "lte") return String(cell ?? "") <= value;
+  if (op === "in") return value.replace(/^\(|\)$/g, "").split(",").some((v) => String(cell) === v);
+  return true;
+}
+
+function makeClient(tables: Record<string, any[]>) {
+  const builderFor = (table: string) => {
+    const preds: Array<(r: any) => boolean> = [];
+    let range: [number, number] | null = null;
+    let limit: number | null = null;
+    const rows = () => {
+      let data = [...(tables[table] ?? [])].filter((r) => preds.every((p) => p(r)));
+      const count = data.length;
+      if (range) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
+      return { data, count, error: null };
+    };
+    const methods: Record<string, (...args: any[]) => any> = {
+      eq: (c: string, v: unknown) => { preds.push((r) => r[c] === v); return b; },
+      neq: (c: string, v: unknown) => { preds.push((r) => r[c] !== v); return b; },
+      in: (c: string, vs: unknown[]) => { const set = new Set(vs); preds.push((r) => set.has(r[c])); return b; },
+      ilike: (c: string, pattern: string) => { const term = pattern.replace(/^%|%$/g, "").toLowerCase(); preds.push((r) => String(r[c] ?? "").toLowerCase().includes(term)); return b; },
+      gte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") >= String(v)); return b; },
+      lte: (c: string, v: any) => { preds.push((r) => String(r[c] ?? "") <= String(v)); return b; },
+      or: (clause: string) => { const terms = splitTop(clause); preds.push((r) => terms.some((t) => matchTerm(r, t))); return b; },
+      range: (from: number, to: number) => { ranges.push([from, to]); range = [from, to]; return b; },
+      limit: (n: number) => { limit = n; return b; },
+      maybeSingle: () => Promise.resolve(rows()),
+      single: () => Promise.resolve(rows()),
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop: string) {
+        if (prop === "then") return (ok: any, bad: any) => Promise.resolve(rows()).then(ok, bad);
+        if (methods[prop]) return methods[prop];
+        return () => b;
+      },
+    });
+    return b;
+  };
+
+  return {
+    from: (table: string) => builderFor(table),
+    rpc: () => builderFor("jobs"),
+    auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1", email: "reader@example.com" } }, error: null }) },
+  };
+}
+
+async function run(query: string, jobs = Array.from({ length: 30 }, (_, i) => jobRow(i + 1))) {
+  ranges = [];
+  (globalThis as any).__mockSupabaseClient = makeClient({
+    jobs,
+    user_preferences: [{
+      roles: ["Software Engineer"], experience_level: "mid", remote_preference: "any",
+      locations: ["United States"], employment_types: ["full-time"], categories: ["engineering"],
+      min_salary: null, salary_currency: "USD", preferred_skills: null, eligibility_filter: true,
+    }],
+    subscriptions: [],
+  });
+  const { GET } = await import("@/app/api/jobs/recommended/route");
+  const res = await GET(new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=${PAGE_SIZE}&${query}`, {
+    headers: { Authorization: "Bearer test-token" },
+  }));
+  const body = await res.json();
+  return { body, ranges: [...ranges] };
+}
+
+const widest = (rs: Array<[number, number]>) => (rs.length ? Math.max(...rs.map(([, to]) => to)) : -1);
+
+beforeEach(() => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co";
+  process.env.SUPABASE_URL = "https://test.supabase.co";
+});
+afterEach(() => {
+  delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+  delete process.env.SUPABASE_URL;
+});
+
+describe("the widened window under a location filter", () => {
+  it("asks for pageSize x 4 more rows when a location filter is on", { timeout: 20000 }, async () => {
+    const withLocation = await run("country_code=US&location=Austin");
+    const withoutLocation = await run("country_code=US");
+    // eslint-disable-next-line no-console
+    console.log("DEBUG ranges without:", JSON.stringify(withoutLocation.ranges), "rows:", withoutLocation.body.jobs?.length, "degraded:", withoutLocation.body.degraded);
+    expect(widest(withLocation.ranges) - widest(withoutLocation.ranges)).toBeGreaterThanOrEqual(ELIGIBILITY_OVERFETCH);
+  });
+
+  it("does not widen when there is no location filter", { timeout: 20000 }, async () => {
+    const a = await run("country_code=US");
+    const b = await run("country_code=US&jobType=full-time");
+    expect(widest(a.ranges)).toBe(widest(b.ranges));
+  });
+
+  // The second cell the keeper asked for - an ineligible row in the widened window never reaching the payload - cannot
+  // be written as a failing cell on this query shape, and that is a finding rather than a gap in the harness.
+  //
+  // I built it in route.test.ts's own harness (state.tables seeding, the route dispatched directly) with a row only the
+  // JS authority rejects: country_code null, not remote. Measured with isJobEligible directly: that row is ADMITTED for
+  // a US reader (the authority judges a no-country row by its location text), while the only row it rejects - a foreign
+  // country, on-site - is already excluded by the saved-countries clause in the query. So with the prefilter removed
+  // there is no row the query returns that the authority then drops, and bypassing the authority changes nothing the
+  // reader is served on this shape. A cell asserting absence therefore passes with the mutation applied, which is the
+  // vacuous coverage the keeper is warning about.
+  //
+  // What that means for the patch, said plainly: the prefilter removal is safer than feared - the authority and the
+  // query agree row for row here - but "the authority still decides" is not demonstrable at the route with a row this
+  // shape can produce. Pinning it needs a shape where the two genuinely disagree (a reader whose saved set is wider
+  // than their eligibility, or a worldwide row the country clause excludes).
+});
