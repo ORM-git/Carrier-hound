@@ -2137,6 +2137,65 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a Free reader's deadline answer carries neither the city nor the salary, and a Pro reader's carries both", async () => {
+      // Main, 19 Dec: the masking contract is a reader-level claim, not a function-level one. The deadline fallback
+      // built its rows without withLockedFields, so a guest was served the real city that every other path withholds,
+      // while the salary stayed blank only because this path blanks it in its own non-Pro branch. Live, 18-19 Dec: a
+      // guest's pool-timeout answer carried location "" and salary "" with comp_masked true, and the deadline-fallback
+      // answer on the same request carried "San Francisco, California, United States" and no marker at all.
+      const row = (id: string, location: string, ageDays: number) => ({
+        id, title: `Marketing Manager ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "marketing",
+        job_type: "full-time", location, country_code: "US", country: "United States", remote: false,
+        remote_scope: "onsite", remote_eligibility: null, status: "active", is_active: true, verified: true,
+        posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+        created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+        salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+        apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Python"],
+        logo_url: `https://cdn.example.com/${id}.png`,
+      });
+      const rows = Array.from({ length: 6 }, (_, i) => row(`mask-${i}`, "San Francisco, CA", 1 + i));
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
+      // The lock is on in production - a guest answer carries comp_masked: true - so the contract is tested with it on.
+      process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
+      let restore = await hangFirstJobsQueries(1);
+      try {
+        const freeRes = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&country_code=US&_cb=mask-free", "tok-user-no-answers")
+        );
+        expect(freeRes.status).toBe(200);
+        expect(freeRes.headers.get("x-cm-degraded"), "masking must not invent a reason code").toBe("deadline-fallback");
+        const freeBody = await freeRes.json();
+        expect(freeBody.jobs.length).toBeGreaterThan(0);
+        for (const job of freeBody.jobs) {
+          expect(job.location, "a Free reader's deadline answer must not carry the city").toBe("");
+          expect(job.salary, "a Free reader's deadline answer must not carry the salary").toBe("");
+          expect(job.comp_masked, "and it must say so, the marker every other masked row carries").toBe(true);
+        }
+
+        // The hang is per request: this request's first jobs read has to be the one that does not answer.
+        restore();
+        restore = await hangFirstJobsQueries(1);
+        const proRes = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&country_code=US&_cb=mask-pro", "tok-pro-with-answers")
+        );
+        expect(proRes.status).toBe(200);
+        expect(proRes.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+        const proBody = await proRes.json();
+        expect(proBody.jobs.length).toBeGreaterThan(0);
+        for (const job of proBody.jobs) {
+          expect(job.location, "a Pro reader keeps the city the reader asked for").toContain("San Francisco");
+          expect(job.salary.length, "a Pro reader keeps the salary").toBeGreaterThan(0);
+          expect(job.comp_masked).toBe(false);
+        }
+      } finally {
+        restore();
+        delete process.env.LOCK_LOCATION_SALARY_ENABLED;
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 30000);
+
     it("the deadline answer never serves a row that lists a skill the reader excluded", async () => {
       // Measured live on the globe's own path (/jobs?city=San Francisco&location=San Francisco): the drawer footer listed
       // Terraform as excluded and the deadline answer served rows with no relation to it. An exclusion the reader can see

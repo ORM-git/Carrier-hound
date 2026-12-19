@@ -31,8 +31,15 @@ describe("route wiring pins", () => {
   it("search: single, Pro list and guest/Free list all go through withLockedFields", () => {
     expect(search.match(/withLockedFields\(/g)!.length).toBe(3);
   });
-  it("recommended: Pro and non-Pro mappings go through withLockedFields", () => {
-    expect(rec.match(/withLockedFields\(/g)!.length).toBe(2);
+  it("recommended: every row builder goes through withLockedFields", () => {
+    // Three sites, named so the number can be checked rather than trusted:
+    //   route.ts:3062  the Pro row mapping
+    //   route.ts:3108  the non-Pro row mapping
+    //   route.ts:3736  the deadline fallback, which built its rows directly until 19 Dec and served a guest the
+    //                  real city on the one answer a slow request gets
+    // A count alone only fails when the total changes, so a fourth row builder added without the lock would keep
+    // this at 3 and pass. If you add one, add it here with its line, and raise the number.
+    expect(rec.match(/withLockedFields\(/g)!.length).toBe(3);
   });
   it("netlify twin: single, Pro list and guest/Free list go through withLockedFields, flag read from process.env", () => {
     const n = readFileSync("netlify/functions/jobs-search.ts", "utf8");
