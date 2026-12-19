@@ -3,6 +3,8 @@ import fs from "fs";
 import path from "path";
 import zlib from "zlib";
 import {
+  ascii85Decode,
+  asciiHexDecode,
   extractDocxText,
   extractPdfText,
   extractResumeText,
@@ -329,5 +331,99 @@ describe("helpers", () => {
 
   it("normalizes whitespace and strips control characters", () => {
     expect(normalizeExtractedText("  a\u0000b \t c \r\n\r\n\r\n\r\nd\u0007e ")).toBe("ab c\n\nd e");
+  });
+});
+
+/** Minimal Adobe ASCII85 encoder for the tests above (the decoder is what ships). */
+function encodeAscii85(data: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < data.length; i += 4) {
+    const chunk = data.subarray(i, i + 4);
+    const pad = 4 - chunk.length;
+    let tuple = 0;
+    for (let j = 0; j < 4; j++) tuple = tuple * 256 + (chunk[j] ?? 0);
+    if (chunk.length === 4 && tuple === 0) { out += "z"; continue; }
+    const digits: number[] = [];
+    for (let j = 0; j < 5; j++) { digits.unshift(tuple % 85); tuple = Math.floor(tuple / 85); }
+    out += digits.slice(0, 5 - pad).map((d) => String.fromCharCode(d + 33)).join("");
+  }
+  return out + "~>";
+}
+
+/**
+ * Owner report 19 Dec (onboarding walk): a text-extractable PDF uploaded through
+ * onboarding came back "We couldn't read details from this file" while the same
+ * content as DOCX parsed fully. Root cause: the content stream was filtered with
+ * a chain, `[ /ASCII85Decode /FlateDecode ]` - what reportlab, and the print /
+ * "save to PDF" paths of several producers, write by default - and decodeStream
+ * only knew a lone /FlateDecode, so the stream stayed undecoded and the document
+ * looked text-free.
+ */
+describe("filter chains on PDF content streams", () => {
+  it("reads a real reportlab PDF whose content stream is [ /ASCII85Decode /FlateDecode ]", async () => {
+    const r = await extractPdfText(fixture("reportlab-ascii85.pdf"));
+    expect(r.failure).toBeNull();
+    expect(r.text).toContain("PRIYA SHARMA");
+    expect(r.text).toContain("Meta Ads, Google Ads, Email Marketing, Klaviyo");
+    expect(r.text).toContain("Marketing Manager, Bluepeak (2021 - present)");
+  });
+
+  it("applies a filter chain in order and decodes ASCIIHex too", async () => {
+    const content =
+      "BT /F1 12 Tf 72 700 Td (Senior Data Analyst) Tj T* (Skills: SQL, Python, Tableau) Tj T* " +
+      "(Experience in dashboards and forecasting) Tj ET";
+    const flated = zlib.deflateSync(Buffer.from(content, "latin1"));
+    const a85 = encodeAscii85(flated);
+    const chainPdf = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length ${a85.length} /Filter [ /ASCII85Decode /FlateDecode ] >>\nstream\n${a85}\nendstream`,
+      SIMPLE_FONT,
+    ]);
+    const r = await extractPdfText(chainPdf);
+    expect(r.failure).toBeNull();
+    expect(r.text.split("\n")).toEqual([
+      "Senior Data Analyst",
+      "Skills: SQL, Python, Tableau",
+      "Experience in dashboards and forecasting",
+    ]);
+
+    const hex = flated.toString("hex") + ">";
+    const hexPdf = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length ${hex.length} /Filter [ /ASCIIHexDecode /FlateDecode ] >>\nstream\n${hex}\nendstream`,
+      SIMPLE_FONT,
+    ]);
+    const hexResult = await extractPdfText(hexPdf);
+    expect(hexResult.failure).toBeNull();
+    expect(hexResult.text.split("\n")).toEqual([
+      "Senior Data Analyst",
+      "Skills: SQL, Python, Tableau",
+      "Experience in dashboards and forecasting",
+    ]);
+  });
+
+  it("still skips image filters rather than returning encoded bytes as text", async () => {
+    const pdf = buildPdf([
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+      `<< /Length 8 /Filter /DCTDecode >>\nstream\n\u00ff\u00d8\u00ff\u00e0abcdef\nendstream`,
+      SIMPLE_FONT,
+    ]);
+    expect(await extractPdfText(pdf)).toEqual({ text: "", failure: "no_text" });
+  });
+
+  it("decodes ASCII85 including the z shorthand and a partial final group", () => {
+    // "Man " is the classic four-byte example; "z" is four zero bytes.
+    expect(Buffer.from(ascii85Decode(_latin1ToBytes("9jqo^~>"))).toString()).toBe("Man ");
+    expect(Buffer.from(ascii85Decode(_latin1ToBytes("<~9jqo^z~>"))).length).toBe(8);
+    // Five bytes encode as a full group plus one leftover byte ("Hello").
+    const encoded = encodeAscii85(Buffer.from("Hello"));
+    expect(Buffer.from(ascii85Decode(_latin1ToBytes(encoded))).toString()).toBe("Hello");
+    expect(Buffer.from(asciiHexDecode(_latin1ToBytes("48 65 6c 6c 6f>"))).toString()).toBe("Hello");
   });
 });
