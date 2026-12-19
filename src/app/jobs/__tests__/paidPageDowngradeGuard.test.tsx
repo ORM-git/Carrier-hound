@@ -13,7 +13,9 @@ vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigatio
 vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
 vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
-vi.mock("@/components/jobs/JobDetailView", () => ({ default: ({ job, isPro }: any) => <div data-testid="review-detail" data-score={JSON.stringify(job.matchScore)} data-pro={String(isPro)} /> }));
+// The stub mirrors the component's own masking rule (`isUnlocked = isPro && !proUnlockError`), so a case can tell
+// "the detail is on screen" from "the detail is on screen with the reader's cached score printed on it".
+vi.mock("@/components/jobs/JobDetailView", () => ({ default: ({ job, isPro }: any) => <div data-testid="review-detail" data-score={isPro ? JSON.stringify(job.matchScore) : null} data-pro={String(isPro)} /> }));
 import JobsPage from "@/app/jobs/page";
 beforeAll(installBrowserStandIns);
 beforeEach(() => { resetHarness(); localStorage.clear(); sessionStorage.clear(); });
@@ -30,19 +32,21 @@ describe("independent page memo entitlement", () => {
     expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBe("87");
   });
 
-  it("a Free reader is never shown the detail, so no cached score reaches them", async () => {
-    // The Free half, re-pointed at the surface the new path actually renders: the paywall. The row still carries 87 in
-    // its payload, and the assertion is that no detail renders to print it.
+  it("a Free reader's address-named job opens locked, so the cached score in its payload is never printed", async () => {
+    // Owner, 19 Dec 2026, approved via main at 11:51 ("back to jobs wala ko fix kardo"): the job the address names is
+    // the one arrival that must not bounce to Pricing, because the pricing page's Back to jobs points at exactly this
+    // URL and a bounce sends the reader back to the page they just left. It opens, locked. The subject of this case is
+    // unchanged - whose cached score survives a selection - and the answer must still be "not a Free reader's": the
+    // row carries 87, the shell renders, and 87 is not on it.
     h.isPro = false; h.user = { id: "review-user", email: "review@example.invalid" };
     h.transport = async () => page([fixtureJob(1, { matchScore: 87 })], false);
     h.byId = async () => fixtureJob(1, { matchScore: 87 });
     window.history.replaceState(null, "", "/jobs?jobId=fx-1"); render(<JobsPage />); await flush();
-    // Owner, 17 Dec 2026: the detail is replaced by the pricing page, not by a paywall drawn in the feed's place.
-    await waitFor(() =>
-      expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/)),
-    );
+    await waitFor(() => expect(screen.getByTestId("review-detail")).toBeTruthy());
+    expect(screen.getByTestId("review-detail").getAttribute("data-pro")).toBe("false");
+    expect(screen.getByTestId("review-detail").getAttribute("data-score")).toBeNull();
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/));
     expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
-    expect(screen.queryByTestId("review-detail")).toBeNull();
   });
 
   it("same selected detail is closed when the subscription downgrades", async () => {

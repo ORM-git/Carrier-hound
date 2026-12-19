@@ -1064,6 +1064,9 @@ function JobsPageInner() {
   // effect drops id= while the first detail read is still in flight (selectedJob is null and the read clears
   // pendingJobIdRef), and the re-run must not read that as "there is no job to restore".
   const urlJobIdRef = useRef<string | null>(null);
+  // The same id, as state, because the render has to know it: the address-requested job opens locked for a reader
+  // without Pro instead of bouncing, and a ref read during render would not re-render on its own.
+  const [addressJobId, setAddressJobId] = useState<string | null>(null);
   // A detail read that has been superseded by a later one must not write state: the locked read and the Pro
   // read answer the same question and only the newest may decide.
   const detailReadAttemptRef = useRef(0);
@@ -1125,7 +1128,7 @@ function JobsPageInner() {
       setActiveTab("recommended");
     }
 
-    if (qId) urlJobIdRef.current = qId;
+    if (qId) { urlJobIdRef.current = qId; setAddressJobId(qId); }
     // Prefer the URL, then the id this load started with: the sync may already have deleted it.
     const restoreId = qId || urlJobIdRef.current;
     if (restoreId) {
@@ -3370,6 +3373,9 @@ function JobsPageInner() {
   // nothing and the page keeps its skeleton.
   useEffect(() => {
     if (!selectedJob || canOpenJobDetail || planUnknown) return;
+    // The job the address asked for is the one case that must not bounce: a reader returning from pricing to
+    // /jobs?id=X was sent back BY the paywall, so pushing them at it again is a loop with no exit. It opens, locked.
+    if (addressJobId && selectedJob.id === addressJobId) return;
     const blockedId = selectedJob.id;
     setSelectedJob(null);
     setDetailLoading(false);
@@ -3378,7 +3384,7 @@ function JobsPageInner() {
     // initial ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) goes to the pricing page with that
     // job, and the filters, as the way back, rather than to an upgrade screen drawn in the feed's place.
     router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(blockedId))}`);
-  }, [selectedJob, canOpenJobDetail, planUnknown, router, feedUrlWithId]);
+  }, [selectedJob, canOpenJobDetail, planUnknown, addressJobId, router, feedUrlWithId]);
 
   // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
   // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's
@@ -4182,7 +4188,7 @@ function JobsPageInner() {
                 </button>
               </div>
             </div>
-          ) : selectedJob && canOpenJobDetail ? (
+          ) : selectedJob && (canOpenJobDetail || selectedJob.id === addressJobId) ? (
             /* In-place job detail swap inside the same shell. Pro only: a guest or a Free reader never reaches this
                branch, and the effect above closes any path that tried to set selectedJob for them. */
             <div className="max-w-[880px] lg:max-w-[1240px] w-full mx-auto">

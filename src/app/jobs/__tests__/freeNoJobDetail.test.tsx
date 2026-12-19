@@ -23,8 +23,15 @@ vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.f
 vi.mock("@/components/billing/ProUpgradeScreen", () => ({
   default: ({ title }: { title?: string }) => <div data-testid="upgrade">{title}</div>,
 }));
+// The stub records the props the page hands the real component, because the locked variant is decided from them: a
+// test that only asserts "the detail is on screen" cannot tell a locked shell from an unlocked one, and the shell is
+// only safe if it carries nothing.
+const detailProps = vi.hoisted(() => ({ current: null as null | any }));
 vi.mock("@/components/jobs/JobDetailView", () => ({
-  default: () => <div data-testid="job-detail-view" />,
+  default: (props: any) => {
+    detailProps.current = props;
+    return <div data-testid="job-detail-view" data-ispro={String(Boolean(props?.isPro))} />;
+  },
 }));
 
 import JobsPage from "@/app/jobs/page";
@@ -96,18 +103,36 @@ describe("a reader without Pro never gets the job detail page", () => {
     expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
   });
 
-  it("a deep link carrying ?id= opens the paywall instead of the listing", async () => {
-    h.byId = async (id: string) => jobs([7]).find((job) => job.id === id) ?? null;
+  // Main, 19 Dec 2026: the deep link is the one arrival that must NOT bounce. A reader reaches /jobs?id=X from the
+  // pricing page's Back to jobs, whose link points at exactly this URL - so bouncing it pushes them at the page they
+  // just left, and the control does nothing at all. It opens, locked, and the unlock prompt is where the decision is
+  // made. A tap on a card still bounces (the two cases above), because that is an explicit ask for something locked.
+  it("a deep link carrying ?id= opens that job locked and does not bounce the reader back to pricing", async () => {
+    h.user = { id: "fx-free", email: "free@example.invalid" };
+    h.isPro = false;
+    h.proDefinitive = true;
     const target = jobs([7])[0];
+    // The masked row as the server actually answers it (measured on the live wire 19 Dec): the company is the masked
+    // placeholder, and the description and salary are empty. The page must pass that through, not fill it in.
+    h.byId = async (id: string) =>
+      id === target.id ? { ...target, company: "Verified Employer", description: "", salary: "" } as any : null;
     window.history.replaceState(null, "", `/jobs?id=${encodeURIComponent(target.id)}`);
 
     render(<JobsPage />);
     await flush();
 
-    await waitFor(() =>
-      expect(h.router.push).toHaveBeenCalledWith(`/pricing?next=${encodeURIComponent(`/jobs?id=${target.id}`)}`),
-    );
-    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+    // Both halves in one case: the detail is on screen, and it is on screen locked. A case that only asserted "did
+    // not navigate" would pass on a blank page.
+    await waitFor(() => expect(screen.getByTestId("job-detail-view")).toBeTruthy());
+    expect(screen.getByTestId("job-detail-view").getAttribute("data-ispro")).toBe("false");
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/));
+    // The shell must carry nothing: this is a paywall surface with the job's identity, not the detail. Asserted on the
+    // props the page hands the component, because isPro=false is what makes it render masked.
+    const props = detailProps.current;
+    expect(props?.isPro).toBe(false);
+    expect(props?.job?.company).toBe("Verified Employer");
+    expect(String(props?.job?.description ?? "")).toBe("");
+    expect(String(props?.job?.salary ?? "")).toBe("");
   });
 
   it("a card tap during the demo opens the paywall and ends the demo", async () => {
