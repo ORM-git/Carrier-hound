@@ -185,9 +185,11 @@ export function useDemoFeed(input: {
    * behaviour this is here to avoid. The cursor the server hands back is the position; the first corpus page carries
    * none, which is what `corpus=1` asks for.
    *
-   * A refusal ends the walk rather than the list: `hasMore` goes false and what is on screen stays. The one refusal
-   * that could be retried is the rate limit, and that is the server's own bound - it is reported to the caller, not
-   * swallowed into a spinner that never resolves.
+   * A refusal ends the walk rather than the list: `hasMore` goes false and what is on screen stays. That includes the
+   * rate limit, and the reader is not told about it: a retry button on a rate limit invites a loop - the press that hit
+   * the limit is the press that would hit it again - so the walk simply stops, with the rows already served still on
+   * screen. A spinner that never resolves is the failure this avoids; a visible "try again" that cannot work is the
+   * other one, and the walk ending is the honest outcome of the server saying no.
    */
   const loadMore = useCallback(() => {
     const session = sessionRef.current;
