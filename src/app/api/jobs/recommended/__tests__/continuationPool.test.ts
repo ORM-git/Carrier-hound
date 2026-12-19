@@ -2,6 +2,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { __setFeedNoCountForTests, feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
 // same worker starts from the real default.
@@ -20,6 +21,8 @@ vi.mock("@supabase/supabase-js", () => {
     // jobQueries, which is what the failure-injection indices use, and excluded from poolQueries, which is the
     // assertion that still fails if the route ever issues a second real pool read.
     let isOpenCardRead = false;
+    // Recognised by its select list, not by the builder method: since 19 Dec the mark read is `.in("id", [...])`, the
+    // same method the page's by-id read uses (owner, 19 Dec 2026).
     const run = () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
@@ -42,6 +45,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (cols: string) => ((isOpenCardRead = isOpenCardRead || isCompanyMarkRead(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);

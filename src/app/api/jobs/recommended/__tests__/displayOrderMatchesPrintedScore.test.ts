@@ -11,6 +11,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -29,8 +30,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     let kind = "pool";
+    let companyMark = false;
     const run = () => {
-      if (table.startsWith("jobs")) state.jobQueries.push(kind);
+      if (table.startsWith("jobs")) state.jobQueries.push(companyMark ? "company-mark" : kind);
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -52,6 +54,7 @@ vi.mock("@supabase/supabase-js", () => {
         return (res: any, rej: any) =>
           (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
       }
+        if (prop === "select") return (cols: string) => ((companyMark = isCompanyMarkRead(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);

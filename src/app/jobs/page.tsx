@@ -837,7 +837,10 @@ function JobsPageInner() {
     if (!demo || !demoEntryRef.current) return;
     const { category, phase } = demoEntryRef.current;
     setDemoCategory(category);
-    if (category) setSelectedCategory(category);
+    // Owner, 19 Dec: the reader's own category wins. A reader who asks for sales must not be shown engineering because
+    // a cookie from an earlier visit names it - the cookie is the fallback for an arrival that names nothing.
+    const urlCategory = new URLSearchParams(typeof window !== "undefined" ? window.location.search : "").get("category") || "";
+    if (category && !urlCategory) setSelectedCategory(category);
     // Owner, 15 Dec: "wo ek hi baar hoga". A guest has no account to record it against, so the marker is this
     // browser's own: once the tour has been taken, a return to /demo opens the one-open state instead of touring
     // again. An explicit phase in the URL still wins, because that is the pricing return and it must not be

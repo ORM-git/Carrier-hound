@@ -11,6 +11,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 
 const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0 }));
 
@@ -20,6 +21,8 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     let isOpenCardRead = false;
+    // Recognised by its select list, not by the builder method: since 19 Dec the mark read is `.in("id", [...])`, the
+    // same method the page's by-id read uses (owner, 19 Dec 2026).
     const run = () => {
       if (table.startsWith("jobs")) state.jobQueries += 1;
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
@@ -38,6 +41,7 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (cols: string) => ((isOpenCardRead = isOpenCardRead || isCompanyMarkRead(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);

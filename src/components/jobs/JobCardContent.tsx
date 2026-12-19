@@ -164,7 +164,12 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // A client-side plan read that resolved Free must not hide a row the server already opened. The masked-row test on
   // each slot still runs after this one, so nothing here can unmask a row the server masked.
   const serverOpenedRow = job.comp_masked === false;
-  const identityVisible = isPro || demoUnlocked === true || serverOpenedRow;
+  // Owner, 19 Dec 2026: a masked row is blurred, never relabelled. The server withholds the values for rows past the
+  // open window and sends no company at all; printing "Verified Employer" in their place is a text substitution he
+  // objected to. The blurred placeholder is the treatment the demo's own masked rows already use, so the two surfaces
+  // read the same, and the value still never reaches the DOM because it was never in the payload.
+  const maskedRow = job.comp_masked === true;
+  const identityVisible = !maskedRow && (isPro || demoUnlocked === true || serverOpenedRow);
   const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);

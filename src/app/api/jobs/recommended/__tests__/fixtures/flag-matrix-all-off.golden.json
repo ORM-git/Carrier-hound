@@ -40,7 +40,7 @@
    {
     "id": "m-twin-unknown",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-unknown",
     "companyGroupId": "a0831ed93048",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -65,12 +65,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.667c0e73.a-b962d3d7"
+    "scoreRevision": "12.f.667c0e73.a-b962d3d7",
+    "companyId": "co_m-twin-unknown",
+    "company_id": "co_m-twin-unknown",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-known",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-known",
     "companyGroupId": "5a510e959533",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -96,12 +101,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.4e52e31d.a-b962d3d7"
+    "scoreRevision": "12.f.4e52e31d.a-b962d3d7",
+    "companyId": "co_m-twin-known",
+    "company_id": "co_m-twin-known",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-strict-2",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-2",
     "companyGroupId": "6750990f2f53",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -127,7 +137,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7"
+    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7",
+    "companyId": "co_m-strict-2",
+    "company_id": "co_m-strict-2",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,
@@ -185,7 +200,7 @@
    {
     "id": "m-twin-unknown",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-unknown",
     "companyGroupId": "a0831ed93048",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -210,12 +225,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.667c0e73.a-b962d3d7"
+    "scoreRevision": "12.f.667c0e73.a-b962d3d7",
+    "companyId": "co_m-twin-unknown",
+    "company_id": "co_m-twin-unknown",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-known",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-known",
     "companyGroupId": "5a510e959533",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -241,11 +261,16 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.4e52e31d.a-b962d3d7"
+    "scoreRevision": "12.f.4e52e31d.a-b962d3d7",
+    "companyId": "co_m-twin-known",
+    "company_id": "co_m-twin-known",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,
-  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-known",
+  "nextCursor": "t1|2026-11-29T09:00:00.000Z|m-twin-known||CPQpsJS_UZoQaEGdIL9ahw",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
@@ -312,7 +337,7 @@
    {
     "id": "m-strict-1",
     "title": "Frontend Developer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-1",
     "companyGroupId": "0a8d777eee7b",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -338,12 +363,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.1adc44bd.a-b962d3d7"
+    "scoreRevision": "12.f.1adc44bd.a-b962d3d7",
+    "companyId": "co_m-strict-1",
+    "company_id": "co_m-strict-1",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-unknown",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-unknown",
     "companyGroupId": "a0831ed93048",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -368,12 +398,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.667c0e73.a-b962d3d7"
+    "scoreRevision": "12.f.667c0e73.a-b962d3d7",
+    "companyId": "co_m-twin-unknown",
+    "company_id": "co_m-twin-unknown",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-known",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-known",
     "companyGroupId": "5a510e959533",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -399,12 +434,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.4e52e31d.a-b962d3d7"
+    "scoreRevision": "12.f.4e52e31d.a-b962d3d7",
+    "companyId": "co_m-twin-known",
+    "company_id": "co_m-twin-known",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-strict-2",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-2",
     "companyGroupId": "6750990f2f53",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -430,7 +470,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7"
+    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7",
+    "companyId": "co_m-strict-2",
+    "company_id": "co_m-strict-2",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-occ-in",
@@ -488,7 +533,7 @@
    {
     "id": "m-strict-1",
     "title": "Frontend Developer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-1",
     "companyGroupId": "0a8d777eee7b",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -514,12 +559,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.1adc44bd.a-b962d3d7"
+    "scoreRevision": "12.f.1adc44bd.a-b962d3d7",
+    "companyId": "co_m-strict-1",
+    "company_id": "co_m-strict-1",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-unknown",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-unknown",
     "companyGroupId": "a0831ed93048",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -544,12 +594,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.667c0e73.a-b962d3d7"
+    "scoreRevision": "12.f.667c0e73.a-b962d3d7",
+    "companyId": "co_m-twin-unknown",
+    "company_id": "co_m-twin-unknown",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-known",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-known",
     "companyGroupId": "5a510e959533",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -575,12 +630,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.4e52e31d.a-b962d3d7"
+    "scoreRevision": "12.f.4e52e31d.a-b962d3d7",
+    "companyId": "co_m-twin-known",
+    "company_id": "co_m-twin-known",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-strict-2",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-2",
     "companyGroupId": "6750990f2f53",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -606,7 +666,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7"
+    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7",
+    "companyId": "co_m-strict-2",
+    "company_id": "co_m-strict-2",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-occ-in",
@@ -700,7 +765,7 @@
    {
     "id": "m-twin-unknown",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-unknown",
     "companyGroupId": "a0831ed93048",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -725,12 +790,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.667c0e73.a-b962d3d7"
+    "scoreRevision": "12.f.667c0e73.a-b962d3d7",
+    "companyId": "co_m-twin-unknown",
+    "company_id": "co_m-twin-unknown",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-twin-known",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co m-twin-known",
     "companyGroupId": "5a510e959533",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -756,12 +826,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.4e52e31d.a-b962d3d7"
+    "scoreRevision": "12.f.4e52e31d.a-b962d3d7",
+    "companyId": "co_m-twin-known",
+    "company_id": "co_m-twin-known",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "m-strict-2",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co m-strict-2",
     "companyGroupId": "6750990f2f53",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -787,7 +862,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7"
+    "scoreRevision": "12.f.41e1a8a8.a-b962d3d7",
+    "companyId": "co_m-strict-2",
+    "company_id": "co_m-strict-2",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,

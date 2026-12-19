@@ -2,6 +2,10 @@
 // Mocked Supabase and an in-memory Redis adapter only; never a network, credential or real cache.
 // The flag-off golden (fixtures/recommended-flag-off.golden.json) was produced by running the "golden" test below
 // against unmodified origin/main with GOLDEN_WRITE=<path>; the branch must reproduce it byte for byte.
+// Re-baselined for the five open feed rows (owner, 19 Dec 2026): openCardForFreeReader is not behind a flag, so a Free
+// page 1 moves in every flag state including all-OFF and the flag-off path cannot equal main by construction. The
+// regenerated golden opens every row it serves (its pages are three and five rows, both inside the five) and the sixth
+// row of a longer page is still masked, which the acceptance suite pins rather than this fixture.
 // Re-baselined for the resume-driven score (MATCH_SCORE_VERSION 7, owner 14 Dec): its fixture readers have saved
 // preferences and no parsed resume, so their matchScore is null and scoreBasis/scoreRevision follow. Nothing the cache
 // itself stores or returns changed - the cache is keyed on the score revision, which is why the bump shows up here.
@@ -11,6 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -25,8 +30,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     let kind = "pool";
+    let companyMark = false;
     const run = () => {
-      if (table.startsWith("jobs")) state.jobQueries.push(kind);
+      if (table.startsWith("jobs")) state.jobQueries.push(companyMark ? "company-mark" : kind);
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -43,7 +49,8 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
-        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
+        if (prop === "select") return (cols: string) => ((companyMark = isCompanyMarkRead(cols)), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "company-mark" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -191,7 +198,7 @@ describe("flag on: #978 contract behavior", () => {
     state.jobQueries = [];
     const hit = await call("pageSize=3");
     // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
-    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries).toEqual(["by-id", "company-mark"]);
     expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
     expect(hit.body).toEqual(miss.body);
     const hit2 = await call("pageSize=3&page=2");

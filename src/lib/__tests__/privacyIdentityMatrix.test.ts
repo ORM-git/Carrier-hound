@@ -226,16 +226,17 @@ describe("I1 no company identity (name, id, slug, logo, domain) in non-Pro bodie
   it.each(SURFACE_NAMES.flatMap((s) => (["guest", "free"] as Tier[]).map((t) => [s, t])))("%s / %s", async (surface, tier) => {
     const body = await SURFACES[surface](tier as Tier);
     expect(ids(body), "fixture rows served").toEqual([IDA, IDB]);
-    // Owner, 16 Dec: the recommended feed serves one open card to a signed-in Free reader on page 1. That is the
-    // only place an employer identity may appear, so the scan below still covers every other row and the open card
-    // is pinned: exactly one, marked comp_masked: false, and the row that carries it. Every other surface and tier
-    // still asserts zero leaks, unchanged.
+    // Owner, 19 Dec: the recommended feed serves the first five rows of a signed-in Free reader's page 1 open, not one.
+    // That is the only place an employer identity may appear, so the scan below still covers every other row and the
+    // open rows are pinned: every row of this body, up to five, marked comp_masked: false. The fixture serves two, so
+    // the count reads as "all of them, at most five" - a page that opened a sixth fails here. Every other surface and
+    // tier still asserts zero leaks, unchanged.
     const openRows = surface === "recommended" && tier === "free"
       ? body.jobs.filter((j: any) => j.comp_masked === false)
       : [];
     if (surface === "recommended" && tier === "free") {
-      expect(openRows, "exactly one open card on page 1").toHaveLength(1);
-      expect(identityLeaks({ jobs: openRows }), "the open card is where the identity is allowed to appear").not.toEqual([]);
+      expect(openRows, "the first five open cards on page 1").toHaveLength(Math.min(5, body.jobs.length));
+      expect(identityLeaks({ jobs: openRows }), "the open cards are where the identity is allowed to appear").not.toEqual([]);
     }
     const masked = body.jobs.filter((j: any) => !openRows.includes(j));
     expect(identityLeaks({ ...body, jobs: masked }), `${surface} ${tier} leaked company identity`).toEqual([]);

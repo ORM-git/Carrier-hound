@@ -5,6 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } 
 import { matchesPostgrestOr, evalPostgrestNode } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { isCompanyMarkRead as isCompanyMark } from "./jobsReadLabel";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -22,13 +23,15 @@ vi.mock("@supabase/supabase-js", () => {
     const preds: Array<(r: any) => boolean> = [];
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
-    // The open card's own by-id read of its mark is not a pool query (owner, 16 Dec). It counts in jobQueries, which
+    // The open rows' own read of their company marks is not a pool query (owner, 16 Dec). It counts in jobQueries, which
     // the failure-injection indices use, and not in poolQueries, which is what still fails on a second real pool read.
-    let isOpenCardRead = false;
+    // Recognised by its select list, not by the builder method: since 19 Dec it is an `.in("id", [...])` read, and the
+    // method is now the same one the page's by-id read uses.
+    let isCompanyMarkRead = false;
     const run = () => {
       if (table.startsWith("jobs")) {
         state.jobQueries += 1;
-        if (!isOpenCardRead) state.poolQueries += 1;
+        if (!isCompanyMarkRead) state.poolQueries += 1;
         if (state.failJobsQueryNo === state.jobQueries) return { data: null, error: { message: "injected tier failure" } };
         // Every read from here on fails. Owner, 17 Dec: a case about "the read that fills this page did not answer" should
         // not encode WHICH read that is - the rung read gained a retry, which shifted the count, and the case then passed
@@ -60,7 +63,8 @@ vi.mock("@supabase/supabase-js", () => {
             return settled.then(res, rej);
           };
         }
-        if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
+        if (prop === "select") return (cols: string) => ((isCompanyMarkRead = isCompanyMarkRead || isCompanyMark(cols)), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((isCompanyMarkRead = isCompanyMarkRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
