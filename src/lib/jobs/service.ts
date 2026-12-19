@@ -1771,9 +1771,16 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // Rows here come from rankJobsByRecommendation (raw ranker score in matchScore/_matchScore), never from a wire response: remap once.
       const rankedScores = new Map<string, number>(data.flatMap((r: any) => { const v = displayScoreFromRankedRow(r); return v === null ? [] : [[r.id, v] as [string, number]]; }));
       // Free score needs a real signed-in session; a guest (or a client-only claim) never gets one.
+      //
+      // This read is also the gate the open-rows request sits behind (openFirstRowsForFreeReader returns on
+      // !signedIn before it asks for a token), so it goes through the same helper as the feed request: one read, and
+      // one refresh when the read finds nothing. A raw getSession here answers null on a cold load - the state that
+      // made the feed request go out cookie-only - and on this path a null does more than lose the bearer: the request
+      // is never fired at all, and the free card's score is dropped with it. Measured on cmwalk1610, build 1618c5854024:
+      // every request went to jobs_public and none to /api/jobs/*, which is this gate, not the bearer.
       let signedInSession = false;
       if (!isPro) {
-        try { signedInSession = Boolean((await supabase.auth.getSession())?.data?.session?.access_token); } catch { signedInSession = false; }
+        signedInSession = Boolean(await sessionAccessToken());
       }
       // A Free card shows the ranker's score for that row, or nothing. It used to fall back to re-scoring the row
       // with its skills, description and salary stripped and showing that as the job's match - a number about the
