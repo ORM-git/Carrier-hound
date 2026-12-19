@@ -2628,6 +2628,10 @@ function JobsPageInner() {
    * scrolls the reader anywhere. The margin is the same one the feed's sentinel uses, so the next page is in flight
    * before the reader reaches the end of what is drawn.
    */
+  // The loader is taken out of the feed object because it is stable (a useCallback with no dependencies) while the
+  // object around it is not: depending on `demoFeed` itself would re-register the observer on every render, which is
+  // the failure the exhaustive-deps warning exists to point at rather than to cause.
+  const loadMoreDemoPage = demoFeed.loadMore;
   useEffect(() => {
     if (!demo || demoPhase !== "tour") return;
     if (!demoFeed.hasMore || demoFeed.loadingMore) return;
@@ -2635,13 +2639,13 @@ function JobsPageInner() {
     if (!el || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) demoFeed.loadMore();
+        if (entries.some((entry) => entry.isIntersecting)) loadMoreDemoPage();
       },
       { rootMargin: "600px 0px" }
     );
     observer.observe(el);
     return () => observer.disconnect();
-  }, [demo, demoPhase, demoFeed.hasMore, demoFeed.loadingMore, demoFeed.rows.length]);
+  }, [demo, demoPhase, demoFeed.hasMore, demoFeed.loadingMore, demoFeed.rows.length, loadMoreDemoPage]);
 
   // Keep the feed supplied while scrolling on every screen size. Cards the reader has seen drive the
   // bounded refill; the tail sentinel is the fallback when the reader outruns the network, and it still
@@ -2959,9 +2963,7 @@ function JobsPageInner() {
     postDemoFeed.rows,
     resolvedJobsMap,
     hiddenJobIds,
-    viewHiddenJobs,
     effectiveViewHiddenJobs,
-    isPro,
     selectedCountryCode,
     selectedLocation,
     selectedWorkModel,
@@ -2976,6 +2978,12 @@ function JobsPageInner() {
     demoPhase,
     demoFeed.rows,
     demoFeed.topRow,
+    // Read inside the memo and left out of this list until now: a stale closure over any of them filters the list with
+    // the previous answer. All three are state or state-derived (a boolean, a boolean, a string), so listing them
+    // cannot make the memo recompute on every render.
+    demoResolved,
+    fallbackRows,
+    selectedCategory,
   ]);
 
   const displayedJobs = filteredJobs;

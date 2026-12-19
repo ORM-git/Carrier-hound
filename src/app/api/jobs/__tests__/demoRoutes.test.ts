@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DEMO_CORPUS_RATE_LIMIT } from "@/lib/demo/demoCorpusPage";
 
 const cf = vi.hoisted(() => ({ env: undefined as Record<string, any> | undefined }));
 const db = vi.hoisted(() => ({
@@ -1142,7 +1143,9 @@ describe("the guest corpus pages", () => {
     expect((await res.json()).error).toBe("invalid_cursor");
   });
 
-  it("stops one session only after a hundred pages, and lets a new session walk its own", async () => {
+  // A hundred pages on purpose, so the cap is what is proven rather than a smaller walk that fits a default timeout.
+  // CI is slower than a laptop and this is a hundred route invocations; the timeout is the test's cost, not its claim.
+  it("stops one session only after a hundred pages, and lets a new session walk its own", { timeout: 60000 }, async () => {
     db.corpusMode = true;
     const session = await mintGuest();
     // The per-visitor limit is out of the way for this case: it is the session cap under test, and 40 pages per five
@@ -1166,48 +1169,49 @@ describe("the guest corpus pages", () => {
     expect(next.status).toBe(200);
   });
 
-  it("rate-limits the corpus pages per visitor on the in-process counter, and recovers when the window passes", async () => {
+  it("refuses the page after the per-visitor bound, and lets the window clearing restore it", async () => {
     db.corpusMode = true;
-    // The counter under test is the in-process fallback, made deterministic on purpose: the shared store needs Supabase,
-    // and whether this environment has a client - or a mock of the RPC that answers "allowed" unconditionally - is not
-    // something this case should depend on. A test that only trips its bound where the shared store happens to be absent
-    // proves nothing about the bound; one that drives the fallback proves the route's limit wiring and the counter it
-    // falls back to.
+    // The counter under test is the in-process fallback, forced on purpose: the shared store needs Supabase, and whether
+    // this environment has a client - or a mock of the RPC that answers "allowed" unconditionally - is not something
+    // this case should depend on. A test that only trips its bound where the shared store happens to be absent proves
+    // nothing about the bound.
     //
-    // NOT COVERED HERE, and worth saying rather than implying: enforcement in the SHARED store. That is a different
-    // code path (check_rate_limit RPC) and it is the one production runs when Supabase is configured. What is proven
-    // below is that the route asks for a bound of DEMO_CORPUS_RATE_LIMIT and refuses the request when the counter says
-    // so.
+    // NOT COVERED HERE, said plainly rather than implied: enforcement in the SHARED store. That is a different code
+    // path (the check_rate_limit RPC) and it is the one production runs when Supabase is configured. What is proven
+    // below is that the route consults a counter keyed per visitor, at the bound it declares, and turns that refusal
+    // into a 429 - plus that a cleared window restores service.
     //
     // The other half of why a generous page count is safe does not depend on either path: the loose category/title rung
-    // was removed from the guest ladder, so every corpus page is an indexable read rather than a leading-wildcard scan.
-    // If a clause like `category.ilike.%x%` is ever put back into a guest rung, this limit stops being the reason the
-    // walk is affordable.
+    // is gone from the guest ladder, so every corpus page is an indexable read rather than a leading-wildcard scan. If a
+    // clause like `category.ilike.%x%` is ever put back into a guest rung, this limit stops being the reason the walk is
+    // affordable.
     delete (globalThis as any).__mockRateLimitClient;
-    const { _resetRateLimitClient } = await import("@/lib/api/sharedRateLimit");
+    const { _resetRateLimitClient, searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
     _resetRateLimitClient();
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     delete process.env.SUPABASE_URL;
-    // No category, so the used-session budget stays out of the way: this is the corpus limit's own case.
-    let refused: Response | null = null;
-    for (let i = 0; i < 41; i += 1) {
-      const session = await mintGuest(undefined);
-      const res = await readCorpus(session.token);
-      if (res.status === 429) {
-        refused = res;
-        break;
-      }
-      expect(res.status).toBe(200);
-    }
-    expect(refused).not.toBeNull();
-    const body = await refused!.json();
-    expect(body.error).toBe("rate_limited");
-    expect(Number(refused!.headers.get("retry-after"))).toBeGreaterThan(0);
 
-    // The window is memory-backed in this environment, so clearing it is the window passing.
-    const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
-    searchRateLimitStore.clear();
     const session = await mintGuest(undefined);
+    const first = await readCorpus(session.token);
+    expect(first.status).toBe(200);
+
+    // The key the route actually used, taken from the store rather than guessed: if the fallback is not the path this
+    // case is on, there is no such key and the failure says so here instead of at the refusal.
+    const corpusKeys = Array.from(searchRateLimitStore.keys()).filter((key) => key.startsWith("demo-corpus:"));
+    expect(corpusKeys).toHaveLength(1);
+    const key = corpusKeys[0];
+
+    // At the bound the route declares, the next page must be refused - and with a retryAfter, so a caller knows it is a
+    // wait and not a wall.
+    searchRateLimitStore.set(key, { count: DEMO_CORPUS_RATE_LIMIT.maxRequests, resetAt: Date.now() + 60_000 });
+    const refused = await readCorpus(session.token);
+    expect(refused.status).toBe(429);
+    const body = await refused.json();
+    expect(body.error).toBe("rate_limited");
+    expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // The window passing is the store forgetting the visitor: the same session gets its page again.
+    searchRateLimitStore.clear();
     const recovered = await readCorpus(session.token);
     expect(recovered.status).toBe(200);
   });
