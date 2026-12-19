@@ -375,6 +375,23 @@ function JobsPageInner() {
     mq.addEventListener?.("change", update);
     return () => mq.removeEventListener?.("change", update);
   }, []);
+  /**
+   * A sheet belongs to the width it was opened at.
+   *
+   * Main, 19 Dec 2026, from the queue note "phone-sheet breakpoint unmount": a sheet left open when the viewport crosses
+   * the breakpoint must CLOSE, not hand the same open flag to the other width's instance. Both instances are keyed on
+   * that one flag - `PhoneVideoFilters isOpen={mobileFiltersOpen && isPhone}` and `MobileFilterSheet
+   * isOpen={mobileFiltersOpen && !isPhone}` - so without this the reader who opened the phone sheet and then widened the
+   * window is left inside a sheet they never opened at that width, and its overlay keeps their next tap. Reproduced in
+   * sheetBreakpointUnmount.test.tsx: one dialog still open after the crossing, where the reader should be back on the
+   * list. The desktop "All Filters" drawer is a different control and a different flag, so it is untouched by this.
+   */
+  const phoneWidthRef = useRef(isPhone);
+  useEffect(() => {
+    if (phoneWidthRef.current === isPhone) return;
+    phoneWidthRef.current = isPhone;
+    setMobileFiltersOpen(false);
+  }, [isPhone]);
 
   // Search & Filter state
   const [search, setSearch] = useState("");
