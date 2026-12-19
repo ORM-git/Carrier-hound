@@ -218,17 +218,19 @@ describe("the demo routes while the flag is off", () => {
 });
 
 describe("POST /api/jobs/demo/session", () => {
-  it("names ten ids and signs them into a token", async () => {
+  it("names three ids and signs them into a token", async () => {
+    // Owner, 19 Dec: a guest gets three cards, blurred, and the way to the rest is sign-up. Three is the guest's
+    // weight (DEMO_GUEST_MAX_IDS); the session ceiling stays ten because it also sizes the signed-in tour's pool.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const { res, body } = await mintSession();
     expect(res.status).toBe(200);
-    expect(body.ids).toEqual(IDS);
+    expect(body.ids).toEqual(IDS.slice(0, 3));
     expect(typeof body.token).toBe("string");
     expect(body.token.split(".")).toHaveLength(2);
   });
 
-  it("mints the ten with no category at all", async () => {
-    // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". The guest answers nothing, so the route picks the ten
+  it("mints the three with no category at all", async () => {
+    // Owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo". The guest answers nothing, so the route picks the three
     // itself - an empty body is the normal request now, not a bad_category.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const { POST } = await import("../demo/session/route");
@@ -241,7 +243,7 @@ describe("POST /api/jobs/demo/session", () => {
     );
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.ids).toEqual(IDS);
+    expect(body.ids).toEqual(IDS.slice(0, 3));
     expect(typeof body.token).toBe("string");
   });
 
@@ -442,9 +444,9 @@ describe("POST /api/jobs/demo/session", () => {
     expect(res.status).toBe(400);
   });
 
-  it("picks ten of the sample, the named category first, and never a row from outside it", async () => {
-    // The sample holds 25 rows so every category the chooser offers has something. A tour shows ten of them, the
-    // named category first, then a top-up from the rest - a guest who picks a thin category still gets a tour, and
+  it("picks three of the sample, the named category first, and never a row from outside it", async () => {
+    // The sample holds 25 rows so every category the chooser offers has something. A guest tour shows three of them,
+    // the named category first, then a top-up from the rest - a guest who picks a thin category still gets a tour, and
     // never a row the sample does not hold.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const CATEGORIES = ["engineering", "healthcare", "sales", "marketing", "ai"];
@@ -458,10 +460,10 @@ describe("POST /api/jobs/demo/session", () => {
     db.jobRows = IDS.map(jobRow);
 
     const { body } = await mintSession(); // category: engineering
-    expect(body.ids).toHaveLength(10);
+    expect(body.ids).toHaveLength(3);
     const engineering = sample.rows.filter((r) => r.category === "engineering").map((r) => r.id);
-    expect(body.ids.slice(0, engineering.length)).toEqual(engineering);
-    expect(new Set(body.ids).size).toBe(10);
+    expect(body.ids.slice(0, Math.min(engineering.length, 3))).toEqual(engineering.slice(0, 3));
+    expect(new Set(body.ids).size).toBe(3);
     for (const id of body.ids) expect(sample.rows.some((r) => r.id === id)).toBe(true);
   });
 
@@ -516,18 +518,41 @@ describe("GET /api/jobs/demo", () => {
     }
   });
 
-  it("serves the ten rows the token names, in the token's order, unmasked", async () => {
+  it("serves the three rows the token names, in the token's order, every one masked, with the ladder on all three", async () => {
+    // Owner, 19 Dec: a guest sees the shape of the feed and none of its contents - three cards, blurred the way a free
+    // reader's preview is - and the dummy score stays on them, because a score is not an identity field. This cell is
+    // where the whole guest contract is pinned: the count, the order, the mask, the ladder, and the absence of every
+    // field the mask withholds. It is the contract the card and the funnel both read.
     const { body } = await mintSession();
     db.jobRows = IDS.map(jobRow).reverse();
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     expect(res.status).toBe(200);
     const payload = await res.json();
-    expect(payload.jobs).toHaveLength(10);
-    expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS);
-    expect(payload.jobs[0].comp_masked).toBe(false);
-    expect(payload.jobs[0].salary).toContain("140");
-    expect(payload.jobs[0].location).toBe("Toronto, ON");
+    const { DEMO_DUMMY_SCORES } = await import("@/lib/demo/demoScore");
+
+    // Three, in the token's order, whatever order the sample or the corpus happens to hold.
+    expect(payload.jobs).toHaveLength(3);
+    expect(payload.jobs.map((j: any) => j.id)).toEqual(IDS.slice(0, 3));
+
+    // Every row masked, and masked by the server: the card blurs the employer off comp_masked, and the place and the
+    // pay are not in the payload for a curious reader to find in the network response.
+    for (const row of payload.jobs) {
+      expect(row.comp_masked).toBe(true);
+      expect(row.location).toBe("");
+      expect(row.salary).toBe("");
+      expect(row.logo).toBeNull();
+      expect(row.logoUrl).toBeNull();
+      expect(row.companyLogoUrl).toBeNull();
+      expect(row.companyDomain).toBeNull();
+    }
+    // The company's name is the one field the mask has never withheld server-side: every masked card in the app carries
+    // it and the card draws "Verified Employer" over it instead. Withheld means not shown, and the card's own test is
+    // where the blur is asserted.
+    expect(payload.jobs[0].company).toBe("Monke Labs");
+
+    // And the number is on all three, in tour order, on rows the mask closed.
+    expect(payload.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, 3));
   });
 
   it("opens the first five rows and masks the five beyond the window, scores included", async () => {
@@ -570,7 +595,14 @@ describe("GET /api/jobs/demo", () => {
     const { GET } = await import("../demo/route");
     const ok = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[0]}`));
     expect(ok.status).toBe(200);
-    expect((await ok.json()).jobs).toHaveLength(1);
+    const one = await ok.json();
+    expect(one.jobs).toHaveLength(1);
+    // A guest has no post-pricing return - that single-row read is the signed-in reader's - so naming one id does not
+    // open it. The row comes back masked, and carries the same ladder number the list read gave it (owner, 19 Dec).
+    expect(one.jobs[0].comp_masked).toBe(true);
+    expect(one.jobs[0].location).toBe("");
+    expect(one.jobs[0].salary).toBe("");
+    expect(one.jobs[0].score).toBe(86);
 
     const outside = await GET(
       new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=99999999-9999-9999-9999-999999999999`)
@@ -609,7 +641,7 @@ describe("GET /api/jobs/demo", () => {
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(body.token)}`));
     expect(res.status).toBe(200);
-    expect((await res.json()).jobs).toHaveLength(10);
+    expect((await res.json()).jobs).toHaveLength(3);
     expect(db.adminCalls).toBe(0);
     expect(db.jobsQueries).toBe(0);
 
@@ -633,10 +665,13 @@ describe("GET /api/jobs/demo", () => {
 });
 
 describe("the score the demo shows", () => {
-  it("sends the dummy ladder, in tour order, and computes nothing from a profile", async () => {
+  it("sends the dummy ladder on every guest row, masked rows included, and computes nothing from a profile", async () => {
     // Owner, 16 Dec 2026: "demo demo ka score jo hoga wo dummy rakhna". A guest has no resume, so a score derived from
     // a sample profile would be a real computation presented as the reader's own. This asserts the constant ladder and
     // that no scoring input reaches the payload.
+    // Owner, 19 Dec: the ladder is also the assertion that caught the regression this patch replaces - with the score
+    // gated on the open window, every guest row is closed and all three numbers came back null, so the tour's first
+    // step had nothing to point at. It stays, and it is stated on masked rows rather than beside them.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
     const { body: session } = await mintSession();
     db.jobRows = [jobRow(IDS[0])];
@@ -651,7 +686,14 @@ describe("the score the demo shows", () => {
 
     const { DEMO_DUMMY_SCORES } = await import("@/lib/demo/demoScore");
     expect(body.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, body.jobs.length));
+    // Spelled out as well as derived: a change to the ladder is a change to what every guest sees, so it has to be a
+    // deliberate edit to this line and not only to the constant.
+    expect(body.jobs.map((j: any) => j.score)).toEqual([86, 81, 78]);
     expect(card.score).toBe(DEMO_DUMMY_SCORES[0]);
+    // Scored and masked at once: the number is not part of what the mask withholds.
+    expect(card.comp_masked).toBe(true);
+    expect(card.location).toBe("");
+    expect(card.salary).toBe("");
     // The guest's Apply is a signup button with no URL behind it, and the sample never carried one to begin with.
     expect(card.applyUrl).toBe("");
     expect(card.applyDestination).toBeNull();
@@ -665,9 +707,53 @@ describe("the score the demo shows", () => {
         // The hosted company mark and its domain, added 15 Dec so an open demo card can draw the employer's real mark
         // instead of a letter tile. A masked card carries all three as null.
         "companyLogoUrl", "companyDomain", "logoUrl",
+        // Added 19 Dec, when the guest branch started applying the same mask every other surface applies: the mask
+        // empties the pay through these two fields as well, so a masked row carries null in them rather than a value
+        // the card does not read today and a later card might.
+        "salary_display", "salary_original",
       ].sort()
     );
     expect(JSON.stringify(body)).not.toMatch(/sample|resumeProfile|jobTitles/i);
+  });
+
+  it("is a ladder: three distinct numbers in tour order, and the same three for any rows", async () => {
+    // A guest seeing a real score would be worse than seeing none, and three identical numbers would pass a test that
+    // only checked "not null". So: distinct, falling in tour order, and identical over a completely different set of
+    // rows - the last being what proves the number is a constant of the position and not something computed from the
+    // jobs the guest happened to get.
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    const readLadder = async () => {
+      const { body: session } = await mintSession();
+      const { GET } = await import("../demo/route");
+      const res = await GET(
+        new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(session.token)}`)
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs).toHaveLength(3);
+      return body.jobs.map((j: any) => j.score);
+    };
+
+    const first = await readLadder();
+    expect(new Set(first).size).toBe(3);
+    expect(first[0]).toBeGreaterThan(first[1]);
+    expect(first[1]).toBeGreaterThan(first[2]);
+
+    // A different category, different ids, different companies and pay: the same three numbers, in the same order.
+    sample.rows = Array.from({ length: 9 }, (_, i) => {
+      const id = `77777777-7777-7777-7777-${String(i).padStart(12, "0")}`;
+      const row: any = {
+        ...jobRow(id),
+        category: "sales",
+        company: `Other Employer ${i + 1}`,
+        location: "Berlin, Germany",
+        salary_min: 90000,
+        salary_max: 110000,
+      };
+      delete row.apply_url;
+      return { id, category: "sales", postedAt: row.posted_at, row };
+    });
+    expect(await readLadder()).toEqual(first);
   });
 });
 

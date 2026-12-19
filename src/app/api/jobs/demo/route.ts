@@ -213,20 +213,33 @@ export async function GET(request: Request) {
       .filter((id) => stored.has(id))
       .map((id, index) => {
         const row = stored.get(id)!;
-        const open = Boolean(wantedId) || isDemoWindowOpen(index, openCardsForGuest);
+        // The window is the only thing that opens a guest row, and naming one id does not get around it: a guest has no
+        // post-pricing return - that single-row read is the signed-in reader's - so the token's openCards is the whole
+        // instrument for identity here.
+        const open = isDemoWindowOpen(index, openCardsForGuest);
         // One builder: the sample stores the corpus row, so the guest card is toDemoCard's output. The apply link is
         // blanked here as well as deleted from the stored row, so a stale sample written before that deletion cannot
         // put a URL in front of a guest.
-        const card: any = { ...toDemoCard(row.row), applyUrl: "", applyDestination: null };
+        // The mask is the same function every other surface applies, not a copy: a closed row leaves the server with no
+        // place, no pay and `comp_masked: true`, so the card blurs the employer too. Until 19 Dec this branch nulled the
+        // logo fields alone, and a guest row reached the card with its place and pay intact and comp_masked false - the
+        // card then read the row as one the server had opened.
+        const card: any = withLockedFields(
+          { ...toDemoCard(row.row), applyUrl: "", applyDestination: null },
+          true,
+          open
+        );
         if (!open) {
           card.logo = null;
           card.logoUrl = null;
           card.companyLogoUrl = null;
           card.companyDomain = null;
         }
-        // Owner, 18 Dec: "niche ka score b masked kardena". A row past the window prints no score, exactly as it shows
-        // no company and no pay - the number is part of what the mask withholds, not a separate courtesy.
-        return { ...card, score: open ? demoDummyScore(index) : null };
+        // Owner, 19 Dec: the dummy score is not an identity field, so the mask does not withhold it. Gating it on the
+        // window is what left a guest's three cards with no score at all - every one of them is closed, so every score
+        // came back null and the tour's first step had nothing to point at. The number prints on every guest row, and
+        // the company, the logo, the place and the pay stay withheld.
+        return { ...card, score: demoDummyScore(index) };
       });
     if (guestJobs.length === 0) return json(NOT_FOUND, 404);
     const limited = await spendGuestReadBudget(request, session);

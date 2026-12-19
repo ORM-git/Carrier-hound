@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
@@ -172,6 +174,49 @@ describe("JobsProductTour Component", () => {
   afterEach(() => {
     cleanup();
     document.body.replaceChildren();
+  });
+
+  it("a guest's last step ends with OK, and the sign-in line sits above it on that step only", () => {
+    // Owner, 19 Dec: the demo is a taste, not the shelf. The last step closes with "OK"; the way on to a full feed is
+    // the sign-in sentence, which belongs to the last step and must not show up on the earlier ones.
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    const handleComplete = vi.fn();
+    render(
+      <JobsProductTour
+        isActive
+        onComplete={handleComplete}
+        onExit={vi.fn()}
+        completeLabel="OK"
+        completeNote={<button type="button">Sign in for more jobs and your score.</button>}
+      />
+    );
+    expect(screen.queryByText("Sign in for more jobs and your score.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^OK$/ })).toBeNull();
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    }
+    expect(screen.getByText("Sign in for more jobs and your score.")).toBeInTheDocument();
+    const done = screen.getByRole("button", { name: /^OK$/ });
+    fireEvent.click(done);
+    expect(handleComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps Done for every reader who is not a guest on the demo", () => {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
+    for (let i = 0; i < 4; i += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    }
+    expect(screen.getByRole("button", { name: /^Done$/ })).toBeInTheDocument();
+    expect(screen.queryByText("Sign in for more jobs and your score.")).toBeNull();
   });
 
   it("renders nothing when isActive is false", () => {
@@ -616,5 +661,25 @@ describe("a tour that has not shown a step yet", () => {
     await act(async () => {});
     expect(onComplete).not.toHaveBeenCalled();
     expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
+  });
+});
+
+// A guest's last step closes with "OK", and the way on is the sign-in line above it (owner, 19 Dec). The component
+// takes both as props, so a prop-level test cannot see whether /jobs actually passes them - and that wiring is the
+// change. Read the page's own call site instead: it is the assertion that fails when the label or the line is dropped
+// or handed to a reader who is not a guest.
+describe("/jobs hands the tour its guest-only ending", () => {
+  const page = readFileSync(join(process.cwd(), "src/app/jobs/page.tsx"), "utf8");
+
+  it("labels the last step OK for a guest on the demo, and leaves every other reader on the default", () => {
+    expect(page).toMatch(/completeLabel=\{demo && !user \? "OK" : undefined\}/);
+  });
+
+  it("puts the sign-in line on the same guest-only condition, and it leads to signup", () => {
+    const note = page.slice(page.indexOf("completeNote={"), page.indexOf("completeNote={") + 700);
+    expect(note).toMatch(/demo && !user \? \(/);
+    expect(note).toContain("Sign in for more jobs and your score.");
+    expect(note).toMatch(/router\.push\(`\/signup\?next=\$\{encodeURIComponent\("\/jobs"\)\}`\)/);
+    expect(note).toContain('data-testid="demo-tour-signin-note"');
   });
 });

@@ -98,6 +98,29 @@ describe("the demo guest's score", () => {
     expect(container.querySelector('[data-tour="tour-score"]')).toBeNull();
     expect(container.querySelector('[data-testid="card-score-unavailable"]')).toBeNull();
   });
+
+  it("draws it on a masked guest demo card, and leaves every identity field masked", () => {
+    // Owner, 19 Dec: a guest's three cards are blurred the way a free reader's preview is, and the dummy score stays
+    // on them - a score is not an identity field. The row here is what the guest read now sends: comp_masked true, no
+    // place, no pay, no logo, and a number from the demo's ladder. Without this prop the panel collapsed and the tour's
+    // first step pointed at nothing, which is the defect this pins.
+    const { container } = card({
+      job: { ...job, comp_masked: true, location: "", salary: "", logoUrl: null, companyLogoUrl: null } as LiveJob,
+      matchScore: 86,
+      demoScoreVisible: true,
+    });
+    expect(container.querySelector('[data-tour="tour-score"]')).toBeTruthy();
+    expect(container.querySelector('[data-testid="card-score-unavailable"]')).toBeNull();
+    expect(container.querySelector('[data-testid="mobile-card-score-unavailable"]')).toBeNull();
+    expect(screen.getAllByText(/86/).length).toBeGreaterThan(0);
+    // And it opens the score slot only: the employer is still the blurred label, the logo still locked, the place and
+    // the pay still placeholders.
+    expect(screen.queryByText("Acme Corp")).toBeNull();
+    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("company-logo").every((el) => el.getAttribute("data-locked") === "yes")).toBe(true);
+    expect(screen.getAllByLabelText("Location locked").length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText("Salary locked").length).toBeGreaterThan(0);
+  });
 });
 
 describe("a card without the demo flag", () => {

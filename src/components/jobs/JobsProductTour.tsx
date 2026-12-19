@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import BrandIcon from "@/components/BrandIcon";
 import { X, ChevronRight, ChevronLeft, Check } from "lucide-react";
 
@@ -77,6 +77,12 @@ export interface JobsProductTourProps {
    * "Done", which is what it has always said.
    */
   completeLabel?: string;
+  /**
+   * A guest-only line under the last step's copy, above the button row. The demo's last step now ends at "OK" for a
+   * guest (owner, 19 Dec), so the way out to sign-up lives here as a plain sentence with a link on it, in the same
+   * place the step's own copy sits.
+   */
+  completeNote?: ReactNode;
 }
 
 interface TargetRect {
@@ -93,6 +99,7 @@ export default function JobsProductTour({
   onStepChange,
   filtersLocked = false,
   completeLabel = "Done",
+  completeNote,
 }: JobsProductTourProps) {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
   // Held in a ref so a caller passing a fresh lambda each render does not re-fire the report on every render.
@@ -534,6 +541,7 @@ export default function JobsProductTour({
           <p className="text-xs text-slate-600 leading-relaxed mb-4">
             {filtersLocked && activeStep.id === "filters" ? FILTERS_STEP_LOCKED_DESCRIPTION : activeStep.description}
           </p>
+          {isLastStep && completeNote ? <div className="mb-4 text-xs leading-relaxed">{completeNote}</div> : null}
         </div>
 
         {/* Navigation Actions */}
