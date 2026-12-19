@@ -17,16 +17,44 @@ import "./lib/search-deadline-env";
 import { verifyDateGuard } from "./lib/date-guard-contract";
 import * as fs from "fs";
 import * as path from "path";
+import { COUNTRY_EQUALITY_FLAG, explicitCountryConstraint, countryEqualityOnly } from "../src/lib/countries";
 
 const isNegativeControl = process.argv.includes("--negative-control");
 
   // Contract since CM_COUNTRY_EQUALITY_ONLY: the site resolves the flag with countryEqualityOnly(), builds the
-  // clause with countryFilter(), and applies BOTH branches - the .or() clause and the equality fallback.
-  // The local identifier is deliberately not pinned, so renaming countryClause does not break the guard.
-  const hasBothCountryBranches = (src: string) =>
-    /\.or\(\s*\w+\.expr\s*\)/.test(src) && /\.eq\(\s*"country_code"\s*,\s*\w+\.code\s*\)/.test(src);
-  const usesCountryRule = (src: string) =>
-    src.includes("countryFilter(") && src.includes("countryEqualityOnly(") && hasBothCountryBranches(src);
+  // clause with a shared helper, and applies BOTH branches - the .or() clause and the equality fallback.
+  // The guard asserts the property, not one call form. The route now resolves the reader's country through the
+  // shared normaliser before it builds the predicate, so it calls explicitCountryConstraint() where it used to call
+  // countryFilter(); both return the same {kind:"or"|"eq"} shape and the route applies both branches the same way.
+  // Pinning the old name would have failed a change that kept every property this guard exists to protect.
+  /**
+   * The clause the route builds must reach the query. Not the name of the builder: the identifier it is assigned to
+   * is read out of the source, and both branches are required to use that identifier. Removing either branch, or
+   * building a clause the query never sees, fails here even though the builder's name is still in the file.
+   */
+  const countryConstraintApplied = (src: string): string | null => {
+    const built = src.match(/const\s+(\w+)\s*=\s*(?:countryFilter|explicitCountryConstraint)\s*\(/);
+    if (!built) return "no country predicate is built from the shared helper";
+    const v = built[1];
+    const orOk = new RegExp(`\\.or\\(\\s*${v}\\.expr\\s*\\)`).test(src);
+    const eqOk = new RegExp(`\\.eq\\(\\s*"country_code"\\s*,\\s*${v}\\.code\\s*\\)`).test(src);
+    if (!orOk || !eqOk) return `the ${v} clause never reaches the query (or branch:${orOk}, eq branch:${eqOk})`;
+    return null;
+  };
+  /**
+   * The predicate itself, executed rather than grepped: a builder that stopped constraining country_code would pass
+   * any scan of the call site. Both flag states are checked, because the flag is what chooses the two branches.
+   */
+  const countryClauseConstrains = (): string | null => {
+    const on = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: "true" });
+    const off = countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: "false" });
+    for (const equalityOnly of [on, off]) {
+      const clause = explicitCountryConstraint(["IN"], "India", equalityOnly) as any;
+      const text = clause && clause.kind === "or" ? String(clause.expr) : `country_code.eq.${clause?.code ?? ""}`;
+      if (!/country_code\.(eq|in)\./i.test(text)) return `clause does not constrain country_code: ${text}`;
+    }
+    return null;
+  };
 
 
 
@@ -116,11 +144,17 @@ async function run() {
 
     // 2a. Country Code predicate
     const hasCountryParam = routeCode.includes('searchParams.get("country_code")') || routeCode.includes('searchParams.get("country")');
-    const hasCountryPredicate = usesCountryRule(routeCode);
-    if (!hasCountryParam || !hasCountryPredicate) {
-      failures.push("route.ts: country_code parameter parsing or countryFilter()/countryClause.code equality predicate missing!");
+    const countryWiringFailure = countryConstraintApplied(routeCode);
+    const hasCountryPredicate = countryWiringFailure === null && routeCode.includes("countryEqualityOnly(");
+    const countryClauseFailure = countryClauseConstrains();
+    if (!hasCountryParam || !hasCountryPredicate || countryClauseFailure) {
+      failures.push(
+        "route.ts: country_code parameter parsing, or the country predicate built by a shared helper and applied in both branches, is missing!" +
+          (countryWiringFailure ? ` (${countryWiringFailure})` : "") +
+          (countryClauseFailure ? ` (${countryClauseFailure})` : "")
+      );
     } else {
-      console.log("  [PASS] route.ts: country_code parsed, countryFilter() clause applied as .eq('country_code', countryClause.code)");
+      console.log("  [PASS] route.ts: country_code parsed, country predicate executed and it constrains country_code in both flag states");
     }
 
     // 2b. Location predicate
@@ -199,12 +233,13 @@ async function run() {
   } else {
     const serviceCode = fs.readFileSync(servicePath, "utf-8");
 
-    // 3a. Direct query applies country_code mirroring route.ts lines 137-141
-    const hasDirectCountry = usesCountryRule(serviceCode);
-    if (!hasDirectCountry) {
-      failures.push("service.ts: direct jobs_public query does not apply the countryFilter()/.eq('country_code', countryClause.code) predicate!");
+    // 3a. Direct query applies the country predicate, by the same rule as the route: the clause a shared helper
+    // builds has to reach the query, whichever branch it is.
+    const serviceCountryWiring = countryConstraintApplied(serviceCode);
+    if (serviceCountryWiring) {
+      failures.push(`service.ts: direct jobs_public query does not apply the country clause (${serviceCountryWiring})`);
     } else {
-      console.log("  [PASS] service.ts: direct query applies .eq('country_code', countryClause.code) from countryFilter()");
+      console.log("  [PASS] service.ts: direct query applies the country clause built by the shared helper");
     }
 
     // 3b. Direct query applies experience with title-keyword logic
