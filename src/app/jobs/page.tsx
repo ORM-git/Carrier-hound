@@ -49,6 +49,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
+import { openRowsFirst } from "@/lib/jobs/openRows";
 import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
 import { detailJobForEntitlement, matchScoreSnapshot, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
@@ -2900,6 +2901,11 @@ function JobsPageInner() {
     // Owner, 14 Dec: the category the reader picked decides what the list is; the score decides the order inside it.
     // A 58% row from another category never outranks a 32% row from the one they asked for.
     result = orderByExactCategory(result, selectedCategory);
+
+    // Owner, 19 Dec 2026: the open five are the first five the reader SEES. Every ordering above runs after the route
+    // decided which rows to open, and a restored snapshot carries the masks it was saved with, so either can put a
+    // masked row above an open one. This is the last step for that reason: it moves open rows up, never unmasks.
+    result = openRowsFirst(result);
 
     return result;
   }, [
