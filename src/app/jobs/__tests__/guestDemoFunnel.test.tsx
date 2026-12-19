@@ -312,6 +312,50 @@ describe("the controls around the tour", () => {
     expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
+  it("resolves to the one-open state when the restored document is shown again (Browser Back)", { timeout: 25000 }, async () => {
+    // Owner walk, 19 Dec 2026 on cac71e89: Back from the payment screen came back to five open cards. A restored
+    // document does not mount, so no effect runs; `pageshow` is how the browser announces it. jsdom cannot produce a
+    // real bfcache restore, so this cell drives the listener directly: the page is mounted on the tour with no marker,
+    // the marker appears (as it would have when the reader pressed Done), and the event is fired.
+    h.user = { id: "user-restore", email: "reader@example.com" } as never;
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads.some((call) => !call.url.includes("id="))).toBe(true);
+    });
+
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    await act(async () => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads[reads.length - 1].url).toContain("id=demo-1");
+    });
+  });
+
+  it("wires and unwires the restore listeners", { timeout: 25000 }, async () => {
+    // The provable half, kept apart from the cell above on purpose: jsdom has no bfcache, so what can be asserted
+    // honestly is that the page listens for both events while the demo is open and stops when it closes.
+    const added: string[] = [];
+    const removed: string[] = [];
+    const addSpy = vi.spyOn(window, "addEventListener").mockImplementation((type: string) => { added.push(type); });
+    const removeSpy = vi.spyOn(window, "removeEventListener").mockImplementation((type: string) => { removed.push(type); });
+    h.user = { id: "user-wire", email: "reader@example.com" } as never;
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    const view = render(<JobsPage />);
+    await flush();
+    expect(added).toContain("pageshow");
+    expect(added).toContain("popstate");
+    view.unmount();
+    expect(removed).toContain("pageshow");
+    expect(removed).toContain("popstate");
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  });
+
   it("hands a guest who finished the tour to sign-up, carrying the demo's entry rather than /jobs", { timeout: 25000 }, async () => {
     // Owner, 19 Dec 2026: "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment then
     // onboarding". The guest's last step carries a sign-in line; it used to send them to /jobs, which skipped the

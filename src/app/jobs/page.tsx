@@ -930,6 +930,40 @@ function JobsPageInner() {
     setDemoPhase("post_pricing");
   }, [demo, demoPhase, user]);
 
+  /**
+   * The same rule, re-applied when the document is shown again rather than mounted.
+   *
+   * Owner walk, 19 Dec 2026 on cac71e89: Browser Back from the payment screen came back to the demo with five cards
+   * open. The marker IS written before that exit (exitDemoToPricing writes it, then pushes /pricing) and the effect
+   * above is keyed on the session, so the only way it can miss is that nothing re-ran: Back restored the document from
+   * the back/forward cache or from Next's client cache, and a restored document does not mount, so no effect fires.
+   * A restored page is announced by `pageshow`; `popstate` is the same moment by the other route, and one of the two
+   * fires whichever way the browser restores it.
+   *
+   * The phase is moved through the setter's own previous value, so this listener can never put a phase back and needs
+   * no render-time state of its own.
+   */
+  useEffect(() => {
+    if (!demo || typeof window === "undefined") return;
+    const recheck = () => {
+      if (!user) return;
+      let done = "";
+      try {
+        done = window.localStorage.getItem(GUEST_DEMO_DONE_KEY) || "";
+      } catch {
+        return;
+      }
+      if (done !== "1") return;
+      setDemoPhase((current) => (current === "tour" ? "post_pricing" : current));
+    };
+    window.addEventListener("pageshow", recheck);
+    window.addEventListener("popstate", recheck);
+    return () => {
+      window.removeEventListener("pageshow", recheck);
+      window.removeEventListener("popstate", recheck);
+    };
+  }, [demo, user]);
+
   // The reader has made the demo's choice, so /start stops offering them the demo again (owner, 16 Dec 2026). One
   // place, keyed on the phase, so every way into the tour records it - the category click and a URL that names one.
   useEffect(() => {
