@@ -3579,12 +3579,59 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     const unknown = mk("unknown-salary-2", "Software Engineer II", { location: "Pune, India", country_code: "IN", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
     state.tables.jobs = [usd30k, unknown];
     state.tables.jobs_public = [usd30k, unknown];
-    const inr = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=INR", TOKEN))).json();
+    const inr = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=INR&_cb=aliasprimary", TOKEN))).json();
     expect(inr.jobs.map((j: any) => j.id)).toContain("usd-30k");
     const usd = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=USD", TOKEN))).json();
     expect(usd.jobs.map((j: any) => j.id)).not.toContain("usd-30k");
     // Unknown is still not too low (owner, 11 Dec), in either currency.
     expect(usd.jobs.map((j: any) => j.id)).toContain("unknown-salary-2");
+  });
+
+  // The name the page actually sends. The recommended builder puts the floor's currency on the wire as
+  // `salaryMinCurrency`, and this route read only `salaryCurrency` - so for any reader whose saved preference carried
+  // no currency the floor was converted as USD: an INR floor of 20,00,000 asked for salary_min >= 1,66,00,000/yr and
+  // only the null-salary rows survived. The pair below is the invariant the two names have to satisfy: the same floor
+  // under either name is the same floor. The USD 30,000 row is above Rs 2,00,000 (USD 2,409) and below USD 200,000,
+  // so it is the row that tells the two readings apart.
+  it("salaryMinCurrency, the name the page sends, is the same floor as salaryCurrency", async () => {
+    // Remote-worldwide rows so the profile's country can be moved to the United States below without making them
+    // ineligible: the point of this cell is the floor's currency, not the country clause.
+    const usd30k = mk("alias-usd-30k", "Software Engineer", { location: "Remote (US)", country_code: "US", remote: true, remote_scope: "worldwide", salary_min: 30000, salary_max: 40000, currency: "USD", salary_period: "yearly" });
+    const unknown = mk("alias-unknown", "Software Engineer II", { location: "Remote (US)", country_code: "US", remote: true, remote_scope: "worldwide", salary_min: null, salary_max: null, salary_text: null, currency: null, salary_period: null });
+    state.tables.jobs = [usd30k, unknown];
+    state.tables.jobs_public = [usd30k, unknown];
+    // The reader's profile country is the United States here on purpose: the floor's currency then has to come from
+    // the request, because the profile's own fallback would answer USD and hide whether the alias was read at all.
+    // Their saved locations stay India, so the rows are still eligible for them.
+    // The reader's saved locations decide the profile country (the country columns are not in the route's select), so
+    // moving them to the United States is what makes the profile's own fallback answer USD. The floor's currency then
+    // has to come from the request, which is the only way this cell can tell whether the alias was read at all.
+    const prefs = state.tables.user_preferences.find((p: any) => p.user_id === USER_ID) as any;
+    const savedLocations = prefs.locations;
+    prefs.locations = ["United States"];
+    try {
+      const viaAlias = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryMinCurrency=INR&_cb=alias", TOKEN))).json();
+      const viaPrimary = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryCurrency=INR&_cb=aliasprimary", TOKEN))).json();
+      expect(viaAlias.jobs.map((j: any) => j.id), "the alias is read, so the row above the INR floor is served").toContain("alias-usd-30k");
+      expect(viaAlias.jobs.map((j: any) => j.id).sort()).toEqual(viaPrimary.jobs.map((j: any) => j.id).sort());
+    } finally {
+      prefs.locations = savedLocations;
+    }
+  });
+
+  // #2865 review: the page sends salaryMinCurrency only when the profile has a currency, so a profile with a floor
+  // and no currency sends neither name. The route then read the floor as USD, and an Indian reader's Rs 20,00,000
+  // became a two-million-dollar floor that no stated-salary row clears. The repo already has the resolver for this -
+  // resolveFloorCurrency, which the search route uses and which falls back to the reader's country before USD - so
+  // this pins the recommended route to the same one rather than to a second rule that agrees only sometimes.
+  it("a floor with no currency resolves from the reader's country, not to USD", async () => {
+    const inr20L = mk("cc-inr-20l", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: 2000000, salary_max: 2500000, currency: "INR", salary_period: "yearly" });
+    state.tables.jobs = [inr20L];
+    state.tables.jobs_public = [inr20L];
+    const body = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=2000000&_cb=nocurrency", TOKEN))).json();
+    // Rs 20,00,000 a year IS the floor the reader typed, so the row stays. Read as dollars the same floor asks for
+    // Rs 16,60,00,000 and the row falls out - which is what this cell saw before the route used the shared resolver.
+    expect(body.jobs.map((j: any) => j.id)).toContain("cc-inr-20l");
   });
 
   // 12 Dec: the saved-country superset used to reach the database as one or() whose country half is an
