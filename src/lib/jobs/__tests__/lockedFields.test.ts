@@ -33,13 +33,17 @@ describe("route wiring pins", () => {
   });
   it("recommended: every row builder goes through withLockedFields", () => {
     // Three sites, named so the number can be checked rather than trusted:
-    //   route.ts:3062  the Pro row mapping
-    //   route.ts:3108  the non-Pro row mapping
-    //   route.ts:3736  the deadline fallback, which built its rows directly until 19 Dec and served a guest the
-    //                  real city on the one answer a slow request gets
+    //   route.ts  the Pro row mapping
+    //   route.ts  the non-Pro row mapping
+    //   src/lib/jobs/deadlineFallback.ts  the deadline fallback, which built its rows directly until 19 Dec and
+    //                                     served a guest the real city on the one answer a slow request gets. It
+    //                                     moved out of the route on 19 Dec (a route file may export only its
+    //                                     handlers), so the guard follows the call rather than counting one less.
     // A count alone only fails when the total changes, so a fourth row builder added without the lock would keep
-    // this at 3 and pass. If you add one, add it here with its line, and raise the number.
-    expect(rec.match(/withLockedFields\(/g)!.length).toBe(3);
+    // this at the same number and pass. If you add one, add it here with its line, and raise the number.
+    expect(rec.match(/withLockedFields\(/g)!.length).toBe(2);
+    const fallback = readFileSync("src/lib/jobs/deadlineFallback.ts", "utf8");
+    expect(fallback.match(/withLockedFields\(/g)!.length).toBe(1);
   });
   it("netlify twin: single, Pro list and guest/Free list go through withLockedFields, flag read from process.env", () => {
     const n = readFileSync("netlify/functions/jobs-search.ts", "utf8");
