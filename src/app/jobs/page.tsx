@@ -116,6 +116,7 @@ import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
+import { defaultCountryCode } from "@/lib/jobs/countryDefault";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -581,6 +582,22 @@ function JobsPageInner() {
     const seed = savedSalaryFloorSeed(requestSearch, preferences.minSalary);
     if (seed) setSelectedSalaryMin(seed);
   }, [preferences, requestSearch]);
+
+  // Owner, 19 Dec 2026, 12:25: "Kardoo india" - a reader who picks no country reads India, not the world. Seeded once,
+  // from the request as it arrived: a country the request names wins, a saved country wins over the default, and the
+  // control shows whichever applies so the reader can change it (see countryDefault.ts).
+  const countrySeededRef = useRef(false);
+  useEffect(() => {
+    if (countrySeededRef.current) return;
+    // A signed-in reader's saved country decides this, so the default waits for the session and the preferences read
+    // rather than guessing on the first render and locking the guess in. A guest resolves with no preferences, which
+    // is the case the default exists for.
+    if (!sessionResolved) return;
+    if (user && !preferences) return;
+    countrySeededRef.current = true;
+    const seed = defaultCountryCode(requestSearch, preferences?.countryCode);
+    if (seed) setSelectedCountryCode(seed);
+  }, [sessionResolved, user, preferences, requestSearch]);
 
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.

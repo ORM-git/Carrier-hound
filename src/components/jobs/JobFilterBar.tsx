@@ -379,7 +379,10 @@ export default function JobFilterBar({
         <div className="flex items-start justify-between gap-1.5 lg:gap-2">
           <div className="flex items-center gap-1.5 lg:gap-2 min-w-0 flex-wrap flex-1">
             {/* 1. LOCATION CHIP & POPOVER */}
-            {locked ? lockedChip('Country', 'Country filter: Pro feature') : (
+            {/* Owner, 19 Dec 2026: a reader who picks no country reads India by default, and the country filter is Pro's, so a
+            Free reader's chip is locked. A locked control that hides the value it is applying is the thing he called out
+            about the salary floor: the filter is applied either way, so the chip names the country it applied. */}
+            {locked ? lockedChip(filters.countryCode ? `Country: ${filters.countryCode}` : 'Country', 'Country filter: Pro feature') : (
             <div className="relative">
               <button
                 ref={(el) => { triggerRefs.current["location"] = el; }}
