@@ -55,6 +55,7 @@ import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasR
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
 import { mergePoolArms } from "@/lib/jobs/poolArms";
+import { schedulePoolFallback } from "@/lib/jobs/schedulePoolFallback";
 import { isExplicitClear } from "@/lib/preferences/savedValueOverride";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
@@ -1543,7 +1544,7 @@ async function getHandler(
         clearTimeout(handle);
       }
     };
-    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
@@ -1554,25 +1555,37 @@ async function getHandler(
       // aborted when the budget wins: supabase-js carries the signal on the builder, so the request is cancelled at
       // the server rather than left to finish into a result nobody reads.
       const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-      const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
-      const query = Promise.resolve(withAbort);
-      query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-      const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
-        query.then((result: any) => ({ kind: "ok" as const, result })),
-        budget,
-        { kind: "timeout" } as const,
-      );
-      if (outcome.kind === "timeout") {
-        try { controller?.abort(); } catch { /* an abort that throws has nothing left to cancel */ }
+      // A caller that brings its own signal (the plain-pool hedge, which the strict winner has to cancel) needs it to
+      // reach the request too, and the builder keeps only the last signal it is handed. So the two are combined here:
+      // either abort cancels the read, and the caller's listener is removed when this call returns.
+      const forwardAbort = outerSignal && controller ? () => controller.abort() : null;
+      if (forwardAbort && outerSignal) {
+        if (outerSignal.aborted) controller?.abort();
+        else outerSignal.addEventListener("abort", forwardAbort, { once: true });
       }
-      // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
-      // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
-      if (stageMarksOn) {
-        const rungNo = ++rungsSeen;
-        stageMarks.push(`rung${rungNo};dur=${Date.now() - askedAt}`);
-        stageMarks.push(`rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : "settled"};dur=0`);
+      try {
+        const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
+        const query = Promise.resolve(withAbort);
+        query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
+        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
+          query.then((result: any) => ({ kind: "ok" as const, result })),
+          budget,
+          { kind: "timeout" } as const,
+        );
+        if (outcome.kind === "timeout") {
+          try { controller?.abort(); } catch { /* an abort that throws has nothing left to cancel */ }
+        }
+        // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
+        // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
+        if (stageMarksOn) {
+          const rungNo = ++rungsSeen;
+          stageMarks.push(`rung${rungNo};dur=${Date.now() - askedAt}`);
+          stageMarks.push(`rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : "settled"};dur=0`);
+        }
+        return outcome;
+      } finally {
+        if (forwardAbort && outerSignal) outerSignal.removeEventListener("abort", forwardAbort);
       }
-      return outcome;
     };
     // The read that decides whether the list goes on, behind the same seam as the page-number tail (ladderTailRead),
     // so a test can make exactly this read not answer. A rejection is a read that did not answer - never a 500 and
@@ -1686,12 +1699,26 @@ async function getHandler(
         + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
         + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
+    // The hedge is the same plain read the fallback below would issue, so what gates it is where that fallback
+    // exists - an uncached, non-paged request on the anonymous first page - and not the city, country, job type or
+    // page size of the request that happened to be measured, nor which way the strict read is built. Any anonymous
+    // uncached read whose strict pool is still pending at the delay can pay the cost this addresses. It can add one
+    // in-flight SQL read during the overlap, so it stays off until a load check enables it.
+    const PLAIN_POOL_HEDGE_DELAY_MS = 900;
+    const allowPlainPoolHedge = Boolean(!dbPaging && !cachedIds && !req.headers.has("authorization")
+      && page === 1 && !searchParams.has("cursor")
+      && isFlagEnabled("RECOMMENDED_PLAIN_POOL_HEDGE", { RECOMMENDED_PLAIN_POOL_HEDGE: getRuntimeEnv("RECOMMENDED_PLAIN_POOL_HEDGE", cfEnv) }));
+    const readPlainPool = async (signal?: AbortSignal) => {
+      if (signal?.aborted) return { outcome: { kind: "timeout" as const }, duration: 0 };
+      const start = Date.now();
+      const query = buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent);
+      // The signal goes in as the budget's outer signal rather than on the builder: the budget sets its own abort on
+      // the builder, and a second abortSignal() call would replace this one and leave the hedge uncancellable.
+      const outcome = await withQueryBudget(query, undefined, tierDeadline, signal);
+      return { outcome, duration: Date.now() - start };
+    };
+    let plainPoolHedge: ReturnType<typeof schedulePoolFallback<Awaited<ReturnType<typeof readPlainPool>>>> | undefined;
     let poolCacheState: "hit" | "miss" | "off" = "off";
-    // A degraded pool gets its own short-lived entry (owner, 15 Dec). A timed-out pool is never stored, so a reader
-    // whose pool keeps reaching the budget paid the whole budget on EVERY load and the cache stayed permanently cold
-    // for exactly the readers who needed it warm. Measured on a personalized reader, 15 Dec: pool 2755ms (cut),
-    // plainPool 754-2740ms, total 3.8-5.7s, x-cm-degraded on every load. A one-minute-old plain pool is worse than a
-    // fresh one and far better than 2.75s on every request, and the answer still reports itself degraded.
     let poolOutcome: { kind: "ok"; result: any } | { kind: "timeout" };
     const poolCacheStart = Date.now();
     const cachedPoolRows = poolCacheName ? await readEdgePayload<any[]>(edgeCacheKey(req.url, poolCacheName)) : null;
@@ -1700,7 +1727,17 @@ async function getHandler(
       poolOutcome = { kind: "ok", result: { data: cachedPoolRows, error: null } };
     } else {
       if (poolCacheName) poolCacheState = "miss";
-      poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+      if (allowPlainPoolHedge && STRICT_SLOW_MS > PLAIN_POOL_HEDGE_DELAY_MS &&
+        tierDeadline - Date.now() >= PLAIN_POOL_HEDGE_DELAY_MS + CONTINUATION_QUERY_FLOOR_MS) {
+        plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
+      }
+      try {
+        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+      } catch (error) {
+        plainPoolHedge?.cancel();
+        throw error;
+      }
+      if (poolOutcome.kind !== "timeout") plainPoolHedge?.cancel();
     }
     // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
@@ -1782,21 +1819,25 @@ async function getHandler(
       }
     }
     if (abandoned.value) {
+      plainPoolHedge?.cancel();
       // The deadline answered this request already. Stop here rather than rank, score, hydrate and compose a page
       // nobody will read, and write nothing on the way out.
       return respond({ jobs: [], totalCount: null, abandoned: true }, { status: 499, headers: { "x-cm-abandoned": "1" } });
     }
     if (poolOutcome.kind === "timeout" && !cachedIds && !dbPaging) {
-      // Strict pool over budget: fall back to the plain pool (no prefilter, no saved-country superset -
-      // the guest-shaped query) with whatever time is left, so the feed still renders (QA, owner P0).
+      // Only a strict timeout allows the plain pool to serve. A pre-started read is reused, never submitted twice.
+      // It is the same plain query as before, carrying the unchanged user filters and saved-country intent.
       log.warn("Strict pool exceeded budget; serving the plain pool", { personalized: isPersonalized });
       poolDegraded = true;
       degradedReason = "pool-timeout";
-      const plainStart = Date.now();
-      poolOutcome = await withQueryBudget(
-        buildPoolQuery({} as OnboardingAnswers, false, false, undefined, strictFilters, false, undefined, undefined, poolIntent)
-      );
-      serverTiming.push(`plainPool;dur=${Date.now() - plainStart}`);
+      try {
+        const { outcome, duration } = await (plainPoolHedge ? plainPoolHedge.take() : readPlainPool());
+        poolOutcome = outcome;
+        // A hedge overlaps strict wait; its duration must not be added to the strict read's duration.
+        serverTiming.push(`plainPool;dur=${duration}${plainPoolHedge ? ';desc="hedged with strict"' : ""}`);
+      } finally {
+        plainPoolHedge?.cancel();
+      }
       // The plain pool is NOT kept. Main, 19 Dec 2026, on the measured cost of the sixty-second freeze this replaced:
       // "A slow answer is honest; a frozen partial answer served to everyone for a minute is not, and it is invisible to
       // every latency alert we have. Between a reader waiting and a reader being quietly shown less than exists, the
