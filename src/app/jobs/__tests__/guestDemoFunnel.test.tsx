@@ -32,6 +32,8 @@ type FetchCall = { url: string; init?: RequestInit };
 const fetchCalls: FetchCall[] = [];
 /** 404 is what both demo routes answer while NEXT_PUBLIC_GUEST_DEMO_ENABLED is off. */
 let demoRoutesLive = true;
+/** Serve a three-row first page that still says there is more: the shape the scroll-to-load fix is about. */
+let shortFirstPage = false;
 
 function jsonResponse(payload: unknown, ok = true, status = 200) {
   return { ok, status, json: async () => payload } as unknown as Response;
@@ -57,6 +59,24 @@ function installFetch() {
     if (url.startsWith("/api/jobs/demo?")) {
       if (!demoRoutesLive) return jsonResponse({ error: "not_found" }, false, 404);
       const parsed = new URL(url, "https://x.test");
+      if (shortFirstPage) {
+        // A category whose whole corpus is a handful of rows: the first page does not fill a viewport, and the server
+        // still says there is more. This is the shape measured live on 19 Dec 2026.
+        if (parsed.searchParams.get("corpus") === "1" || parsed.searchParams.get("cursor")) {
+          return jsonResponse({
+            jobs: [4, 5, 6].map((n) => fixtureJob(n, { id: `demo-${n}`, title: `Short Page Role ${n}`, category: "engineering" })),
+            nextCursor: null,
+            hasMore: false,
+          });
+        }
+        return jsonResponse({
+          // `corpus: true` is what tells the hook its list continues; without it the tail never renders at all.
+          corpus: true,
+          jobs: [1, 2, 3].map((n) => fixtureJob(n, { id: `demo-${n}`, title: `Short Page Role ${n}`, category: "engineering" })),
+          nextCursor: "cursor-1",
+          hasMore: true,
+        });
+      }
       const id = parsed.searchParams.get("id");
       if (id) {
         const one = TEN.find((job) => job.id === id);
@@ -478,5 +498,31 @@ describe("the URL the pricing return lands on", () => {
     expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
     expect(screen.queryByTestId("demo-category-step")).toBeNull();
     expect((await screen.findAllByText("Masked Feed Role")).length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * Measured live, 19 Dec 2026: three cards on a 900px viewport put the demo's sentinel at top 951 with the document
+ * barely taller than the screen. The reader cannot scroll the sentinel into view, so the observer has no change to
+ * report and the list never advances - the button was the only way on. Once the list was long, the same sentinel at
+ * the same height worked on every scroll, so this is about a short first page, not about the category.
+ */
+describe("a demo first page too short to scroll", () => {
+  beforeEach(() => {
+    shortFirstPage = true;
+  });
+  afterEach(() => {
+    shortFirstPage = false;
+  });
+
+  it("asks for the next page without a scroll, and appends it under the rows already there", { timeout: 15000 }, async () => {
+    render(<JobsPage />);
+    await pickCategory();
+    // No scroll, no button press: the tail is inside the viewport from the start, so the page asks once by itself.
+    await waitFor(() => expect(demoCalls().some((call) => call.url.includes("corpus=1"))).toBe(true), { timeout: 8000 });
+    // The page it asked for is appended under the three that were already on screen. The cards render in both the
+    // desktop and the phone tree, so each title appears more than once.
+    expect((await screen.findAllByText(/Short Page Role 4/)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Short Page Role 1/).length).toBeGreaterThan(0);
   });
 });
