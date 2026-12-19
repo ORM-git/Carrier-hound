@@ -238,6 +238,22 @@ describe("the controls around the tour", () => {
 
   // Owner, 16 Dec 2026: the tour appears once, after the choice. A dismissal that a reload undoes is the same popup
   // again in slower form, so Exit records the reader's own marker - the same one the funnel's completion path writes.
+  it("opens again in a new session, even though this browser dismissed and finished it before", { timeout: 25000 }, async () => {
+    // Main, 19 Dec, from the walker: the tour was one-shot per browser, forever - his own browser had dismissed it once
+    // and could never see it again without clearing storage. The suppression is the session's now; the local stamps stay
+    // as the record they were (the funnel's one-open return state is keyed to them).
+    window.localStorage.setItem("cm.demo.tourDismissed.v1", "1");
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    render(<JobsPage />);
+    await pickCategory();
+    // A new session: the tour is back.
+    expect((await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 })).length).toBeGreaterThan(0);
+    // And within this session a dismissal keeps it closed on the next load, which is what "per session" means.
+    const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i });
+    fireEvent.click(exits[0]);
+    expect(window.sessionStorage.getItem("cm.demo.tourSession.v1")).toBe("1");
+  });
+
   it("records the dismissal so a reload does not bring the tour back, and keeps the demo's open cards", { timeout: 25000 }, async () => {
     render(<JobsPage />);
     await pickCategory();

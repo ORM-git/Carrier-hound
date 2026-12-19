@@ -63,6 +63,14 @@ export function resetHarness() {
   h.router.replace.mockReset();
   h.router.push.mockReset();
   io.instances.length = 0;
+  // The demo tour's suppression is session-scoped since 19 Dec (a dismissal no longer kills it for the life of the
+  // browser). jsdom keeps one sessionStorage for the whole file, so without this every test after the first would
+  // start with the tour already dismissed - which reads as "the tour never opens" rather than as a leaked marker.
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.clear();
+    } catch {}
+  }
 }
 
 // --- module factories (pass to vi.mock in the test file) ---
