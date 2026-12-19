@@ -9,7 +9,10 @@ describe("Canonical job types filter by equality", () => {
   });
   it("multi-select keeps the other types unchanged", () => {
     expect(jobTypeOrClause("part-time,contract")).toBe("job_type.eq.part-time,job_type.eq.contract,job_type.eq.contractor");
-    expect(jobTypeOrClause("full-time")).toBe("job_type.eq.full-time,job_type.eq.full_time");
+    // Full-time is the one selection that widens, and this is the clause that says so: it also admits rows that state
+    // no type (jobFilters.UNSTATED_JOB_TYPE, owner 19 Dec). Every other type in this file is still an exact equality,
+    // which is what this test's name still means.
+    expect(jobTypeOrClause("full-time")).toBe("job_type.eq.full-time,job_type.eq.full_time,job_type.eq.job");
   });
   it("every canonical type filters by equality, never ilike", () => {
     for (const v of ["full-time", "part-time", "contract", "internship"]) expect(jobTypeOrClause(v)).not.toMatch(/ilike/);

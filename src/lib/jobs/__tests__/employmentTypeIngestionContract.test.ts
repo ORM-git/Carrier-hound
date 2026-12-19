@@ -38,12 +38,16 @@ describe('structured ingestion values through existing employment filters and fo
       expect(formatJobType(actual)).toBe(label);
     });
   }
+  // Full-time admits the rows that state no type ('job'), and nothing else does (owner, 19 Dec: 60.4% of the active
+  // corpus is stored that way, because the ATS adapters write 'job' when a posting names no employment type). The
+  // expected sets below are the new contract, restated rather than loosened: Contract, Part-time and Internship keep
+  // exactly the values they had.
   for (const [selection, expected] of [
-    ['Full-time', ['full-time']],
+    ['Full-time', ['full-time', 'job']],
     ['Contract', ['contract']],
     ['Part-time', ['part-time']],
     ['Internship', ['internship']],
-    ['Full-time, Contract', ['full-time', 'contract']],
+    ['Full-time, Contract', ['full-time', 'contract', 'job']],
   ] as const) {
     it(`existing server/client filters accept canonical stored values: ${selection}`, () => {
       const values = rows.map(([raw]) => sourceEmploymentType('Engineer', raw));

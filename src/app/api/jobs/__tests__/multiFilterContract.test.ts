@@ -120,6 +120,11 @@ const JOBS = [
 // Independent oracle (SQL semantics: NULL job_type / NULL remote never satisfy a predicate on that column).
 const oracleType = (sel: string) => (j: (typeof JOBS)[number]) => {
   const t = (j.job_type || "").toLowerCase();
+  // A Full-time selection also admits rows that state no type: jobFilters.UNSTATED_JOB_TYPE, owner 19 Dec, because
+  // 450,022 of 744,919 active rows carry the literal 'job' from every ATS adapter. This mirrors the production rule
+  // rather than loosening the assertion - the other five selections keep their exact semantics, and that confinement
+  // is the property this matrix exists to prove.
+  if (t === "job" && sel.split(",").some((s) => s.trim().toLowerCase().includes("full"))) return true;
   return !!j.job_type && sel.split(",").some((s) => {
     const k = s.trim().toLowerCase();
     return t.includes(k.includes("full") ? "full" : k.includes("contract") ? "contract" : k.includes("part") ? "part" : k.includes("intern") ? "intern" : k);
@@ -646,6 +651,11 @@ describe("Filter combination matrix: job type x work model / country / category 
     if (!t) return false;
     const k = sel.toLowerCase();
     const key = k.includes("full") ? "full" : k.includes("contract") ? "contract" : k.includes("part") ? "part" : k.includes("intern") ? "intern" : k;
+    // A Full-time selection admits the rows that state no type ('job') - jobFilters.UNSTATED_JOB_TYPE, owner 19 Dec:
+    // 450,022 of 744,919 active rows are stored that way because the ATS adapters write 'job' when a posting names no
+    // employment type. Mirrored here rather than loosening the assertion: the other selections keep their exact
+    // semantics, and this matrix is the test that proves the widening is confined to the full-time iteration.
+    if (t === "job" && key === "full") return true;
     return t.includes(key);
   };
   const modelOk = (m: M, sel: string) => (sel === "hybrid" ? m.model === 0 : sel === "remote" ? m.model === 1 : m.model === 2);
