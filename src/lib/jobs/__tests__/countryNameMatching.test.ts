@@ -43,10 +43,20 @@ describe("a country name is a whole word, never a substring", () => {
     expect(codes("United States of America")).toEqual(["US"]);
   });
 
-  it("leaves a name that is both a state and a country exactly as it was", () => {
+  it("leaves a bare name that is both a state and a country exactly as it was", () => {
     // "Georgia" is genuinely ambiguous. This pins today's answer rather than endorsing it: changing it is a product
     // decision, and the point of this cut is to stop the false positives, not to re-decide the arguable cases.
     expect(codes("Georgia")).toEqual(["GE"]);
+  });
+
+  it("reads a Georgian city as a US location, knowingly", () => {
+    // A deliberate limitation, pinned here so it cannot exist silently. The rule above says a US state after a comma
+    // wins, and "Georgia" is the only name in the country table that is also a US state - so the hole is exactly one
+    // country wide, and it is the Georgian half of it. Excluding country-named states from the tail rule would put
+    // "Atlanta, Georgia" back to resolving as Georgia, which is the common case and the one that was actually broken.
+    // The trade is taken knowingly; it is not an oversight, and the next reader should not have to rediscover it.
+    expect(codes("Tbilisi, Georgia")).toEqual(["US"]);
+    expect(codes("Batumi, Georgia")).toEqual(["US"]);
   });
 
   it("keeps a location it cannot resolve as its own display name", () => {
