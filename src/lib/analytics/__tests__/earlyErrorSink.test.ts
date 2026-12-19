@@ -48,15 +48,45 @@ describe("the early error sink", () => {
       { error_name: "TypeError", error_message: "boom", route: "/jobs", consent: true },
     ];
     installEarlyErrorSink();
+    // Two entries in, two signals out - but the script failure is no longer an exception. It keeps its own event with
+    // the chunk URL, so an ad blocker eating a chunk and a deploy that fails to serve one are still distinguishable
+    // from each other and neither disappears.
     expect(gate.facade).toHaveLength(2);
     expect(gate.facade[0]).toEqual({
+      event: "cm_script_load_failed",
+      props: { chunk: "https://x.test/_next/static/chunks/app.js", route: "/", early: true },
+    });
+    expect(gate.facade[1]).toEqual({
       event: "$exception",
-      props: { error_name: "ScriptLoadError", error_message: "https://x.test/_next/static/chunks/app.js", frame_count: 0, route: "/", early: true },
+      props: { error_name: "TypeError", error_message: "boom", frame_count: 0, route: "/jobs", early: true },
     });
     // The stamp is bookkeeping, not analytics: it must not ride along into the event.
-    expect(Object.keys(gate.facade[0].props)).not.toContain("consent");
+    expect(Object.keys(gate.facade[1].props)).not.toContain("consent");
     // The buffer is emptied, so a second install cannot send the same entries twice.
     expect((window as any).__cmEarlyErrors).toEqual([]);
+  });
+
+  it("never lets a script-load failure reach $exception", () => {
+    gate.consent = true;
+    installEarlyErrorSink();
+    (window as any).__cmEarlyErrorSink({ error_name: "ScriptLoadError", error_message: "https://x.test/_next/static/chunks/other.js", route: "/pricing", consent: true });
+    expect(gate.facade.map((c: any) => c.event)).toEqual(["cm_script_load_failed"]);
+  });
+
+  it("keeps the chunk URL on the script-load signal, because that is what makes it useful", () => {
+    gate.consent = true;
+    installEarlyErrorSink();
+    (window as any).__cmEarlyErrorSink({ error_name: "ScriptLoadError", error_message: "https://x.test/_next/static/chunks/pricing.js", route: "/pricing", consent: true });
+    expect(gate.facade[0].props).toMatchObject({ chunk: "https://x.test/_next/static/chunks/pricing.js", route: "/pricing", early: true });
+  });
+
+  it("still sends a real exception unchanged when it arrives beside a script-load failure", () => {
+    gate.consent = true;
+    installEarlyErrorSink();
+    (window as any).__cmEarlyErrorSink({ error_name: "ScriptLoadError", error_message: "https://x.test/a.js", route: "/", consent: true });
+    (window as any).__cmEarlyErrorSink({ error_name: "TypeError", error_message: "boom", route: "/jobs", consent: true });
+    expect(gate.facade.map((c: any) => c.event)).toEqual(["cm_script_load_failed", "$exception"]);
+    expect(gate.facade[1].props).toMatchObject({ error_name: "TypeError", error_message: "boom" });
   });
 
   it("sends entries that arrive after the sink is installed", () => {

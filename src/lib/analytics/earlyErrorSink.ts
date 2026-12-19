@@ -24,6 +24,18 @@ function text(value: unknown, max: number): string {
   return raw.length > max ? `${raw.slice(0, max)}…` : raw;
 }
 
+/**
+ * A script that failed to load is not an exception, and it is not noise either.
+ *
+ * Main, 19 Dec 2026, on the queue item "PostHog ScriptLoadError beacon filter at capture": dropping the name outright
+ * would make an ad blocker eating a chunk and a deploy that genuinely fails to serve one look identical, which is the
+ * one trade not to make on the only path that reports client errors. So it leaves `$exception` and keeps its own
+ * signal: `cm_script_load_failed`, carrying the chunk URL, so a spike is still visible and a real broken chunk is still
+ * findable. The event name is its own so the two never have to be told apart by a property.
+ */
+const SCRIPT_LOAD_ERROR = "ScriptLoadError";
+const SCRIPT_LOAD_EVENT = "cm_script_load_failed";
+
 export function installEarlyErrorSink(): void {
   if (typeof window === "undefined") return;
   const w = window as unknown as { __cmEarlyErrorSink?: (e: unknown) => void; __cmEarlyErrors?: unknown[] };
@@ -32,9 +44,20 @@ export function installEarlyErrorSink(): void {
     // Captured before consent, or captured by a script that predates the stamp: never sent, whatever the drain sees
     // now. The drain calls this same function, so both paths are gated here rather than in the loop.
     if (e.consent !== true) return;
+    const name = text(e.error_name, MAX_NAME);
+    const message = text(e.error_message, MAX_MESSAGE);
+    if (name === SCRIPT_LOAD_ERROR) {
+      phCapture(SCRIPT_LOAD_EVENT, {
+        // The chunk URL is the whole point of the signal: it says which asset did not arrive.
+        chunk: message,
+        route: text(e.route, 200),
+        early: true,
+      });
+      return;
+    }
     phCapture("$exception", {
-      error_name: text(e.error_name, MAX_NAME),
-      error_message: text(e.error_message, MAX_MESSAGE),
+      error_name: name,
+      error_message: message,
       // No stack from a script that had no bundle to walk: the count is honestly zero rather than invented.
       frame_count: 0,
       route: text(e.route, 200),
