@@ -38,7 +38,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
-import { OPEN_ROWS_PER_CATEGORY, enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
