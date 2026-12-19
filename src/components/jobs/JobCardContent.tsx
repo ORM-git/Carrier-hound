@@ -161,8 +161,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const showDestinationLabel = destinationLabel !== UNVERIFIED_APPLY_LABEL;
   // Owner (5 Dec): blurred placeholder when the plan hides it OR the server masked the row
   // (comp_masked), never inferred from the location/salary value being present or empty.
-  // Unknown plan: no value and no blurred placeholder. A lock that unlocks is a wrong claim too, so the slot is
-  // simply absent until the billing answer arrives.
+  // Owner, 19 Dec 2026 (via Main): the blur rule is not a hide rule. A slot this reader may not read draws the
+  // blurred placeholder in its normal place, the same treatment the company name already gets, and never an empty
+  // cell. An empty cell says "this posting states no place / no pay", which is what made three different postings
+  // for one role in three cities look like three identical cards; the blur says the value is withheld, which is the
+  // truth. This also ends the old unknown-plan exception here (the slot used to vanish until billing answered): the
+  // company name already blurs while the plan is unknown, so these two slots now blur with it instead of leaving
+  // two holes in the fact grid. Nothing becomes readable earlier - the value never enters the DOM on this path.
   const hidePlanSlots = planUnknown === true;
   // A demo-unlocked card shows the company, its logo, the place and the pay whatever the plan is. A comp_masked row
   // stays masked: the server withheld those values, so there is nothing honest to print even in a demo.
@@ -180,7 +185,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const identityVisible = !maskedRow && (isPro || demoUnlocked === true || serverOpenedRow);
   const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
-  const showLocation = !hidePlanSlots && (!canSeeLocation || !facts.locationRepeatsWorkModel);
+  // The place cell draws whenever the reader may read it, and always when they may not: a withheld place is a
+  // blurred placeholder, never a blank. Only a place that would merely repeat the work model is left out.
+  const showLocation = !canSeeLocation || !facts.locationRepeatsWorkModel;
   const arrivalAt = cmArrivalAt(job);
   // The panel's ticked lines. Each one is a fact the row carries; nothing is inferred.
   // A card that stands for several requisitions shows their deduped locations in the slot a single row uses
@@ -415,8 +422,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
 
                                   {/* Row 2, Col 3: Salary (blurred placeholder for non-Pro; the real value never enters their DOM) */}
                                   <div className="col-start-3 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
-                                    {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
-                                    {!hidePlanSlots && (canSeeSalary ? (
+                                    {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-4 h-4 text-[#475569] shrink-0" />}
+                                    {canSeeSalary ? (
                                       <>
                                         <span
                                           className={`truncate ${job.salary ? "font-semibold text-[#0F172A]" : ""}`}
@@ -433,7 +440,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       </>
                                     ) : (
                                       <span className="truncate filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
-                                    ))}
+                                    )}
                                   </div>
                                 </div>
 
@@ -788,8 +795,8 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 <span className="col-start-3 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate"
                                   title={canSeeSalary ? salaryFull : undefined}
                                   aria-label={canSeeSalary ? salaryFull : undefined}>
-                                  {!hidePlanSlots && (canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
-                                  {!hidePlanSlots && (canSeeSalary ? (
+                                  {(canSeeSalary ? Boolean(job.salary?.trim()) : true) && <SalaryIcon salary={job.salary} className="w-3 h-3 text-[#475569] shrink-0" />}
+                                  {canSeeSalary ? (
                                     <span className="truncate">
                                       {salaryCell}
                                       {job.salary_original && job.salary_original !== job.salary && (
@@ -798,7 +805,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     </span>
                                   ) : (
                                     <span className="filter blur-[3px] select-none text-[#64748B]" aria-label="Salary locked">••••••••</span>
-                                  ))}
+                                  )}
                                 </span>
                               </div>
                               {openingsList("openings-list-mobile")}
