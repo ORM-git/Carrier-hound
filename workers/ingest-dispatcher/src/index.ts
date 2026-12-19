@@ -27,7 +27,7 @@ export interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
-export type Workflow = "ingest.yml" | "python-ingest.yml";
+export type Workflow = "ingest.yml" | "python-ingest.yml" | "source-health-cron.yml";
 
 export interface DeclaredFire {
   workflow: Workflow;
@@ -37,7 +37,7 @@ export interface DeclaredFire {
   minute: number;
   hour: number;
   /** A light fire runs a rotating pair of shards; a full fire runs all twelve. */
-  profile: "light" | "full" | "python";
+  profile: "light" | "full" | "python" | "source-health";
 }
 
 // 17 0-23/2 * * *: every second hour from 00 UTC, twelve fires a day, one shard each. 12 Dec 2026: the two full
@@ -63,6 +63,12 @@ export const DECLARED_FIRES: DeclaredFire[] = [
     hour,
     profile: "python" as const,
   })),
+  // Source Health was the one workflow left on GitHub's own schedule, and GitHub's schedule delivery is the
+  // unreliable half of this repo: measured 19 Dec, the newest runs were 16 Dec 15:34Z (failure), 16 Dec 16:42Z
+  // (dispatch), 17 Dec 11:12Z (failure), 17 Dec 13:38Z (dispatch), 18 Dec 10:44Z (success) and then nothing at
+  // all for the 19 Dec 04:30Z slot. A watchdog that reports staleness cannot itself be the thing that silently
+  // does not run. Same fire the workflow file declares, so the two cannot drift.
+  { workflow: "source-health-cron.yml", cron: "30 4 * * *", minute: 30, hour: 4, profile: "source-health" },
 ];
 
 export interface RunInfo {
@@ -89,6 +95,9 @@ export function dispatchInputs(fire: DeclaredFire): Record<string, string | bool
   }
   // A full ingest fire needs no inputs: the workflow's own defaults are the scheduled behaviour.
   if (fire.profile === "full") return {};
+  // source-health-cron.yml declares no workflow_dispatch inputs, so a dispatch carries none: sending one it does
+  // not accept is a 422, not a fire.
+  if (fire.profile === "source-health") return {};
   return { fire: fire.cron };
 }
 

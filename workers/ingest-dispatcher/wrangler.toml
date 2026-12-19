@@ -4,8 +4,9 @@ compatibility_date = "2024-01-01"
 
 [triggers]
 # Ticks exactly on the minutes the two workflows declare: :17 (ingest light), :47 (python-ingest),
-# :00 (ingest full at 20:00 and retry at 22:00). A tick that matches no declared fire does nothing.
-crons = ["0,17,47 * * * *"]
+# :00 (ingest full at 20:00 and retry at 22:00), :30 (source health at 04:30). A tick that matches no
+# declared fire does nothing.
+crons = ["0,17,30,47 * * * *"]
 
 [vars]
 REPO_OWNER = "ORM-git"
