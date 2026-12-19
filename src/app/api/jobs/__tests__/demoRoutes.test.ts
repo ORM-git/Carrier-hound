@@ -16,19 +16,34 @@ const db = vi.hoisted(() => ({
   adminCalls: 0,
   /** Every query the routes make against the jobs table. A guest path must make none. */
   jobsQueries: 0,
+  /** Each builder the routes construct, in order: the clauses, orders and limit of the last query. */
+  queries: [] as Array<{ ors: string[]; eqs: Array<[string, any]>; orders: string[]; limit: number }>,
+  lastQuery: null as { ors: string[]; eqs: Array<[string, any]>; orders: string[]; limit: number } | null,
+  /**
+   * The corpus pages a guest's paging reads, one array per query, in order. Empty means "no more rows": the route then
+   * relaxes to the next rung and asks again, which is exactly the behaviour under test.
+   */
+  corpusPages: [] as any[][],
+  /** True when a jobs read must come from `corpusPages` (and from nowhere else) instead of the ordinary fixture rows. */
+  corpusMode: false,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: cf.env }) }));
 
 function builder(result: () => { data: any; error: any }) {
+  // Every clause the route builds is recorded, so a test can assert the query the corpus page actually makes rather
+  // than only the rows it got back. `db.lastQuery` is the most recent builder; `db.queries` keeps them in order.
+  const record = { ors: [] as string[], eqs: [] as Array<[string, any]>, orders: [] as string[], limit: 0 };
+  db.queries.push(record);
+  db.lastQuery = record;
   const b: any = {
     select: () => b,
-    or: () => b,
-    eq: () => b,
+    or: (clause: string) => { record.ors.push(clause); return b; },
+    eq: (column: string, value: any) => { record.eqs.push([column, value]); return b; },
     neq: () => b,
     not: () => b,
-    order: () => b,
-    limit: () => b,
+    order: (column: string) => { record.orders.push(column); return b; },
+    limit: (n: number) => { record.limit = n; return b; },
     in: () => b,
     then: (resolve: any) => Promise.resolve(result()).then(resolve),
   };
@@ -44,6 +59,12 @@ vi.mock("@/lib/ai/serviceHandler", async (importOriginal) => {
       return ({
       from: (table: string) => {
         if (table === "jobs") db.jobsQueries += 1;
+        // A queued corpus page wins over the ordinary job rows: the corpus tests hand the route one page per query so
+        // that "what came back" and "what was asked for" can be asserted separately.
+        if (db.corpusPages.length || db.corpusMode) {
+          const next = (db.corpusPages.shift() as any[]) || [];
+          return builder(() => ({ data: next, error: db.error }));
+        }
         return builder(() => ({ data: db.jobRows.length ? db.jobRows : db.idRows, error: db.error }));
       },
       auth: {
@@ -130,6 +151,12 @@ beforeEach(async () => {
   db.updates = [];
   db.adminCalls = 0;
   db.jobsQueries = 0;
+  db.queries = [];
+  db.lastQuery = null;
+  db.corpusPages = [];
+  db.corpusMode = false;
+  const corpus = await import("@/lib/demo/demoCorpusPage");
+  corpus._resetDemoCorpusPages();
   cf.env = undefined;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
   // Ten rows, one category, in IDS order: the pick of ten is then exactly IDS, which is what the guest tests assert.
@@ -660,6 +687,9 @@ describe("GET /api/jobs/demo", () => {
     const { body } = await mintSession();
     db.adminCalls = 0;
   db.jobsQueries = 0;
+  db.queries = [];
+  db.lastQuery = null;
+  db.corpusPages = [];
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(body.token)}`));
     expect(res.status).toBe(200);
@@ -670,7 +700,7 @@ describe("GET /api/jobs/demo", () => {
     // A signed-in token still reads the corpus: the check above is about the guest path, not about the client.
     const signedIn = await mintSignedInSession();
     db.adminCalls = 0;
-  db.jobsQueries = 0;
+    db.jobsQueries = 0;
     const signedInRead = await GET(
       new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(signedIn.body.token)}`)
     );
@@ -895,4 +925,232 @@ describe("the guest budget", () => {
     expect(over.body.error).toBe("rate_limited");
     expect(Number(over.res.headers.get("retry-after"))).toBeGreaterThan(0);
   }, 20000);
+});
+
+describe("the guest corpus pages", () => {
+  // The demo's list must not end (owner, 19 Dec: "List khatam nhi honi chyiye"), so after the pinned sample's own page
+  // the guest pages the live corpus with every identity field stripped server-side. These cases pin the two halves of
+  // that promise: it keeps serving rows, and what it serves carries nothing that identifies an employer.
+  const corpusId = (i: number) => `33333333-3333-3333-3333-${String(i).padStart(12, "0")}`;
+  const corpusRow = (i: number) => ({
+    ...jobRow(corpusId(i)),
+    title: `Backend Engineer ${i + 1}`,
+    description: `${i + 3}+ years of experience required.`,
+    posted_at: `2026-12-${String(20 - (i % 18)).padStart(2, "0")}T0${i % 9}:00:00.000Z`,
+  });
+  const corpusRows = (count: number, from = 0) => Array.from({ length: count }, (_, i) => corpusRow(from + i));
+
+  async function mintGuest(category: string | undefined = "engineering") {
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(category === undefined ? {} : { category }),
+      })
+    );
+    return await res.json();
+  }
+
+  async function readCorpus(token: string, extra = "") {
+    const { GET } = await import("../demo/route");
+    return GET(new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(token)}&corpus=1${extra}`));
+  }
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+  });
+
+  it("says the list continues after the sample's own page, without touching the corpus", async () => {
+    const session = await mintGuest();
+    // Counted from here: the mint builds its own client, and this case is about what the read does.
+    db.adminCalls = 0;
+    db.jobsQueries = 0;
+    const { GET } = await import("../demo/route");
+    const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(session.token)}`));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.corpus).toBe(true);
+    expect(body.jobs).toHaveLength(IDS.length);
+    // The first page is still the pinned sample, served with no query at all: first paint never waits on the corpus.
+    expect(db.adminCalls).toBe(0);
+    expect(db.jobsQueries).toBe(0);
+  });
+
+  it("serves a page of corpus rows, thirty at a time, from the visible corpus", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.corpusPages = [corpusRows(31)];
+    const res = await readCorpus(session.token);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(30);
+    expect(body.hasMore).toBe(true);
+    expect(typeof body.nextCursor).toBe("string");
+
+    const query = db.lastQuery!;
+    // The feed's own visibility predicate, the reader's category as the strict rung, and the list's own order.
+    expect(query.ors.some((clause) => clause.includes("source_type"))).toBe(true);
+    expect(query.eqs).toEqual(expect.arrayContaining([["is_active", true], ["status", "active"]]));
+    expect(query.ors.some((clause) => clause.includes("engineering"))).toBe(true);
+    expect(query.orders).toEqual(["posted_at", "id"]);
+    // One row more than the page, so the route knows the rung has more below the anchor.
+    expect(query.limit).toBe(31);
+  });
+
+  it("strips every corpus row at the same boundary as the sample's fourth card", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.corpusPages = [corpusRows(3)];
+    const res = await readCorpus(session.token);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(3);
+    for (const job of body.jobs) {
+      expect(job.comp_masked).toBe(true);
+      expect(job.company).toBe("");
+      expect(job.company_id).toBeNull();
+      expect(job.logo).toBeNull();
+      expect(job.logoUrl).toBeNull();
+      expect(job.companyLogoUrl).toBeNull();
+      expect(job.companyDomain).toBeNull();
+      expect(job.location).toBe("");
+      expect(job.salary).toBe("");
+      expect(job.salary_display).toBeNull();
+      expect(job.salary_original).toBeNull();
+      expect(job.applyUrl).toBe("");
+      expect(job.applyDestination).toBeNull();
+      expect("description" in job).toBe(false);
+      // The allowed list is what is left: the title, the category, the work model, the experience label, the score.
+      expect(job.title).toContain("Backend Engineer");
+      expect(job.category).toBe("engineering");
+      expect(job.remote).toBe(true);
+      expect(job.experience).toBeTruthy();
+      expect(typeof job.score).toBe("number");
+      // And no real id: the card's id cannot be used to fetch the row it stands for.
+      expect(job.id).not.toBe(corpusId(0));
+      expect(job.id.startsWith("demo-")).toBe(true);
+    }
+    // Nothing an employer could be recognised by reached the payload at all, under any key.
+    const wire = JSON.stringify(body);
+    expect(wire).not.toContain("Monke Labs");
+    expect(wire).not.toContain("Toronto");
+    expect(wire).not.toContain("boards.example.com");
+    expect(wire).not.toContain("140000");
+    expect(wire).not.toContain("years of experience required");
+  });
+
+  it("cannot be asked for a row by the id it just handed out", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.corpusPages = [corpusRows(2)];
+    const page = await (await readCorpus(session.token)).json();
+    const opaque = page.jobs[0].id;
+    const { GET } = await import("../demo/route");
+    const single = await GET(
+      new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(session.token)}&id=${opaque}`)
+    );
+    expect(single.status).toBe(404);
+    expect((await single.json()).error).toBe("not_in_session");
+  });
+
+  it("relaxes rather than ending when the reader's category runs out", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    // Each rung has fewer rows than the page: five in the category, three a loose match, two outside both. One request
+    // must return all ten, from three reads, rather than stopping when the category runs dry at five.
+    db.corpusPages = [corpusRows(5), corpusRows(3, 20), corpusRows(2, 30)];
+    const res = await readCorpus(session.token);
+    const body = await res.json();
+    expect(body.jobs).toHaveLength(10);
+    expect(body.hasMore).toBe(true);
+
+    // Every rung after the first carries the complement of the one before it, so no row is served twice: the loose read
+    // excludes the strict clause, and the widest read excludes the loose match.
+    const queries = db.queries.filter((q) => q.limit > 0);
+    expect(queries).toHaveLength(3);
+    expect(queries[1].ors.some((clause) => clause.includes("ilike.%engineering%"))).toBe(true);
+    expect(queries[1].ors.some((clause) => clause.includes("category.not."))).toBe(true);
+    expect(queries[2].ors.some((clause) => clause.includes("title.not.ilike.%engineering%"))).toBe(true);
+
+    // And the cursor names the rung the walk is now on, so the next page continues there instead of restarting.
+    const { readFeedTailCursor } = await import("@/lib/pagination/feedTailCursorSigning");
+    const cursor = await readFeedTailCursor(body.nextCursor, "service-role-test-key");
+    expect(cursor?.rung).toBe("any");
+    expect(cursor?.id).toBe(corpusId(31));
+  });
+
+  it("keeps going page after page, and only reports an end when nothing is left", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    // Two full pages, then a page the reader's own category has run dry for - the short page is where a list usually
+    // ends, and it must not: the relaxed rungs answer, and the page still says there may be more.
+    db.corpusPages = [corpusRows(31), corpusRows(31, 31), [], [], corpusRows(4, 8)];
+    const first = await (await readCorpus(session.token)).json();
+    expect(first.jobs).toHaveLength(30);
+    expect(first.hasMore).toBe(true);
+    const second = await (await readCorpus(session.token, `&cursor=${encodeURIComponent(first.nextCursor)}`)).json();
+    expect(second.jobs).toHaveLength(30);
+    expect(second.hasMore).toBe(true);
+    const third = await (await readCorpus(session.token, `&cursor=${encodeURIComponent(second.nextCursor)}`)).json();
+    // The short page still answers rows and still says there may be more: a page that runs out is not an end.
+    expect(third.jobs).toHaveLength(4);
+    expect(third.hasMore).toBe(true);
+    // The end is reported only by a read that found nothing left to serve.
+    const fourth = await (await readCorpus(session.token, `&cursor=${encodeURIComponent(third.nextCursor)}`)).json();
+    expect(fourth.jobs).toHaveLength(0);
+    expect(fourth.hasMore).toBe(false);
+    expect(fourth.nextCursor).toBeNull();
+  });
+
+  it("refuses a cursor it did not sign instead of serving the page again", async () => {
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.corpusPages = [corpusRows(2)];
+    const res = await readCorpus(session.token, "&cursor=t1|2026-12-13T10:00:00.000Z|33333333-3333-3333-3333-000000000000|");
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBe("invalid_cursor");
+  });
+
+  it("stops one session at ten pages and lets a new session walk its own", async () => {
+    db.corpusMode = true;
+    const session = await mintGuest();
+    for (let i = 0; i < 10; i += 1) {
+      const res = await readCorpus(session.token);
+      expect(res.status).toBe(200);
+    }
+    const refused = await readCorpus(session.token);
+    expect(refused.status).toBe(429);
+    expect((await refused.json()).error).toBe("page_limit");
+
+    // A new mint is a new session, and the cap is per session rather than global.
+    const fresh = await mintGuest();
+    const next = await readCorpus(fresh.token);
+    expect(next.status).toBe(200);
+  });
+
+  it("rate-limits the corpus pages per visitor, and recovers when the window passes", async () => {
+    db.corpusMode = true;
+    // No category, so the used-session budget stays out of the way: this is the corpus limit's own case.
+    let refused: Response | null = null;
+    for (let i = 0; i < 41; i += 1) {
+      const session = await mintGuest(undefined);
+      const res = await readCorpus(session.token);
+      if (res.status === 429) {
+        refused = res;
+        break;
+      }
+      expect(res.status).toBe(200);
+    }
+    expect(refused).not.toBeNull();
+    const body = await refused!.json();
+    expect(body.error).toBe("rate_limited");
+    expect(Number(refused!.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // The window is memory-backed in this environment, so clearing it is the window passing.
+    const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
+    searchRateLimitStore.clear();
+    const session = await mintGuest(undefined);
+    const recovered = await readCorpus(session.token);
+    expect(recovered.status).toBe(200);
+  });
 });
