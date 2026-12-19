@@ -202,7 +202,7 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   {
     file: "src/components/tracker/TrackerPageInner.tsx",
     expectedCount: 2,
-    requiredSnippets: [{ snippet: 'router.replace("/login?returnTo=/tracker")', count: 1 }, { snippet: "router.replace(`/pricing?next=", count: 1 }],
+    requiredSnippets: [{ snippet: "router.replace(`/login?returnTo=${", count: 1 }, { snippet: "router.replace(`/pricing?next=", count: 1 }],
   },
   // `src/components/UserMenu.tsx` had one entry here - its post-sign-out exit. Since 18 Dec 2026 that exit replaces
   // the document (hardNavigate), so the file has no soft navigation left and no allowlist entry: if a router.replace(
