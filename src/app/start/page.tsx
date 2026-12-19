@@ -99,6 +99,25 @@ export default function StartPage() {
   // Set when the deadline has taken over the screen. A ref, not a closure variable: a late answer must lose to the
   // deadline even if the effect ran more than once, and a closure local only guards its own run.
   const settledRef = useRef(false);
+  /**
+   * The page has made its decision: show the chooser, and stop the deadline from overruling it.
+   *
+   * Owner, 19 Dec 2026, from a live walk on a brand-new account: the chooser appeared, and about fifteen seconds later
+   * the deadline card replaced it - "We couldn't finish checking your account". The chain had already settled; the
+   * deadline only guards a chain that never settles, and settledRef is what says so. Every branch that shows the
+   * chooser sets it here, so there is one place to read rather than four, and the deadline cannot fire on a reader who
+   * is already being asked a question.
+   *
+   * For the next person adding a branch to this page: the bug was not a missing deadline, it was a branch that decided
+   * something and did not say so. Every branch that NAVIGATES set settledRef; the ones that showed the chooser did
+   * not, and the difference was invisible because both look like "we are done here". If your branch ends this page's
+   * work - by navigating, or by asking the reader a question - set the flag, or call this function.
+   */
+  const settleToChooser = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    setPhase("choose");
+  };
   // The deadline's screen. Rendered, not navigated to: see the deadline handler below.
   const [stalled, setStalled] = useState<{ kind: "slow" | "loop"; stage: string } | null>(null);
 
@@ -136,8 +155,8 @@ export default function StartPage() {
             if (isJobsPath(returnTo)) {
               if (!settledRef.current) setPhase("complete");
               go(returnTo);
-            } else if (!settledRef.current) {
-              setPhase("choose");
+            } else {
+              settleToChooser();
             }
           }
           return;
@@ -188,8 +207,8 @@ export default function StartPage() {
             settledRef.current = true;
             setPhase("complete");
             hardNavigate(returnTo);
-          } else if (!settledRef.current) {
-            setPhase("choose");
+          } else {
+            settleToChooser();
           }
           return;
         }
@@ -219,7 +238,7 @@ export default function StartPage() {
           go(returnTo);
           return;
         }
-        if (!settledRef.current) setPhase("choose");
+        settleToChooser();
       } catch {
         if (!cancelled && !settledRef.current) {
           if (isJobsPath(returnTo)) {
@@ -229,7 +248,7 @@ export default function StartPage() {
             setPhase("complete");
             hardNavigate(returnTo);
           } else {
-            setPhase("choose");
+            settleToChooser();
           }
         }
       }
