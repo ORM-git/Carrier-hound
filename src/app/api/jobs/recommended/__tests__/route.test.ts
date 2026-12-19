@@ -5682,3 +5682,37 @@ describe("a degraded pool is never cached and never served back", () => {
     }
   }, 30000);
 });
+
+// The ranked pool's size (owner, 19 Dec, via main: 1000 -> 500 on the performance lane's numbers).
+// ---------------------------------------------------------------------------------------------------
+describe("the ranked pool reads 500 rows, not 1000", () => {
+  const row = (id: string, ageDays: number) => ({
+    id, title: `Marketing Manager ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "marketing",
+    job_type: "full-time", location: "San Francisco, CA", country_code: "US", country: "United States", remote: false,
+    remote_scope: "onsite", remote_eligibility: null, status: "active", is_active: true, verified: true,
+    posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    first_seen_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+    apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Python"],
+    logo_url: `https://cdn.example.com/${id}.png`, source_type: "direct", source: "direct",
+  });
+
+  it("caps the pool read at 500 rows even when the corpus holds more", async () => {
+    // Warm, the same predicate measures 636ms at 1,000 rows and 317ms at 500. The assertion is on the READ, not on the
+    // page: a page is 25 rows at any pool size, so only the read's own row count can pin the constant.
+    const rows = Array.from({ length: 700 }, (_, i) => row(`pool-${i}`, 1 + i / 100));
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&jobType=full-time&_cb=pool-size")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+    const poolReads = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(poolReads.length).toBeGreaterThan(0);
+    const largest = Math.max(...poolReads.map((q) => q.rows));
+    expect(largest, "the pool must read 500 rows, not 1000").toBeLessThanOrEqual(500);
+  });
+});
