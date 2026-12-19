@@ -57,6 +57,32 @@ export default function OnboardingStep1({
   // Location and Work Authorization are optional: users can continue without them
   // and set them later in the Jobs filters. Only role and job type gate Continue.
   const isFormValid = roles.length > 0 && employmentTypes.length > 0;
+  /**
+   * Owner walk, 19 Dec: with Job type unselected the reader met a Next button that did nothing and a page that said
+   * nothing - no disabled styling they noticed, no message, no way forward. A control that refuses silently is a dead
+   * end on the step that gates payment and the feed. The press is now answered: the button stays pressable and names
+   * the row that is missing, and only a complete form advances.
+   */
+  // A flag, not the sentence: the text is derived from the current choices on every render, so a reader who satisfies
+  // half of it sees the message shrink to the half that is left, and a reader who satisfies all of it sees it go
+  // without pressing again. Storing the sentence froze it at the state it was pressed in.
+  const [showMissing, setShowMissing] = useState(false);
+  const missingRequirement = (): string | null => {
+    const missing: string[] = [];
+    if (roles.length === 0) missing.push("Job role");
+    if (employmentTypes.length === 0) missing.push("Job type");
+    if (missing.length === 0) return null;
+    return `Choose at least one ${missing.join(" and ")} to continue.`;
+  };
+  const handleNext = () => {
+    if (missingRequirement()) {
+      setShowMissing(true);
+      return;
+    }
+    setShowMissing(false);
+    onNext();
+  };
+  const missingError = showMissing && !isFormValid ? missingRequirement() : null;
   const selectedWorkAuth = parseWorkAuth(workAuth) ?? [];
 
   // Rendered twice (mobile tree + desktop tree); the hidden copy is display:none so only one is focusable
@@ -345,11 +371,16 @@ export default function OnboardingStep1({
               <span className="text-xs md:text-sm font-semibold text-zinc-400 dark:text-zinc-500">
                 Step 1 of 2
               </span>
-              <button
+{missingError && !isFormValid && (
+                  <p role="alert" data-testid="onboarding-step1-missing" className="mr-2 text-xs font-semibold text-red-600 dark:text-red-400 text-right">
+                    {missingError}
+                  </p>
+                )}
+                <button
                 type="button"
                 data-testid="btn-onboarding-step1-next-mobile"
-                disabled={!isFormValid}
-                onClick={onNext}
+                aria-disabled={!isFormValid}
+                onClick={handleNext}
                 className="min-h-[44px] px-8 md:px-10 py-2.5 md:py-3.5 rounded-full text-sm md:text-base font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white active:bg-[#0039F5] active:text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-md hover:shadow-lg transition flex items-center justify-center gap-2"
               >
                 <span>Next</span>
@@ -670,11 +701,16 @@ export default function OnboardingStep1({
                 <span className="text-sm font-semibold text-zinc-400 dark:text-zinc-500">
                   Step 1 of 2
                 </span>
-                <button
+{missingError && !isFormValid && (
+                    <p role="alert" data-testid="onboarding-step1-missing" className="mr-2 text-xs font-semibold text-red-600 dark:text-red-400 text-right">
+                      {missingError}
+                    </p>
+                  )}
+                  <button
                   type="button"
                   data-testid="btn-onboarding-step1-next"
-                  disabled={!isFormValid}
-                  onClick={onNext}
+                  aria-disabled={!isFormValid}
+                  onClick={handleNext}
                   className="px-10 py-3.5 rounded-full text-base font-bold text-white bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 disabled:opacity-40 disabled:cursor-not-allowed shadow-md hover:shadow-lg transition flex items-center justify-center gap-2"
                 >
                   <span>Next</span>
