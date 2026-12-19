@@ -318,7 +318,18 @@ async function runTests() {
 
   const mockSupabase: any = {
     from: () => ({
-      select: () => ({
+      select: (_columns?: string, options?: { count?: string; head?: boolean }) => {
+        if (options?.head) {
+          // A head count: one row in the fake corpus, so the dry run's backlog line has a number to print.
+          const counted: any = {
+            then: (resolve: (value: any) => any) => resolve({ count: mockJobs.length, error: null }),
+            eq: () => counted,
+            or: () => counted,
+            lt: () => counted,
+          };
+          return { eq: () => ({ or: () => counted }), or: () => counted };
+        }
+        return {
         eq: () => ({
           // The expiry read orders by (posted_at, id) and continues from a cursor, so the chain has to carry
           // order/is/gt as well as limit. One short page ends the read.
@@ -343,7 +354,8 @@ async function runTests() {
             return { ...empty, order: () => empty };
           },
         }),
-      }),
+        };
+      },
       update: () => {
         updateCalled = true;
         return { in: async () => ({ error: null }) };
@@ -364,10 +376,10 @@ async function runTests() {
   // TEST 6: A dry run and a real run select the same rows (main, 19 Dec)
   // ---------------------------------------------------------------------------
   console.log('\n--- TEST 6: A dry run and a live run act on the same rows ---');
-  // The dry run reads up to DRAIN_MAX_ROWS candidates while a live run stops at MAX_EXPIRY_ROWS_PER_RUN, so above the
-  // live bound the dry run's "would expire" number is not something any single run would do. The corpus here is
-  // deliberately larger than the live bound: the acceptance rule is that the ids a live run expires are exactly the ids
-  // the dry run reports for one run, in the same order.
+  // A dry run reads exactly what a live run reads - one run's bound - and counts the rest of the backlog instead of
+  // draining it. The corpus here is deliberately larger than the live bound: the acceptance rule is that the ids a live
+  // run expires are exactly the ids the dry run reports for one run, in the same order, and that the dry run's backlog
+  // is the size of the corpus rather than the number of rows it read.
   {
     const corpus = Array.from({ length: MAX_EXPIRY_ROWS_PER_RUN + 50 }, (_, i) => ({
       id: `bulk-${String(i).padStart(6, '0')}`,
@@ -386,35 +398,48 @@ async function runTests() {
       const updatedIds: string[] = [];
       const client: any = {
         from: () => ({
-          select: () => ({
-            eq: () => ({
-              or: () => {
-                const page: any = {
-                  order: () => page,
-                  is: () => page,
-                  gt: () => page,
-                  or: () => page,
-                  limit: async (n: number) => {
-                    const slice = corpus.slice(cursor, cursor + n);
-                    cursor += slice.length;
-                    return { data: slice, error: null };
-                  },
-                  range: async () => ({ data: [], error: null }),
-                };
-                return page;
-              },
-            }),
-            or: () => ({
-              lt: () => {
-                const empty: any = {
-                  limit: async () => ({ data: [], error: null }),
-                  range: async () => ({ data: [], error: null }),
-                  order: () => empty,
-                };
-                return empty;
-              },
-            }),
-          }),
+          select: (_columns?: string, options?: { count?: string; head?: boolean }) => {
+            if (options?.head) {
+              // A head count answers with a number and no rows, as PostgREST does: the dry run's backlog comes from
+              // here now, so a fake that ignored it would let the drain come back unnoticed.
+              const counted: any = {
+                then: (resolve: (value: any) => any) => resolve({ count: corpus.length, error: null }),
+                eq: () => counted,
+                or: () => counted,
+                lt: () => counted,
+              };
+              return { eq: () => ({ or: () => counted }), or: () => counted };
+            }
+            return {
+              eq: () => ({
+                or: () => {
+                  const page: any = {
+                    order: () => page,
+                    is: () => page,
+                    gt: () => page,
+                    or: () => page,
+                    limit: async (n: number) => {
+                      const slice = corpus.slice(cursor, cursor + n);
+                      cursor += slice.length;
+                      return { data: slice, error: null };
+                    },
+                    range: async () => ({ data: [], error: null }),
+                  };
+                  return page;
+                },
+              }),
+              or: () => ({
+                lt: () => {
+                  const empty: any = {
+                    limit: async () => ({ data: [], error: null }),
+                    range: async () => ({ data: [], error: null }),
+                    order: () => empty,
+                  };
+                  return empty;
+                },
+              }),
+            };
+          },
           update: () => ({
             in: async (_column: string, ids: string[]) => {
               updatedIds.push(...ids);
@@ -458,8 +483,12 @@ async function runTests() {
       `the first-pass set is one run's bound, got ${dryRes.dryRunFirstPass.expireIds.length}`
     );
     assert(
-      dryRes.markedExpired === corpus.length,
-      `the dry run reports the whole backlog (${dryRes.markedExpired} of ${corpus.length})`
+      dryRes.markedExpired === MAX_EXPIRY_ROWS_PER_RUN,
+      `a dry run reports one run's worth, not the whole corpus (${dryRes.markedExpired} of ${corpus.length})`
+    );
+    assert(
+      dryRes.backlogCandidates === corpus.length,
+      `the dry run counts the backlog instead of draining it (${dryRes.backlogCandidates} of ${corpus.length})`
     );
     assert(
       liveRes.markedExpired === MAX_EXPIRY_ROWS_PER_RUN,

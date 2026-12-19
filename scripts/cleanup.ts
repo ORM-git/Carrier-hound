@@ -96,35 +96,6 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
-/**
- * Read every page of a query instead of the first 1,000 rows.
- *
- * Only the dry run uses this, and it exists because the 1,000-row limit made a dry run lie: on 13 Dec 2026 the
- * corpus held 11,073 active jobs past the unseen cutoff, and the capped read would have reported 1,000 - the number
- * the owner would have read before deciding whether to re-enable cleanup. The dry path writes nothing, so draining
- * costs time rather than data.
- */
-export async function drainPages<T>(
-  build: (from: number, to: number) => any,
-  pageSize = 1000,
-  maxRows = DRAIN_MAX_ROWS
-): Promise<{ rows: T[]; error: any; truncated: boolean }> {
-  const rows: T[] = [];
-  let truncated = false;
-  for (let from = 0; from < maxRows; from += pageSize) {
-    const { data, error } = await build(from, from + pageSize - 1);
-    if (error) return { rows, error, truncated: false };
-    const batch = (data ?? []) as T[];
-    rows.push(...batch);
-    if (batch.length < pageSize) return { rows, error: null, truncated: false };
-    // The loop can end because the set ended (short page above) or because the bound was reached. Only the
-    // second is a truncation, and it has to be said out loud: a capped read that reports itself as complete is
-    // the defect this helper exists to prevent.
-    truncated = from + pageSize >= maxRows;
-  }
-  return { rows, error: null, truncated };
-}
-
 /** Where the expiry read stopped: the (posted_at, id) of the last row it examined. */
 export interface ExpiryCursor {
   postedAt: string | null;
@@ -153,9 +124,8 @@ export const EXPIRY_PAGE_SIZE = 1000;
  * back on the next run. Ordering by (posted_at, id) and continuing past the last row makes the window move through
  * the set whatever the exemption decides about each row: a preserved row costs its own slot once, not every run.
  *
- * The bound is in ROWS, not pages, and it is the same bound the rest of cleanup uses: the dry run passes
- * drainMaxRows and the live pass passes MAX_EXPIRY_ROWS_PER_RUN. A read that stops at the bound returns
- * `truncated: true`; only a short page or an error means the set itself ended.
+ * The bound is in ROWS, not pages, and both paths pass the same one: MAX_EXPIRY_ROWS_PER_RUN, one run's budget. A
+ * read that stops at the bound returns `truncated: true`; only a short page or an error means the set itself ended.
  *
  * posted_at can be null (a row can qualify through expires_at or last_seen_at alone) and sorts last, so the null
  * tail continues on id alone rather than on a posted_at comparison that would never be true again.
@@ -188,6 +158,90 @@ export async function readExpiryCandidates(
   // The loop can end because the set ended (handled above) or because the bound was reached. Only the second is a
   // truncation, and it has to be said out loud.
   return { rows, error: null, pagesRead, reachedEnd: false, truncated: true };
+}
+
+/**
+ * The expiry candidate predicate: which active rows a cleanup run considers at all.
+ *
+ * One definition on purpose, and it is the fix for the defect behind the 19 Dec dry-run timeout. The dry run and the
+ * live run each used to build this filter themselves, so a dry run could describe a candidate set the live run would
+ * never read. Both paths call expiryCandidateQuery now, and the dry run's backlog total is countExpiryCandidates - the
+ * same predicate, counted by the database instead of read page by page - so the two numbers cannot drift by
+ * construction.
+ *
+ * `skipUnseenCheck` is part of the window rather than of the caller because it is part of the rule: a dispatched
+ * cleanup has no ingest shards behind it, so its safety check sets it, and the candidate set then rests on expires_at
+ * plus the 45-day rule. That is the shape this actually runs in, and it is why a dry run's total is comparable to a
+ * real run's.
+ */
+export interface ExpiryWindow {
+  nowIso: string;
+  unseenCutoff: string;
+  postedCutoff: string;
+  usablePostedFloor: string;
+  skipUnseenCheck: boolean;
+}
+
+/**
+ * The OR filter the candidate set is built from.
+ *
+ * posted_at only counts inside the usable window. A placeholder date must not enter the candidate set at all, or it
+ * comes back on every run: preserved forever for a live board job, or expired on a date that is not a date for a
+ * direct source.
+ */
+export function expiryCandidateOrFilter(window: ExpiryWindow): string {
+  const postedClause = `and(posted_at.lt.${window.postedCutoff},posted_at.gte.${window.usablePostedFloor})`;
+  return window.skipUnseenCheck
+    ? `expires_at.lt.${window.nowIso},${postedClause}`
+    : `expires_at.lt.${window.nowIso},last_seen_at.lt.${window.unseenCutoff},${postedClause}`;
+}
+
+/** The candidate read, as a query: the live pass and the dry-run count both start here. */
+export function expiryCandidateQuery(
+  supabase: SupabaseClient,
+  window: ExpiryWindow,
+  columns: string,
+  options?: { count?: 'exact' | 'planned' | 'estimated'; head?: boolean }
+) {
+  return supabase.from('jobs').select(columns, options).eq('is_active', true).or(expiryCandidateOrFilter(window));
+}
+
+/**
+ * The backlog as a number, from the same predicate the read uses.
+ *
+ * PostgREST counts it in the database and returns no rows, so a dry run does not page through 300,000 candidates to
+ * learn how many there are. That paging is what timed out at about 189,000 rows on 19 Dec 2026 and took the expiry
+ * and purge stages down with it; the count answers the same question without reading the set.
+ */
+export async function countExpiryCandidates(
+  supabase: SupabaseClient,
+  window: ExpiryWindow
+): Promise<{ count: number | null; error: any }> {
+  const { count, error } = await expiryCandidateQuery(supabase, window, 'id', { count: 'exact', head: true });
+  if (error) return { count: null, error };
+  return { count: typeof count === 'number' ? count : null, error: null };
+}
+
+/** The purge predicate: inactive or expired rows past the retention cutoff. One definition, as above. */
+export const PURGE_CANDIDATE_OR = 'is_active.eq.false,status.eq.expired';
+
+export function purgeCandidateQuery(
+  supabase: SupabaseClient,
+  deleteCutoff: string,
+  columns: string,
+  options?: { count?: 'exact' | 'planned' | 'estimated'; head?: boolean }
+) {
+  return supabase.from('jobs').select(columns, options).or(PURGE_CANDIDATE_OR).lt('last_seen_at', deleteCutoff);
+}
+
+/** The purge backlog as a number, from the same predicate the live purge reads with. */
+export async function countPurgeCandidates(
+  supabase: SupabaseClient,
+  deleteCutoff: string
+): Promise<{ count: number | null; error: any }> {
+  const { count, error } = await purgeCandidateQuery(supabase, deleteCutoff, 'id', { count: 'exact', head: true });
+  if (error) return { count: null, error };
+  return { count: typeof count === 'number' ? count : null, error: null };
 }
 
 /** Which of the three expiry rules a reason string belongs to. */
@@ -231,16 +285,16 @@ export function summariseExpiry(jobs: ReadonlyArray<{ source?: string | null; so
  */
 export const MAX_USABLE_POSTED_DAYS = 1825; // five years: longer than any live posting, far shorter than a placeholder
 
-/** Rows one live cleanup run may expire. Ten pages of a thousand: enough to drain a backlog over a few runs, small
- *  enough that a run stays a run and not a migration. The dry run is not bounded by this, because the number it
- *  reports is what a reader decides on. */
+/** Rows one cleanup run reads, and therefore may expire. Ten pages of a thousand: enough to drain a backlog over a few
+ *  runs, small enough that a run stays a run and not a migration. The dry run reads this same bound, because what it
+ *  reports is what ONE run does; the rest of the backlog is a count (countExpiryCandidates), not rows. */
 export const MAX_EXPIRY_ROWS_PER_RUN = 10_000;
 
-/** Rows one paged read may return before it stops and says so. The dry run reads the whole matching set, so this
- *  bound is above any backlog seen so far and exists only to keep a pathological corpus from being read into
- *  memory in one go. When it is reached the read reports `truncated`, and the dry-run summary prints the bound
- *  instead of letting a capped number read as the whole answer. */
-export const DRAIN_MAX_ROWS = 500_000;
+/** How many preserved rows a cleanup run names in its log. The count is the fact; a 9,000-line list buries it. */
+export const PRESERVED_LIST_LIMIT = 20;
+
+/** Rows one live purge reads and deletes. Small on purpose: a purge is a per-run budget, not a migration. */
+export const PURGE_ROWS_PER_RUN = 1_000;
 
 /** Whether a posted_at is inside the usable window, i.e. is a date we can reason about at all. */
 export function isUsablePostedAt(postedAt: string | null | undefined, floorIso: string): boolean {
@@ -256,16 +310,13 @@ export interface CleanupConfig {
   maxPostedDays?: number; // default: 45 days
   maxUsablePostedDays?: number; // default: 1825 days; a posted_at older than this is ignored rather than aged
   permanentDeleteDays?: number; // default: 14 days
-  /** Row bound for the DRY RUN's paged read. Above it the run reports `truncated` rather than a complete count.
-   *  It never bounds a live run: that has its own budget, MAX_EXPIRY_ROWS_PER_RUN. */
-  drainMaxRows?: number;
   dryRun?: boolean;
   skipUnseenCheck?: boolean; // destructive safety: skips last_seen_at expiration during seed/partial runs
 }
 
 /** A stage that did not do its job. Reported, not swallowed: a cleanup that half-ran used to exit 0. */
 export interface CleanupFailure {
-  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge";
+  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge" | "count-backlog" | "count-purge";
   message: string;
 }
 
@@ -275,10 +326,18 @@ export interface CleanupResult {
   preservedBoardJobs?: number;
   /** Every stage that failed. Empty means the run did all of its work. */
   failures: CleanupFailure[];
-  /** True when a paged read stopped at its row bound, so the counts above are a floor and not the whole set. */
+  /** True when a LIVE read stopped at its per-run bound, so the set it covered is one run's worth, not the corpus. */
   truncated?: boolean;
   /** The bound that was reached, when truncated. */
   truncationBound?: number;
+  /** Dry run only: how many active rows match the expiry rules right now, counted by the database. Null when the
+   *  count failed or was not run. This is a candidate total, not an expiry total. */
+  backlogCandidates?: number | null;
+  /** Dry run only: how many rows are past the purge cutoff right now, counted by the database. */
+  purgeBacklogCandidates?: number | null;
+  /** Dry run only: the ids one run would act on, in the order a run would act on them, and how many candidates that
+   *  run reads. This is the set a live run expires over the same corpus; the acceptance test pins them equal. */
+  dryRunFirstPass?: { candidates: number; expireIds: string[] };
 }
 
 /**
@@ -395,7 +454,6 @@ export async function runJobCleanup(
     permanentDeleteDays = 14,
     dryRun = false,
     skipUnseenCheck = false,
-    drainMaxRows = DRAIN_MAX_ROWS,
   } = config;
 
   const failures: CleanupFailure[] = [];
@@ -423,46 +481,57 @@ export async function runJobCleanup(
   let expiredJobs: any[] | null = null;
   let selectExpiredError: any = null;
 
-  // posted_at only counts inside the usable window. A placeholder date must not enter the candidate set at
-  // all, or it comes back on every run: preserved forever for a live board job, or expired on a date that
-  // is not a date for a direct source.
-  const postedClause = `and(posted_at.lt.${postedCutoff},posted_at.gte.${usablePostedFloor})`;
-  const orFilter = skipUnseenCheck
-    ? `expires_at.lt.${nowIso},${postedClause}`
-    : `expires_at.lt.${nowIso},last_seen_at.lt.${unseenCutoff},${postedClause}`;
+  // The window the rules are evaluated against, and the one predicate both paths read from: the live pass and the
+  // dry run's backlog count call expiryCandidateQuery, so a dry run cannot describe a set a real run would not read.
+  const window: ExpiryWindow = { nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck };
 
   // One order for both paths: (posted_at, id) ascending, nulls last, so the cursor below is a position in a total
   // order rather than an offset into a result set that the update itself keeps changing. The cursor is why the read
   // moves: the open-board exemption preserves about 92% of the candidate set, so an offset read returns to the same
   // preserved rows at the top of the set on every run, while a cursor makes a preserved row cost its slot once.
   //
-  // Both paths are bounded by ROWS, not pages, and a read that stops at its bound says so: the dry run's number is
-  // the one a reader decides on, so it must never look complete when it was cut short (the corpus held 287,753
-  // active rows past the 45-day rule on 15 Dec 2026, which is why a 1,000-row read could never catch up).
+  // Both paths read the SAME number of rows: one run's budget. The dry run used to read up to 500,000 candidates to
+  // describe the whole backlog, and the deep pages were slow enough that one of them hit the database's two-minute
+  // statement timeout at about row 189,000, taking the expiry and purge stages down with it. A dry run has no use for
+  // the rows past the first pass: it acts on none of them. The backlog is a count now (countExpiryCandidates).
   const expirySelect = () =>
-    supabase
-      .from('jobs')
-      .select('id, title, company, source, source_type, last_seen_at, posted_at, expires_at')
-      .eq('is_active', true)
-      .or(orFilter)
+    expiryCandidateQuery(
+      supabase,
+      window,
+      'id, title, company, source, source_type, last_seen_at, posted_at, expires_at'
+    )
       .order('posted_at', { ascending: true, nullsFirst: false })
       .order('id', { ascending: true });
-  const expiryBound = dryRun ? drainMaxRows : MAX_EXPIRY_ROWS_PER_RUN;
+  const expiryBound = MAX_EXPIRY_ROWS_PER_RUN;
   const expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
   const res = { data: expiryDrain.rows, error: expiryDrain.error };
-  // A read that stopped at its bound is not a complete answer. The dry run is the number a reader decides on, so
-  // it says so in the log and carries the flag out; a live run's bound is a per-run budget and says so too.
-  const expiryTruncated = expiryDrain.truncated;
+  // A LIVE read that stopped at its bound covered one run's worth, and says so. The dry run's read stops at the same
+  // bound by design - it is reporting one run - so hitting it is not a truncation there, and the backlog it prints is
+  // an exact count rather than a floor.
+  const expiryTruncated = !dryRun && expiryDrain.truncated;
   if (expiryTruncated) {
     console.warn(
-      `   ⚠️ [Cleanup] Read stopped at the ${expiryBound.toLocaleString()}-row bound; the set may be larger. ` +
-        `The count below is a floor, not the whole backlog.`
+      `   ⚠️ [Cleanup] Read stopped at the ${expiryBound.toLocaleString()}-row bound; this run covered one run's ` +
+        `worth of the set, not all of it.`
     );
   }
   console.log(
     `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
       (expiryDrain.reachedEnd ? ', reached the end of the set' : `, stopped at the ${expiryBound.toLocaleString()}-row bound`)
   );
+
+  // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
+  // returns no rows, so this costs one statement instead of 189 pages of them.
+  let backlogCandidates: number | null = null;
+  if (dryRun) {
+    const counted = await countExpiryCandidates(supabase, window);
+    if (counted.error) {
+      console.error(`❌ [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
+      failures.push({ stage: "count-backlog", message: counted.error.message });
+    } else {
+      backlogCandidates = counted.count;
+    }
+  }
 
   if (res.error && res.error.message.includes('does not exist')) {
     console.warn(`   ⚠️ [Cleanup] Notice: 'is_active' or 'posted_at' column not yet migrated. Falling back to status='active'.`);
@@ -490,8 +559,9 @@ export async function runJobCleanup(
   // What ONE run would actually act on, and what a dry run must therefore report (main, 19 Dec). The dry run reads up
   // to drainMaxRows candidates while a real run stops at MAX_EXPIRY_ROWS_PER_RUN, so below the real bound the two
   // agree and above it the dry run reports a number no single run will ever act on - the reader decides on that number.
-  // The candidate read is ordered (posted_at, id), so the first MAX_EXPIRY_ROWS_PER_RUN candidates here are exactly the
-  // rows a real run would read; the acceptance test pins that the two sets are identical, not merely the same size.
+  // The candidate read is ordered (posted_at, id), and it is now the same read in both paths: the dry run reads
+  // MAX_EXPIRY_ROWS_PER_RUN candidates, exactly the rows a real run reads, so the ids below are that set by
+  // construction. The acceptance test pins that the two sets are identical, not merely the same size.
   const firstPassCandidates = dryRun ? Math.min(expiredJobs?.length ?? 0, MAX_EXPIRY_ROWS_PER_RUN) : 0;
   const firstPassExpireIds: string[] = [];
 
@@ -525,39 +595,55 @@ export async function runJobCleanup(
     }
 
     if (preservedBoardJobs.length > 0) {
-      console.log(`\n🛡️ [Cleanup] Protected ${preservedBoardJobs.length} open board jobs from 45-day posted_at expiration:`);
-      for (const p of preservedBoardJobs) {
+      // The count is the fact; the list is a sample. A first pass of 10,000 candidates is about 92% preserved rows, and
+      // 9,000 lines of them bury the number the reader came for (and overflow a suite runner's output buffer).
+      const shown = preservedBoardJobs.slice(0, PRESERVED_LIST_LIMIT);
+      console.log(
+        `\n🛡️ [Cleanup] Protected ${preservedBoardJobs.length} open board jobs from 45-day posted_at expiration` +
+          (dryRun ? ` (within this run's first ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} candidate(s))` : '') +
+          ':'
+      );
+      for (const p of shown) {
         console.log(`   - [PRESERVED] "${p.title}" at ${p.company} (${p.source}) | posted: ${p.posted_at} | last_seen: ${p.last_seen_at}`);
+      }
+      if (preservedBoardJobs.length > shown.length) {
+        console.log(`   ... and ${preservedBoardJobs.length - shown.length} more preserved row(s), counted but not listed.`);
       }
     }
 
     if (jobsToExpire.length > 0) {
       if (dryRun) {
-        // A dry run is a decision aid, so it reports the whole set by source and rule rather than 1,000 lines of
-        // individual jobs. The active count falls by this much when cleanup is re-enabled, and that fall is the
-        // correct outcome: these are postings the sources have rotated past.
+        // A dry run is a decision aid, so it reports one run's rows by source and rule rather than thousands of lines of
+        // individual jobs.
         const summary = summariseExpiry(jobsToExpire);
         const totals = summary.reduce((acc, row) => ({
           rows: acc.rows + row.rows, unseen: acc.unseen + row.unseen, maxAge: acc.maxAge + row.maxAge, expiresAt: acc.expiresAt + row.expiresAt,
         }), { rows: 0, unseen: 0, maxAge: 0, expiresAt: 0 });
-        // The preserved count is printed beside the expiring one on purpose. A run that keeps 252,730 open board jobs
-        // should say so: on 18 Dec the dry run reported 322,286 expiring and never mentioned the class it was not
-        // protecting, so the number read as "this much is dead" when most of it was alive.
-        console.log(`\n📋 [Cleanup] DRY RUN: would expire ${totals.rows} active jobs across ${summary.length} sources - ${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`);
+        // What a run does, and what it has left to do, are two different numbers and the log says which is which. A run
+        // starts at the head of the queue, so its own number stays about the same until the queue moves; the backlog is
+        // a count of candidates, not of deaths, because whether a candidate is dead is only decided for the rows a run
+        // actually reads.
+        console.log(
+          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (posted_at, id) order, ` +
+            `which is exactly what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows). ` +
+            `${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. ` +
+            `Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`
+        );
+        console.log(
+          backlogCandidates === null
+            ? '   Backlog: not counted - see the count-backlog failure above.'
+            : `   Backlog right now: ${backlogCandidates.toLocaleString()} candidate row(s) match the expiry rules (exact count, the same predicate this read uses).`
+        );
+        console.log(
+          '   That backlog is candidates, not expiries: a candidate is judged only when a run reads it, and a run starts at the head of the queue. ' +
+            `So "a run takes about ${firstPassExpireIds.length}" stays about right until the queue moves, and the backlog shrinks by roughly that much per run.`
+        );
         console.log(`   ${'source'.padEnd(28)} ${'rows'.padStart(7)} ${'unseen'.padStart(8)} ${'max-age'.padStart(8)} ${'expires'.padStart(8)}`);
         for (const row of summary.slice(0, 40)) {
           console.log(`   ${row.source.slice(0, 28).padEnd(28)} ${String(row.rows).padStart(7)} ${String(row.unseen).padStart(8)} ${String(row.maxAge).padStart(8)} ${String(row.expiresAt).padStart(8)}`);
         }
         if (summary.length > 40) console.log(`   ... ${summary.length - 40} more sources`);
-        console.log('   The active count falls by this much when cleanup is re-enabled. These are postings the sources have rotated past; expiring them is correct, not a regression.');
-        // The number a reader decides on has to be the number a run would produce. Above the real run's bound the two
-        // are different questions, and saying so is the whole point of this line: "would expire 40,000" over a
-        // 10,000-row per-run bound reads as one night's work and is not.
-        console.log(
-          `   One run would act on ${firstPassExpireIds.length} of them: the first ${firstPassCandidates.toLocaleString()} candidate(s) in (posted_at, id) order, ` +
-            `which is what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows, this dry run read up to ${expiryBound.toLocaleString()}).` +
-            (expiryTruncated ? ' The backlog above is a floor, not the whole set.' : ''),
-        );
+        console.log('   The table is one run\'s rows, not the backlog: it is what the first pass would deactivate. These are postings the sources have rotated past; expiring them is correct, not a regression.');
       } else {
         console.log(`\n📋 [Cleanup] Listing ${jobsToExpire.length} active jobs to be deactivated/expired:`);
         for (const j of jobsToExpire) {
@@ -599,43 +685,55 @@ export async function runJobCleanup(
   // Find inactive jobs eligible for permanent deletion
   let purgeJobs: any[] | null = null;
   let selectPurgeError: any = null;
+  let purgeBacklog: number | null = null;
 
-  // Ordered for the same reason as the expiry read: the dry run pages this one, and a page boundary over an
-  // unordered result is not a page boundary.
+  // One definition of the purge candidate set, as for expiry: the live read and the dry-run count both use it.
   const purgeSelect = () =>
-    supabase
-      .from('jobs')
-      .select('id, title, company, source, last_seen_at, status')
-      .or(`is_active.eq.false,status.eq.expired`)
-      .lt('last_seen_at', deleteCutoff)
-      .order('id', { ascending: true });
-  const purgeDrain = dryRun
-    ? await drainPages<any>((from, to) => purgeSelect().range(from, to), 1000, drainMaxRows)
-    : null;
-  const purgeRes = purgeDrain
-    ? { data: purgeDrain.rows, error: purgeDrain.error }
-    : await purgeSelect().limit(1000);
-  if (purgeDrain?.truncated) {
-    console.warn(`   ⚠️ [Cleanup] Purge read stopped at the ${drainMaxRows.toLocaleString()}-row bound; the set may be larger.`);
-  }
+    purgeCandidateQuery(supabase, deleteCutoff, 'id, title, company, source, last_seen_at, status').order('id', {
+      ascending: true,
+    });
 
-  if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
-    const fallbackPurge = await supabase
-      .from('jobs')
-      .select('id, title, company, source, last_seen_at, status')
-      .eq('status', 'expired')
-      .lt('last_seen_at', deleteCutoff)
-      .limit(1000);
-    purgeJobs = fallbackPurge.data;
-    selectPurgeError = fallbackPurge.error;
+  if (dryRun) {
+    // The purge backlog is a count for the same reason the expiry backlog is. This read timed out at the same
+    // ~189,000-row mark as the expiry read, and a dry run has no use for the rows themselves: it deletes nothing.
+    const counted = await countPurgeCandidates(supabase, deleteCutoff);
+    if (counted.error) {
+      console.error(`❌ [Cleanup] Failed to count the purge backlog:`, counted.error.message);
+      failures.push({ stage: "count-purge", message: counted.error.message });
+    } else {
+      purgeBacklog = counted.count;
+    }
   } else {
-    purgeJobs = purgeRes.data;
-    selectPurgeError = purgeRes.error;
+    const purgeRes = await purgeSelect().limit(PURGE_ROWS_PER_RUN);
+    if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
+      const fallbackPurge = await supabase
+        .from('jobs')
+        .select('id, title, company, source, last_seen_at, status')
+        .eq('status', 'expired')
+        .lt('last_seen_at', deleteCutoff)
+        .limit(PURGE_ROWS_PER_RUN);
+      purgeJobs = fallbackPurge.data;
+      selectPurgeError = fallbackPurge.error;
+    } else {
+      purgeJobs = purgeRes.data;
+      selectPurgeError = purgeRes.error;
+    }
   }
 
   if (selectPurgeError) {
     console.error(`❌ [Cleanup] Failed to query purge candidates:`, selectPurgeError.message);
     failures.push({ stage: "select-purge", message: selectPurgeError.message });
+  } else if (dryRun) {
+    if (purgeBacklog === null) {
+      console.log(`   [DRY RUN] Purge backlog not counted - see the count-purge failure above.`);
+    } else {
+      // Same distinction as the expiry number: what the backlog holds, and what one run takes from it.
+      permanentlyDeleted = purgeBacklog;
+      console.log(
+        `\n🗑️ [Cleanup] DRY RUN: ${purgeBacklog.toLocaleString()} inactive/expired job(s) are past the ${permanentDeleteDays}-day purge cutoff right now (exact count). ` +
+          `A live run purges the first ${PURGE_ROWS_PER_RUN.toLocaleString()} it reads, so a run takes about ${Math.min(purgeBacklog, PURGE_ROWS_PER_RUN).toLocaleString()} until the backlog clears.`
+      );
+    }
   } else if (purgeJobs && purgeJobs.length > 0) {
     permanentlyDeleted = purgeJobs.length;
     console.log(`\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d):`);
@@ -643,7 +741,7 @@ export async function runJobCleanup(
       console.log(`   - [PURGE] "${p.title || p.id}" at ${p.company || 'Unknown'} (${p.source || 'N/A'}) | status: ${p.status} | last_seen: ${p.last_seen_at}`);
     }
 
-    if (!dryRun) {
+    {
       const idsToPurge = purgeJobs.map((j) => j.id);
       const chunkSize = 200;
       for (let i = 0; i < idsToPurge.length; i += chunkSize) {
@@ -655,8 +753,6 @@ export async function runJobCleanup(
         }
       }
       console.log(`   🗑️ Permanently deleted ${permanentlyDeleted} expired records.`);
-    } else {
-      console.log(`   [DRY RUN] Would permanently delete ${permanentlyDeleted} records.`);
     }
   } else {
     console.log(`   ✨ No old inactive jobs need permanent purging.`);
@@ -668,6 +764,7 @@ export async function runJobCleanup(
     preservedBoardJobs: preservedBoardJobs.length,
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
+    ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares
     // these ids with the ids a real run expires over the same corpus; they must be identical, not just equal in count.
     ...(dryRun ? { dryRunFirstPass: { candidates: firstPassCandidates, expireIds: firstPassExpireIds } } : {}),
