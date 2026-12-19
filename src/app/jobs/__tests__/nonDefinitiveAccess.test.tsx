@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 // A billing answer that has not landed is not "Free" and it is not "Pro" either. Two rules hold while the
 // read is non-definitive (owner decision, 14 Dec):
-//   1. The plan-gated slots are SILENT: no salary or location value, and no locked placeholder either - a
-//      lock that unlocks is its own flash of a wrong claim.
+//   1. The plan-gated slots are SILENT ABOUT VALUES: no salary or location value may appear while the plan is
+//      unread. The blurred placeholder is now drawn in that window (owner, 19 Dec, via main: a blank place and a
+//      blank pay cell read as "this posting states neither", so they are blurred the way the company name already
+//      is). That supersedes the 14 Dec reading of the same rule, which kept the slots empty because "a lock that
+//      unlocks is its own flash of a wrong claim": the flash is accepted now, because it is bounded by the billing
+//      call and it tells the truth about what is being withheld. jobsPlanUnknown's "resolves Pro" cell is the
+//      proof it is bounded.
 //   2. Apply stays visible, enabled and pointed at the employer in every plan state, unknown included. A
 //      reader whose plan is unread must never lose the primary action, and must never be sent to the paywall
 //      for it. Hiding Apply is a worse outcome than the flash the silent state prevents.
@@ -34,7 +39,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("a non-definitive billing read is not Free on /jobs", () => {
-  it("the feed's plan-gated slots are silent: no value and no locked placeholder", async () => {
+  it("the feed's plan-gated slots hold no value and draw the blurred placeholder", async () => {
     h.isPro = false;
     h.proDefinitive = false;
     window.history.replaceState(null, "", "/jobs");
@@ -42,8 +47,11 @@ describe("a non-definitive billing read is not Free on /jobs", () => {
     await flush();
 
     expect(screen.getAllByRole("heading", { name: "Fixture Analyst 1" }).length).toBeGreaterThan(0);
-    expect(screen.queryAllByLabelText("Salary locked")).toHaveLength(0);
-    expect(screen.queryAllByLabelText("Location locked")).toHaveLength(0);
+    // 19 Dec (owner, via main): the place and the pay blur in that window instead of going blank - one card, drawn
+    // in the laptop and the phone layout.
+    expect(screen.queryAllByLabelText("Salary locked")).toHaveLength(2);
+    expect(screen.queryAllByLabelText("Location locked")).toHaveLength(2);
+    // The leak detector, unchanged: no value may reach the page while the plan is unread.
     expect(screen.queryAllByText("₹12L - ₹18L")).toHaveLength(0);
   });
 

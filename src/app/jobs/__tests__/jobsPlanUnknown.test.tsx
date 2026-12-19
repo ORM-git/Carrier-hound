@@ -1,8 +1,14 @@
 // @vitest-environment jsdom
 // 14 Dec: while the billing answer was unknown the feed rendered the Pro shape (proFieldsVisible = isPro || !isProDefinitive),
-// so a Free reader saw Pro furniture. Unknown must be silent: no Pro value and no locked placeholder in that window, and
-// the real state once the answer lands. The read is held pending by never answering definitively, which is the same
-// state a slow billing call leaves the page in.
+// so a Free reader saw Pro furniture. Unknown must be silent: no Pro value in that window, and the real state once the
+// answer lands. The read is held pending by never answering definitively, which is the same state a slow billing call
+// leaves the page in.
+//
+// 19 Dec (owner, via main): the silence half of that rule is superseded. The reason it existed was a FREE reader seeing
+// Pro furniture, not a Pro reader seeing a flash, and the silence never protected a value - no value is on the page in
+// that window either way. So the fact slots now draw the same blurred placeholders a masked card draws, while the plan
+// is unread, exactly as the company name already did. The leak half is untouched: no value may appear before the
+// billing answer lands, and every case below still asserts that.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -38,8 +44,8 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
-describe("unknown plan renders neither the Pro value nor a lock", () => {
-  it("held pending: no salary value and no locked placeholder on the cards", async () => {
+describe("unknown plan renders no Pro value, and the fact slots blur", () => {
+  it("held pending: no salary value, and the place and pay slots carry the blurred placeholder", async () => {
     h.isPro = false;
     h.proDefinitive = false; // the billing read never answers definitively
     render(<JobsPage />);
@@ -47,9 +53,12 @@ describe("unknown plan renders neither the Pro value nor a lock", () => {
     await settle();
 
     expect(screen.getAllByRole("heading", { name: /Fixture Analyst 1/ }).length).toBeGreaterThan(0);
+    // The leak detector, unchanged: no value may reach the page while the plan is unread.
     expect(salaryValues()).toBe(0);
-    expect(lockedSalary()).toBe(0);
-    expect(lockedLocation()).toBe(0);
+    // 19 Dec (owner, via main): the place and the pay draw the blurred placeholder in that window now, the same
+    // treatment the company name already gets - two cards, each drawn in the laptop and the phone layout.
+    expect(lockedSalary()).toBe(4);
+    expect(lockedLocation()).toBe(4);
   }, 20000);
 
   it("held pending: Pro-only filter chips are silent, not locked", async () => {
@@ -81,6 +90,8 @@ describe("unknown plan renders neither the Pro value nor a lock", () => {
     expect(screen.queryByLabelText("Company filter: Pro feature")).toBeTruthy();
   }, 20000);
 
+  // This cell is what proves the blur is bounded: the moment the plan resolves to Pro the real place and pay render and
+  // nothing stays locked, so the unknown-plan placeholders cannot strand a paying reader behind a blur.
   it("resolves Pro: the real value appears and nothing is locked", async () => {
     h.isPro = true;
     h.proDefinitive = true;
