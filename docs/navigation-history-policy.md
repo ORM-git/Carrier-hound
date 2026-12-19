@@ -97,9 +97,31 @@ Audit baseline: `origin/main` (`539c1c8b`). Sites corrected in this PR: **0** (a
 | `src/app/start/page.tsx` | 137 | The status read failed and the destination is Jobs -> the feed, whose own gate decides, because the chooser is not shown on the Jobs path (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
 | `src/app/start/page.tsx` | 146 | Interrupted deletion -> the settings state that explains it | `router.replace("/settings?tab=privacy&state=deletion_pending")` | `replace` | Compliant |
 | `src/app/start/page.tsx` | 152 | Signup already finished -> the feed | `router.replace("/jobs")` | `replace` | Compliant |
-| `src/app/start/page.tsx` | 185 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(`/onboarding?next=${...}`)` | `replace` | Compliant |
-| `src/app/start/page.tsx` | 197 | Signup started, not yet paid, just signed up -> pricing, carrying the onboarding destination | `router.replace(`/pricing?next=${...}`)` | `replace` | Compliant |
+| `src/app/start/page.tsx` | 218 | Signup started and already paid -> onboarding, carrying the reader's own destination | `router.replace(withOnboardingStep(returnTo))` | `replace` | Compliant (destination composed by `src/lib/navigation/nextChain.ts`, pinned below) |
+| `src/app/start/page.tsx` | 230 | Signup started, not yet paid, just signed up -> pricing, carrying the onboarding destination | `router.replace(signupFunnelHref(returnTo))` | `replace` | Compliant (destination composed by `src/lib/navigation/nextChain.ts`, pinned below) |
 | `src/app/start/page.tsx` | 206 | Signed-in reader whose funnel is settled and whose destination is Jobs -> the feed, without the sign-up / view-demo chooser (owner, 18 Dec 2026) | `router.replace(returnTo)` | `replace` | Compliant (carries the destination) |
+
+On 19 Dec 2026 the two funnel navigations above stopped composing their destination inline. Each hop used to wrap the
+previous one by hand, so a destination that already carried the step was wrapped again and the chain grew a level per
+pass (owner, live walk on a brand-new account:
+`/pricing?next=%2Fonboarding%3Fnext%3D%252Fonboarding%253Fnext%3D%25252Fjobs`). They now call
+`withOnboardingStep` and `signupFunnelHref` from `src/lib/navigation/nextChain.ts`, which compose the same chain once.
+The two call sites are still reviewed as two navigation sites - the scanner follows the pass-through `go()` helper - but
+a helper call is where a destination could hide, so the helper file is pinned as well:
+
+### 2C. Navigation helpers the allowlist delegates to
+
+| File | Function | Destination it produces, in order | Pinned by |
+| :--- | :--- | :--- | :--- |
+| `src/lib/navigation/nextChain.ts` | `withOnboardingStep(destination)` | `/onboarding?next=<destination>`, unless the destination already starts with `/onboarding` | `NAVIGATION_HELPER_POLICY` |
+| `src/lib/navigation/nextChain.ts` | `withPricingStep(destination)` | `/pricing?next=<destination>`, unless the destination already starts with `/pricing` | `NAVIGATION_HELPER_POLICY` |
+| `src/lib/navigation/nextChain.ts` | `signupFunnelHref(destination)` | payment outside, onboarding inside, then the destination - `withPricingStep(withOnboardingStep(destination))` | `NAVIGATION_HELPER_POLICY` |
+
+The order is the part that matters: swapping the two calls in `signupFunnelHref` still compiles, still returns a
+plausible URL, and sends a paying reader to onboarding before payment. A set of snippets would accept that swap, so each
+function's body is checked as a sequence, and the idempotence guard (`pathOf(safe) === "/onboarding"`) has to come
+before the wrap that adds the step. Adding a fourth return path to the funnel is now an edit to a file the policy
+inspects, rather than a change no call site would show.
 
 Three navigations left this file on 18 Dec 2026, and the count above went down with them rather than the guard being
 loosened. The deadline's fallback and the loop guard's login door no longer navigate at all: the page renders a screen
