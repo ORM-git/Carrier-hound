@@ -117,22 +117,34 @@ describe("Pro: listing card and Overview show the same logo", () => {
 });
 
 describe("locked viewers", () => {
-  it("Free: the paywall replaces the detail, and the card that is still theirs carries no employer image", async () => {
-    // Re-pointed 15 Dec. The subject is unchanged - a locked viewer never sees the employer's identity - but the
-    // detail page is no longer theirs to stand on (owner, 15 Dec: it must not render for a Free reader at all), so
-    // the assertion moves to the two surfaces that do exist: the paywall in the detail's place, and the feed card.
+  it("Free: the address-named job opens as a locked shell whose logo slot carries no employer image", async () => {
+    // Owner, 19 Dec 2026, approved via main at 11:51 ("back to jobs wala ko fix kardo"): a job the address names opens
+    // for a reader without Pro as a locked shell instead of bouncing them at Pricing. The subject is unchanged - a
+    // locked viewer never sees the employer's identity - so the assertion moves from "the detail is absent" to "the
+    // detail is present and masked", and it is recorded across the whole mount rather than at the end: a logo that
+    // flashes and is replaced is still a logo the reader saw.
     h.user = { id: "fx-free", email: "free@example.invalid" };
     h.isPro = false;
     const a = fixtureJob(1, { title: "Fixture Locked Parity", logoUrl: null, companyDomain: null });
     h.transport = async () => page([a], false, 1);
     h.byId = async () => bareDetail(a);
+    const images: string[] = [];
+    const record = () => {
+      const src = document.querySelector('[data-testid="overview-logo-row"] img')?.getAttribute("src");
+      if (src && !images.includes(src)) images.push(src);
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
     await mount("/jobs?jobId=fx-1");
     await flush();
-    expect(screen.queryByTestId("overview-logo-row")).toBeNull();
-    // Owner, 17 Dec 2026: the detail is replaced by the pricing page, not by a paywall drawn in the feed's place.
-    await waitFor(() =>
-      expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/)),
-    );
+    await waitFor(() => expect(overviewRow()).toBeTruthy());
+    record();
+    observer.disconnect();
+
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=/));
+    expect(within(overviewRow()).getAllByTestId("company-logo-locked").length).toBeGreaterThan(0);
+    expect(within(overviewRow()).queryByRole("img")).toBeNull();
+    expect(images).toEqual([]);
     expect(screen.queryByTestId("job-tap-upgrade-screen")).toBeNull();
 
     // The card that is still theirs carries the neutral silhouette too.
