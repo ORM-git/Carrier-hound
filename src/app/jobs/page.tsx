@@ -146,6 +146,7 @@ import {
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
   demoCategoryHref,
+  demoEntryHref,
   demoExitHref,
   demoFlagsFor,
   demoReturnHref,
@@ -5136,7 +5137,11 @@ function JobsPageInner() {
             demo && !user ? (
               <button
                 type="button"
-                onClick={() => router.push(`/signup?next=${encodeURIComponent("/jobs")}`)}
+                // Owner, 19 Dec 2026: "view job ke baad sign up ke baad catagory choose then view demo me 5 then
+                // payment then onboarding". A guest who opens the demo anyway signs up first and is handed back to the
+                // funnel's own entry - the category chooser - instead of to /jobs, which skipped both the category and
+                // the demo and dropped them straight on the feed.
+                onClick={() => router.push(`/signup?next=${encodeURIComponent(demoEntryHref())}`)}
                 data-testid="demo-tour-signin-note"
                 className="font-semibold text-blue-600 hover:text-blue-700 underline underline-offset-2 cursor-pointer"
               >

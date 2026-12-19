@@ -312,6 +312,25 @@ describe("the controls around the tour", () => {
     expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
+  it("hands a guest who finished the tour to sign-up, carrying the demo's entry rather than /jobs", { timeout: 25000 }, async () => {
+    // Owner, 19 Dec 2026: "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment then
+    // onboarding". The guest's last step carries a sign-in line; it used to send them to /jobs, which skipped the
+    // category and the demo. It now carries the funnel's own marked entry.
+    render(<JobsPage />);
+    await pickCategory();
+    await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    for (let step = 0; step < 8; step += 1) {
+      const next = screen.queryByRole("button", { name: /^Next\b/i });
+      if (!next) break;
+      fireEvent.click(next);
+      await flush();
+    }
+    const note = await screen.findByTestId("demo-tour-signin-note", {}, { timeout: 6000 });
+    fireEvent.click(note);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
+  });
+
   it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
     // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
     // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),
