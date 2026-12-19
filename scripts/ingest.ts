@@ -1410,6 +1410,7 @@ export function recordInsertFailure(
     return;
   }
   stats.failed++;
+  stats.failedStatements = (stats.failedStatements || 0) + 1;
   console.warn(`   ⚠️ [Write Error] ${stats.sourceName}: insert of ${item.source_job_id} failed: ${err?.message}`);
 }
 
@@ -1485,9 +1486,13 @@ export function writeErrorBudget(rowsInSource: number): number {
  * detection existed, when those same rows were full-row updates.
  */
 export function rowsInSourceForBudget(
-  stats: Pick<SourceStats, 'inserted' | 'updated' | 'skipped' | 'failed'> & { unchanged?: number }
+  stats: Pick<SourceStats, 'inserted' | 'updated' | 'skipped' | 'failed'> & { unchanged?: number; failedUnchanged?: number }
 ): number {
-  return stats.inserted + stats.updated + (stats.unchanged || 0) + stats.skipped + stats.failed;
+  // Each row once. A row that failed its heartbeat is already inside `unchanged`, and adding it again grows the
+  // budget by exactly the failure volume: at 5,000 unchanged rows failing every chunk, the doubled count gives a
+  // budget of 100 against 100 failed statements, and total failure reads as exactly tolerated.
+  const failedRowsNotElsewhere = Math.max(0, stats.failed - (stats.failedUnchanged || 0));
+  return stats.inserted + stats.updated + (stats.unchanged || 0) + stats.skipped + failedRowsNotElsewhere;
 }
 
 /**
@@ -1537,6 +1542,39 @@ const isStatementTimeout = (e: any): boolean =>
   e?.code === "57014" || String(e?.code) === "57014" ||
   (typeof e?.message === "string" &&
     (e.message.includes("57014") || e.message.toLowerCase().includes("statement timeout")));
+
+/**
+ * A row lock another writer held. PostgREST's roles carry lock_timeout=5s, so a contended write comes back as
+ * 55P03 "canceling statement due to lock timeout". 55P03 is not 57014, which is why the heartbeat and insert
+ * paths never retried it, and why the update path retried it 500ms later - inside the same hold.
+ */
+const isLockTimeout = (e: any): boolean =>
+  e?.code === "55P03" || String(e?.code) === "55P03" ||
+  (typeof e?.message === "string" && e.message.toLowerCase().includes("lock timeout"));
+
+/**
+ * The retryable write errors. A slow statement and a row another writer held are both contention, and neither is
+ * evidence about the source's data - which is the only thing a source's write-error budget is there to catch.
+ */
+const isRetryableWriteError = (e: any): boolean => isStatementTimeout(e) || isLockTimeout(e);
+
+/**
+ * How long to wait before retrying a lock timeout. The statement already waited the role's lock_timeout (5s)
+ * before it failed, so a 500ms retry lands inside the same hold; this waits past the window instead.
+ * Mutable so a test can drive the retry without spending the wait.
+ */
+export const lockRetry = { delayMs: 6000 };
+
+/** Delay before retrying `error` on `attempt`: the statement-timeout ladder, or past the lock window. */
+const retryDelayFor = (error: any, attempt: number, retryDelayMs: number): number =>
+  isLockTimeout(error) ? lockRetry.delayMs : retryDelayMs * (attempt + 1);
+
+/**
+ * How many attempts a retryable error gets. A statement timeout's ladder is cheap; a lock timeout's wait is six
+ * seconds, so it gets one retry past the window and no more - a second failure is counted, and the statement-based
+ * budget absorbs a single failed chunk rather than the shard paying minutes of sleeping for it.
+ */
+const maxAttemptsFor = (error: any): number => (isLockTimeout(error) ? 2 : HEARTBEAT_MAX_ATTEMPTS);
 
 /** Per-run heartbeat retry budget, shared across sources: a bad minute of IO must not become a long shard. */
 export const heartbeatRetryBudget = { remaining: HEARTBEAT_MAX_RETRIES_PER_RUN };
@@ -1689,21 +1727,27 @@ export async function touchUnchangedLastSeen(
     const chunk = ids.slice(i, i + chunkSize);
     const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
     let { error } = await doTouch();
-    // Only a statement timeout is retried, and only inside the ladder and the run's budget: a heartbeat that is
-    // slow is not a heartbeat that failed, and a non-timeout error will not improve by being sent again.
-    for (let attempt = 0; error && isStatementTimeout(error) && attempt < HEARTBEAT_MAX_ATTEMPTS - 1; attempt++) {
+    // A slow statement and a row another writer held are both retried, inside the ladder and the run's budget:
+    // a heartbeat that is slow is not a heartbeat that failed, and neither is one that lost a lock race.
+    let attempts = 1;
+    for (let attempt = 0; error && isRetryableWriteError(error) && attempt < maxAttemptsFor(error) - 1; attempt++) {
       if (heartbeatRetryBudget.remaining <= 0) {
         console.warn(`   \u26a0\ufe0f [Heartbeat Retry Cap] ${sourceName}: per-run heartbeat retry budget spent; `
           + `${chunk.length} row(s) were not heartbeaten and were not retried again.`);
         break;
       }
       heartbeatRetryBudget.remaining--;
-      await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+      await new Promise((r) => setTimeout(r, retryDelayFor(error, attempt, retryDelayMs)));
       ({ error } = await doTouch());
+      attempts++;
     }
     if (error) {
+      // The rows are counted as un-heartbeaten, but the budget is judged on statements: one contended chunk is one
+      // failure, not fifty. Charging the rows is what turned a lock race into a failed shard.
       stats.failed += chunk.length;
-      if (!firstError) firstError = error.message || String(error);
+      stats.failedUnchanged = (stats.failedUnchanged || 0) + chunk.length;
+      stats.failedStatements = (stats.failedStatements || 0) + 1;
+      if (!firstError) firstError = `${error.message || String(error)} (after ${attempts} attempt(s))`;
     } else {
       stats.unchangedTouched = (stats.unchangedTouched || 0) + chunk.length;
     }
@@ -1786,8 +1830,8 @@ export async function insertNewJobs(
           // times out is counted, so one transient statement can spend N rows of a budget sized at 1 percent
           // (50 for a 5,000-row source) and fail the shard the budget exists to protect. If the retry times
           // out too, the fallback is doing exactly what it is for: isolating the rows that really are bad.
-          if (insErr && isStatementTimeout(insErr)) {
-            await new Promise((r) => setTimeout(r, retryDelayMs));
+          if (insErr && isRetryableWriteError(insErr)) {
+            await new Promise((r) => setTimeout(r, retryDelayFor(insErr, 0, retryDelayMs)));
             ({ data: insertedRows, error: insErr } = await doInsert());
           }
 
@@ -1930,7 +1974,9 @@ export async function updateExistingJobs(
 
         let { error: updErr, data: updData } = await doUpdate();
         if (updErr) {
-          await new Promise((r) => setTimeout(r, retryDelayMs));
+          // The retry waits past the error it is retrying: a lock timeout means another writer held the row for
+          // the role's whole 5s lock window, so 500ms later is inside the same hold.
+          await new Promise((r) => setTimeout(r, retryDelayFor(updErr, 0, retryDelayMs)));
           ({ error: updErr, data: updData } = await doUpdate());
         }
 
@@ -1979,6 +2025,7 @@ export async function updateExistingJobs(
           }
         } else {
           stats.failed++;
+          stats.failedStatements = (stats.failedStatements || 0) + 1;
           if (!firstError) firstError = updErr.message || String(updErr);
         }
       })
@@ -2198,8 +2245,11 @@ export async function recordIngestRun(
       },
       status: opts.forcedStatus
         ? 'failed'
+        // A crossed write-error budget fails the shard (shouldFailShard) and the process exits non-zero, so the row
+        // says failed. It used to say warning whenever the run had inserted anything first, which left a status
+        // column that disagreed with the job's own exit code.
         : summary.writeErrorBudgetExceeded
-          ? (summary.totalInserted > 0 ? 'warning' : 'failed')
+          ? 'failed'
           : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 || schemaDetectionError
             || degradedFeatures.size > 0
             ? 'warning'
@@ -3099,7 +3149,7 @@ async function main() {
                   source.name
                 );
                 if (touchError) {
-                  console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed after retry: ${touchError}`);
+                  console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed: ${touchError}`);
                 }
               }
                 // A row whose ONLY new content is a posting body is still classified unchanged: the body
@@ -3257,15 +3307,18 @@ async function main() {
     // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
     const rowsInSource = rowsInSourceForBudget(stats);
     const sourceBudget = writeErrorBudget(rowsInSource);
-    if (stats.failed > sourceBudget) {
+    // Judged on failed statements, not on the rows a failed statement carried: one contended 50-id heartbeat chunk
+    // is one failure, and charging its fifty rows is what turned a lock race into a failed shard.
+    const failedStatements = stats.failedStatements ?? stats.failed;
+    if (failedStatements > sourceBudget) {
       summary.writeErrorBudgetExceeded = true;
       console.warn(
-        `   ⚠️ [Write Error Budget] ${source.name}: ${stats.failed} failed write(s) exceeds the budget of ${sourceBudget} for ${rowsInSource} rows; the shard will exit non-zero and expiry stays vetoed.`
+        `   ⚠️ [Write Error Budget] ${source.name}: ${failedStatements} failed write statement(s) (${stats.failed} row(s)) exceeds the budget of ${sourceBudget} for ${rowsInSource} rows; the shard will exit non-zero and expiry stays vetoed.`
       );
     } else if (stats.failed > 0) {
       summary.toleratedWriteErrors = (summary.toleratedWriteErrors || 0) + stats.failed;
       console.warn(
-        `   ⚠️ [Write Error Tolerated] ${source.name}: ${stats.failed} failed write(s) inside the budget of ${sourceBudget} for ${rowsInSource} rows; the source kept ingesting.`
+        `   ⚠️ [Write Error Tolerated] ${source.name}: ${failedStatements} failed write statement(s) (${stats.failed} row(s)) inside the budget of ${sourceBudget} for ${rowsInSource} rows; the source kept ingesting.`
       );
     }
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);

@@ -16,6 +16,7 @@ import {
   upsertLegacyTypedJobs,
   heartbeatRetryBudget,
   resetHeartbeatRetryBudget,
+  lockRetry,
   rowsInSourceForBudget,
   writeErrorBudget,
   shouldFailShard,
@@ -99,7 +100,10 @@ function fakeClient(
             if (touchFailuresLeft > 0) {
               touchFailuresLeft--;
               const code = opts.failCode || '57014';
-              return { error: { code, message: code === '57014' ? 'canceling statement due to statement timeout' : 'duplicate key value violates unique constraint' } };
+              const message = code === '57014' ? 'canceling statement due to statement timeout'
+                : code === '55P03' ? 'canceling statement due to lock timeout'
+                  : 'duplicate key value violates unique constraint';
+              return { error: { code, message } };
             }
             return { error: null };
           },
@@ -400,6 +404,8 @@ async function main() {
   const brokenErr = await touchUnchangedLastSeen(broken.client, ids, brokenStats, 0);
   check('a heartbeat that stays timed out is retried within the ladder, then counted as failed writes',
     brokenErr !== null && broken.log.batchedTouches.length === 9 && brokenStats.failed === 120, { brokenErr, touches: broken.log.batchedTouches.length, brokenStats });
+  check('and as three failed statements, not 120: the budget is judged on statements',
+    brokenStats.failedStatements === 3, brokenStats);
 
   // A transient statement timeout on the heartbeat must not fail a shard: 50 rows of budget per failed chunk
   // exceeds max(1, floor(rows * 0.01)) for any source under 5,000 rows, so a single timeout that is not retried
@@ -424,6 +430,27 @@ async function main() {
   check('a non-timeout heartbeat error is not retried',
     other.log.batchedTouches.length === 3 && otherStats.failed === 120,
     { touches: other.log.batchedTouches.length, otherStats });
+
+  // A lock timeout is 55P03, not 57014. PostgREST's roles carry lock_timeout=5s, so this is the error a shard
+  // actually meets when another writer holds a row - and before this, the heartbeat path never retried it.
+  const lockSaved = lockRetry.delayMs;
+  lockRetry.delayMs = 0;  // the wait is the behaviour; the test does not spend it
+  const locked = fakeClient(rows, { touchFails: 1, failCode: '55P03' });
+  const lockedStats = stats();
+  const lockedErr = await touchUnchangedLastSeen(locked.client, ids, lockedStats, 0, undefined, 'locked');
+  check('one lock timeout on a heartbeat is retried and does not fail the source',
+    lockedErr === null && lockedStats.failed === 0 && lockedStats.unchangedTouched === 120,
+    { lockedErr, touches: locked.log.batchedTouches.length, lockedStats });
+
+  const lockDead = fakeClient(rows, { touchFails: true, failCode: '55P03' });
+  const lockDeadStats = stats();
+  const lockDeadErr = await touchUnchangedLastSeen(lockDead.client, ids, lockDeadStats, 0, undefined, 'lockdead');
+  check('a lock timeout that keeps happening gets one retry, then three failed statements, and the message says how many attempts ran',
+    lockDeadErr !== null && lockDeadStats.failed === 120 && lockDeadStats.failedStatements === 3
+      && lockDead.log.batchedTouches.length === 6
+      && /after 2 attempt\(s\)/.test(lockDeadErr),
+    { lockDeadErr, touches: lockDead.log.batchedTouches.length, lockDeadStats });
+  lockRetry.delayMs = lockSaved;
 
   const capped = fakeClient(rows, { touchFails: Infinity, failCode: '57014' });
   const cappedStats = stats();
@@ -507,10 +534,13 @@ async function main() {
   // shouldFailShard. The tolerance exists so one transient timeout cannot cost a shard its whole ingest.
   // It must not extend to a failure that keeps happening, and it must not survive the row count losing
   // the unchanged rows: this section asserts both sides, so a regression in either direction is red.
-  const budgetVerdict = (s: { inserted: number; updated: number; skipped: number; failed: number; unchanged?: number }) => {
+  // The budget is judged on failed STATEMENTS, not on the rows a failed statement carried. One contended 50-id
+  // heartbeat chunk is one failure; charging its fifty rows read a lock race as fifty bad rows and failed the shard.
+  const budgetVerdict = (s: { inserted: number; updated: number; skipped: number; failed: number; failedStatements?: number; failedUnchanged?: number; unchanged?: number }) => {
     const rows = rowsInSourceForBudget(s);
     const budget = writeErrorBudget(rows);
-    return { rows, budget, failed: s.failed, exceeded: s.failed > budget };
+    const statements = s.failedStatements ?? s.failed;
+    return { rows, budget, statements, exceeded: statements > budget };
   };
 
   resetHeartbeatRetryBudget();
@@ -519,9 +549,9 @@ async function main() {
   const boundaryStats = { ...stats(), unchanged: 4950 };
   const boundaryErr = await touchUnchangedLastSeen(boundary.client, boundaryIds, boundaryStats, 0, undefined, 'boundary');
   const boundaryVerdict = budgetVerdict(boundaryStats);
-  check('one dead 50-id chunk at 4,950 unchanged rows is 5,000 rows of budget, and is tolerated',
-    boundaryStats.failed === 50 && boundaryStats.unchangedTouched === 4900
-      && boundaryVerdict.rows === 5000 && boundaryVerdict.budget === 50 && boundaryVerdict.exceeded === false
+  check('one dead 50-id chunk at 4,950 unchanged rows is one failed statement of a 49 budget, and is tolerated',
+    boundaryStats.failed === 50 && boundaryStats.failedStatements === 1 && boundaryStats.unchangedTouched === 4900
+      && boundaryVerdict.rows === 4950 && boundaryVerdict.budget === 49 && boundaryVerdict.exceeded === false
       && shouldFailShard({ totalFailed: boundaryStats.failed, writeErrorBudgetExceeded: boundaryVerdict.exceeded }) === false,
     { boundaryErr, boundaryStats, boundaryVerdict });
 
@@ -529,20 +559,19 @@ async function main() {
   const shortStats = { ...stats(), unchanged: 4949 };
   await touchUnchangedLastSeen(short.client, boundaryIds.slice(0, 4949), shortStats, 0, undefined, 'short');
   const shortVerdict = budgetVerdict(shortStats);
-  check('the same dead chunk one row below the boundary crosses the budget and fails the shard',
-    shortStats.failed === 50
-      && shortVerdict.rows === 4999 && shortVerdict.budget === 49 && shortVerdict.exceeded === true
-      && shouldFailShard({ totalFailed: shortStats.failed, writeErrorBudgetExceeded: shortVerdict.exceeded }) === true,
+  check('the same single dead chunk one row below the boundary is still tolerated, because it is still one statement',
+    shortStats.failed === 50 && shortStats.failedStatements === 1
+      && shortVerdict.rows === 4949 && shortVerdict.budget === 49 && shortVerdict.exceeded === false
+      && shouldFailShard({ totalFailed: shortStats.failed, writeErrorBudgetExceeded: shortVerdict.exceeded }) === false,
     { shortStats, shortVerdict });
 
   // Falsification, asserted rather than described: judged on content writes alone the tolerated chunk
   // above is a source of 50 rows with a budget of 1, so it is fatal. Removing the unchanged rows from
   // rowsInSourceForBudget turns the two checks above red, which is the point of pinning the numbers.
-  const contentOnlyRows = 0 + 0 + 0 + 50;
-  check('falsification: judged without the unchanged rows, the same tolerated chunk would be fatal',
-    writeErrorBudget(contentOnlyRows) === 1 && (50 > writeErrorBudget(contentOnlyRows)) === true
-      && (boundaryVerdict.exceeded === false),
-    { contentOnlyRows, contentOnlyBudget: writeErrorBudget(contentOnlyRows) });
+  check('falsification: judged on the rows the failed statement carried, the same tolerated chunk is fatal',
+    writeErrorBudget(1) === 1 && (50 > writeErrorBudget(1)) === true
+      && boundaryVerdict.exceeded === false,
+    { contentOnlyBudget: writeErrorBudget(1), boundaryStatements: boundaryVerdict.statements });
 
   resetHeartbeatRetryBudget();
   const persistent = fakeClient(rows, { touchFails: true, failCode: '57014' });
@@ -550,7 +579,7 @@ async function main() {
   await touchUnchangedLastSeen(persistent.client, Array.from({ length: 5000 }, (_, i) => `job-${i}`), persistentStats, 0, undefined, 'persistent');
   const persistentVerdict = budgetVerdict(persistentStats);
   check('a heartbeat failure that keeps happening still fails the shard and still vetoes expiry',
-    persistentStats.failed === 5000 && persistentVerdict.exceeded === true
+    persistentStats.failed === 5000 && persistentStats.failedStatements === 100 && persistentVerdict.exceeded === true
       && shouldFailShard({ totalFailed: persistentStats.failed, writeErrorBudgetExceeded: true }) === true
       && isFullRunForExpiry({
         isSeedRun: false, isShardedRun: false, sourceFilter: null, maxSourcesLimit: null, offset: 0, maxPerSource: null,
