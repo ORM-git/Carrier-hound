@@ -319,16 +319,20 @@ export default function ResumePage() {
             </span>
           </div>
 
+          {/* Owner walk, 19 Dec: this button said "Add Resume" and one row existed before and after - a reader who
+              pressed it expecting a second resume lost the first. The page stores one profile per account, and the
+              label now says what the press does instead of promising an addition it cannot make. */}
           <button
             type="button"
             data-testid="upload-resume-button"
+            title={candidate ? "Replaces your current primary resume" : undefined}
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[13px] font-semibold text-[#0F172A] transition shadow-2xs self-start sm:self-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
           >
             <span className="w-4 h-4 rounded bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center font-bold text-xs">
               +
             </span>
-            <span>Add Resume</span>
+            <span>{candidate ? "Replace resume" : "Add Resume"}</span>
           </button>
         </div>
 
