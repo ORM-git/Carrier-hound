@@ -1984,6 +1984,13 @@ function liveJobFromOpenRow(row: any): LiveJob {
     id: String(row.id),
     title: row.title || "Untitled Position",
     company: stripHtmlAndExecutableMarkup(row.company || "Verified Employer"),
+    // The group key the page's own rows bucket by (keeper, 19 Dec). Without it this card keys on the company NAME while
+    // every other row for the same employer keys on the group id, so the same employer and role land in two buckets -
+    // the opened card at the head and a masked twin in place, the role printed twice. The server's open row carries the
+    // group id (search/route.ts:2370), so it is copied rather than invented.
+    companyGroupId: row.companyGroupId ?? null,
+    companyId: row.company_id ?? row.companyId ?? null,
+    company_id: row.company_id ?? row.companyId ?? null,
     location,
     date: formatPostedDate(row.posted_at || row.created_at),
     salary: stripHtmlAndExecutableMarkup(row.salary || ""),

@@ -14,6 +14,7 @@ vi.mock("@/lib/supabase/client", () => ({
 }));
 
 const { openFirstRowsForFreeReader } = await import("@/lib/jobs/service");
+const { cardKey, listedCardRows } = await import("@/lib/jobs/openingsByCard");
 
 const row = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -67,6 +68,33 @@ describe("the server's five lead the page", () => {
 
     expect(ids(jobs)).toEqual(["p1", "p2"]);
     expect(jobs.every((j) => j.comp_masked === true)).toBe(true);
+  });
+
+  it("a card built from the server row keys on the same group as the page's own row for that role", async () => {
+    // Keeper, 19 Dec: the synthetic card carried company/title/location/salary but no companyGroupId, so cardKey
+    // bucketed it by the company NAME while the page's rows for the same employer bucket by the group id - the same
+    // employer and role printed twice, the opened card at the head and a masked twin in place.
+    const pageRow = row("p1", { title: "Backend Engineer", company: "Verified Employer", companyGroupId: "grp-acme" });
+    const jobs = [pageRow, row("p2", { title: "Other Role", company: "Verified Employer", companyGroupId: "grp-other" })];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        jobs: [
+          { id: "s1", title: "Backend Engineer", company: "Acme Ltd", companyGroupId: "grp-acme", location: "Berlin", salary: "EUR 60,000", comp_masked: false },
+        ],
+      }),
+    }));
+
+    await openFirstRowsForFreeReader(jobs, params(), { isPro: false, signedIn: true });
+
+    const synthetic = jobs.find((j) => j.id === "s1")!;
+    expect(cardKey(synthetic)).toBe(cardKey(pageRow));
+    // And the reader sees ONE card for that role, open - not two, one of them masked.
+    const { jobs: cards } = listedCardRows(jobs as any);
+    const acme = cards.filter((c) => cardKey(c) === cardKey(pageRow));
+    expect(acme).toHaveLength(1);
+    expect(acme[0].comp_masked).toBe(false);
+    expect(acme[0].company).toBe("Acme Ltd");
   });
 
   it("moves a row the page already held without duplicating it", async () => {
