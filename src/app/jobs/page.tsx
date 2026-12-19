@@ -4005,10 +4005,20 @@ function JobsPageInner() {
             <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm">
               <JobFunctionPicker
                 tier={categoryTier}
-                value={demoCategory}
+                // Owner, 19 Dec 2026: "default me computer science rakhdo". The reader who lands here sees their
+                // category already chosen rather than a blank list next to a sentence saying the demo opens on it. The
+                // value is the same one the continue button records, read from the same helper, so a reader who looks
+                // and a reader who just continues cannot end up in different places. It is a visual state only: no
+                // cookie is written until the reader picks or continues, so an arrival that is abandoned leaves nothing
+                // durable behind.
+                value={demoCategory || DEMO_DEFAULT_CATEGORY}
                 onChange={(picked) => {
-                  const next = (picked || "").trim();
-                  if (!next) return;
+                  // A click on the already-chosen row arrives here as "" - JobFunctionPicker treats the active option as
+                  // a clear. On this step that click is a confirmation, not a request to choose nothing: the reader must
+                  // end up with a category either way, and the continue button and skip both record the default. So an
+                  // empty value takes the default the step opened on and continues, which is the only reading that does
+                  // not leave the reader stuck on a chip that does nothing when they touch it.
+                  const next = (picked || "").trim() || DEMO_DEFAULT_CATEGORY;
                   // Owner, 19 Dec: the pick is recorded before anything navigates, because a reader who came from the
                   // /jobs gate continues straight to /jobs and the gate reads this cookie on the way back.
                   writeDemoCategoryCookie(next);
