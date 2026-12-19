@@ -9,7 +9,7 @@
 // a row the server really did open still reads.
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render } from '@testing-library/react';
 import type { LiveJob } from '@/lib/jobs/service';
 import JobCardContent from '@/components/jobs/JobCardContent';
 
