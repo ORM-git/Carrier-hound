@@ -198,7 +198,7 @@ describe("payment before onboarding", () => {
   it("cannot loop: the page it redirects to is served, not redirected again", async () => {
     const first = await run("/jobs");
     const target = new URL(location(first));
-    expect(target.pathname).toBe("/start");
+    expect(target.pathname).toBe("/demo");
     const second = await run(target.pathname + target.search);
     expect(second.headers.get("location")).toBeNull();
     expect(second.status).toBe(200);
