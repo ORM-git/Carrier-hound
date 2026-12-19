@@ -97,4 +97,12 @@ describe("the window", () => {
     expect(isDemoWindowOpen(0, 1)).toBe(true);
     expect(isDemoWindowOpen(1, 1)).toBe(false);
   });
+
+  it("openCards 0 masks every row the session names, which is the guest's whole feed", () => {
+    // Owner, 19 Dec: a guest sees the shape of the feed and none of its contents. The mint passes 0, so no index is
+    // inside the window - the three cards still render, blurred, in their own places.
+    for (const index of [0, 1, 2, 3, 4, 9]) {
+      expect(isDemoWindowOpen(index, 0)).toBe(false);
+    }
+  });
 });

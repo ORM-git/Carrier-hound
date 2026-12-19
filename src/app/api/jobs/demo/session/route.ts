@@ -3,7 +3,7 @@ import { getRequestContext } from "@cloudflare/next-on-pages";
 import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
-import { DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
+import { DEMO_GUEST_MAX_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
 import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
 import { pickFromSample, readDemoSample } from "@/lib/demo/demoSample";
 import {
@@ -422,7 +422,8 @@ export async function POST(request: Request) {
   // writes, and when the sample is missing the answer is an honest empty state - never a fall back to the live query,
   // which would put the corpus behind a public URL the first time the job is late.
   const sample = await readDemoSample(cfEnv);
-  const sampleRows = sample ? pickFromSample(sample, category ?? "", DEMO_SESSION_MAX_IDS) : [];
+  // Three, not the session ceiling: a guest sees the shape of the feed and none of its contents (owner, 19 Dec).
+  const sampleRows = sample ? pickFromSample(sample, category ?? "", DEMO_GUEST_MAX_IDS) : [];
   if (sampleRows.length === 0) {
     return json({ error: "no_demo_jobs" }, 404);
   }
@@ -435,6 +436,10 @@ export async function POST(request: Request) {
     secret,
     scoreMode: "dummy",
     guest: true,
+    // Owner, 19 Dec: a guest sees the shape of the feed and none of its contents. Zero open cards masks every row the
+    // session names, while the rows themselves stay in the token so the three cards render blurred in place rather
+    // than the feed coming back empty.
+    openCards: 0,
   });
   return json({ token, ids });
 }

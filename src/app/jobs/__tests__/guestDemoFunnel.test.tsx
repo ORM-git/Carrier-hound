@@ -144,6 +144,42 @@ describe("the demo's entry", () => {
     await flush();
     expect((await screen.findAllByText("Demo Role 1")).length).toBeGreaterThan(0);
   });
+
+  it("draws the demo's dummy score on the guest's masked cards", { timeout: 15000 }, async () => {
+    // Owner, 19 Dec: a guest's three cards are blurred like a free preview and still carry the dummy number, because
+    // the tour's first step points at it. This is the wiring between the two halves of that rule: the route sends the
+    // ladder and the card prints it. Both halves failed before this patch - the route nulled every score, and the card
+    // collapsed the slot on a masked row even when a number did arrive - so a cell that only read the route, or only
+    // the card, would have missed one of them.
+    const scored = TEN.slice(0, 3).map((job, i) => ({
+      ...job,
+      score: [86, 81, 78][i],
+      comp_masked: true,
+      location: "",
+      salary: "",
+    }));
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : String(input?.url ?? input);
+      fetchCalls.push({ url, init });
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 4200 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) {
+        return jsonResponse({ token: "demo-token", ids: scored.map((job) => job.id) });
+      }
+      if (url.startsWith("/api/jobs/demo?")) return jsonResponse({ jobs: scored });
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    await pickCategory();
+    await waitFor(() => expect(screen.getAllByText(/86/).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/81/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/78/).length).toBeGreaterThan(0);
+    // And still masked: the employer is the blurred label, not the row's own company name.
+    expect(screen.queryByText("Demo Company 1")).toBeNull();
+    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+  });
 });
 
 describe("the controls around the tour", () => {
@@ -242,9 +278,10 @@ describe("the controls around the tour", () => {
       fireEvent.click(next);
       await flush();
     }
-    // Owner, 18 Dec: "fir sign up khatam hoga to jobs me redirect kardena". The guest's last step is sign-up, and the
-    // button says so rather than promising a "Done" that lands somewhere else.
-    const last = await screen.findByRole("button", { name: /^Sign up\b/i }, { timeout: 6000 });
+    // Owner, 19 Dec: the last step closes with "OK" - the demo is a taste, not the shelf - and the way on to a full
+    // feed is the sign-in line above the button. The intent this test has always had still holds: a guest who finishes
+    // the tour ends up at sign-up, so the click has to reach the funnel's completion path, which pushes /signup.
+    const last = await screen.findByRole("button", { name: /^OK$/i }, { timeout: 6000 });
     expect(screen.queryByRole("button", { name: /^Done\b/i })).toBeNull();
     fireEvent.click(last);
     await flush();

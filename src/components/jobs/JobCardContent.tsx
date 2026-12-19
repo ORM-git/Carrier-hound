@@ -43,6 +43,14 @@ export interface JobCardContentProps {
    * from pricing. It grants display only: the card menu and the apply path stay plan-gated.
    */
   demoUnlocked?: boolean;
+  /**
+   * The demo's own number may print on a card the mask still withholds identity on (owner, 19 Dec).
+   *
+   * A guest's demo cards are blurred like a free preview - no company, no logo, no place, no pay - and the dummy score
+   * stays visible on them, because a score is not an identity field. Distinct from demoUnlocked, which also opens those
+   * four: this one opens the score slot and nothing else, so a masked row stays masked.
+   */
+  demoScoreVisible?: boolean;
   /** Pro sees the real location; everyone else gets a blurred placeholder (owner, 5 Dec). Defaults to isPro. */
   locationVisible?: boolean;
   /** The plan answer is not known yet: render neither the value nor a locked placeholder for the plan-gated facts. */
@@ -119,7 +127,7 @@ function SalaryIcon({ salary, className }: { salary: string | null | undefined; 
 }
 
 /** Unchanged Jobs desktop/mobile presentation. Caller owns data, entitlement, scores and actions. */
-export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, resumeMissing = false, demoUnlocked = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
+export default function JobCardContent({ job, index, isPro, openings, openingsRows, locationVisible, salaryVisible, resumeMissing = false, demoUnlocked = false, demoScoreVisible = false, planUnknown = false, isSaved, matchScore, scoreUnavailable = false, signedIn = true, isRecent, postedRelative, companyPills, getTagColorClass, formatRelativeTime, handleHideJob, isHidden = false, handleUnhideJob, handleToggleApplied, isApplied = false, handleSaveJob, handleSelectJob, handleLockedAction, footerText, footerActions, scoreDescription, mobilePreviewLogo, mobilePreviewTitle, mobilePreviewCompany, onLogoUnresolved }: JobCardContentProps) {
   // The six facts come from src/lib/jobs/jobFacts.ts, the same call the detail makes (owner, 12 Dec: the card
   // must show the same six facts as the detail, same order, same labels, same values). Nothing here derives a
   // fact of its own.
@@ -549,7 +557,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 // demo is the exception: a demo-unlocked card is a guest looking at a real score
                                 // computed from the sample resume, and the tour's first step is that score (owner,
                                 // 14 Dec). Without this the guest demo renders ten cards and no score at all.
-                                if (!signedIn && !demoUnlocked) return null;
+                                // Owner, 19 Dec: the demo's number is not an identity field, so a demo card the mask
+                                // still withholds identity on keeps its score slot - that is the guest's three
+                                // blurred cards, whose only number is this one.
+                                if (!signedIn && !demoUnlocked && !demoScoreVisible) return null;
                                 // A computed 0 is an answer and prints 0%; only a row the scorer never saw keeps the
                                 // placeholder, and the wire's scoreBasis is what says which one this is.
                                 if (!scoreIsComputed(cardScore, job.scoreBasis)) {
@@ -669,8 +680,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   {(() => {
                                     const cardScore = matchScore;
                                     // Same rule as the desktop panel, demo exception included: the phone card is the
-                                    // only score surface below sm, so a demo guest must get it here too.
-                                    if (!signedIn && !demoUnlocked) return null;
+                                    // only score surface below sm, so a demo guest must get it here too - masked row
+                                    // or not (owner, 19 Dec).
+                                    if (!signedIn && !demoUnlocked && !demoScoreVisible) return null;
                                     // Same rule as the desktop panel: a computed 0 prints 0%, and the placeholder is
                                     // only for a row nobody scored (scoreIsComputed).
                                     if (!scoreIsComputed(cardScore, job.scoreBasis)) {

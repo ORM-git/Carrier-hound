@@ -24,8 +24,19 @@ export const DEMO_SESSION_TTL_SECONDS = 900;
  * Owner, 14 Dec: "not everything, the first 5 to 10 cards, all with full real data." Ten, at the top of that range, and
  * every one of them unmasked. This is the session's ceiling as well as the query's limit: the read route serves nothing
  * outside the token, so moving this one number moves the whole demo.
+ *
+ * Owner, 19 Dec: a guest gets a taste, not the shelf. That is a narrower rule than this ceiling, so it has its own
+ * number below rather than pulling this one down under the signed-in tour, whose pool this still sizes.
  */
 export const DEMO_SESSION_MAX_IDS = 10;
+
+/**
+ * How many rows a guest's session names - the guest demo's whole weight.
+ *
+ * Owner, 19 Dec: three cards, blurred, and the way to the rest is sign-up. Kept apart from DEMO_SESSION_MAX_IDS because
+ * that one also sizes the signed-in tour's pool; a guest's three must not shrink the tour a signed-in reader gets.
+ */
+export const DEMO_GUEST_MAX_IDS = 3;
 
 /** Domain separation, so this key can never collide with another use of the same secret. */
 const KEY_LABEL = "cm-demo-session-v1";

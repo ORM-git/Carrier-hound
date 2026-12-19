@@ -4606,6 +4606,10 @@ function JobsPageInner() {
                                   (!isPro && job.comp_masked === false)) &&
                                 job.comp_masked !== true
                               }
+                              // Owner, 19 Dec: a guest's three cards are masked and still carry the demo's number,
+                              // because the score is not an identity field. The card takes that on its own prop so the
+                              // mask above is untouched: a row the server withheld stays withheld.
+                              demoScoreVisible={demoScore !== null && !user}
                               openings={openings.get(job.id)}
                               openingsRows={(openings.get(job.id)?.rows ?? []).map((req) => ({
                                 id: req.id,
@@ -4916,9 +4920,22 @@ function JobsPageInner() {
           onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
-          // The demo's last step now ends at sign-up for a guest (owner, 18 Dec), so the button says what it does.
-          // A reader who already has an account exits to the feed, where "Done" is still the honest word.
-          completeLabel={demo && !user ? "Sign up" : undefined}
+          // The demo's last step is the end of the taste, not the end of the tour (owner, 19 Dec): a guest closes it
+          // with "OK" and the way on to a full feed is the sign-in line above the button. A reader who already has an
+          // account exits to the feed, where "Done" is still the honest word.
+          completeLabel={demo && !user ? "OK" : undefined}
+          completeNote={
+            demo && !user ? (
+              <button
+                type="button"
+                onClick={() => router.push(`/signup?next=${encodeURIComponent("/jobs")}`)}
+                data-testid="demo-tour-signin-note"
+                className="font-semibold text-blue-600 hover:text-blue-700 underline underline-offset-2 cursor-pointer"
+              >
+                Sign in for more jobs and your score.
+              </button>
+            ) : undefined
+          }
         />
       )}
     </div>
