@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { DRAIN_MAX_ROWS, MAX_EXPIRY_ROWS_PER_RUN, drainPages, runJobCleanup } from "../../../scripts/cleanup";
+import { MAX_EXPIRY_ROWS_PER_RUN, runJobCleanup } from "../../../scripts/cleanup";
 
 /**
  * The live expiry pass used to read one page of 1,000 rows per run, so against a backlog that keeps being fed it
  * could never catch up: the corpus held 287,753 active rows past the 45-day rule on 15 Dec 2026 and a run could
- * clear 1,000 of them. The dry run was fixed to page so its report tells the truth; the live pass kept the cap.
+ * clear 1,000 of them.
  *
  * These tests drive the real runJobCleanup against a paged fake, so the read shape - not a helper - is what is
  * asserted: the live pass must read past the first page, and it must still stop at a per-run bound rather than
  * holding the run open over the whole corpus.
+ *
+ * The dry run reads that same bound and reports the backlog as a COUNT. It used to drain up to 500,000 candidates to
+ * describe the whole set, and on 19 Dec 2026 a deep page hit the database's two-minute statement timeout at about row
+ * 189,000, failing both the expiry and purge stages. A dry run acts on none of those rows, so it has no use for them.
  */
 
 const daysAgo = (days: number) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -18,6 +22,7 @@ function fakeCorpus(total: number) {
   const calls: Array<[number, number]> = [];
   const orders: Array<[string, boolean]> = [];
   const updated: string[][] = [];
+  const countFilters: string[] = [];
   const rows = Array.from({ length: total }, (_, i) => ({
     id: `job-${i}`,
     title: `Role ${i}`,
@@ -35,51 +40,64 @@ function fakeCorpus(total: number) {
     return { data: rows.slice(from, to + 1), error: null };
   };
 
+  /**
+   * A head count: PostgREST answers with a number and no rows. The dry run's backlog total comes from here, so this
+   * fake has to answer it the same way - a fake that returned rows would hide the very read this change removed.
+   */
+  const counted = (filter: string) => {
+    countFilters.push(filter);
+    const node: any = {
+      then: (resolve: (value: any) => any) => resolve({ count: rows.length, error: null }),
+      eq: () => node,
+      or: () => node,
+      lt: () => node,
+    };
+    return node;
+  };
+
+  const readChain: any = {
+    // Both range and order hang off .or(), so the chain still works with the order step missing: that way
+    // removing the order fails the order assertion rather than the fake's shape.
+    order: (column: string, opts?: { ascending?: boolean }) => {
+      orders.push([column, opts?.ascending !== false]);
+      return readChain;
+    },
+    or: () => readChain,
+    is: () => readChain,
+    gt: () => readChain,
+    range: async (from: number, to: number) => page(from, to),
+    // The read continues from a keyset cursor, so successive limit() calls have to move through the corpus: a fake
+    // that always returns the first 1,000 rows would never end the set.
+    limit: async () => {
+      const from = served;
+      const slice = rows.slice(from, from + 1000);
+      served += slice.length;
+      calls.push([from, from + slice.length - 1]);
+      return { data: slice, error: null };
+    },
+  };
+
   const supabase: any = {
     from: () => ({
-      select: () => ({
-        eq: () => ({
-          // Both range and order hang off .or(), so the chain still works with the order step missing: that way
-          // removing the order fails the order assertion rather than the fake's shape.
-          or: () => {
-            // The expiry read orders by (posted_at, id) and then continues from a cursor, so the chain carries
-            // order twice plus is/gt, and the page comes off .limit.
-            const chain: any = {
-              order: (column: string, opts?: { ascending?: boolean }) => {
-                orders.push([column, opts?.ascending !== false]);
-                return chain;
-              },
-              or: () => chain,
-              is: () => chain,
-              gt: () => chain,
-              range: async (from: number, to: number) => page(from, to),
-              // The read continues from a keyset cursor, so successive limit() calls have to move through the
-              // corpus: a fake that always returns the first 1,000 rows would never end the set.
-              limit: async () => {
-                const from = served;
-                const slice = rows.slice(from, from + 1000);
-                served += slice.length;
-                calls.push([from, from + slice.length - 1]);
-                return { data: slice, error: null };
-              },
-            };
-            return chain;
-          },
-        }),
-        or: () => ({
-          lt: () => ({
-            order: (column: string, opts?: { ascending?: boolean }) => {
-              orders.push([column, opts?.ascending !== false]);
-              return {
+      select: (_columns: string, options?: { count?: string; head?: boolean }) => {
+        if (options?.head) {
+          return {
+            eq: () => ({ or: (filter: string) => counted(filter) }),
+            or: (filter: string) => counted(filter),
+          };
+        }
+        return {
+          eq: () => ({ or: () => readChain }),
+          or: () => ({
+            lt: () => ({
+              order: () => ({
                 range: async () => ({ data: [], error: null }),
                 limit: async () => ({ data: [], error: null }),
-              };
-            },
-            range: async () => ({ data: [], error: null }),
-            limit: async () => ({ data: [], error: null }),
+              }),
+            }),
           }),
-        }),
-      }),
+        };
+      },
       update: () => ({
         in: async (_column: string, ids: string[]) => {
           updated.push(ids);
@@ -89,7 +107,7 @@ function fakeCorpus(total: number) {
       delete: () => ({ in: async () => ({ error: null }) }),
     }),
   };
-  return { supabase, calls, updated, rows, orders };
+  return { supabase, calls, updated, rows, orders, countFilters };
 }
 
 describe("the live expiry pass", () => {
@@ -119,26 +137,6 @@ describe("the live expiry pass", () => {
     expect(updated.flat()).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
   });
 
-  it("leaves the dry run reporting the whole backlog, because that number is a decision aid", async () => {
-    const { supabase, updated } = fakeCorpus(25_000);
-    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
-
-    expect(result.markedExpired).toBe(25_000);
-    expect(result.truncated).toBeUndefined();
-    expect(updated).toHaveLength(0);
-  });
-
-  it("says so when the dry run stops at its bound, instead of reporting a capped number as complete", async () => {
-    // The reviewer's defect: the dry run reads through drainPages, which stops at a row bound. A backlog above it
-    // would have been reported as a complete count - the same silent truncation the paging was written to end.
-    const { supabase } = fakeCorpus(2_500);
-    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true, drainMaxRows: 2_000 });
-
-    expect(result.markedExpired).toBe(2_000);
-    expect(result.truncated).toBe(true);
-    expect(result.truncationBound).toBe(2_000);
-  });
-
   it("carries the bound it reached, so a live run that hits its budget is visible too", async () => {
     const { supabase } = fakeCorpus(25_000);
     const result = await runJobCleanup(supabase, { dryRun: false, skipUnseenCheck: true });
@@ -147,27 +145,72 @@ describe("the live expiry pass", () => {
     expect(result.truncated).toBe(true);
     expect(result.truncationBound).toBe(MAX_EXPIRY_ROWS_PER_RUN);
   });
-
-  it("defaults the dry-run bound above every backlog measured so far", () => {
-    // 287,753 active rows past the 45-day rule on 15 Dec 2026. The default has to sit above that or the dry run
-    // would truncate on today's corpus and only the flag would save it.
-    expect(DRAIN_MAX_ROWS).toBeGreaterThan(287_753);
-  });
 });
 
-describe("drainPages", () => {
-  const corpus = (total: number) => async (from: number) => ({
-    data: Array.from({ length: Math.max(0, Math.min(1000, total - from)) }, (_, i) => ({ id: from + i })),
-    error: null,
+describe("the dry run", () => {
+  it("reads one run's worth of candidates, not the whole corpus", async () => {
+    const { supabase, calls } = fakeCorpus(25_000);
+    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
+
+    // Ten pages: the same bound, and therefore the same rows, as a live run.
+    expect(calls).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN / 1000);
+    expect(result.dryRunFirstPass?.candidates).toBe(MAX_EXPIRY_ROWS_PER_RUN);
+    expect(result.dryRunFirstPass?.expireIds).toHaveLength(MAX_EXPIRY_ROWS_PER_RUN);
+    expect(result.markedExpired).toBe(MAX_EXPIRY_ROWS_PER_RUN);
   });
 
-  it("reports truncation when the bound stops it, and not when the set simply ends", async () => {
-    const cut = await drainPages<any>(corpus(5_000), 1000, 2_000);
-    expect(cut.rows).toHaveLength(2_000);
-    expect(cut.truncated).toBe(true);
+  it("counts the backlog instead of reading it, and says what the number is", async () => {
+    const { supabase, countFilters, updated } = fakeCorpus(25_000);
+    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
 
-    const whole = await drainPages<any>(corpus(5_000), 1000, 50_000);
-    expect(whole.rows).toHaveLength(5_000);
-    expect(whole.truncated).toBe(false);
+    // The backlog is one count over the same predicate the read used - not 15 more pages of rows nobody acts on.
+    expect(result.backlogCandidates).toBe(25_000);
+    // Two counts in a dry run: the expiry backlog and the purge backlog. Neither reads a row.
+    expect(countFilters).toHaveLength(2);
+    expect(countFilters[0]).toContain("posted_at.lt.");
+    expect(countFilters[1]).toContain("is_active.eq.false");
+    // A dry run writes nothing, and it no longer reports a truncation: stopping at one run's bound is what it is for.
+    expect(updated).toHaveLength(0);
+    expect(result.truncated).toBeUndefined();
+  });
+
+  it("counts the purge backlog instead of paging it", async () => {
+    const { supabase, countFilters } = fakeCorpus(1_000);
+    const result = await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: true });
+
+    // One count for the expiry set, one for the purge set, and no purge read at all.
+    expect(countFilters).toHaveLength(2);
+    expect(countFilters[1]).toContain("is_active.eq.false");
+    expect(result.purgeBacklogCandidates).toBe(1_000);
+  });
+
+  it("is a failure when the backlog cannot be counted, rather than printing a number it does not have", async () => {
+    const { supabase } = fakeCorpus(1_000);
+    const broken: any = {
+      ...supabase,
+      from: () => {
+        const table = supabase.from();
+        return {
+          ...table,
+          select: (columns: string, options?: { count?: string; head?: boolean }) => {
+            if (options?.head) {
+              const failing: any = {
+                then: (resolve: (value: any) => any) =>
+                  resolve({ count: null, error: { message: "canceling statement due to statement timeout" } }),
+                eq: () => failing,
+                or: () => failing,
+                lt: () => failing,
+              };
+              return { eq: () => ({ or: () => failing }), or: () => failing };
+            }
+            return table.select(columns, options);
+          },
+        };
+      },
+    };
+
+    const result = await runJobCleanup(broken, { dryRun: true, skipUnseenCheck: true });
+    expect(result.failures.map((f) => f.stage)).toContain("count-backlog");
+    expect(result.backlogCandidates).toBeNull();
   });
 });

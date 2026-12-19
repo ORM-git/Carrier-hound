@@ -1,44 +1,130 @@
 import { describe, expect, it } from "vitest";
-import { drainPages, expiryReasonBucket, summariseExpiry } from "../../../scripts/cleanup";
+import { expiryCandidateOrFilter, expiryReasonBucket, runJobCleanup, summariseExpiry } from "../../../scripts/cleanup";
 
 /**
  * The cleanup dry run is a decision aid: the owner reads it before deciding whether to re-enable cleanup.
- * On 13 Dec 2026 the corpus held 11,073 active jobs past the unseen cutoff and the capped read would have
- * reported 1,000, so the number he acted on would have been a tenth of the truth.
+ *
+ * Two things it must get right, and they are the two things that went wrong on 19 Dec 2026:
+ *
+ * 1. The candidate predicate is ONE definition. The dry run and the live run used to build the filter themselves, so a
+ *    dry run could describe a candidate set the live run would never read. The count below is asserted to be the same
+ *    predicate string the live read sends, not merely a similar one.
+ * 2. The backlog is a COUNT. Paging through 300,000 candidates to count them is what hit the database's two-minute
+ *    statement timeout at about row 189,000 and failed both stages of the run.
  */
-describe("drainPages", () => {
-  const makePages = (total: number, pageSize = 1000) => {
-    const calls: Array<[number, number]> = [];
-    const build = async (from: number, to: number) => {
-      calls.push([from, to]);
-      const rows = Array.from({ length: Math.max(0, Math.min(pageSize, total - from)) }, (_, i) => ({ id: from + i }));
-      return { data: rows, error: null };
+
+const HOUR = 60 * 60 * 1000;
+const now = Date.now();
+
+const windowFor = (skipUnseenCheck: boolean) => ({
+  nowIso: new Date(now).toISOString(),
+  unseenCutoff: new Date(now - 7 * 24 * HOUR).toISOString(),
+  postedCutoff: new Date(now - 45 * 24 * HOUR).toISOString(),
+  usablePostedFloor: new Date(now - 1825 * 24 * HOUR).toISOString(),
+  skipUnseenCheck,
+});
+
+describe("expiryCandidateOrFilter", () => {
+  it("carries the 45-day rule with the usable-window guard, so a placeholder date never enters the set", () => {
+    const filter = expiryCandidateOrFilter(windowFor(false));
+    expect(filter).toContain("and(posted_at.lt.");
+    expect(filter).toContain(",posted_at.gte.");
+  });
+
+  it("drops the unseen rule only when the safety check says so, and keeps expires_at either way", () => {
+    expect(expiryCandidateOrFilter(windowFor(false))).toContain("last_seen_at.lt.");
+    expect(expiryCandidateOrFilter(windowFor(true))).not.toContain("last_seen_at.lt.");
+    expect(expiryCandidateOrFilter(windowFor(true))).toContain("expires_at.lt.");
+  });
+});
+
+/** Records the predicate strings a run sends, separately for reads and for head counts. */
+function recordingClient() {
+  const readFilters: string[] = [];
+  const purgeReadFilters: string[] = [];
+  const countFilters: string[] = [];
+
+  const empty = { data: [], error: null };
+  const readChain: any = {
+    order: () => readChain,
+    is: () => readChain,
+    gt: () => readChain,
+    or: () => readChain,
+    limit: async () => empty,
+    range: async () => empty,
+  };
+  const purgeChain: any = {
+    order: () => purgeChain,
+    limit: async () => empty,
+    range: async () => empty,
+  };
+  const counted = (filter: string) => {
+    countFilters.push(filter);
+    const node: any = {
+      then: (resolve: (value: any) => any) => resolve({ count: 7, error: null }),
+      eq: () => node,
+      or: () => node,
+      lt: () => node,
     };
-    return { build, calls };
+    return node;
   };
 
-  it("reads every page instead of stopping at 1,000 rows", async () => {
-    const { build, calls } = makePages(11073);
-    const { rows, error } = await drainPages<any>(build);
-    expect(error).toBeNull();
-    expect(rows).toHaveLength(11073);
-    expect(calls.length).toBe(12); // 11 full pages and a short one
+  const supabase: any = {
+    from: () => ({
+      select: (_columns: string, options?: { count?: string; head?: boolean }) => {
+        if (options?.head) {
+          return {
+            eq: () => ({ or: (filter: string) => counted(filter) }),
+            or: (filter: string) => counted(filter),
+          };
+        }
+        return {
+          eq: () => ({
+            or: (filter: string) => {
+              readFilters.push(filter);
+              return readChain;
+            },
+          }),
+          or: (filter: string) => {
+            purgeReadFilters.push(filter);
+            return { lt: () => purgeChain };
+          },
+        };
+      },
+      update: () => ({ in: async () => ({ error: null }) }),
+      delete: () => ({ in: async () => ({ error: null }) }),
+    }),
+  };
+
+  return { supabase, readFilters, purgeReadFilters, countFilters };
+}
+
+const normalise = (filter: string) => filter.replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "<timestamp>");
+
+describe("the dry run counts the same candidate set the live run reads", () => {
+  it("sends the live read's expiry predicate to the count, so the two numbers cannot drift", async () => {
+    const live = recordingClient();
+    await runJobCleanup(live.supabase, { skipUnseenCheck: true });
+    const dry = recordingClient();
+    await runJobCleanup(dry.supabase, { dryRun: true, skipUnseenCheck: true });
+
+    expect(live.readFilters).toHaveLength(1);
+    expect(dry.readFilters).toHaveLength(1);
+    // The read is the same predicate in both paths...
+    expect(normalise(dry.readFilters[0])).toBe(normalise(live.readFilters[0]));
+    // ...and the backlog count is that same predicate again, not a restatement of the rules.
+    expect(normalise(dry.countFilters[0])).toBe(normalise(live.readFilters[0]));
   });
 
-  it("stops on a short page, so a set smaller than one page costs one request", async () => {
-    const { build, calls } = makePages(42);
-    const { rows } = await drainPages<any>(build);
-    expect(rows).toHaveLength(42);
-    expect(calls).toEqual([[0, 999]]);
-  });
+  it("does the same for the purge stage", async () => {
+    const live = recordingClient();
+    await runJobCleanup(live.supabase, { skipUnseenCheck: true });
+    const dry = recordingClient();
+    await runJobCleanup(dry.supabase, { dryRun: true, skipUnseenCheck: true });
 
-  it("returns what it read when a page fails, rather than pretending it saw everything", async () => {
-    const build = async (from: number) => (from === 0
-      ? { data: Array.from({ length: 1000 }, (_, i) => ({ id: i })), error: null }
-      : { data: null, error: { message: "boom" } });
-    const { rows, error } = await drainPages<any>(build);
-    expect(rows).toHaveLength(1000);
-    expect(error?.message).toBe("boom");
+    expect(live.purgeReadFilters).toHaveLength(1);
+    expect(dry.purgeReadFilters).toHaveLength(0); // the dry run reads no purge rows at all
+    expect(normalise(dry.countFilters[1])).toBe(normalise(live.purgeReadFilters[0]));
   });
 });
 
