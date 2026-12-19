@@ -1960,6 +1960,55 @@ async function sessionAccessToken(): Promise<string | undefined> {
  *
  * Fails soft on every path: a request that does not answer leaves the rows exactly as masked as they were.
  */
+/** The identity, place and pay an opened row carries, merged onto a card the page already holds. */
+function applyOpenRow(job: LiveJob, row: any): void {
+  if (row.company) job.company = stripHtmlAndExecutableMarkup(row.company);
+  if (row.location) job.location = stripHtmlAndExecutableMarkup(row.location);
+  if (row.salary) job.salary = stripHtmlAndExecutableMarkup(row.salary);
+  if (row.salary_display !== undefined) job.salary_display = row.salary_display ?? null;
+  if (row.salary_original !== undefined) job.salary_original = row.salary_original ?? null;
+  job.comp_masked = false;
+}
+
+/**
+ * A card for an opened row the browser's own page does not hold.
+ *
+ * The pool's page is the browser's ranking of a masked pool; the server's five are its ranking of the full rows, and
+ * the two can share no row at all. When they do not, the opened row still has to render, so it is built the way the
+ * pool builds one: the fields the card reads, no apply link (a Free reader's Apply leads to pricing) and the score the
+ * server itself computed for this reader.
+ */
+function liveJobFromOpenRow(row: any): LiveJob {
+  const location = stripHtmlAndExecutableMarkup(row.location || (row.remote ? "Remote (Worldwide)" : "Remote"));
+  return {
+    id: String(row.id),
+    title: row.title || "Untitled Position",
+    company: stripHtmlAndExecutableMarkup(row.company || "Verified Employer"),
+    location,
+    date: formatPostedDate(row.posted_at || row.created_at),
+    salary: stripHtmlAndExecutableMarkup(row.salary || ""),
+    category: row.category || "other",
+    role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
+    remote: Boolean(row.remote),
+    is_remote: Boolean(row.is_remote ?? row.remote),
+    remoteScope: row.remote_scope || undefined,
+    remoteEligibility: row.remote_eligibility || undefined,
+    country: displayCountry(row.country_code, row.country),
+    type: wireJobType(row.job_type),
+    directSource: Boolean(row.verified),
+    applyUrl: "",
+    applyDestination: classifyApplyDestination(""),
+    description: "",
+    skills: [],
+    postedAt: row.posted_at || row.created_at,
+    firstSeenAt: row.first_seen_at ?? null,
+    logoUrl: null,
+    logo_url: null,
+    comp_masked: false,
+    matchScore: typeof row.matchScore === "number" ? row.matchScore : null,
+  } as LiveJob;
+}
+
 export async function openFirstRowsForFreeReader(
   jobs: LiveJob[],
   params: URLSearchParams,
@@ -1977,22 +2026,31 @@ export async function openFirstRowsForFreeReader(
     });
     if (!res.ok) return;
     const body = await res.json();
-    const open = new Map<string, any>(
-      (Array.isArray(body?.jobs) ? body.jobs : [])
-        .filter((row: any) => row?.comp_masked === false)
-        .map((row: any) => [String(row.id), row])
-    );
-    if (open.size === 0) return;
-    for (const job of jobs) {
-      const row = open.get(String(job.id));
-      if (!row) continue;
-      if (row.company) job.company = stripHtmlAndExecutableMarkup(row.company);
-      if (row.location) job.location = stripHtmlAndExecutableMarkup(row.location);
-      if (row.salary) job.salary = stripHtmlAndExecutableMarkup(row.salary);
-      if (row.salary_display !== undefined) job.salary_display = row.salary_display ?? null;
-      if (row.salary_original !== undefined) job.salary_original = row.salary_original ?? null;
-      job.comp_masked = false;
+    const opened: any[] = (Array.isArray(body?.jobs) ? body.jobs : []).filter((row: any) => row?.comp_masked === false);
+    if (opened.length === 0) return;
+
+    // The server's five lead the page (main, 19 Dec). Matching the answer against the browser's own page and dropping
+    // what did not match opened NOTHING whenever the two rankings disagreed - the server ranks full rows with the
+    // reader's resume, the browser ranks a masked jobs_public pool by title, so the two orderings can share no row at
+    // all. Measured live: the response carried five open rows and the page drew zero of seventy-five.
+    //
+    // So the opened rows become the head of the list, in the server's order, and the browser's rows follow in exactly
+    // the order they already had. A row that is both in the answer and in the page is the SAME object, moved to the
+    // head and merged in place, so no id can appear twice.
+    const byId = new Map<string, LiveJob>(jobs.map((job) => [String(job.id), job]));
+    const head: LiveJob[] = [];
+    const headIds = new Set<string>();
+    for (const row of opened) {
+      const id = String(row?.id ?? "");
+      if (!id || headIds.has(id)) continue;
+      headIds.add(id);
+      const target = byId.get(id) ?? liveJobFromOpenRow(row);
+      applyOpenRow(target, row);
+      head.push(target);
     }
+    if (head.length === 0) return;
+    const rest = jobs.filter((job) => !headIds.has(String(job.id)));
+    jobs.splice(0, jobs.length, ...head, ...rest);
   } catch {
     // Fail soft: the rows keep the masked shape they had before this call.
   }

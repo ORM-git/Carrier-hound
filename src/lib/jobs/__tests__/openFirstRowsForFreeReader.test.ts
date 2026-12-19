@@ -79,14 +79,18 @@ describe("openFirstRowsForFreeReader", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     await openFirstRowsForFreeReader(page, params(), { isPro: false, signedIn: true });
-    const openIds = page.filter((j) => j.comp_masked === false).map((j) => j.id);
-    expect(openIds).toEqual(["r7", "r11"]);
-    expect(page[6].company).toBe("Seventh Corp");
-    expect(page[10].location).toBe("Delhi, India");
+    // Main, 19 Dec: the server's five lead the page. The opened rows are the head of the list, in the server's order,
+    // and every other row follows in exactly the order it had.
+    expect(page.slice(0, 2).map((j) => j.id)).toEqual(["r7", "r11"]);
+    expect(page.slice(2).map((j) => j.id)).toEqual(["r1", "r2", "r3", "r4", "r5", "r6", "r8", "r9", "r10", "r12"]);
+    expect(page[0].company).toBe("Seventh Corp");
+    expect(page[1].location).toBe("Delhi, India");
+    expect(page.filter((j) => j.comp_masked === false)).toHaveLength(2);
     expect(page.filter((j) => j.comp_masked === true)).toHaveLength(10);
+    expect(new Set(page.map((j) => j.id)).size).toBe(page.length);
   });
 
-  it("merges only the employer, the place and the pay, and only for rows already on the page", async () => {
+  it("merges only the employer, the place and the pay, and gives a row the page does not hold its own card", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -106,10 +110,19 @@ describe("openFirstRowsForFreeReader", () => {
     // The description and the apply link never travel for a Free reader's open card, even if a server sent them.
     expect(jobs[0].description).toBe("");
     expect(jobs[0].applyUrl).toBe("");
-    // A row that was not on the page is not added, and the row that stayed masked is untouched.
-    expect(jobs).toHaveLength(2);
-    expect(jobs[1].comp_masked).toBe(true);
-    expect(jobs[1].company).toBe("Verified Employer");
+    // A row the page does not hold still opens, as its own card at the head (main, 19 Dec: the answer used to be
+    // matched against the page and dropped when it did not match, which opened nothing at all). It carries the three
+    // fields an open card renders and never the description or the apply link.
+    expect(jobs).toHaveLength(3);
+    expect(jobs[1].id).toBe("zzz");
+    expect(jobs[1].company).toBe("Not On This Page");
+    expect(jobs[1].comp_masked).toBe(false);
+    expect(jobs[1].applyUrl).toBe("");
+    expect(jobs[1].description).toBe("");
+    // The row that stayed masked is untouched, and it keeps its place behind the opened ones.
+    expect(jobs[2].id).toBe("b");
+    expect(jobs[2].comp_masked).toBe(true);
+    expect(jobs[2].company).toBe("Verified Employer");
   });
 
   it("fails soft: a failed request leaves every row masked", async () => {
