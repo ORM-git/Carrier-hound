@@ -317,7 +317,7 @@ describe("the controls around the tour", () => {
     // demo owns that slot - its own line when its read refuses or comes back empty, and nothing while it is loading.
     let release: (value: unknown) => void = () => {};
     const pending = new Promise((resolve) => { release = resolve; });
-    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+    globalThis.fetch = (async (input: any, _init?: RequestInit) => {
       const url = typeof input === "string" ? input : String(input?.input ?? input);
       if (url.startsWith("/api/jobs/categories")) {
         return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 4200 }] });
