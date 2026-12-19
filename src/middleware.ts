@@ -833,9 +833,20 @@ async function middlewareImpl(request: NextRequest) {
           // reader who has already paid. The destination travels with the reader: it is carried as /start's own
           // `next`, so a reader gated on /settings comes back to /settings after paying and onboarding, not to the
           // feed. It is validated here, once, the same way every other return path in this file validates one.
+          // Founder's documented flow (19 Dec): a signed-in reader with an unfinished signup goes to Jobs and sees the
+          // limited feed - the same view a Free reader gets - rather than a chooser on arrival. The chooser was never a
+          // decision; it was this rewrite. So the unpaid branch leaves a FEED destination alone and the request
+          // continues to /jobs, where block 4b already serves the limited feed (or the demo's category step when the
+          // reader has picked no category yet). Everything that is not the feed keeps the rewrite exactly as it was,
+          // and the paid branch is untouched: this is one destination exempted, not a gate skipped.
+          const [destinationPath, destinationQuery = ""] = destination.split("?");
+          const feedParams = new URLSearchParams(destinationQuery);
+          const isFeedDestination = destinationPath === "/jobs" && !feedParams.has("id") && !feedParams.has("jobId");
           destination =
             paidGate === "unpaid"
-              ? `/start?next=${encodeURIComponent(getValidReturnUrl(destination))}`
+              ? isFeedDestination
+                ? destination
+                : `/start?next=${encodeURIComponent(getValidReturnUrl(destination))}`
               : `/onboarding?next=${encodeURIComponent(destination)}`;
         }
         const redirect = NextResponse.redirect(new URL(destination, request.url));
