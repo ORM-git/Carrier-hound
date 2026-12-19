@@ -57,7 +57,7 @@ export const EMPTY_RESUME_PROFILE: OnboardingResumeProfile = {
 
 const PLACEHOLDER = /needs confirmation|university \/ college|^candidate$/i;
 const SECTION_HEADING =
-  /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|projects|publications|profile|about|objective|interests|key responsibilities|responsibilities|roles(?: & | and )responsibilities|key achievements|achievements|tools|tools(?: & | and )technologies)\s*:?$/i;
+  /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|educational background|educational qualifications|academic background|academics|qualifications|projects|publications|profile|about|objective|interests|key responsibilities|responsibilities|roles(?: & | and )responsibilities|key achievements|achievements|tools|tools(?: & | and )technologies)\s*:?$/i;
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
@@ -316,6 +316,10 @@ export function cleanSkillItem(raw: string): string | null {
   t = t.replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "").trim();
   if (!/[A-Za-z]/.test(t)) return null;
   if (SECTION_HEADING.test(t)) return null;
+  // A stray space inside a word ("P roducing", "m usic") is an extraction artifact, not a two-word skill. Only a single
+  // leading capital joined to a lowercase word is repaired: that shape is never a real item, and it is confined to
+  // skill items so prose ("I am") is untouched.
+  t = t.replace(/^([A-Z]) ([a-z]{2,})/, "$1$2");
   // The second half of a split word: a short lowercase fragment in front of a capitalised word.
   const words = t.split(/\s+/);
   if (words.length >= 2 && /^[a-z]{1,4}$/.test(words[0]) && !MIXED_CASE_PREFIX.test(words[0]) && /^[A-Z]/.test(words[1])) {
@@ -470,7 +474,9 @@ const DEGREE = /\b(bachelor|master|b\.?\s?tech|m\.?\s?tech|b\.?e\b|m\.?e\b|b\.?s
 const INSTITUTION = /\b(university|institute|college|school|academy|iit|nit|iiit|iim)\b/i;
 
 export function extractEducation(lines: string[]): OnboardingResumeEducation[] {
-  const section = sectionLines(lines, /^education\s*:?$/i, 20);
+  // A CV heads this block "Education", "Educational Background", "Educational Qualifications" or "Academics" about
+  // equally often; only the first was read, so a bio-data CV's whole education block was invisible.
+  const section = sectionLines(lines, /^(?:education|educational background|educational qualifications|academic background|academics|qualifications)\s*:?$/i, 20);
   const out: OnboardingResumeEducation[] = [];
   for (let i = 0; i < section.length && out.length < PROFILE_LIMITS.education; i++) {
     const line = section[i];
@@ -606,7 +612,17 @@ export function profileFromCandidateRow(
 
 /** True when the profile carries at least one signal ranking can use. */
 export function hasProfileSignal(p: OnboardingResumeProfile | null | undefined): boolean {
-  return Boolean(p && (p.jobTitles.length > 0 || p.skills.length > 0 || p.preferredRoles.length > 0 || p.yearsOfExperience !== null));
+  /* Education counts (19 Dec 2026). A bio-data CV carries a degree, a date of birth, languages and strengths and no
+     employment history at all; without this it was "no resume signal", so a real resume was told it was not a resume.
+     A degree is also what the field and level readings use, so a profile with one is a profile ranking can read. */
+  return Boolean(
+    p &&
+      (p.jobTitles.length > 0 ||
+        p.skills.length > 0 ||
+        p.preferredRoles.length > 0 ||
+        p.yearsOfExperience !== null ||
+        p.education.length > 0)
+  );
 }
 
 function toLines(text: string): string[] {

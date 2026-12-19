@@ -4,6 +4,7 @@ import path from "path";
 import {
   EMPTY_RESUME_PROFILE,
   PROFILE_LIMITS,
+  cleanSkillItem,
   extractTimeline,
   hasProfileSignal,
   mergeAiProfile,
@@ -609,5 +610,101 @@ describe("a place line is not a headline (measured profile, 19 Dec 2026)", () =>
   it("keeps a multi-word headline", () => {
     const text = ["Priya Sharma", "Senior Data Analyst", "Bangalore, India", "Skills", "SQL"].join("\n");
     expect(parseResumeProfileRules(text, NOW).preferredRoles).toContain("Senior Data Analyst");
+  });
+});
+
+/**
+ * The bio-data CV shape (measured file, 19 Dec 2026), built synthetically: the words are not what defeats the parser,
+ * the structure is. A "RESUME" title, a name, a two-line address, labelled personal data, an objective, an education
+ * table with percentages and year ranges, strengths, hobbies and a declaration. No employer, no job title, no
+ * employment dates anywhere in the document.
+ */
+const BIODATA_CV = [
+  "RESUME",
+  "",
+  "CANDIDATE NAME HERE",
+  "Flat 1, Example CHS",
+  "Nallasopara [ E ] , Mumbai 401203.",
+  "CONTACT NO",
+  "EMAIL ID",
+  "",
+  "Personal Data:",
+  "DATE OF BIRTH",
+  "15",
+  "th",
+  "March 1995",
+  "NATIONALITY",
+  "Indian",
+  "GENDER",
+  "Female",
+  "MARITAL STATUS",
+  "Single",
+  "LANGUAGES KNOWN",
+  "English, Hindi, Marathi",
+  "",
+  "Objective:",
+  "To work in a role where I can use my education and keep learning.",
+  "Looking for a first opportunity in a growing organisation.",
+  "",
+  "Educational Background:",
+  "Examination    Board    Year    Percentage",
+  "BACHELOR OF COMMERCE    University of Mumbai    2019 - 2021    72%",
+  "HSC    Maharashtra Board    2016 - 2018    68%",
+  "",
+  "Personal Strength:",
+  "- P roducing clear written reports",
+  "- Hard working",
+  "- Quick learner",
+  "",
+  "Hobbies / Interest:",
+  "Reading, m usic",
+  "",
+  "DECLARATION:",
+  "I hereby declare that the above information is true.",
+  "Date:    Sign:",
+].join("\n");
+
+describe("a bio-data CV is a resume, not 'not a resume' (measured 19 Dec 2026)", () => {
+  it("reads the education block under the heading this document uses", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    // "Educational Background:" was not a heading the education reader knew, so the whole block was invisible.
+    expect(p.education.length).toBe(2);
+    expect(p.education[0].degree).toContain("BACHELOR OF COMMERCE");
+    expect(p.education[0].year).toBe("2021");
+    expect(p.education[1].year).toBe("2018");
+  });
+
+  it("carries signal, so the file parses instead of being called not a resume", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    // No employer and no dates: the only CV signal this document has is its education.
+    expect(p.jobTitles).toEqual([]);
+    expect(p.yearsOfExperience).toBeNull();
+    expect(p.education.length).toBeGreaterThan(0);
+    expect(hasProfileSignal(p)).toBe(true);
+  });
+
+  it("does not read the address block or the personal data as roles", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    expect(p.preferredRoles).toEqual([]);
+    expect(p.jobTitles).toEqual([]);
+  });
+
+  it("does not turn the three-line date of birth into a role or a date range", () => {
+    // The extractor split the date: the day alone, the ordinal suffix alone, then the month and year. Each fragment is
+    // rejected on its own - "15" is all digits and "th" starts lowercase, so neither can be a title, and neither is a
+    // date range - which is why no repair is needed here and none is added. What must not happen is a role or a year
+    // appearing out of them, and the parse of the whole document proves it does not.
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    expect(p.yearsOfExperience).toBeNull();
+    expect(p.jobTitles).toEqual([]);
+    expect(p.preferredRoles).toEqual([]);
+  });
+
+  it("repairs a stray space inside a skill word", () => {
+    // "P roducing" is one word the extractor split; "a lot" is two words, which is why only a single leading capital
+    // is joined. A one-letter lowercase prefix is left alone on purpose.
+    expect(cleanSkillItem("P roducing")).toBe("Producing");
+    expect(cleanSkillItem("Hard working")).toBe("Hard working");
+    expect(cleanSkillItem("a lot")).toBe("a lot");
   });
 });
