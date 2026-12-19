@@ -2569,7 +2569,32 @@ export async function GET(req: Request) {
   if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
+  appendVaryAuthorization(response);
   return response;
+}
+
+/**
+ * Key every answer on the header that decides whose answer it is (main, 19 Dec).
+ *
+ * The guest answer deliberately carries no Cache-Control: it is the anonymous, cacheable shape, and that stays. But a
+ * cache that keeps it by URL alone will hand it to the next request to that URL whatever Authorization that request
+ * carries, and a browser that stored a guest copy from an earlier cookie-only request then answers a later bearer
+ * request from its own cache - the reader's token sits unused on the request while the page renders the guest body.
+ * Measured live on the 19 Dec build: guest 200 with no cache-control and no Vary, bearer 200 with private, no-store.
+ * `Vary: Authorization` makes a stored guest copy an invalid hit for a bearer request, and the bearer answer is already
+ * unstorable, so neither shape can be served as the other. Nothing else about the guest answer's cacheability moves.
+ */
+function appendVaryAuthorization(response: Response) {
+  const existing = response.headers.get("Vary");
+  if (!existing) {
+    response.headers.set("Vary", "Authorization");
+    return;
+  }
+  const already = existing.split(",").some((v) => {
+    const t = v.trim().toLowerCase();
+    return t === "authorization" || t === "*";
+  });
+  if (!already) response.headers.set("Vary", `${existing}, Authorization`);
 }
 
 /**

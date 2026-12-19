@@ -104,3 +104,29 @@ describe("the signed-in search answer is never shared between readers", () => {
     expect(res.headers.get("cache-control")).toBeNull();
   });
 });
+
+// Main, 19 Dec: the guest answer is cacheable on purpose, but it is not the same answer as a signed-in one, and a
+// cache that keeps it by URL alone will hand it to the next request to that URL whatever Authorization it carries.
+// Measured live: guest 200 with no cache-control and no Vary, bearer 200 with private, no-store.
+describe("no cache may answer a bearer request with the guest body", () => {
+  it("the guest answer varies on Authorization, so a stored copy is not a hit for a bearer request", async () => {
+    const res = await search(new Request(`http://localhost/api/jobs/search?id=${LIVE}`));
+    expect(res.status).toBe(200);
+    // The guest shape is still cacheable - the directive is untouched.
+    expect(res.headers.get("cache-control")).toBeNull();
+    expect(res.headers.get("vary")?.toLowerCase()).toContain("authorization");
+  });
+
+  it("the signed-in answer varies on it too, and stays unstorable", async () => {
+    const res = await search(authed(`/api/jobs/search?id=${LIVE}`));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("vary")?.toLowerCase()).toContain("authorization");
+  });
+
+  it("an existing Vary is kept and Authorization added to it, not replaced", async () => {
+    const res = await search(authed(`/api/jobs/search?id=${LIVE}`));
+    const vary = (res.headers.get("vary") || "").toLowerCase();
+    expect(vary.split(",").map((v) => v.trim())).toContain("authorization");
+  });
+});
