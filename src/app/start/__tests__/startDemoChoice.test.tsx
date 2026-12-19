@@ -198,15 +198,15 @@ describe("the sign-in branch after the demo", () => {
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
   });
 
-  it("does not let the same marked URL skip payment for an account that did not just sign up", async () => {
-    // The marker alone is not the pass: without the callback's one-shot record, an unpaid account that types the
-    // marked URL into /start gets the ordinary path, so the exemption cannot be replayed into a permanent skip.
+  it("sends an unpaid account to the marked category step with or without the signup marker, because payment follows it", async () => {
+    // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding". The marked entry is the
+    // category step, and it sits BEFORE payment now, so handing a reader there skips nothing. The 18 Dec reason this
+    // was gated on the callback's one-shot record - that the entry came after the paywall - no longer holds, which is
+    // why the destination decides here and the marker only says how this tab got here.
     window.history.replaceState({}, "", "/start?next=%2Fdemo%3Fdemo%3D1");
     render(<StartPage />);
-    const signup = await screen.findByTestId("start-signup");
-    expect(signup).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(nav.replace).not.toHaveBeenCalledWith("/demo?demo=1");
+    await waitFor(() => expect(nav.replace).toHaveBeenCalledWith("/demo?demo=1"));
+    expect(screen.queryByTestId("start-signup")).toBeNull();
   });
 
   it("consumes the marker even when the account turns out to be paid, so a later door arrival still chooses", async () => {
