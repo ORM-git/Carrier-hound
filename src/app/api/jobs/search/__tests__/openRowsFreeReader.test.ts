@@ -14,13 +14,16 @@ vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
     const run = () => {
-      const data = (state.tables[table] || []).filter((r) => filters.every(([c, v]) => r[c] === v));
+      const data = (state.tables[table] || []).filter((r) =>
+        filters.every(([c, v]) => (Array.isArray(v) ? v.map(String).includes(String(r[c])) : r[c] === v))
+      );
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (filters.push([c, v] as any), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
         return () => b;
       },
@@ -43,7 +46,7 @@ vi.mock("@supabase/supabase-js", () => {
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
 const JOB = (i: number) => ({
-  id: `3333333${i}-3333-4333-8333-33333333333${i}`,
+  id: `00000000-0000-4000-8000-0000000000${String(i).padStart(2, "0")}`,
   title: `Engineer ${i}`, company: `Acme ${i} Corp`, location: "Bengaluru, Karnataka, India", category: "engineering",
   remote: false, remote_scope: "worldwide", country_code: "IN", job_type: "full-time", verified: true,
   posted_at: new Date(Date.now() - i * 60000).toISOString(), created_at: new Date(Date.now() - i * 60000).toISOString(),
