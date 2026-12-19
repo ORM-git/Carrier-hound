@@ -125,7 +125,7 @@ import {
   keepDemoPool,
   markPostOnboardingDemoSeen,
   postDemoOwnsFirstTour,
-  resolvePostDemoGate,
+  resolvePostDemoGateFromPage,
   resolvePostDemoOwner,
   shouldRunPostOnboardingDemo,
 } from "@/lib/demo/postOnboardingDemo";
@@ -1686,7 +1686,14 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
   // The feed's own answer about whether the demo can be judged yet, in one tested place.
-  const postDemoGate = resolvePostDemoGate({ loading: loadingJobs, rows: liveJobs.length });
+  // A page that has not asked the feed yet is not a page that answered "no": a transient zero-row paint during
+  // bootstrap used to resolve the decision to "none" for good, which is why the tour never started for a reader who had
+  // just finished onboarding (main, 19 Dec, from the live walk).
+  const postDemoGate = resolvePostDemoGateFromPage({
+    loading: loadingJobs,
+    rows: liveJobs.length,
+    requestStartedAt: feedRequestStartedAt,
+  });
 
   // The ceiling on the bounded wait. It starts only once the feed has settled with a scored row - the moment the demo's
   // answer is one status read away - so it never cuts short a slow feed, and a reader whose demo cannot be decided still

@@ -111,6 +111,29 @@ export function resolvePostDemoGate(input: { loading: boolean; rows: number | nu
 }
 
 /**
+ * The same question, asked with the one fact the page has and this function did not: has the feed been asked at all?
+ *
+ * Main, 19 Dec, from the live walk on an account that had just finished preferences and resume: the post-onboarding
+ * tour never started, the per-user stamp was never written, and the completion date was inside the window - so the gate
+ * should have opened. What it read was a page that had settled with ZERO rows before its first request had even left:
+ * `loading` false and `rows` 0 is the state during bootstrap, and the old gate called that a final "none". First answer
+ * wins for good (resolvePostDemoOwner), so one transient zero-row paint killed the tour for that reader, permanently,
+ * on the one visit it was supposed to run.
+ *
+ * So: no request yet means WAIT, not "none". A reader whose feed really is empty after a real request still gets
+ * "none", which is what the ceiling and the welcome need.
+ */
+export function resolvePostDemoGateFromPage(input: {
+  loading: boolean;
+  rows: number | null | undefined;
+  /** When the feed's first request left, or null while it has not. */
+  requestStartedAt: number | null;
+}): PostDemoGate {
+  if (input.requestStartedAt === null) return "wait";
+  return resolvePostDemoGate({ loading: input.loading, rows: input.rows });
+}
+
+/**
  * The bounded wait on that decision, and the one-way rule that ends it.
  *
  * While the decision is pending the legacy welcome stays shut, which is right - but a pending decision that never
