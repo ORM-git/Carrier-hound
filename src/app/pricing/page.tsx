@@ -22,7 +22,7 @@ import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { safeInternalPath } from "@/lib/billing/returnTo";
-import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
+import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
 // Every plan unlocks the same product: full access to job listings.
@@ -168,16 +168,20 @@ export default function PricingPage() {
     if (typeof window === "undefined") return;
     setReturnTo(safeInternalPath(new URLSearchParams(window.location.search).get("next")));
   }, []);
-  // Owner, 14 Dec (demo funnel): the demo's pricing visit is the LAST step of the funnel - sign up, onboarding, resume
-  // upload, then here - so a completed payment goes to the app, where the reader is already onboarded with the resume
-  // their scores need. Every other arrival keeps the return path it already had.
+  // Owner, 19 Dec 2026 (app chat): "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment
+  // then onboarding" - the demo's pricing visit is the step BEFORE onboarding now, not the last step of the funnel. So
+  // a completed payment on it lands on the demo's own onboarding arrival, which asks for the resume and then hands the
+  // reader on: to the feed, or to the job they tapped inside the demo. The 14 Dec order sent this reader straight to
+  // /jobs because onboarding had already happened before payment, and that is the half this reverses. Every other
+  // arrival keeps the return path it already had.
   const [fromDemoFunnel, setFromDemoFunnel] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined") return;
     setFromDemoFunnel(new URLSearchParams(window.location.search).get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE);
   }, []);
+  const demoPaidDestination = demoOnboardingHref(isJobReturnPath(returnTo) ? (returnTo as string) : "/jobs");
   const paidDestination =
-    fromDemoFunnel || isDemoOriginTarget(returnTo) ? "/jobs" : returnTo || "/pricing";
+    fromDemoFunnel || isDemoOriginTarget(returnTo) ? demoPaidDestination : returnTo || "/pricing";
   // Typed promo code: a checked code shows as an offer (same display) and is sent as promoCode instead of offerId.
   // A promo code and the spin offer are alternatives; applying one replaces the other.
   const [promoCode, setPromoCode] = useState<string | null>(null);

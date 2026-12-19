@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { VIEW_JOBS_DEMO_HREF } from "./viewJobsHref";
+import { VIEW_JOBS_GUEST_HREF } from "./viewJobsHref";
 
 /**
  * The landing CTA's destination, once the page can tell whether the visitor has a session.
@@ -18,7 +18,8 @@ import { VIEW_JOBS_DEMO_HREF } from "./viewJobsHref";
  * in the page and this function takes it as the value a reader with a session gets.
  *
  * Before the effect runs, the value is that argument - today's destination. A reader with a session therefore never
- * sees the demo link, and a guest sees sign-up for the instant before hydration and the demo after it.
+ * sees the guest's link. Since 19 Dec both values are the sign-up form (owner: "view job ke baad sign up"), so what
+ * changes on hydration is only the `next` the form carries: /jobs for a session, the demo's marked entry for a guest.
  */
 const SESSION_COOKIE = /(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/;
 
@@ -32,8 +33,9 @@ export function useViewJobsHref(signedInHref: string): string {
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    // The value it is given is the signed-in destination; a visitor with no session gets the demo.
-    const next = hasSessionCookie(document.cookie) ? signedInHref : VIEW_JOBS_DEMO_HREF;
+    // The value it is given is the signed-in destination; a visitor with no session gets the guest's, which carries
+    // the demo's marked entry so sign-up hands them to the category chooser.
+    const next = hasSessionCookie(document.cookie) ? signedInHref : VIEW_JOBS_GUEST_HREF;
     setHref((current) => (current === next ? current : next));
   }, [signedInHref]);
 

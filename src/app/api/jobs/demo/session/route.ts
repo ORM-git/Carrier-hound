@@ -367,7 +367,12 @@ export async function POST(request: Request) {
     // Owner, 15 Dec: the ten are the route's, never the page's. A client list was honoured here for one afternoon and
     // it is what made a three-row page produce a three-row demo; the server picks from its own pool instead, so the
     // same request answers ten whether the page sent three ids, none, or a list from an older build.
-    const picked = await pickTen(supabaseAdmin, DEMO_DEFAULT_CATEGORY);
+    // Owner, 19 Dec 2026 (app chat): "catagory choose then view demo me 5" - the five belong to the category the
+    // reader picked. This branch used to pass DEMO_DEFAULT_CATEGORY, which was right only while there was no chooser
+    // (owner, 15 Dec: "View jobs ke baad catagory mat dikhaoo"); the chooser came back on 16 Dec and this call kept
+    // opening the biggest bucket, so a signed-in reader who picked Sales toured Engineering. `category` is already the
+    // validated pick (readCategory above, the default when the body names none), so it is what the pool is asked for.
+    const picked = await pickTen(supabaseAdmin, category);
     if (!picked.ids.length) {
       return json({ error: "no_demo_jobs" }, 404);
     }
