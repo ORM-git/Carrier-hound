@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { resolvePostAuthDestination, startRedirectFor } from "@/lib/auth/onboarding";
+import { clearSignupDestinationCookie, readSignupDestination } from "@/lib/auth/signupDestination";
 import { termsGateDestination } from "@/lib/auth/termsGate";
 import { clearCandidateProfileMemoryCache } from "@/lib/resume/storage";
 import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
@@ -35,10 +36,16 @@ export default function AuthCallbackPage() {
     // Read search params via window.location (safe for static export)
     const search = typeof window !== "undefined" ? window.location.search : "";
     const params = new URLSearchParams(search);
-    const next = getValidReturnUrl(
-      params.get("returnTo") || params.get("return_to") || params.get("next"),
-      "/jobs"
-    );
+    const carriedParam = params.get("returnTo") || params.get("return_to") || params.get("next");
+    // Owner walk, 19 Dec 2026: the emailed link came back with no destination on it, so this default (/jobs) took over
+    // and the reader landed on payment with the category and the demo skipped. The sign-up writes the destination to a
+    // cookie as well (src/lib/auth/signupDestination.ts); it is read only when the arrival names nothing, so a link
+    // that does carry a destination always wins, and it is cleared the moment it is used.
+    const carriedCookie = carriedParam
+      ? ""
+      : readSignupDestination(typeof document !== "undefined" ? document.cookie : "");
+    if (carriedCookie) clearSignupDestinationCookie();
+    const next = getValidReturnUrl(carriedParam || carriedCookie, "/jobs");
     const code = params.get("code");
     // Email confirmation links can carry a token_hash instead of a PKCE code: that form
     // verifies without the initiating browser's storage, so it works across browsers.

@@ -3,6 +3,11 @@ import { createClient } from "@supabase/supabase-js";
 import { getClientIpFromRequest } from "@/lib/ai/serviceHandler";
 import { validateEmail, validateNewPassword } from "@/lib/auth/passwordAuth";
 import { TERMS_VERSION } from "@/lib/auth/terms";
+import {
+  SIGNUP_DESTINATION_COOKIE,
+  SIGNUP_DESTINATION_MAX_AGE_SECONDS,
+  signupDestinationFromRedirect,
+} from "@/lib/auth/signupDestination";
 import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 
@@ -78,13 +83,27 @@ export async function POST(req: Request) {
       const status = typeof error.status === "number" && error.status >= 400 ? error.status : 400;
       return NextResponse.json({ error: { code: error.code, status, message: error.message } }, { status, headers: NO_STORE });
     }
-    return NextResponse.json(
+    const response = NextResponse.json(
       {
         user: data.user ? { id: data.user.id, identities: data.user.identities ?? undefined } : null,
         session: data.session ? { access_token: data.session.access_token, refresh_token: data.session.refresh_token } : null,
       },
       { headers: NO_STORE }
     );
+    // Owner walk, 19 Dec 2026: the destination this sign-up is for rides in a cookie too, because the emailed link can
+    // come back without it (src/lib/auth/signupDestination.ts). Written only when a confirmation email is actually
+    // going out - a project with confirmation off answers with a session and the browser goes straight to the callback.
+    const destination = signupDestinationFromRedirect(emailRedirectTo);
+    if (!data.session && destination) {
+      response.cookies.set(SIGNUP_DESTINATION_COOKIE, encodeURIComponent(destination), {
+        path: "/",
+        maxAge: SIGNUP_DESTINATION_MAX_AGE_SECONDS,
+        sameSite: "lax",
+        httpOnly: false,
+        secure: true,
+      });
+    }
+    return response;
   } catch {
     return fail(500, "signup_failed", "Something went wrong. Please try again.");
   }
