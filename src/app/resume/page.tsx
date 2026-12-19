@@ -81,6 +81,12 @@ export default function ResumePage() {
   // ever read the row. A resume that was uploaded but whose save failed was drawn as the empty "Add your resume"
   // card. This holds the newest stored file so the empty state can say what actually happened.
   const [storedResumeFile, setStoredResumeFile] = useState<string | null>(null);
+  // Owner walk, 19 Dec: a PDF uploaded at onboarding was read and used to score the feed (68/68/68/56...), and this
+  // page told the reader its "details were not confirmed". The page read the file's presence through the second door
+  // and threw away the one field that says the parse succeeded - `usable` - so a resume the feed was ranking with was
+  // described here as unread. The rule is the same one the feed and the job detail already use (resumeStateFrom): a
+  // parsed onboarding upload counts as a resume we have fields for.
+  const [onboardingResumeUsable, setOnboardingResumeUsable] = useState(false);
   const [user, setUser] = useState<User | null>(null);
 
   // Resume card state
@@ -150,6 +156,7 @@ export default function ResumePage() {
           void fetchOnboardingResumePresence(userId)
             .then((presence) => {
               if (presence.storagePath) setStoredResumeFile(presence.storagePath);
+              setOnboardingResumeUsable(presence.usable);
             })
             .catch(() => {});
         }
@@ -675,10 +682,13 @@ export default function ResumePage() {
           <div data-testid="resume-empty-state" className="bg-white rounded-2xl ring-1 ring-slate-200 p-5 sm:p-6 max-w-xl mx-auto space-y-4">
             {storedResumeFile ? (
               <>
-                <h2 className="text-lg font-bold">Your resume file is uploaded</h2>
-                <p className="text-sm text-slate-600">
-                  The file is saved, but its details were not confirmed, so nothing is filled in yet. Upload it again
-                  to review the details and press Confirm &amp; save.
+                <h2 className="text-lg font-bold">
+                  {onboardingResumeUsable ? "Your resume is read" : "Your resume file is uploaded"}
+                </h2>
+                <p className="text-sm text-slate-600" data-testid="resume-empty-status">
+                  {onboardingResumeUsable
+                    ? "We read this file when you uploaded it during setup, and your matches are scored from what we read. Upload a new file any time to review and replace it."
+                    : "The file is saved, but its details were not confirmed, so nothing is filled in yet. Upload it again to review the details and press Confirm & save."}
                 </p>
               </>
             ) : (
