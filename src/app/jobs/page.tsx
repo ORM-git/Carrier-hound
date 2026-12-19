@@ -3034,8 +3034,13 @@ function JobsPageInner() {
   // The continuation tail (sentinel, "Loading Positions...", Retry / Load More) belongs under cards. With nothing
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
+  // The demo has its own tail (demo-corpus-tail) and its own endpoint. The feed's tail is hidden for the whole demo
+  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Verified Positions" was the only
+  // control on the page, called /api/jobs/recommended, got 25 rows back and appended none of them - a dead button with a
+  // "Loading more jobs..." line under it. Two controls that do different things at the bottom of one list is a bug
+  // waiting to be reported again, so the demo shows only the tail that works.
   const showLoadMoreTail =
-    canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
+    !demo && canLoadMore && (displayedJobs.length > 0 || loadMoreError || autoLoadPaused);
   // Seconds left of the wait a rate limit asked for; 0 for every other failure, and for a wait that has passed.
   const feedRetryWaitSeconds = useSecondsUntil(feedRetryAtMs);
   // A continuation that can still produce content is in flight while the column is still empty: a client-side
@@ -4808,7 +4813,7 @@ function JobsPageInner() {
                           the next page belongs under the cards. It is a button as well as a sentinel for the same reason
                           the feed's is - a reader whose automatic continuation stops is never left at the bottom of the
                           list with nothing to press. Nothing here replaces a row that is already drawn. */}
-                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && (
+                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && !demoFeed.refused && (
                         <div className="pt-4 pb-2 text-center [overflow-anchor:none]" data-testid="demo-corpus-tail" aria-live="polite">
                           <div ref={demoCorpusSentinelRef} aria-hidden="true" data-testid="demo-corpus-sentinel" />
                           {demoFeed.loadingMore ? (
@@ -4825,6 +4830,15 @@ function JobsPageInner() {
                             </button>
                           )}
                         </div>
+                      )}
+                      {/* A refusal is not an end (main, 19 Dec, from the live walk): when the server says no, the rows
+                          stay, the tail goes, and the reader is told plainly that more needs an account - next to the
+                          sign-in line that is already there. No spinner left running, no button that does nothing, and
+                          no automatic retry: retrying into a rate limit is a loop. */}
+                      {demo && demoPhase === "tour" && demoFeed.refused && (
+                        <p className="pt-3 text-center text-xs text-[#475569]" data-testid="demo-corpus-refused">
+                          You have reached the end of what the demo shows. Sign in to keep browsing jobs.
+                        </p>
                       )}
                       {demo && !user && (
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">

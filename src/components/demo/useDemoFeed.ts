@@ -49,6 +49,15 @@ export interface DemoFeed {
   hasMore: boolean;
   /** True while the next page is in flight, so the list can say it is loading without replacing what it has. */
   loadingMore: boolean;
+  /**
+   * The server refused the next page (a 429), so the walk is over for now - and that is NOT the end of the list.
+   *
+   * Main, 19 Dec, from the live walk: a refusal was treated as "the list is finished", so the tail disappeared with no
+   * word, the "Loading more jobs..." line stayed behind, and the reader was left on a page that looked broken. Rows
+   * already served stay; the caller says plainly that more needs an account, and there is no automatic retry - retrying
+   * into a rate limit is a loop.
+   */
+  refused: boolean;
   /** Appends the next page. Safe to call while one is in flight (it does nothing) and from a scroll sentinel. */
   loadMore: () => void;
   /** Retry after a refusal, for the category step's fallback path. */
@@ -169,11 +178,14 @@ export function useDemoFeed(input: {
   const [attempt, setAttempt] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refused, setRefused] = useState(false);
   // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
   const sessionRef = useRef<{ key: string; token: string; ids: string[] } | null>(null);
   // The page position the server handed back, and a guard so a second request cannot start from a stale cursor.
   const cursorRef = useRef<string | null>(null);
   const loadingMoreRef = useRef(false);
+  /** Which category the rows on screen belong to, so a change can clear them before the new walk starts. */
+  const lastSessionKeyRef = useRef<string | null>(null);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
 
@@ -203,6 +215,9 @@ export function useDemoFeed(input: {
         headers: { ...(await demoAuthHeaders()), accept: "application/json" },
       });
       if (!res.ok) {
+        // A refusal is not an end. The rows stay, the walk stops, and the caller is told why - 429 is the rate limit,
+        // and anything else is a failure worth the same plain sentence rather than a spinner that never resolves.
+        setRefused(true);
         setHasMore(false);
         return;
       }
@@ -234,6 +249,18 @@ export function useDemoFeed(input: {
       return;
     }
     let cancelled = false;
+    // A different category is a different list. Rows, cursor and refusal all belong to the walk that produced them, so a
+    // change resets them before anything else: a walk that ended in a refusal must not leave the previous category's
+    // cards under the new URL, labelled with the chip the reader just picked (main, 19 Dec, from the live walk).
+    const nextSessionKey = `${category}|${idsKey}`;
+    if (lastSessionKeyRef.current !== nextSessionKey) {
+      lastSessionKeyRef.current = nextSessionKey;
+      setRows([]);
+      setTopRow(null);
+      cursorRef.current = null;
+      setHasMore(false);
+      setRefused(false);
+    }
     setStatus("loading");
     setRetryAfterSeconds(null);
 
@@ -244,6 +271,7 @@ export function useDemoFeed(input: {
       setTopRow(null);
       cursorRef.current = null;
       setHasMore(false);
+      setRefused(false);
     };
 
     const fail = () => setStatusSafe("unavailable");
@@ -342,5 +370,5 @@ export function useDemoFeed(input: {
     };
   }, [enabled, category, phase, attempt, idsKey]);
 
-  return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, loadMore };
+  return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, refused, loadMore };
 }
