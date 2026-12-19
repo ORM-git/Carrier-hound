@@ -545,6 +545,23 @@ function JobsPageInner() {
       queryCountryCode && queryCountryCode !== "all" ? queryCountryCode : preferences?.countryCode,
   }) ?? null;
 
+  /* Main, 19 Dec 2026: the control must display the value the request carries. The route applies the SAVED floor when
+     the request names none (`minSalary: queryMinSalary ? Number(queryMinSalary) : dbAnswers.minSalary`), so a reader with
+     min_salary 800000 had a floor filtering the feed and a Min Salary control reading "All" - they could neither see it
+     nor undo it, and the applied-filters row did not list it either. Seeded once from the saved value, only when the
+     request did not name one; from then on it is the reader's own filter: shown in the control, listed with the others
+     and sent by name. */
+  const salaryFloorSeededRef = useRef(false);
+  useEffect(() => {
+    if (salaryFloorSeededRef.current || !preferences) return;
+    salaryFloorSeededRef.current = true;
+    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const fromRequest = params?.get("salaryMin") ?? params?.get("minSalary") ?? params?.get("salary_min") ?? null;
+    if (fromRequest && Number(fromRequest) > 0) return;
+    const saved = Number(preferences.minSalary ?? 0);
+    if (Number.isFinite(saved) && saved > 0) setSelectedSalaryMin(String(saved));
+  }, [preferences]);
+
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.
   const accountFilterDisplay = savedControlDisplay(preferences);
