@@ -1535,6 +1535,18 @@ async function getHandler(
       if (eligibilityFilter) query = query.or(eligibilityFilter);
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // The reader's own filters, on the last-resort read too (main, 19 Dec): "a timeout does not overrule a filter the
+      // reader set" has to hold on every path a timeout can take, or the next person finds the exception and treats it
+      // as the rule. This read carried category, eligibility and nothing else, so a timed-out pool answered a Full-time
+      // San Francisco search with any job type, any city, any country - live, 18-19 Dec, three of eight samples of that
+      // shape took this path. Job type is the pool's own clause (equality for every canonical type), the country is an
+      // equality on the indexed column, and the location is the same trigram resolver the pool and the deadline answer
+      // already use. A read that finds nothing now answers the existing honest failure rather than a page of rows the
+      // reader did not ask for.
+      const cheapJobTypeClause = jobTypeOrClause(jobTypeParam);
+      if (cheapJobTypeClause) query = query.or(cheapJobTypeClause);
+      if (countryCodeParam && countryCodeParam.toLowerCase() !== "all") query = query.eq("country_code", countryCodeParam.toUpperCase());
+      if (locationParam && locationParam.toLowerCase() !== "all") query = applyLocationPoolFilter(query, locationParam);
       // NOT the eligibility predicate. It was added here on 13 Dec to stop a degraded page being emptied by the
       // in-memory filter, and it made the cheapest read in the route a scan: eligibilityOrFilter is a set of
       // leading-wildcard ILIKE clauses that no btree index can serve, so a timed-out Pro request paid a second
@@ -3698,11 +3710,13 @@ async function cheapDegradedResponse(
     // carried here; the location and the reader's eligibility are (below). The salary floor is carried, never dropped -
     // a stated floor is not something this route gets to overrule.
     const droppedFilters: Relaxation[] = [];
-    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all") droppedFilters.push("job_type");
+    // Only the date cutoff and the seniority filter are still not carried (19 Dec). Job type, work model and country
+    // are the reader's own statements about what they want; answering without them is answering a different question,
+    // and this path used to do that whenever the strict read ran out of time. Seniority is dropped because its clause
+    // is built from the saved roles and the level exceptions inside the handler, not because it is unimportant - it is
+    // named in the header and in the rows, so the reader is told rather than left to guess.
     if (levelParam || experienceParam) droppedFilters.push("seniority");
-    if (workModelParam || remoteOnly) droppedFilters.push("work_model");
     if (dateParam) droppedFilters.push("date");
-    if (countryParam || countryCodeParam) droppedFilters.push("other_countries");
     const relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
     const relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
     const read = async (withCategory: boolean) => {
@@ -3715,6 +3729,19 @@ async function cheapDegradedResponse(
       // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
       // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
       if (locationParam) q = applyLocationPoolFilter(q, locationParam);
+      // Owner, 19 Dec, via main: this answer keeps the filters the reader set and reaches only further back in time.
+      // It used to drop the job type and the country in one move - several rungs at once, triggered by a clock rather
+      // than by the reader's set running out - so a reader who asked for full-time US jobs in San Francisco could be
+      // answered with another job type or another country's rows because the strict read was cut. The date cutoff is
+      // the only thing this answer gives way on now, which is the one relaxation that still answers the question the
+      // reader asked: their jobs, older ones if needed. The clauses are the pool's own (jobFilters), so this path and
+      // the strict pool cannot disagree about what a job type or a work model means.
+      const jobTypeClause = jobTypeOrClause(jobTypeParam);
+      if (jobTypeClause) q = q.or(jobTypeClause);
+      const workModelClause = workModelOrClause(workModelParam);
+      if (workModelClause) q = q.or(workModelClause);
+      if (remoteOnly) q = q.eq("remote", true);
+      if (countryCodeParam) q = q.eq("country_code", countryCodeParam.toUpperCase());
       if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
       if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
