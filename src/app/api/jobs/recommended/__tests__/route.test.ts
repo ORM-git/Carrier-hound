@@ -5547,13 +5547,12 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
   }
 }, 30000);
 
-// Owner, 17 Dec: a cached degraded pool is served back for up to a minute, so one real overrun was reported once per
-// serve, each naming a fresh pool timeout with the cost of a cache read. The answer now says which serve it was in a
-// header of its own, because the Server-Timing marks that used to carry that fact never reach a reader whose session
-// did not resolve - so the guest served from that entry, which is most of the traffic, could only ever say "unknown".
-// This is the whole test: the same cached degraded entry answered to a guest and to a signed-in reader, and neither
-// reports.
-describe("a cached degraded pool, for a guest and for a signed-in reader", () => {
+// Main, 19 Dec 2026, on a degraded pool that was frozen for a minute and then re-served in 0.5s under a
+// `x-cm-degraded-source: cache` header: "A slow answer is honest; a frozen partial answer served to everyone for a
+// minute is not, and it is invisible to every latency alert we have. Between a reader waiting and a reader being
+// quietly shown less than exists, the wait wins." So a degraded pool is no longer written, and the entry this block
+// used to seed is now ignored rather than served. What is left to pin is exactly that.
+describe("a degraded pool is never cached and never served back", () => {
   const entries = new Map<string, string>();
   const fakeCache = {
     match: async (r: Request) => {
@@ -5604,31 +5603,38 @@ describe("a cached degraded pool, for a guest and for a signed-in reader", () =>
     return { body, reported: vi.mocked(reportClientError).mock.calls.length };
   }
 
-  it("tells both readers the degradation came from the cache, and neither reports", async () => {
+  it("ignores a degraded entry left in the cache and asks the pool again", async () => {
+    // The entry is seeded exactly as the removed write would have left it, so this is the shape that used to be
+    // served: if the read branch comes back, this answer arrives degraded, from the cache, and both assertions fail.
     const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
-
-    // Guest: no Authorization at all, so the answer's Server-Timing is one coarse total and carries no phase marks.
     await seedCachedDegradedEntry(url);
-    const guest = await recommendedRoute(new Request(url));
-    expect(guest.status).toBe(200);
-    expect(guest.headers.get("x-cm-degraded")).toBe("pool-timeout");
-    expect(guest.headers.get("x-cm-degraded-source")).toBe("cache");
-    expect(guest.headers.get("server-timing") || "").toMatch(/^total;dur=\d+$/);
-    const guestAnswer = await answerAndReport(guest);
-    expect(guestAnswer.body.jobs.length).toBeGreaterThan(0);
-    expect(guestAnswer.body.degraded).toBe("pool-timeout");
-    expect(guestAnswer.reported, "a cached serve is not a new condition, for a guest either").toBe(0);
 
-    // Signed in: the same entry, the same answer, and the same statement, with the phase marks present.
-    await seedCachedDegradedEntry(url, "tok-user-no-answers");
-    const signedIn = await recommendedRoute(req(url, "tok-user-no-answers"));
-    expect(signedIn.status).toBe(200);
-    expect(signedIn.headers.get("x-cm-degraded")).toBe("pool-timeout");
-    expect(signedIn.headers.get("x-cm-degraded-source")).toBe("cache");
-    expect(signedIn.headers.get("server-timing") || "").toContain("pooldegradedcache;dur=");
-    const signedInAnswer = await answerAndReport(signedIn);
-    expect(signedInAnswer.body.jobs.length).toBeGreaterThan(0);
-    expect(signedInAnswer.reported, "a cached serve is not a new condition").toBe(0);
+    const res = await recommendedRoute(new Request(url));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded")).toBeNull();
+    expect(res.headers.get("x-cm-degraded-source")).toBeNull();
+    expect(res.headers.get("server-timing") || "").not.toContain("pooldegradedcache");
+    const body: any = await res.json();
+    // The reader still gets rows: the pool answered, which is what paying the budget again buys.
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(body.degraded).toBeUndefined();
+  }, 30000);
+
+  it("writes no degraded entry of its own when the pool times out", async () => {
+    // The other half: a request that really degrades must leave nothing behind for the next reader.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
+    try {
+      const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+      let seen = 0;
+      state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
+      const res = await recommendedRoute(new Request(url));
+      expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout");
+      const degradedKeys = [...entries.keys()].filter((k) => decodeURIComponent(k).includes(":degraded"));
+      expect(degradedKeys, `wrote: ${degradedKeys.join(" | ")}`).toHaveLength(0);
+    } finally {
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      state.hangWhen = null;
+    }
   }, 30000);
 
   it("trusts only the two values the route writes, and treats anything else as not stated", async () => {
