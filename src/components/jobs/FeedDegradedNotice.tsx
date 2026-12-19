@@ -84,8 +84,8 @@ export default function FeedDegradedNotice({
     // the rest of them, so this may not borrow the "wider than your filters" sentence or the window sentence - neither
     // is true of a page that stopped early.
     return (
-      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
-        <span data-testid="feed-degraded-partial">
+      <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-partial">
+        <span>
           This list stopped early because the search took too long, so there may be more jobs than are shown.
         </span>
         {onRetry && (

@@ -94,8 +94,11 @@ describe("a search page the route cut short", () => {
     render(<JobsPage />);
     await flush();
 
-    const marker = await screen.findByTestId("feed-degraded-wider");
+    const marker = await screen.findByTestId("feed-degraded-partial");
     expect(marker.textContent).toMatch(/stopped early/i);
+    // The container names the state it is in: "wider" belongs to the wider-set notice, and a selector that means both
+    // cannot tell them apart.
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
     // Not the wider-set sentence: these rows are the reader's own answer, and a window sentence would be false too.
     expect(marker.textContent).not.toMatch(/wider than your filters/i);
     expect(screen.queryByTestId("feed-degraded-window")).toBeNull();
@@ -117,8 +120,11 @@ describe("a search page the route cut short", () => {
     render(<JobsPage />);
     await flush();
 
-    const marker = await screen.findByTestId("feed-degraded-wider");
+    const marker = await screen.findByTestId("feed-degraded-partial");
     expect(marker.textContent).toMatch(/stopped early/i);
+    // The container names the state it is in: "wider" belongs to the wider-set notice, and a selector that means both
+    // cannot tell them apart.
+    expect(screen.queryByTestId("feed-degraded-wider")).toBeNull();
     await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBe(1));
   });
 
