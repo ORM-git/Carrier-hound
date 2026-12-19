@@ -532,13 +532,14 @@ export default function PricingOffer({
     const scrim = $("cmScrim"),
       scrim2 = $("cmScrim2");
 
-    /* A limit adopted after a live walk on 18 Dec 2026 - NOT an owner instruction. The walk found the sheet opening on
-       every pricing visit from 17 Dec, and a full-viewport scrim over the plan selector on every arrival meant a reader
-       who tapped "Buy Monthly" while it was up hit the scrim, not the button. The owner never ruled on this: the
-       once-per-session limit was an internal instruction to that walk, and an earlier version of this comment credited
-       it to him in error. The evidence of harm is real; the attribution was not. Only the automatic open is gated: the
-       page's own "Try your luck" entry and a reset are explicit requests and still open it. */
-    const AUTO_SHEET_KEY = "cm_offer_autosheet";
+    /* Every eligible visit opens the drawer, and it stands down when a pointerdown arrived first.
+       The 18 Dec 2026 live walk is where this was found: the sheet was up on every pricing visit from 17 Dec, so a
+       reader who tapped "Buy Monthly" while it was on screen hit the full-viewport scrim instead of the button. The
+       first fix limited the automatic open to once per session; that was our rule, not the owner's, and it was the
+       wrong instrument - it stopped the second visit's sheet rather than the sheet that lands on top of a tap already
+       in flight. So the guard is the pointerdown: a tap that began before the sheet rendered is a tap the reader
+       aimed at something else, and the sheet does not open over it. An explicit request (the page's own "Try your
+       luck", a reset) is not a tap aimed at another control, so those still open it. */
 
     /* A closed sheet must leave the tab order and the accessibility tree. All three sat off-screen with
        aria-modal="true" and their buttons still focusable, so a keyboard reader could tab into a drawer that was not
@@ -609,22 +610,36 @@ export default function PricingOffer({
     }
     window.addEventListener("resize", syncSheetCentre);
 
-    /* The automatic open, and only that one: once per session (see AUTO_SHEET_KEY). The session's one open is spent
-       only when a sheet actually opened - an open checkout refuses it, and that refusal must not cost the reader the
-       visit after it (the drawer belongs to the pricing visit, not to the payment). */
+    /* Set by a pointerdown on the page before the automatic open has fired, and by nothing else. The sheet stands down
+       when it is true, so a tap already aimed at a control is not swallowed by a scrim that appears under the reader's
+       finger.
+       Deliberately narrow: a pointerdown is the earliest event that precedes a click, so it is the only one that says
+       "a tap was already on its way". Scroll, wheel, touchmove and keypress aim at nothing, and standing down on those
+       would cost the reader the offer on a visit they only scrolled - the opposite of the defect this is fixing.
+       Reset per page load, which is what "the visit" means here. */
+    let pointerDownBeforeOpen = false;
+    const notePointerDown = () => { pointerDownBeforeOpen = true; };
+    document.addEventListener("pointerdown", notePointerDown, { capture: true, passive: true, once: true });
+
+    /* The automatic open, and only that one: the timer path opens the sheet, a tap opens it through its own handler.
+       An open checkout refuses it, and that refusal must not cost the reader the visit after it (the drawer belongs to
+       the pricing visit, not to the payment). */
     function autoOpenChoice() {
-      try {
-        if (sessionStorage.getItem(AUTO_SHEET_KEY)) return;
-      } catch (e) {
-        // Storage blocked (private mode, cookie refusal): open it, because a reader who cannot be remembered must
-        // still be offered the discount. The gate is a courtesy, not a promise.
-      }
+      // Every eligible visit opens it, repeats included (founder's scope, 19 Dec): the offer is per visit, not per tab.
+      // The old guard spent one open per tab through sessionStorage, so a reader who closed the sheet and came back to
+      // pricing - from the nav, from an Apply, from a second tab's link - never saw it again.
+      //
+      // What it must not do is open on top of a tap that was already aimed at a control underneath it. The sheet
+      // renders about a second after load with a full-viewport scrim, so a reader who taps Buy inside that window hits
+      // the scrim instead of the button - the injury the 18 Dec walk found, seven visits of seven. A reader who has
+      // already interacted with the page before the timer fires has committed to something else, so the automatic open
+      // stands down and their tap lands. This is only the pre-render case: a tap that arrives while the sheet is up
+      // still hits the scrim, because an open sheet blocking the page behind it is the intended rule.
+      //
+      // The checkout refusal below is unchanged and must stay: an open checkout refuses the open, and a refusal does
+      // not cost the reader the visit.
+      if (pointerDownBeforeOpen) return;
       if (!openChoice()) return;
-      try {
-        sessionStorage.setItem(AUTO_SHEET_KEY, "1");
-      } catch {
-        // Storage blocked: the sheet still opened, it just will not be remembered. Nothing to report.
-      }
     }
     /** Returns whether a sheet opened. */
     function openChoice(): boolean {
@@ -1121,9 +1136,11 @@ export default function PricingOffer({
             startTimer(serverDeadline(o));
           }, 0);
           // Already claimed: the bar shows the countdown and the drawer opens like every other visit, an Apply arrival
-          // included. Owner, 18 Dec: applying to a job opens the payment screen WITH the offer, and the return
-          // destination rides in the URL untouched, so the reader still goes back to the job after paying. A checkout
-          // that is already open is the one thing the drawer stays behind - openChoice refuses while it is (14 Dec).
+          // included. The return destination rides in the URL untouched, so the reader still goes back to the job after
+          // paying. Opening the drawer on an Apply arrival was OUR call on 18 Dec, not the owner's: the observation
+          // record holds no message from him ruling on it, and the comment that credited him was a lane's paraphrase.
+          // A checkout that is already open is the one thing the drawer stays behind - openChoice refuses while it is
+          // (14 Dec).
           autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
           return;
         }

@@ -89,6 +89,96 @@ describe("pricing offer + mobile per-day design", () => {
     });
   };
 
+  // Founder's scope, 19 Dec: every eligible Pricing visit opens the drawer, repeats included. It used to open once
+  // per tab through a sessionStorage flag, so a reader who closed it and came back never saw it again. The checkout
+  // refusal is the part that must not regress, and the third case is the one that catches a fix that simply deletes
+  // the flag along with the suppression.
+  describe("the drawer opens on every eligible visit", () => {
+    const openAfterArrival = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(1300);
+      });
+      return container.querySelector("#cmChoiceSheet")!.className;
+    };
+
+    it("opens on a second arrival in the same tab", async () => {
+      expect(await openAfterArrival()).toContain("show");
+      act(() => root?.unmount());
+      root = createRoot(container);
+      await act(async () => {
+        root!.render(createElement(PricingPage));
+        await Promise.resolve();
+      });
+      expect(await openAfterArrival()).toContain("show");
+    });
+
+    // Founder's scope, 19 Dec: the sheet must not open on top of a tap that was already aimed at Buy in the window
+    // before it rendered. That is the injury the 18 Dec walk found - a reader taps Buy, the sheet appears under the
+    // finger, the tap lands on the scrim. A reader who has already interacted stands the automatic open down.
+    it("does not open on top of a tap aimed at Buy in the pre-open window", async () => {
+      const buy = container.querySelector<HTMLButtonElement>('button[data-plan-code]')!;
+      expect(buy).toBeTruthy();
+      act(() => {
+        buy.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(1300);
+      });
+      expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+      // The tap still lands: the reader's click reaches the plan, not a scrim that appeared under it.
+      await act(async () => {
+        buy.click();
+        await Promise.resolve();
+      });
+      expect(mockHandleProCheckout).toHaveBeenCalled();
+    });
+
+    // The guard is a pointerdown and nothing else. A reader who scrolls inside the first second is not aiming at
+    // anything, and standing the open down for them would cost them the offer on a visit they only scrolled - which is
+    // the founder's original complaint, not a fix for it. This case is what keeps the guard from widening again.
+    it("still opens when the reader only scrolls before the timer", async () => {
+      act(() => {
+        window.dispatchEvent(new Event("scroll"));
+        window.dispatchEvent(new Event("wheel"));
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      });
+      expect(await openAfterArrival()).toContain("show");
+    });
+
+    // The other half, which must not change: a tap that arrives while the sheet is already up is still swallowed by
+    // the scrim, and the plan behind it is not bought. jsdom does no hit-testing, so this asserts the two properties
+    // that make it true - the scrim is the element a tap at those coordinates reaches, and clicking it buys nothing.
+    it("keeps blocking a Buy tap while the sheet is up", async () => {
+      expect(await openAfterArrival()).toContain("show");
+      const scrim = container.querySelector(".cm-scrim")!;
+      expect(scrim.className).toContain("show");
+      const buy = container.querySelector<HTMLButtonElement>('button[data-plan-code]')!;
+      expect(buy.className).not.toContain("z-[9001]");
+      mockHandleProCheckout.mockClear();
+      await act(async () => {
+        scrim.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+        await Promise.resolve();
+      });
+      expect(mockHandleProCheckout).not.toHaveBeenCalled();
+      expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    });
+
+    it("does not open while a checkout is open", async () => {
+      act(() => {
+        document.dispatchEvent(new CustomEvent("cm:checkout-open"));
+      });
+      expect(await openAfterArrival()).not.toContain("show");
+    });
+
+    it("opens on an arrival after the checkout closes", async () => {
+      act(() => {
+        document.dispatchEvent(new CustomEvent("cm:checkout-open"));
+        document.dispatchEvent(new CustomEvent("cm:checkout-closed"));
+      });
+      expect(await openAfterArrival()).toContain("show");
+    });
+  });
+
   it("records the offer shown and the spin click, so an absent wheel and an ignored wheel differ", async () => {
     // The offer had no analytics at all while every other surface on this page had some. Without these two events the
     // 5-17 Dec rage cluster could only be described, not measured.
@@ -206,31 +296,7 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
-  it("the choice auto-opens once per session, not on every pricing visit", async () => {
-    await act(async () => {
-      vi.advanceTimersByTime(1300);
-    });
-    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
-    act(() => root?.unmount());
-    container.remove();
-    document.body.style.overflow = "";
-    container = document.createElement("div");
-    document.body.appendChild(container);
-    root = createRoot(container);
-    await act(async () => {
-      root!.render(createElement(PricingPage));
-      await Promise.resolve();
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(3000);
-    });
-    // A limit adopted after a live walk on 18 Dec 2026, NOT an owner instruction: 7 of 7 visits in one session, each
-    // dismissed, and a sheet covering the plan selector on every arrival swallowed the tap on Buy Monthly. The walk is
-    // real evidence of harm; the "owner's rule" attribution that used to sit here was an agent's paraphrase of an
-    // internal instruction to that walk, and it was wrong. A second load in the same session leaves it closed.
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-    expect(sessionStorage.getItem("cm_offer_autosheet")).toBe("1");
-  });
+
 
   it("does not open over an open checkout, and opens on the next visit once the checkout closes", async () => {
     // Owner, 17 Dec 2026: the drawer belongs to the pricing visit, not to the payment screen. Razorpay's checkout is
