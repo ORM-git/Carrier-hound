@@ -26,6 +26,7 @@ import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
+import { signupFunnelHref, withOnboardingStep } from "@/lib/navigation/nextChain";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -99,6 +100,20 @@ export default function StartPage() {
   // Set when the deadline has taken over the screen. A ref, not a closure variable: a late answer must lose to the
   // deadline even if the effect ran more than once, and a closure local only guards its own run.
   const settledRef = useRef(false);
+  /**
+   * The page has made its decision: show the chooser, and stop the deadline from overruling it.
+   *
+   * Owner, 19 Dec 2026, from a live walk on a brand-new account: the chooser appeared, and about fifteen seconds later
+   * the deadline card replaced it - "We couldn't finish checking your account". The chain had already settled; the
+   * deadline only guards a chain that never settles, and settledRef is what says so. Every branch that shows the
+   * chooser sets it here, so there is one place to read rather than four, and the deadline cannot fire on a reader who
+   * is already being asked a question.
+   */
+  const settleToChooser = () => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    setPhase("choose");
+  };
   // The deadline's screen. Rendered, not navigated to: see the deadline handler below.
   const [stalled, setStalled] = useState<{ kind: "slow" | "loop"; stage: string } | null>(null);
 
@@ -136,8 +151,8 @@ export default function StartPage() {
             if (isJobsPath(returnTo)) {
               if (!settledRef.current) setPhase("complete");
               go(returnTo);
-            } else if (!settledRef.current) {
-              setPhase("choose");
+            } else {
+              settleToChooser();
             }
           }
           return;
@@ -188,14 +203,14 @@ export default function StartPage() {
             settledRef.current = true;
             setPhase("complete");
             hardNavigate(returnTo);
-          } else if (!settledRef.current) {
-            setPhase("choose");
+          } else {
+            settleToChooser();
           }
           return;
         }
         if (plan?.isPro) {
           setPhase("complete");
-          go(`/onboarding?next=${encodeURIComponent(returnTo)}`);
+          go(withOnboardingStep(returnTo));
           return;
         }
         // A reader who just finished signup at /auth/callback has already answered the question this page asks, so they
@@ -207,7 +222,7 @@ export default function StartPage() {
         // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
         if (justSignedUp) {
           setPhase("complete");
-          go(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
+          go(signupFunnelHref(returnTo));
           return;
         }
         // Owner, 18 Dec 2026: a signed-in reader heading for Jobs does not get the chooser - but only once their
@@ -219,7 +234,7 @@ export default function StartPage() {
           go(returnTo);
           return;
         }
-        if (!settledRef.current) setPhase("choose");
+        settleToChooser();
       } catch {
         if (!cancelled && !settledRef.current) {
           if (isJobsPath(returnTo)) {
@@ -229,7 +244,7 @@ export default function StartPage() {
             setPhase("complete");
             hardNavigate(returnTo);
           } else {
-            setPhase("choose");
+            settleToChooser();
           }
         }
       }
@@ -359,7 +374,7 @@ export default function StartPage() {
 
   // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,
   // so the button and the paid branch cannot disagree about the destination.
-  const signupHref = `/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(nextPath)}`)}`;
+  const signupHref = signupFunnelHref(nextPath);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
