@@ -95,7 +95,9 @@ export async function POST(req: Request) {
     // going out - a project with confirmation off answers with a session and the browser goes straight to the callback.
     const destination = signupDestinationFromRedirect(emailRedirectTo);
     if (!data.session && destination) {
-      response.cookies.set(SIGNUP_DESTINATION_COOKIE, encodeURIComponent(destination), {
+      // The raw destination, not a pre-encoded one: the cookie layer encodes what it writes, and encoding here as
+      // well is what shipped a double-encoded value on 19 Dec (see the reader in src/lib/auth/signupDestination.ts).
+      response.cookies.set(SIGNUP_DESTINATION_COOKIE, destination, {
         path: "/",
         maxAge: SIGNUP_DESTINATION_MAX_AGE_SECONDS,
         sameSite: "lax",

@@ -31,10 +31,21 @@ export function readSignupDestination(cookieHeader: string | null | undefined): 
     if (eq === -1) continue;
     if (part.slice(0, eq).trim() !== SIGNUP_DESTINATION_COOKIE) continue;
     let value = part.slice(eq + 1).trim();
-    try {
-      value = decodeURIComponent(value);
-    } catch {
-      return "";
+    // Decode until it stops changing. The writer and the cookie layer can each encode once, and on the live build of
+    // 19 Dec both did: the value arrived as %252Fdemo%253Fdemo%253D1, one decode left %2Fdemo%3Fdemo%3D1, the
+    // same-site check rejected it and the reader was sent to /jobs - the exact skip this module exists to stop. A
+    // loop is used rather than a fixed count because it also reads a singly-encoded value, which is what the writer
+    // produces once it stops pre-encoding.
+    for (let pass = 0; pass < 3; pass += 1) {
+      if (!value.includes("%")) break;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(value);
+      } catch {
+        return "";
+      }
+      if (decoded === value) break;
+      value = decoded;
     }
     return getValidReturnUrl(value, "") === value ? value : "";
   }
