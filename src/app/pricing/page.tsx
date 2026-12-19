@@ -474,6 +474,12 @@ export default function PricingPage() {
           // Fires once the server has created the subscription, so failed order creation is not counted as a started payment.
           onOrderCreated: () => phCapture("payment_started", { plan: "monthly", mode: "subscription" }),
           onFailure: (code: string) => reportCheckoutFailure(code, "monthly", "subscription"),
+          // Owner-facing gap, 19 Dec: between "order created" and "paid or failed" nothing was recorded, so an
+          // abandoned checkout could not be told apart from a sheet that never rendered. These two say only what they
+          // observed - a frame on the page, or no frame within the wait - and the wait is reported with them.
+          onSheetVisible: () => phCapture("payment_sheet_visible", { plan: "monthly", mode: "subscription" }),
+          onSheetNotVisible: (waitedMs: number) =>
+            phCapture("payment_sheet_not_visible", { plan: "monthly", mode: "subscription", waited_ms: waitedMs }),
           redirectTarget: paidDestination,
           onError: (errMsg) => {
             resetLock();
@@ -505,6 +511,9 @@ export default function PricingPage() {
         // Fires once the server has created the order, so failed order creation is not counted as a started payment.
         onOrderCreated: () => phCapture("payment_started", { plan: planCode, mode: "one_time" }),
         onFailure: (code: string) => reportCheckoutFailure(code, planCode, "one_time"),
+        onSheetVisible: () => phCapture("payment_sheet_visible", { plan: planCode, mode: "one_time" }),
+        onSheetNotVisible: (waitedMs: number) =>
+          phCapture("payment_sheet_not_visible", { plan: planCode, mode: "one_time", waited_ms: waitedMs }),
         offerId: offer && !promoCode ? offer.offerId || undefined : undefined,
         promoCode: promoCode || undefined,
         onOfferRejected: (code) => {

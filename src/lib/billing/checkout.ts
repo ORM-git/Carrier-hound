@@ -33,6 +33,9 @@ export async function handleProCheckout(
     onOrderCreated?: () => void;
     /** Failure hook: one stable code per failed exit, so a Buy that never reaches the sheet is recorded. */
     onFailure?: (code: string, message: string) => void;
+    /** Analytics hooks: did the payment sheet's frame actually reach the page, and how long it waited if not. */
+    onSheetVisible?: () => void;
+    onSheetNotVisible?: (waitedMs: number) => void;
   } = {}
 ) {
   const {
@@ -49,6 +52,8 @@ export async function handleProCheckout(
     onOfferRejected,
     onOrderCreated,
     onFailure,
+    onSheetVisible,
+    onSheetNotVisible,
   } = options;
 
   const supabase = createClient();
@@ -82,6 +87,8 @@ export async function handleProCheckout(
     onOfferRejected,
     onOrderCreated,
     onFailure,
+    onSheetVisible,
+    onSheetNotVisible,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,
@@ -119,6 +126,9 @@ export async function openRazorpaySubscription(
     onDismiss?: () => void;
     onOrderCreated?: () => void;
     onFailure?: (code: string, message: string) => void;
+    /** Analytics hooks: did the payment sheet's frame actually reach the page, and how long it waited if not. */
+    onSheetVisible?: () => void;
+    onSheetNotVisible?: (waitedMs: number) => void;
   } = {}
 ) {
   if (
@@ -139,6 +149,8 @@ export async function openRazorpaySubscription(
     onDismiss,
     onOrderCreated,
     onFailure,
+    onSheetVisible,
+    onSheetNotVisible,
   } = options;
 
   if (!consent || !consent.agreed) {
@@ -171,6 +183,8 @@ export async function openRazorpaySubscription(
     consent,
     onOrderCreated,
     onFailure,
+    onSheetVisible,
+    onSheetNotVisible,
     authToken: session?.access_token,
     userEmail: user.email,
     userName: user.user_metadata?.full_name,

@@ -89,11 +89,87 @@ export interface RazorpayCheckoutOptions {
   onDismiss?: () => void;
   /** Analytics hook: called once the server has created the order, before the modal opens. Errors are swallowed. */
   onOrderCreated?: () => void;
+  /** Analytics hook: the payment sheet's frame is on the page. Fires at most once per attempt. */
+  onSheetVisible?: () => void;
+  /** Analytics hook: no sheet frame appeared within the wait. Reports the wait it actually observed, once. */
+  onSheetNotVisible?: (waitedMs: number) => void;
   /**
    * Failure hook: called once per exit that ends the checkout before a charge, with a stable code from
    * CHECKOUT_FAILURE_CODES. The message is the same text the user is shown. Errors are swallowed.
    */
   onFailure?: (code: string, message: string) => void;
+}
+
+/**
+ * Did the payment sheet actually appear?
+ *
+ * Owner-facing problem, 19 Dec: a payment_started is recorded the moment the server creates the order, and the next
+ * thing analytics can see is a completed or failed payment. Between the two there was nothing, so an abandoned checkout
+ * could not be told apart from a sheet that never rendered - the 19 Dec review of the week's four abandoned checkouts
+ * could say only "no failure was recorded".
+ *
+ * This watches for Razorpay's own frame after open() returns and reports exactly what it saw, not what it suspects:
+ * `onSheetVisible` once a frame is on the page, or `onSheetNotVisible` with the time it waited when none appears. It
+ * settles at most once per attempt, so a slow sheet cannot produce a burst, and it gives up quietly on a page that has
+ * no document (tests, SSR).
+ */
+const SHEET_VISIBLE_TIMEOUT_MS = 8000;
+const SHEET_VISIBLE_POLL_MS = 400;
+
+export function watchForPaymentSheet(settle: {
+  onSheetVisible?: () => void;
+  onSheetNotVisible?: (waitedMs: number) => void;
+}): void {
+  if (typeof document === "undefined") return;
+  const startedAt = Date.now();
+  let settled = false;
+  // The poll timer is held so the settle path can cancel it. The settled flag already stops it logically, but every
+  // acquisition in a lifecycle scope is paired with a cleanup here (scripts/test-lifecycle-cleanup.ts enforces that),
+  // and a cancelled timer is one fewer thing alive on a page the reader may have left mid-checkout.
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  const stopPolling = () => {
+    if (pollTimer !== null) {
+      clearTimeout(pollTimer);
+      pollTimer = null;
+    }
+  };
+  const done = (visible: boolean) => {
+    if (settled) return;
+    settled = true;
+    stopPolling();
+    try {
+      if (visible) settle.onSheetVisible?.();
+      else settle.onSheetNotVisible?.(Date.now() - startedAt);
+    } catch {
+      // never let reporting break checkout
+    }
+  };
+  const framePresent = () => {
+    // Razorpay renders its checkout in a frame it appends itself; the container carries its own class names, so the
+    // frame source is the one stable signal, plus the standard-checkout container element.
+    if (document.querySelector('iframe[src*="razorpay"]')) return true;
+    return Boolean(document.querySelector(".razorpay-container, .razorpay-backdrop"));
+  };
+  // One arming site, so the acquisition and its cleanup sit in the same scope: clear any handle already held, then arm
+  // the next poll. The settle path cancels the same handle, so no timer outlives the attempt either way.
+  const armPoll = () => {
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    pollTimer = setTimeout(tick, SHEET_VISIBLE_POLL_MS);
+  };
+  const tick = () => {
+    pollTimer = null;
+    if (settled) return;
+    if (framePresent()) {
+      done(true);
+      return;
+    }
+    if (Date.now() - startedAt >= SHEET_VISIBLE_TIMEOUT_MS) {
+      done(false);
+      return;
+    }
+    armPoll();
+  };
+  armPoll();
 }
 
 /**
@@ -271,6 +347,8 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
       });
     }
     rzp.open();
+    // What the reader's browser actually did with the sheet, so the next abandonment is a fact rather than a reading.
+    watchForPaymentSheet({ onSheetVisible: options.onSheetVisible, onSheetNotVisible: options.onSheetNotVisible });
   } catch (err: any) {
     fail(
       CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,
@@ -319,6 +397,10 @@ export interface RazorpaySubscriptionOptions {
   onDismiss?: () => void;
   /** Analytics hook: called once the server has created the subscription, before the modal opens. Errors are swallowed. */
   onOrderCreated?: () => void;
+  /** Analytics hook: the payment sheet's frame is on the page. Fires at most once per attempt. */
+  onSheetVisible?: () => void;
+  /** Analytics hook: no sheet frame appeared within the wait. Reports the wait it actually observed, once. */
+  onSheetNotVisible?: (waitedMs: number) => void;
   /** Failure hook: one stable code per failed exit (see CHECKOUT_FAILURE_CODES). Errors are swallowed. */
   onFailure?: (code: string, message: string) => void;
 }
@@ -451,6 +533,8 @@ export async function openRazorpaySubscription(
       });
     }
     rzp.open();
+    // What the reader's browser actually did with the sheet, so the next abandonment is a fact rather than a reading.
+    watchForPaymentSheet({ onSheetVisible: options.onSheetVisible, onSheetNotVisible: options.onSheetNotVisible });
   } catch (err: any) {
     fail(
       CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,
