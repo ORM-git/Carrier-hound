@@ -292,6 +292,32 @@ describe("the controls around the tour", () => {
     expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
   });
 
+  it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
+    // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
+    // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),
+    // and that visit hands them to onboarding. The 18 Dec exit looped back to the marked chooser; this is what
+    // replaced it.
+    h.user = { id: "user-pay", email: "reader@example.com" } as never;
+    render(<JobsPage />);
+    await pickCategory();
+    await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    for (let step = 0; step < 8; step += 1) {
+      const next = screen.queryByRole("button", { name: /^Next\b/i });
+      if (!next) break;
+      fireEvent.click(next);
+      await flush();
+    }
+    const last = await screen.findByRole("button", { name: /^Done$/i }, { timeout: 6000 });
+    fireEvent.click(last);
+    await flush();
+    // The demo's own pricing visit: the marker that makes it the demo's, and the return state in its own next.
+    expect(h.router.push).toHaveBeenCalledWith(
+      `/pricing?next=${encodeURIComponent("/demo?category=engineering&phase=post_pricing")}&demo=1`
+    );
+    // And never back to the chooser, which is where it used to go.
+    expect(h.router.push).not.toHaveBeenCalledWith("/demo?demo=1");
+  });
+
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {
     // Same rule for a session: the choice earns the tour. Exit must not navigate - a control labelled Exit that moves
     // the reader is not an exit.

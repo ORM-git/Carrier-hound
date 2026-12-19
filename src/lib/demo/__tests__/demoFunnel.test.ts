@@ -139,15 +139,30 @@ describe("step five's exit", () => {
     expect(isDemoEntryTarget(url.searchParams.get("next"))).toBe(true);
   });
 
-  it("sends a reader who already has an account straight to the chooser", () => {
-    expect(demoExitHref({ category: "engineering", signedIn: true })).toBe(demoEntryHref());
+  it("sends a reader who already has an account to the demo's own pricing visit", () => {
+    // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account step is
+    // behind this reader, so the tour's last step is payment, not the chooser the 18 Dec exit looped back to.
+    const href = demoExitHref({ category: "engineering", signedIn: true });
+    expect(href).toBe(demoPricingHref("engineering"));
+    expect(isDemoOriginTarget(href)).toBe(true);
+    // A same-site path the pricing page's own validator accepts, carrying the demo's return state for a reader who
+    // does not pay.
+    expect(safeInternalPath(href)).toBe(href);
+    const next = new URL(href, "https://x.test").searchParams.get("next");
+    expect(safeInternalPath(next)).toBe("/demo?category=engineering&phase=post_pricing");
   });
 
-  it("never routes the tour's exit through payment or onboarding", () => {
-    for (const signedIn of [false, true]) {
-      const href = demoExitHref({ category: "engineering", signedIn });
-      expect(href.includes("/pricing")).toBe(false);
-      expect(href.includes("/onboarding")).toBe(false);
+  it("keeps a guest's exit at sign-up and never sends either reader through onboarding from here", () => {
+    const guest = demoExitHref({ category: "engineering", signedIn: false });
+    expect(guest.startsWith("/signup?")).toBe(true);
+    expect(guest.includes("/pricing")).toBe(false);
+    const signedIn = demoExitHref({ category: "engineering", signedIn: true });
+    expect(signedIn.startsWith("/pricing?")).toBe(true);
+    expect(signedIn.includes("/signup")).toBe(false);
+    // Onboarding is where payment lands, not where the tour ends: the tour hands over the payment visit and nothing
+    // else, so a reader who closes the payment sheet comes back to the demo's return state.
+    for (const signedInFlag of [false, true]) {
+      expect(demoExitHref({ category: "engineering", signedIn: signedInFlag }).includes("/onboarding")).toBe(false);
     }
   });
 

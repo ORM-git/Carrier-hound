@@ -240,18 +240,19 @@ export function demoSignupHref(category: string): string {
 }
 
 /**
- * Where step 5 sends the reader now (owner, 18 Dec, app chat): "fir sign up khatam hoga to jobs me redirect kardena
- * okk if they will pay then start onboarding take resume then show them jobs", then, on what an account that has not
- * paid does next: "sign up nhi hua he to sign up karake usko catagory choose k liye bolna then dummy score ke sath jobs
- * dikha dena". So the tour ends at sign-up for a guest and at the category chooser for a reader who already has an
- * account - never at the pricing page. Payment is the separate branch that opens onboarding, then the resume, then
- * matched jobs; it is offered from the feed, not demanded here.
+ * Where the tour's last step sends the reader.
  *
- * The demo marker rides on the destination so the account hand-off can tell this arrival apart from a cold sign-up and
- * land it on the chooser instead of the payment gate. A cold sign-up keeps the old path exactly.
+ * Owner, 19 Dec 2026 (app chat): "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment
+ * then onboarding" - so the tour ends at payment. A reader with an account goes straight to the demo's own pricing
+ * visit, which carries the demo's return state in its own `next` for a reader who does not pay, and, once paid, hands
+ * them to onboarding and the resume (src/app/pricing/page.tsx). The account step is behind them now, which is why this
+ * is no longer the marked chooser the 18 Dec exit looped back to: sign-up already happened before the category.
+ *
+ * A guest who opened the demo directly still has no account to pay from, so their exit is unchanged: the sign-up that
+ * hands them back to the chooser, where the tour runs again over their own rows before it reaches payment.
  */
 export function demoExitHref(input: { category: string; signedIn: boolean }): string {
-  return input.signedIn ? demoEntryHref() : `/signup?next=${encodeURIComponent(demoEntryHref())}`;
+  return input.signedIn ? demoPricingHref(input.category) : `/signup?next=${encodeURIComponent(demoEntryHref())}`;
 }
 
 /**

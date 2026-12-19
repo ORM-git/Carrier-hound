@@ -142,6 +142,8 @@ import {
 } from "@/lib/demo/demoCategoryCookie";
 import {
   DEMO_FLAGS_OFF,
+  DEMO_MARKER_PARAM,
+  DEMO_MARKER_VALUE,
   DEMO_ROUTE,
   demoCategoryHref,
   demoExitHref,
@@ -3486,7 +3488,16 @@ function JobsPageInner() {
         setAwaitingPlanTap(true);
         return;
       }
-      if (demo && demoPhase === "tour") endDemoTour();
+      // Owner, 19 Dec 2026: payment is the demo's next step, and payment hands the reader to onboarding (demoExitHref).
+      // So a tap on one of the demo's open cards goes to the same marked pricing visit, carrying the job that was
+      // tapped as the destination behind onboarding - paying for a card still opens that card, once the resume is in.
+      if (demo && demoPhase === "tour") {
+        endDemoTour();
+        router.push(
+          `/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
+        );
+        return;
+      }
       openTapUpgrade(job);
       return;
     }
