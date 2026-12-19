@@ -428,9 +428,26 @@ async function runTests() {
     };
 
     const dry = makeMock();
-    const dryRes: any = await runJobCleanup(dry.client, { dryRun: true, skipUnseenCheck: true });
-    const live = makeMock();
-    const liveRes: any = await runJobCleanup(live.client, { dryRun: false, skipUnseenCheck: true });
+    // A 10,000-row corpus makes runJobCleanup list every row it would act on, and the suite runner captures each
+    // suite's output with spawnSync's default 1MB buffer: ~10,000 listing lines per run overflow it and the child is
+    // killed with a null exit code, which reads as a mystery failure rather than a buffer. The listings are not what
+    // this test asserts - the ids are - so the two calls run with console output muted.
+    const realLog = console.log;
+    const realWarn = console.warn;
+    let dryRes: any;
+    let liveRes: any;
+    let liveUpdatedIds: string[] = [];
+    console.log = () => {};
+    console.warn = () => {};
+    try {
+      dryRes = await runJobCleanup(dry.client, { dryRun: true, skipUnseenCheck: true });
+      const live = makeMock();
+      liveRes = await runJobCleanup(live.client, { dryRun: false, skipUnseenCheck: true });
+      liveUpdatedIds = live.updatedIds;
+    } finally {
+      console.log = realLog;
+      console.warn = realWarn;
+    }
 
     assert(
       dryRes.dryRunFirstPass,
@@ -449,7 +466,7 @@ async function runTests() {
       `a live run acts on its own bound only, got ${liveRes.markedExpired}`
     );
     assert(
-      JSON.stringify(live.updatedIds) === JSON.stringify(dryRes.dryRunFirstPass.expireIds),
+      JSON.stringify(liveUpdatedIds) === JSON.stringify(dryRes.dryRunFirstPass.expireIds),
       'a dry run and a live run must select the same rows, in the same order'
     );
     passed += 1;
