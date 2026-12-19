@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
-import { runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { MAX_EXPIRY_ROWS_PER_RUN, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import { SourceConfig } from './types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -359,6 +359,119 @@ async function runTests() {
   assert(cleanupRes.markedExpired === 1, 'Cleanup dry-run accurately computed eligible jobs');
   assert(updateCalled === false, 'Cleanup dry-run performed ZERO update queries');
   assert(deleteCalled === false, 'Cleanup dry-run performed ZERO delete queries');
+
+  // ---------------------------------------------------------------------------
+  // TEST 6: A dry run and a real run select the same rows (main, 19 Dec)
+  // ---------------------------------------------------------------------------
+  console.log('\n--- TEST 6: A dry run and a live run act on the same rows ---');
+  // The dry run reads up to DRAIN_MAX_ROWS candidates while a live run stops at MAX_EXPIRY_ROWS_PER_RUN, so above the
+  // live bound the dry run's "would expire" number is not something any single run would do. The corpus here is
+  // deliberately larger than the live bound: the acceptance rule is that the ids a live run expires are exactly the ids
+  // the dry run reports for one run, in the same order.
+  {
+    const corpus = Array.from({ length: MAX_EXPIRY_ROWS_PER_RUN + 50 }, (_, i) => ({
+      id: `bulk-${String(i).padStart(6, '0')}`,
+      title: `Role ${i}`,
+      company: 'Acme',
+      source: 'direct-employer',
+      source_type: 'direct',
+      // Old enough to break the 45-day rule and young enough to be a usable date; no board, so nothing is preserved.
+      last_seen_at: null,
+      posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000 - i * 1000).toISOString(),
+      expires_at: null,
+    }));
+
+    const makeMock = () => {
+      let cursor = 0;
+      const updatedIds: string[] = [];
+      const client: any = {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              or: () => {
+                const page: any = {
+                  order: () => page,
+                  is: () => page,
+                  gt: () => page,
+                  or: () => page,
+                  limit: async (n: number) => {
+                    const slice = corpus.slice(cursor, cursor + n);
+                    cursor += slice.length;
+                    return { data: slice, error: null };
+                  },
+                  range: async () => ({ data: [], error: null }),
+                };
+                return page;
+              },
+            }),
+            or: () => ({
+              lt: () => {
+                const empty: any = {
+                  limit: async () => ({ data: [], error: null }),
+                  range: async () => ({ data: [], error: null }),
+                  order: () => empty,
+                };
+                return empty;
+              },
+            }),
+          }),
+          update: () => ({
+            in: async (_column: string, ids: string[]) => {
+              updatedIds.push(...ids);
+              return { error: null };
+            },
+          }),
+          delete: () => ({ in: async () => ({ error: null }) }),
+        }),
+      };
+      return { client, updatedIds };
+    };
+
+    const dry = makeMock();
+    // A 10,000-row corpus makes runJobCleanup list every row it would act on, and the suite runner captures each
+    // suite's output with spawnSync's default 1MB buffer: ~10,000 listing lines per run overflow it and the child is
+    // killed with a null exit code, which reads as a mystery failure rather than a buffer. The listings are not what
+    // this test asserts - the ids are - so the two calls run with console output muted.
+    const realLog = console.log;
+    const realWarn = console.warn;
+    let dryRes: any;
+    let liveRes: any;
+    let liveUpdatedIds: string[] = [];
+    console.log = () => {};
+    console.warn = () => {};
+    try {
+      dryRes = await runJobCleanup(dry.client, { dryRun: true, skipUnseenCheck: true });
+      const live = makeMock();
+      liveRes = await runJobCleanup(live.client, { dryRun: false, skipUnseenCheck: true });
+      liveUpdatedIds = live.updatedIds;
+    } finally {
+      console.log = realLog;
+      console.warn = realWarn;
+    }
+
+    assert(
+      dryRes.dryRunFirstPass,
+      'a dry run reports what one run would act on, not only the whole backlog'
+    );
+    assert(
+      dryRes.dryRunFirstPass.expireIds.length === MAX_EXPIRY_ROWS_PER_RUN,
+      `the first-pass set is one run's bound, got ${dryRes.dryRunFirstPass.expireIds.length}`
+    );
+    assert(
+      dryRes.markedExpired === corpus.length,
+      `the dry run reports the whole backlog (${dryRes.markedExpired} of ${corpus.length})`
+    );
+    assert(
+      liveRes.markedExpired === MAX_EXPIRY_ROWS_PER_RUN,
+      `a live run acts on its own bound only, got ${liveRes.markedExpired}`
+    );
+    assert(
+      JSON.stringify(liveUpdatedIds) === JSON.stringify(dryRes.dryRunFirstPass.expireIds),
+      'a dry run and a live run must select the same rows, in the same order'
+    );
+    passed += 1;
+    console.log('✅ TEST 6 PASSED: the dry run names exactly the rows the live run expires');
+  }
 
   // ---------------------------------------------------------------------------
   // SUMMARY

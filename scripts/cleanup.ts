@@ -487,12 +487,19 @@ export async function runJobCleanup(
 
   const jobsToExpire: any[] = [];
   const preservedBoardJobs: any[] = [];
+  // What ONE run would actually act on, and what a dry run must therefore report (main, 19 Dec). The dry run reads up
+  // to drainMaxRows candidates while a real run stops at MAX_EXPIRY_ROWS_PER_RUN, so below the real bound the two
+  // agree and above it the dry run reports a number no single run will ever act on - the reader decides on that number.
+  // The candidate read is ordered (posted_at, id), so the first MAX_EXPIRY_ROWS_PER_RUN candidates here are exactly the
+  // rows a real run would read; the acceptance test pins that the two sets are identical, not merely the same size.
+  const firstPassCandidates = dryRun ? Math.min(expiredJobs?.length ?? 0, MAX_EXPIRY_ROWS_PER_RUN) : 0;
+  const firstPassExpireIds: string[] = [];
 
   if (selectExpiredError) {
     console.error(`❌ [Cleanup] Failed to query expired jobs:`, selectExpiredError.message);
     failures.push({ stage: "select-expired", message: selectExpiredError.message });
   } else if (expiredJobs && expiredJobs.length > 0) {
-    for (const job of expiredJobs) {
+    for (const [index, job] of expiredJobs.entries()) {
       // One decision, in one place, exported so the rule can be tested without a database: see decideExpiry.
       const decision = decideExpiry(job, {
         nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt,
@@ -511,6 +518,9 @@ export async function runJobCleanup(
       }
       if (decision.expire) {
         jobsToExpire.push({ ...job, expiration_reason: decision.reason });
+        // Only the first run's worth: a real run stops reading at this bound, so a row beyond it is not something this
+        // run would act on whatever the dry run says about the backlog.
+        if (dryRun && index < MAX_EXPIRY_ROWS_PER_RUN) firstPassExpireIds.push(String(job.id));
       }
     }
 
@@ -540,6 +550,14 @@ export async function runJobCleanup(
         }
         if (summary.length > 40) console.log(`   ... ${summary.length - 40} more sources`);
         console.log('   The active count falls by this much when cleanup is re-enabled. These are postings the sources have rotated past; expiring them is correct, not a regression.');
+        // The number a reader decides on has to be the number a run would produce. Above the real run's bound the two
+        // are different questions, and saying so is the whole point of this line: "would expire 40,000" over a
+        // 10,000-row per-run bound reads as one night's work and is not.
+        console.log(
+          `   One run would act on ${firstPassExpireIds.length} of them: the first ${firstPassCandidates.toLocaleString()} candidate(s) in (posted_at, id) order, ` +
+            `which is what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows, this dry run read up to ${expiryBound.toLocaleString()}).` +
+            (expiryTruncated ? ' The backlog above is a floor, not the whole set.' : ''),
+        );
       } else {
         console.log(`\n📋 [Cleanup] Listing ${jobsToExpire.length} active jobs to be deactivated/expired:`);
         for (const j of jobsToExpire) {
@@ -650,5 +668,8 @@ export async function runJobCleanup(
     preservedBoardJobs: preservedBoardJobs.length,
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
+    // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares
+    // these ids with the ids a real run expires over the same corpus; they must be identical, not just equal in count.
+    ...(dryRun ? { dryRunFirstPass: { candidates: firstPassCandidates, expireIds: firstPassExpireIds } } : {}),
   };
 }
