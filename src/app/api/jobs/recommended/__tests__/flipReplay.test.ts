@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } 
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -28,8 +29,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     let kind = "pool";
+    let companyMark = false;
     const run = () => {
-      if (table.startsWith("jobs")) state.jobQueries.push(kind);
+      if (table.startsWith("jobs")) state.jobQueries.push(companyMark ? "company-mark" : kind);
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -51,7 +53,8 @@ vi.mock("@supabase/supabase-js", () => {
         return (res: any, rej: any) =>
           (delay ? new Promise((r) => setTimeout(r, delay)) : Promise.resolve()).then(() => run()).then(res, rej);
       }
-        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
+        if (prop === "select") return (cols: string) => ((companyMark = isCompanyMarkRead(cols)), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "company-mark" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -185,7 +188,7 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     state.jobQueries = [];
     const second = await call();
     // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
-    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries).toEqual(["by-id", "company-mark"]);
     expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
     expect(second).toEqual(first);
   });
@@ -200,7 +203,7 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     state.jobQueries = [];
     await call();
     // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
-    expect(state.jobQueries).toEqual(["by-id", "open-card"]);
+    expect(state.jobQueries).toEqual(["by-id", "company-mark"]);
     expect(state.jobQueries.filter((q: string) => q === "pool"), "a hit must not touch the pool").toEqual([]);
   });
   it("1000.4 flip back (both off): no cache calls and the flag-off body", async () => {

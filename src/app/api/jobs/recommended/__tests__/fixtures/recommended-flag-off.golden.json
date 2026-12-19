@@ -40,7 +40,7 @@
    {
     "id": "b",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co b",
     "companyGroupId": "74508dc1a13f",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -66,12 +66,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.7e492b85.a-b962d3d7"
+    "scoreRevision": "12.f.7e492b85.a-b962d3d7",
+    "companyId": "co_b",
+    "company_id": "co_b",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "c",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co c",
     "companyGroupId": "a2eb5c3d11f3",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -97,11 +102,16 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.add152a0.a-b962d3d7"
+    "scoreRevision": "12.f.add152a0.a-b962d3d7",
+    "companyId": "co_c",
+    "company_id": "co_c",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,
-  "nextCursor": "t1|2026-11-28T09:00:00.000Z|c",
+  "nextCursor": "t1|2026-11-28T09:00:00.000Z|c||WFfrIrHj5hegvu4e7hKyGw",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
@@ -401,7 +411,7 @@
    {
     "id": "b",
     "title": "Senior Frontend Engineer",
-    "company": "Verified Employer",
+    "company": "Co b",
     "companyGroupId": "74508dc1a13f",
     "location": "Bengaluru, India",
     "date": "2d ago",
@@ -427,12 +437,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.7e492b85.a-b962d3d7"
+    "scoreRevision": "12.f.7e492b85.a-b962d3d7",
+    "companyId": "co_b",
+    "company_id": "co_b",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "c",
     "title": "React Developer",
-    "company": "Verified Employer",
+    "company": "Co c",
     "companyGroupId": "a2eb5c3d11f3",
     "location": "Bengaluru, India",
     "date": "3d ago",
@@ -458,12 +473,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.add152a0.a-b962d3d7"
+    "scoreRevision": "12.f.add152a0.a-b962d3d7",
+    "companyId": "co_c",
+    "company_id": "co_c",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "f",
     "title": "UI Developer",
-    "company": "Verified Employer",
+    "company": "Co f",
     "companyGroupId": "052f41cc8f76",
     "location": "Bengaluru, India",
     "date": "9d ago",
@@ -489,12 +509,17 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.ee070a23.a-b962d3d7"
+    "scoreRevision": "12.f.ee070a23.a-b962d3d7",
+    "companyId": "co_f",
+    "company_id": "co_f",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    },
    {
     "id": "e",
     "title": "Account Executive",
-    "company": "Verified Employer",
+    "company": "Co e",
     "companyGroupId": "b33864d438e5",
     "location": "Bengaluru, India",
     "date": "Yesterday",
@@ -520,7 +545,12 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "12.f.ce37be83.a-b962d3d7"
+    "scoreRevision": "12.f.ce37be83.a-b962d3d7",
+    "companyId": "co_e",
+    "company_id": "co_e",
+    "comp_masked": false,
+    "companyDomain": null,
+    "companyLogoUrl": null
    }
   ],
   "totalCount": 4,

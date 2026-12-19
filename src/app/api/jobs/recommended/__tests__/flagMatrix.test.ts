@@ -1,6 +1,9 @@
 // Flag-matrix integration proof for the wired contracts on /api/jobs/recommended.
 // Runtime dimensions: TIER_CONTINUATION_ENABLED (#995) x SHARED_RANKING_CACHE_ENABLED (#1000) x RANKING_POOL_VERSION
 // set/unset = 8 states. #1001 has no flag (pure validator, not on this path) and is checked as a constant.
+// Re-baselined for the five open feed rows (owner, 19 Dec 2026): the change is not behind a flag, so the all-OFF body
+// moves with it and this baseline cannot equal pre-wiring main by construction. Every case here serves five rows or
+// fewer, so all of them are open; the mask past the fifth is pinned by the acceptance suite.
 // The all-OFF baseline artifact (fixtures/flag-matrix-all-off.golden.json) was captured from pre-wiring main with
 // GOLDEN_WRITE=<path> -t "baseline". Mocked Supabase + in-memory Redis only; no network, flag change or real DB.
 // Re-baselined once, for the role-dominant score formula (MATCH_SCORE_VERSION 4): 22 of the 29 job scores in it moved,
@@ -17,6 +20,7 @@ import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATRIX_CASES, MATRIX_JOBS, MATRIX_NOW, MATRIX_PREFS } from "./fixtures/flagMatrixFixtures";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
+import { isCompanyMarkRead } from "./jobsReadLabel";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -31,8 +35,9 @@ vi.mock("@supabase/supabase-js", () => {
     const orders: Array<{ col: string; asc: boolean }> = [];
     let range: [number, number] | null = null;
     let kind = "pool";
+    let companyMark = false;
     const run = () => {
-      if (table.startsWith("jobs")) state.jobQueries.push(kind);
+      if (table.startsWith("jobs")) state.jobQueries.push(companyMark ? "company-mark" : kind);
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -49,7 +54,8 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
-        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "open-card" : kind), preds.push((r) => r[c] === v), b);
+        if (prop === "select") return (cols: string) => ((companyMark = isCompanyMarkRead(cols)), b);
+        if (prop === "eq") return (c: string, v: unknown) => ((kind = c === "id" ? "company-mark" : kind), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => ((kind = c === "id" ? "by-id" : kind), preds.push((r) => v.includes(r[c])), b);
         if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
         if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
@@ -224,7 +230,7 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
         // pool query, and the line below still fails if a real pool query appears on a hit.
         // The open card is page 1 only, so page 2 of a two-page case reads the cache and nothing else.
         const openCardExpected = !/page 2/.test(c.name);
-        expect(c.queries[1], `${c.name} second request`).toEqual(openCardExpected ? ["by-id", "open-card"] : ["by-id"]);
+        expect(c.queries[1], `${c.name} second request`).toEqual(openCardExpected ? ["by-id", "company-mark"] : ["by-id"]);
         expect(c.queries[1].filter((q: string) => q === "pool"), `${c.name} second request must not touch the pool`).toEqual([]);
       }
     });

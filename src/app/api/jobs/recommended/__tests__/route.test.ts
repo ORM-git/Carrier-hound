@@ -8,6 +8,7 @@ import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnr
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { encodeFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -150,6 +151,16 @@ vi.mock("@supabase/supabase-js", () => {
             return (c: string, v: unknown) => {
               predicates.push((r) => r[c] === v);
               filters.push(`eq.${c}=${String(v)}`);
+              return b;
+            };
+          }
+          if (prop === "in") {
+            // The open rows' company-mark read asks for five ids at once; without this the fake would answer every
+            // row and the read would look like an extra pool query.
+            return (c: string, vals: unknown[]) => {
+              const wanted = new Set(vals);
+              predicates.push((r) => wanted.has(r[c]));
+              filters.push(`in.${c}=${vals.join(",")}`);
               return b;
             };
           }
@@ -430,8 +441,12 @@ const req = (url: string, token: string = "tok-user-no-answers") =>
 // The one open card's own read (owner, 16 Dec): a primary-key lookup of that row's company mark, not a pool query.
 // It is identified by its id predicate, because `state.reads` records clauses and filters while `state.queries`
 // records columns - a `r.cols` test here matches nothing and would silently count it as a pool read.
+// The open rows' own by-id read of their company marks, which is not a query of the pool. It reads one id with
+// eq.id= and the five open rows with in.id=, so both shapes count as this read rather than as extra pool reads.
 const isOpenRowRead = (r: any) =>
-  (Array.isArray(r?.filters) ? r.filters : []).some((f: string) => f.startsWith("eq.id="));
+  (Array.isArray(r?.filters) ? r.filters : []).some(
+    (f: string) => f.startsWith("eq.id=") || f.startsWith("in.id=")
+  );
 
 let recommendedRoute: (r: Request) => Promise<Response>;
 const originalFetch = globalThis.fetch;
@@ -1567,9 +1582,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.degraded).toBe("pool-timeout-fallback");
         expect(body.jobs.length).toBe(5);
-        // Still the masked shape: the fallback changes which rows are served, never what a Free/guest row exposes.
-        expect(body.jobs[0].company).toBe("Verified Employer");
-        expect(body.jobs[0].applyUrl).toBe("");
+        // Still the masked shape on every row past the open window: the fallback changes which rows are served, never
+        // what a Free row exposes. The open rows are excluded by their own flag rather than by position, because the
+        // window is the reader's order and not this page's.
+        const openRowsHere = body.jobs.filter((j: any) => j.comp_masked === false);
+        expect(openRowsHere).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
+        for (const job of body.jobs.filter((j: any) => j.comp_masked !== false)) {
+          expect(job.company).toBe("Verified Employer");
+          expect(job.applyUrl).toBe("");
+        }
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
@@ -2720,7 +2741,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
   });
 
   describe("2. Free User Masking vs Pro User (Page 1 & Page 11)", () => {
-    it("Free user: company is 'Verified Employer', opaque companyGroupId, salary empty, applyUrl empty on Page 11, and on Page 1 for every row but the one open card", async () => {
+    it("Free user: company is 'Verified Employer', opaque companyGroupId, salary empty, applyUrl empty on Page 11, and on Page 1 for every row past the five open cards", async () => {
       for (const pageNum of [1, 11]) {
         const res = await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=${pageNum}&pageSize=25`, "tok-free-with-answers")
@@ -2730,9 +2751,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.isPro).toBe(false);
         expect(body.jobs.length).toBe(25);
-        // Owner, 16 Dec: page 1 carries one open card for a Free reader; page 11 carries none.
+        // Owner, 19 Dec: page 1 carries the first five open cards for a Free reader; page 11 carries none. The count is
+        // the window's, read from the constant rather than restated, so a change to the number is one edit.
         const openOnThisPage = body.jobs.filter((job: any) => job.comp_masked === false);
-        expect(openOnThisPage).toHaveLength(pageNum === 1 ? 1 : 0);
+        expect(openOnThisPage).toHaveLength(pageNum === 1 ? Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length) : 0);
 
         for (const job of body.jobs) {
           if (job.comp_masked === false) continue;
@@ -2750,7 +2772,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
-    it("every signed-in Free reader gets exactly one open card on page 1, whether or not the demo marker is set", async () => {
+    it("every signed-in Free reader gets the five open cards on page 1, whether or not the demo marker is set", async () => {
       // Owner, 16 Dec: "Free me 1st card free rakho usme tap kare to paywall." The rule was already built but gated on
       // the post-onboarding demo timestamp, so a Free reader who never finished that demo never got it. The gate is now
       // the plan alone. Still not askable: no query parameter or client flag produces an unmasked row.
@@ -2761,17 +2783,19 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
       )).json();
       const openWithout = withoutMarker.jobs.filter((job: any) => job.comp_masked === false);
-      expect(openWithout).toHaveLength(1);
+      expect(openWithout).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, withoutMarker.jobs.length));
       expect(openWithout[0].company).not.toBe("Verified Employer");
       for (const job of withoutMarker.jobs.filter((j: any) => j.comp_masked !== false)) {
         expect(job.company).toBe("Verified Employer");
       }
 
-      // A parameter that claims the state changes nothing: still exactly one open row, the same one.
+      // A parameter that claims the state changes nothing: still the same five open rows, and no more.
       const asked = await (await recommendedRoute(
         req("http://localhost/api/jobs/recommended?page=1&pageSize=25&postDemo=open&openTopCard=1", "tok-free-with-answers")
       )).json();
-      expect(asked.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(1);
+      expect(asked.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(
+        Math.min(OPEN_ROWS_PER_CATEGORY, asked.jobs.length)
+      );
 
       // With the marker set, the answer is the same shape.
       testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
@@ -2779,7 +2803,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const withMarker = await (await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
         )).json();
-        expect(withMarker.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(1);
+        expect(withMarker.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(
+          Math.min(OPEN_ROWS_PER_CATEGORY, withMarker.jobs.length)
+        );
         expect(withMarker.jobs[0].comp_masked).toBe(false);
 
         const page11 = await (await recommendedRoute(
@@ -2798,11 +2824,12 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // identically and were posted at the same instant therefore come out in opposite orders, which is the bug.
       const base = state.tables.jobs[0] as any;
       const same = { ...base, posted_at: "2026-12-01T00:00:00.000Z", created_at: "2026-12-01T00:00:00.000Z", company: "Same Co", company_id: "co_same" };
-      const aaa = { ...same, id: "job-aaa" };
-      const bbb = { ...same, id: "job-bbb" };
+      // Seven rows sharing one posting time, so the window has to cut: the five open are the first five in the READER's
+      // order, and the two that fall outside it stay masked whatever order this route happens to produce.
+      const rows = ["aaa", "bbb", "ccc", "ddd", "eee", "fff", "ggg"].map((id) => ({ ...same, id: `job-${id}` }));
       const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
-      state.tables.jobs = [aaa, bbb];
-      state.tables.jobs_public = [aaa, bbb];
+      state.tables.jobs = rows;
+      state.tables.jobs_public = rows;
       const testUser = state.users["tok-free-with-answers"] as any;
       testUser.user_metadata = { ...(testUser.user_metadata || {}), post_onboarding_demo_at: "2026-12-15T00:00:05.000Z" };
       try {
@@ -2810,14 +2837,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
         )).json();
         const open = body.jobs.filter((job: any) => job.comp_masked === false);
-        expect(open).toHaveLength(1);
+        expect(open).toHaveLength(OPEN_ROWS_PER_CATEGORY);
+        // Owner, 19 Dec: the five is his product decision, so it is pinned here as a literal. Every other count cell
+        // derives its expectation from OPEN_ROWS_PER_CATEGORY, which means changing the constant moves both sides and
+        // those cells cannot see it. Seven rows in, exactly five open, and the sixth in the reader's order stays masked.
+        expect(open).toHaveLength(5);
         // The order the reader sees, from the same comparator the browser uses over the same page.
-        const readerFirst = [...body.jobs].sort((a: any, b: any) => compareByRecommendedRanking(a, b, null))[0];
-        expect(open[0].id).toBe(readerFirst.id);
-        // And in this fixture that is NOT index 0: this route's own tie-break leaves job-bbb first, the browser's puts
-        // job-aaa first. Before the fix the open row was job-bbb and the reader saw it second.
-        expect(body.jobs[0].id).toBe("job-bbb");
-        expect(open[0].id).toBe("job-aaa");
+        const readerOrder = [...body.jobs].sort((a: any, b: any) => compareByRecommendedRanking(a, b, null)).map((j: any) => j.id);
+        const openIds = new Set(open.map((j: any) => j.id));
+        for (const id of readerOrder.slice(0, OPEN_ROWS_PER_CATEGORY)) expect(openIds.has(id)).toBe(true);
+        for (const id of readerOrder.slice(OPEN_ROWS_PER_CATEGORY)) expect(openIds.has(id)).toBe(false);
+        for (const id of readerOrder.slice(5)) expect(openIds.has(id)).toBe(false);
+        // And the two orders really do disagree in this fixture, which is what makes the assertion above mean
+        // something: the row this route left at index 0 is not the row the browser ranks first.
+        expect(readerOrder[0]).toBe("job-aaa");
+        expect(body.jobs[0].id).not.toBe(readerOrder[0]);
       } finally {
         delete testUser.user_metadata.post_onboarding_demo_at;
         state.tables.jobs = before.jobs;
@@ -2830,8 +2864,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // Free candidate query carries no company join. The fix reads the mark for that one row. This is the keeper that
       // matters: the open row gains its logo, and every locked neighbour still carries no logo AND no domain - even
       // though each of these companies has both, so a widening of the read would show up here immediately.
-      const rows = state.tables.jobs.slice(0, 5).map((r: any, i: number) => ({
-        ...r,
+      // Seven rows, so the window cuts: five open rows each drawing their own mark, two masked rows that must draw
+      // nothing at all.
+      const rows = Array.from({ length: 7 }, (_v, i) => ({
+        ...(state.tables.jobs[0] as any),
+        id: `job-mark-${i}`,
+        posted_at: "2026-12-01T00:00:00.000Z",
+        created_at: "2026-12-01T00:00:00.000Z",
         company_id: `co_mark_${i}`,
         logo_url: null,
         companies: { logo_url: `https://cdn.example.com/co-mark-${i}.png`, domain: `co-mark-${i}.example.com` },
@@ -2847,10 +2886,14 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
 
         const open = body.jobs.filter((job: any) => job.comp_masked === false);
-        expect(open).toHaveLength(1);
-        const markIndex = String(open[0].companyId).replace("co_mark_", "");
-        expect(open[0].logoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
-        expect(open[0].companyLogoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
+        expect(open).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
+        // Every open row draws its own company's mark - not one shared mark, which is what a map keyed by anything but
+        // the row's own id would produce.
+        for (const job of open) {
+          const markIndex = String(job.companyId).replace("co_mark_", "");
+          expect(job.logoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
+          expect(job.companyLogoUrl).toBe(`https://cdn.example.com/co-mark-${markIndex}.png`);
+        }
 
         const locked = body.jobs.filter((job: any) => job.comp_masked !== false);
         expect(locked.length).toBeGreaterThan(0);
@@ -2862,11 +2905,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           expect(job.companyDomain).toBeUndefined();
         }
 
-        // The extra read is accounted for rather than incidental: exactly one, on the open row's id, and it asks for
-        // the company mark and nothing else.
+        // The extra read is accounted for rather than incidental: exactly one, naming the open rows and nothing else,
+        // and it asks for the company mark and nothing more.
         const markReads = state.queries.filter((q: any) => q.table === "jobs" && /companies\(logo_url\)/.test(q.cols));
         expect(markReads).toHaveLength(1);
-        expect(markReads[0].ids).toEqual([open[0].id]);
+        expect([...markReads[0].ids].sort()).toEqual(open.map((j: any) => j.id).sort());
       } finally {
         delete testUser.user_metadata.post_onboarding_demo_at;
         state.tables.jobs = before.jobs;
@@ -2881,14 +2924,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       const open = body.jobs.filter((j: any) => j.comp_masked === false);
-      expect(open).toHaveLength(1);
+      expect(open).toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
       for (const job of body.jobs.filter((j: any) => j.comp_masked !== false)) {
         expect(job.logoUrl).toBeNull();
         expect(job.companyLogoUrl).toBeUndefined();
       }
-      // One read, by primary key, for the one row the route opened. No other row is enriched.
+      // One read, by primary key, for the rows the route opened - not one per row, and no other row is enriched.
       const companyReads = state.queries.filter((q: any) => q.table === "jobs" && /companies\(/.test(q.cols));
       expect(companyReads).toHaveLength(1);
+      expect([...companyReads[0].ids].sort()).toEqual(open.map((j: any) => j.id).sort());
     });
 
     it("Pro user: unmasked company name, companyId, salary, applyUrl, and skills on Page 1 AND Page 11", async () => {
@@ -4001,9 +4045,9 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(candidateReads[0].count).toBeUndefined();
     expect(candidateReads[0].cols).not.toMatch(WIDE);
     expect(body.jobs).toHaveLength(25);
-    // Owner, 16 Dec: page 1 carries one open card, so the masked shape is asserted on the other 24 rows.
+    // Owner, 19 Dec: page 1 carries five open cards, so the masked shape is asserted on the rest of the page.
     const openRows = body.jobs.filter((j: any) => j.comp_masked === false);
-    expect(openRows).toHaveLength(1);
+    expect(openRows).toHaveLength(OPEN_ROWS_PER_CATEGORY);
     for (const j of body.jobs.filter((j: any) => j.comp_masked !== false)) {
       expect(j).toMatchObject({ company: "Verified Employer", applyUrl: "", description: "", skills: [], logoUrl: null });
       // Signed-in Free keeps salary (owner, 24 Nov); these fixtures are salary-bearing.
@@ -4230,10 +4274,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.jobs.length).toBeGreaterThan(0);
-    // Owner, 16 Dec: the first card is open for a Free reader, so the masked contract is asserted on the rest of them.
+    // Owner, 19 Dec: the first five cards are open for a Free reader, so the masked contract is asserted on the rest.
     const open = body.jobs.filter((j: any) => j.comp_masked === false);
-    expect(open, "exactly one open card on page 1").toHaveLength(1);
-    expect(open[0].company).not.toBe("Verified Employer");
+    expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
+    for (const job of open) expect(job.company).not.toBe("Verified Employer");
     expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
     // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
     expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
@@ -4486,6 +4530,92 @@ describe("firstSeenAt: search + recommended routes → service → card", () => 
   });
 });
 
+describe("the five open cards belong to the category the reader asked for", () => {
+  // Owner, 19 Dec 2026: "unhe har jobs me but starting ka 5 blur nhi hona chyiye uska sara details dikhana chyiye" -
+  // the first five rows of the reader's own page are open and the rest masked, and the five are jobs of the category
+  // they asked for. This is the reader-level check: a signed-in unpaid reader asking for sales gets five sales rows
+  // open, the sixth masked, and no real company, location or salary for the masked rows anywhere in the payload.
+  it("an unpaid reader asking for sales gets five sales rows open and the sixth masked, with nothing real on the rest", async () => {
+    const base = state.tables.jobs[0] as any;
+    const rows = Array.from({ length: 9 }, (_v, i) => ({
+      ...base,
+      id: `job-sales-${i}`,
+      title: ["Account Executive", "Sales Manager", "Business Development Representative", "Sales Director", "Enterprise Account Executive", "Regional Sales Lead", "Inside Sales Rep", "Sales Operations Analyst", "Channel Partner Manager"][i],
+      company: `Sales Co ${i}`,
+      company_id: `co_sales_${i}`,
+      category: "sales",
+      location: `City ${i}, IN`,
+      salary_min: 100000 + i,
+      salary_max: 200000 + i,
+      salary_text: null,
+      posted_at: `2026-12-0${(i % 8) + 1}T00:00:00.000Z`,
+      created_at: `2026-12-0${(i % 8) + 1}T00:00:00.000Z`,
+      companies: { logo_url: `https://cdn.example.com/sales-${i}.png`, domain: `sales-${i}.example.com` },
+    }));
+    const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const testUser = state.users["tok-free-with-answers"] as any;
+    delete testUser.user_metadata?.post_onboarding_demo_at;
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&category=sales", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.isPro).toBe(false);
+      expect(body.jobs.length).toBeGreaterThan(OPEN_ROWS_PER_CATEGORY);
+
+      const open = body.jobs.filter((job: any) => job.comp_masked === false);
+      const masked = body.jobs.filter((job: any) => job.comp_masked !== false);
+      expect(open).toHaveLength(OPEN_ROWS_PER_CATEGORY);
+      expect(masked.length).toBeGreaterThan(0);
+
+      // The five are the reader's category, and each carries full detail.
+      for (const job of open) {
+        expect(job.category).toBe("sales");
+        expect(job.company).not.toBe("Verified Employer");
+        expect(job.location).not.toBe("");
+        expect(job.salary_display ?? job.salary).toBeTruthy();
+        expect(job.applyUrl).toBe("");
+      }
+      // Everything after the fifth is masked, and the real values are not in the payload at all - not hidden by CSS,
+      // absent. That is the rule from 5 Dec and this is where it is checked.
+      for (const job of masked) {
+        expect(job.company).toBe("Verified Employer");
+        expect(job.companyId).toBeUndefined();
+        expect(job.companyDomain).toBeUndefined();
+        expect(job.logoUrl).toBeNull();
+        expect(job.companyLogoUrl).toBeUndefined();
+        // The lock flag is off in this suite, so location and salary are not blanked here - the company substitution and
+        // the absent identity fields are what the route does regardless, and they are asserted above. The blanks are
+        // pinned where the flag is on, in lockedFields.test.ts.
+        expect(job.applyUrl).toBe("");
+        // The row's own id is allowed to name the fixture; the employer's name and domain are not.
+        const raw = JSON.stringify(job);
+        expect(raw).not.toContain("Sales Co");
+        expect(raw).not.toContain(".example.com");
+      }
+    } finally {
+      state.tables.jobs = before.jobs;
+      state.tables.jobs_public = before.jobs_public;
+    }
+  });
+
+  // The other half of the same rule: Pro is not supposed to see a masked row at all, so the window must not reach
+  // them. Without this, a change that masked the sixth row for everyone would still pass the test above.
+  it("a Pro reader's page carries no masked rows at all", async () => {
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.filter((job: any) => job.comp_masked === true)).toHaveLength(0);
+    for (const job of body.jobs) expect(job.company).not.toBe("Verified Employer");
+  });
+});
+
 describe("row 72: lean Pro list rows (description stays server-side, detail on demand)", () => {
   const longDescription = (i: number) =>
     `About the role #${i}. ` +
@@ -4578,7 +4708,7 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
         expect(job.experienceBuckets).toBeUndefined();
         expect(job.description).toBe("");
         expect(job.skills).toEqual([]);
-        // The one open card (Free only) carries the real employer; every other row is masked.
+        // The open cards (Free only) carry the real employer; every other row is masked.
         if (job.comp_masked === false) { expect(job.company).not.toBe("Verified Employer"); continue; }
         expect(job.company).toBe("Verified Employer");
       }

@@ -41,8 +41,11 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     // site, and a constant still fails.
     // The derivation gained a third legitimate unlock in the card-entitlement pass: a row the server already opened
     // for this reader. Still one derivation, still both logos taking it, and a constant still fails.
-    expect(card).toMatch(/const identityVisible = isPro \|\| demoUnlocked === true \|\| serverOpenedRow;/);
-    expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{!identityVisible\}/g)).toHaveLength(2);
+    // Owner, 19 Dec 2026: this used to pin the derivation's spelling, which made it a spelling check rather than a
+    // test of the rule. The rule is what the card renders, and the two cases below assert it: a comp_masked row is
+    // blurred with no employer identity in the markup, and a row that is not comp_masked renders identity normally.
+    // Both logos still take the lock from that one decision, which is what the count below keeps.
+    expect(card.match(/<CompanyLogo\s+company=\{job\.company\}\s+locked=\{[^}]+\}/g)).toHaveLength(2);
     // Every logo and the menu still take the lock from the entitlement decision, never a constant: planLocked is
     // that decision, minus the window where the plan is unread (a lock that unlocks is its own wrong claim).
     expect(detail).toMatch(/const planLocked = !isUnlocked && !planUnknown;/);
@@ -156,5 +159,24 @@ describe("the demo flag is the only other way out of the lock", () => {
     const html = renderToStaticMarkup(<JobCardContent job={{ ...job, comp_masked: true } as LiveJob} demoUnlocked {...props} />);
     expect(html).toContain("Location locked");
     expect(html).toContain("Salary locked");
+  });
+
+  // Owner, 19 Dec 2026: "Verified Employer" standing in for a company he cannot see is a text substitution he objected
+  // to. A comp_masked row is blurred instead, and the employer is not in the markup at all - not blurred over, absent.
+  it("a comp_masked row renders the blurred treatment, and no employer identity is in its markup", () => {
+    // demoUnlocked, so the row would otherwise be open: the blur here can only be the mask's doing.
+    const html = renderToStaticMarkup(<JobCardContent job={{ ...job, comp_masked: true } as LiveJob} demoUnlocked {...props} />);
+    expect(html).toContain("blur-");
+    expect(html).not.toContain("Acme Rockets");
+    expect(html).not.toContain("cdn.example");
+    expect(html).not.toContain("acme.com");
+  });
+
+  // The other half: a row the server did not mask renders its identity normally, so the blur above is the mask's doing
+  // and not a treatment the card applies to everyone.
+  it("a row that is not comp_masked renders its employer normally", () => {
+    const html = renderToStaticMarkup(<JobCardContent job={job} demoUnlocked {...props} />);
+    expect(html).toContain("Acme Rockets");
+    expect(html).not.toMatch(/blur-\[4px\][^>]*>\s*Acme Rockets/);
   });
 });
