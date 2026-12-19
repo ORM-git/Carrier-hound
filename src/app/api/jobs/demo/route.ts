@@ -12,6 +12,24 @@ import { isDemoWindowOpen } from "@/lib/demo/demoWindow";
 import { demoDummyScore } from "@/lib/demo/demoScore";
 import { toDemoCard } from "@/lib/demo/demoCard";
 import { readDemoSample } from "@/lib/demo/demoSample";
+import { applyBaseVisibility } from "@/lib/jobs/searchFilters";
+import { feedCursorSecret, readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
+import {
+  DEMO_CORPUS_COLUMNS,
+  DEMO_CORPUS_MAX_PAGES,
+  DEMO_CORPUS_PAGE_SIZE,
+  DEMO_CORPUS_RATE_LIMIT,
+  demoCorpusAnchorClause,
+  demoCorpusJobId,
+  demoCorpusRungClauses,
+  demoCorpusRungs,
+  demoCorpusScore,
+  demoCorpusPagesUsed,
+  nextDemoCorpusRung,
+  takeDemoCorpusPage,
+  toMaskedCorpusCard,
+  type DemoCorpusRung,
+} from "@/lib/demo/demoCorpusPage";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -107,6 +125,177 @@ const DEMO_COLUMNS = [
  * Answers: 404 {error:"not_found"} while the flag is off, 401 {error:"invalid_token"} for a missing, forged or
  * expired token, 404 {error:"not_in_session"} for an id the token does not name.
  */
+/**
+ * One guest corpus page: the demo's list after the pinned sample's own page runs out.
+ *
+ * Owner, 19 Dec: "List khatam nhi honi chyiye". The rows come from the live corpus with every identity field stripped
+ * server-side (toMaskedCorpusCard), paged by a signed cursor so a position cannot be edited, and relaxed rung by rung
+ * so a walk keeps going when the reader's own category runs out rather than ending. What a guest may see, and what
+ * may never leave the server, is stated once in src/lib/demo/demoCorpusPage.ts.
+ *
+ * This is an unauthenticated read of the corpus, so it carries its own per-visitor limit and a per-session page cap.
+ * Both are answered with 429 and a retryAfter, and neither is a silent truncation: a list that quietly stops is the
+ * defect this whole cut exists to remove.
+ */
+async function serveGuestCorpusPage(args: {
+  request: Request;
+  cfEnv?: Record<string, any>;
+  session: { category: string; ids: string[]; sessionId?: string };
+  secret: string;
+  cursorRaw: string;
+}): Promise<NextResponse> {
+  const { request, cfEnv, session, secret, cursorRaw } = args;
+
+  const clientIp = getClientIpFromRequest(request);
+  const limited = await checkSharedRateLimit(
+    `demo-corpus:ip:${clientIp}`,
+    DEMO_CORPUS_RATE_LIMIT.maxRequests,
+    DEMO_CORPUS_RATE_LIMIT.windowSeconds,
+    () =>
+      checkRateLimit(
+        `demo-corpus:${clientIp}`,
+        searchRateLimitStore,
+        DEMO_CORPUS_RATE_LIMIT.maxRequests,
+        DEMO_CORPUS_RATE_LIMIT.windowSeconds * 1000
+      )
+  );
+  if (!limited.allowed) {
+    const retryAfter = Math.max(1, limited.retryAfter);
+    log.info("demo corpus: per-visitor limit reached", { retryAfter });
+    return NextResponse.json(
+      { error: "rate_limited", retryAfter: retryAfter },
+      { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(retryAfter) } }
+    );
+  }
+
+  const cursorSecret = feedCursorSecret(cfEnv);
+  const cursor = cursorRaw ? await readFeedTailCursor(cursorRaw, cursorSecret) : null;
+  // A cursor we did not sign is not a position we guess at. Answering it as "no cursor" would serve the corpus from
+  // its top again on every forged string, which reads to the reader as a list that repeats itself.
+  if (cursorRaw && !cursor) {
+    return json({ error: "invalid_cursor" }, 400);
+  }
+
+  // The cap is per session, so a walk is bounded rather than the demo. The key is derived from the session's own ids
+  // and never from the raw token: the token is a credential, and a map of credentials is a map worth stealing.
+  const sessionKey = await demoCorpusJobId(
+    secret,
+    session.sessionId || `${session.category}|${session.ids.join(",")}`
+  );
+  // Asked before the work, spent after it succeeds: a read that fails or finds nothing is not a page the reader used,
+  // and charging for it is how a walk ends early for a reason the reader never sees.
+  const pagesUsed = demoCorpusPagesUsed(sessionKey);
+  if (pagesUsed >= DEMO_CORPUS_MAX_PAGES) {
+    log.info("demo corpus: session page cap reached", { pages: pagesUsed });
+    return json({ error: "page_limit", retryAfter: 0 }, 429);
+  }
+
+  const rungs = demoCorpusRungs(session.category);
+  const cursorRung = cursor?.rung && (rungs as string[]).includes(cursor.rung) ? (cursor.rung as DemoCorpusRung) : null;
+  let rung: DemoCorpusRung = cursorRung ?? rungs[0];
+  let anchor: { at: string | null; id: string } | null = cursor ? { at: cursor.at, id: cursor.id } : null;
+
+  const supabaseAdmin = getSupabaseAdminClient(cfEnv);
+  const rows: any[] = [];
+  let hasMore = true;
+  // Three rungs, so four passes fill a page even when the first two are dry at this anchor.
+  for (let pass = 0; pass < 4 && rows.length < DEMO_CORPUS_PAGE_SIZE; pass += 1) {
+    const clauses = demoCorpusRungClauses(rung, session.category);
+    if (clauses.unprovable) {
+      // A rung whose complement this code cannot write would repeat rows the reader has already seen, so it is treated
+      // as dry rather than served un-excluded.
+      log.warn("demo corpus: rung has no provable complement, skipping", { rung });
+      const next = nextDemoCorpusRung(rung, session.category);
+      if (!next) { hasMore = false; break; }
+      rung = next;
+      anchor = null;
+      continue;
+    }
+
+    const remaining = DEMO_CORPUS_PAGE_SIZE - rows.length;
+    let query = supabaseAdmin.from("jobs").select(DEMO_CORPUS_COLUMNS);
+    // The feed's own visibility predicate, not a second copy of it.
+    query = applyBaseVisibility(query);
+    if (clauses.positive) query = query.or(clauses.positive);
+    for (const exclusion of clauses.exclusions) query = query.or(exclusion);
+    const anchorClause = demoCorpusAnchorClause(anchor);
+    if (anchorClause) query = query.or(anchorClause);
+    const { data, error } = await query
+      .order("posted_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false })
+      .limit(remaining + 1);
+    if (error) {
+      log.error("demo corpus: read failed", { error: String(error?.message || error) });
+      return json({ error: "read_failed" }, 503);
+    }
+
+    const batch = Array.isArray(data) ? data : [];
+    const take = batch.slice(0, remaining);
+    if (take.length) {
+      rows.push(...take);
+      const last = take[take.length - 1];
+      anchor = { at: (last as any).posted_at ?? null, id: String((last as any).id) };
+    }
+    // One row more than the page means this rung has more below the anchor: the next page continues it.
+    if (batch.length > take.length) {
+      hasMore = true;
+      break;
+    }
+    // An exact fill: the page is full and this rung may have more below its anchor. The rung must NOT advance here.
+    // Advancing signs the cursor with the NEXT rung's name and THIS rung's last row, so the next page starts the new
+    // rung below a row it never served - and every row of that rung above the anchor is lost for the walk. The suite
+    // was green while that happened, because every paging case used a 31-row page or a short one and never an exact
+    // fill; the pin for this is in demoRoutes.test.ts. Keeping the rung here costs one extra read when the rung is
+    // actually dry at the anchor: the next page asks, gets nothing, and only then advances.
+    if (rows.length >= DEMO_CORPUS_PAGE_SIZE) {
+      hasMore = true;
+      break;
+    }
+    // A rung that answered nothing at this anchor is where the list would have ended. It relaxes instead.
+    const next = nextDemoCorpusRung(rung, session.category);
+    if (!take.length) {
+      if (!next) { hasMore = false; break; }
+      rung = next;
+      anchor = null;
+      continue;
+    }
+    if (!next) {
+      // The last rung answered what it had at this anchor. There may be more below it, so this is not an end: the next
+      // page asks again and gets the honest answer, which is the only place this walk is allowed to report one.
+      hasMore = true;
+      break;
+    }
+    rung = next;
+    anchor = null;
+  }
+
+  const jobs = await Promise.all(
+    rows.map(async (row, index) =>
+      toMaskedCorpusCard(row, { id: await demoCorpusJobId(secret, String(row.id)), score: demoCorpusScore(index) })
+    )
+  );
+
+  if (!jobs.length) {
+    // Only reachable when every rung is dry against the whole corpus, which means there is no visible row left to
+    // serve. An honest end here beats a loop that re-serves rows the reader has already seen - and it costs the
+    // reader no page, because there was nothing to charge for.
+    return json({ jobs: [], nextCursor: null, hasMore: false });
+  }
+
+  takeDemoCorpusPage(sessionKey);
+
+  const lastRow: any = rows[rows.length - 1];
+  const nextCursor = await signFeedTailCursor(
+    { at: lastRow?.posted_at ?? null, id: String(lastRow?.id), rung },
+    cursorSecret
+  );
+
+  const budgeted = await spendGuestReadBudget(request, session);
+  if (budgeted) return budgeted;
+
+  return json({ jobs, nextCursor, hasMore });
+}
+
 /**
  * The guest's read budget, spent on the read that actually returns rows.
  *
@@ -205,17 +394,33 @@ export async function GET(request: Request) {
   // still run it and throw the answer away, which is the shape this code had until the keeper caught it: the payload
   // looked right and every guest read still hit the jobs table.
   if (session.guest) {
+    // The corpus page, asked for either by name (`corpus=1`, the call that follows the sample's own page) or by the
+    // cursor the previous corpus page handed back. The sample page itself never needs either.
+    const cursorRaw = (url.searchParams.get("cursor") || "").trim();
+    if (cursorRaw || url.searchParams.get("corpus") === "1") {
+      return serveGuestCorpusPage({
+        request,
+        cfEnv,
+        session: { category: session.category, ids: session.ids, sessionId: session.sessionId },
+        secret,
+        cursorRaw,
+      });
+    }
     const sample = await readDemoSample(cfEnv);
     if (!sample) return json(NOT_FOUND, 404);
     const stored = new Map(sample.rows.map((row) => [row.id, row]));
     const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : wanted.length;
     const guestJobs = wanted
       .filter((id) => stored.has(id))
-      .map((id, index) => {
+      .map((id) => {
         const row = stored.get(id)!;
         // The window is the only thing that opens a guest row, and naming one id does not get around it: a guest has no
         // post-pricing return - that single-row read is the signed-in reader's - so the token's openCards is the whole
         // instrument for identity here.
+        // The position is the row's place in the token, never its place in this request. Read off the request, a
+        // `&id=` for the fourth card arrives as index 0 and comes back open, which is the mask defeated one id at a
+        // time by a guest who can read the ids out of its own token.
+        const index = session.ids.indexOf(id);
         const open = isDemoWindowOpen(index, openCardsForGuest);
         // One builder: the sample stores the corpus row, so the guest card is toDemoCard's output. The apply link is
         // blanked here as well as deleted from the stored row, so a stale sample written before that deletion cannot
@@ -244,7 +449,9 @@ export async function GET(request: Request) {
     if (guestJobs.length === 0) return json(NOT_FOUND, 404);
     const limited = await spendGuestReadBudget(request, session);
     if (limited) return limited;
-    return json({ jobs: guestJobs });
+    // `corpus: true` is the sample page saying the list does not end here: the next call is `corpus=1`, and every page
+    // after it carries the cursor this one does not have yet. Nothing in this response promises how many pages follow.
+    return json({ jobs: guestJobs, corpus: true });
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);

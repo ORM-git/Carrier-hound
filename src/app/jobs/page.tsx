@@ -1794,6 +1794,8 @@ function JobsPageInner() {
   const cardlessDecisionsRef = useRef(0);
   const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  /** The demo's own tail sentinel: the tour's list asks for its next corpus page from here (owner, 19 Dec). */
+  const demoCorpusSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
   // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
   // last page the current request chain aims for, and ONE coalesced refill asked for while that
@@ -2618,6 +2620,34 @@ function JobsPageInner() {
   const tailCanAsk = Boolean(hasNextPage) || (!tailEndProven && Boolean(lastGoodCursorRef.current));
   const canLoadMore = activeTab === "recommended" && tailCanAsk;
 
+  /**
+   * The demo's list asks for its next page from its own tail.
+   *
+   * Owner, 19 Dec: "List khatam nhi honi chyiye". The tour's rows come from the demo read, not from the feed, so the
+   * feed's sentinel never fires for them - this is that sentinel for the demo's list. It asks while the server says
+   * there is more, appends, and leaves what is already on screen where it is: no spinner replaces rows and nothing
+   * scrolls the reader anywhere. The margin is the same one the feed's sentinel uses, so the next page is in flight
+   * before the reader reaches the end of what is drawn.
+   */
+  // The loader is taken out of the feed object because it is stable (a useCallback with no dependencies) while the
+  // object around it is not: depending on `demoFeed` itself would re-register the observer on every render, which is
+  // the failure the exhaustive-deps warning exists to point at rather than to cause.
+  const loadMoreDemoPage = demoFeed.loadMore;
+  useEffect(() => {
+    if (!demo || demoPhase !== "tour") return;
+    if (!demoFeed.hasMore || demoFeed.loadingMore) return;
+    const el = demoCorpusSentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadMoreDemoPage();
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [demo, demoPhase, demoFeed.hasMore, demoFeed.loadingMore, demoFeed.rows.length, loadMoreDemoPage]);
+
   // Keep the feed supplied while scrolling on every screen size. Cards the reader has seen drive the
   // bounded refill; the tail sentinel is the fallback when the reader outruns the network, and it still
   // needs a fresh downward gesture (anchoring after an append is not input).
@@ -2801,6 +2831,12 @@ function JobsPageInner() {
     // arriving first and being replaced by the demo's unmasked ones is a flash that reads as "masked on one pass,
     // unmasked on another" (keeper, 14 Dec). Same rule during the tour: the demo's rows or skeletons, never the feed's.
     if (demo && !demoResolved) return [];
+    // The category step is a full-screen overlay over the page, and nothing behind it is read: the chooser is the whole
+    // screen, so a list built under it is work nobody sees. Measured on build a308d0ca, signed out, /demo: 75 masked
+    // cards rendered under the overlay on the demo's first screen - wasted work on a phone and a list visible at the
+    // edges. Nothing leaks (they are masked) and nothing changes when the chooser is answered, because the tour's own
+    // rows replace whatever is here.
+    if (demo && demoPhase === "category") return [];
     if (demo && demoPhase === "tour") return demoFeed.rows;
     // The post-onboarding demo: its own unmasked ten while the tour runs, and the masked feed again if the read
     // cannot answer (already demoed, flag off, expired token) - the reader is never left on an empty page.
@@ -2928,9 +2964,7 @@ function JobsPageInner() {
     postDemoFeed.rows,
     resolvedJobsMap,
     hiddenJobIds,
-    viewHiddenJobs,
     effectiveViewHiddenJobs,
-    isPro,
     selectedCountryCode,
     selectedLocation,
     selectedWorkModel,
@@ -2945,6 +2979,12 @@ function JobsPageInner() {
     demoPhase,
     demoFeed.rows,
     demoFeed.topRow,
+    // Read inside the memo and left out of this list until now: a stale closure over any of them filters the list with
+    // the previous answer. All three are state or state-derived (a boolean, a boolean, a string), so listing them
+    // cannot make the memo recompute on every render.
+    demoResolved,
+    fallbackRows,
+    selectedCategory,
   ]);
 
   const displayedJobs = filteredJobs;
@@ -4764,6 +4804,28 @@ function JobsPageInner() {
                           that it belongs under the cards whenever a guest is capped. It lived only inside the tour's last
                           step, so a guest who had taken the tour came back to the capped cards with no way forward on the
                           page itself. Same words and same destination as the tour's note, so the two cannot drift. */}
+                      {/* The demo's own tail (owner, 19 Dec): the tour's list keeps going, so the control that asks for
+                          the next page belongs under the cards. It is a button as well as a sentinel for the same reason
+                          the feed's is - a reader whose automatic continuation stops is never left at the bottom of the
+                          list with nothing to press. Nothing here replaces a row that is already drawn. */}
+                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && (
+                        <div className="pt-4 pb-2 text-center [overflow-anchor:none]" data-testid="demo-corpus-tail" aria-live="polite">
+                          <div ref={demoCorpusSentinelRef} aria-hidden="true" data-testid="demo-corpus-sentinel" />
+                          {demoFeed.loadingMore ? (
+                            <p className="text-xs text-[#475569] py-3" role="status">
+                              Loading more jobs...
+                            </p>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => demoFeed.loadMore()}
+                              className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px]"
+                            >
+                              Load more jobs
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {demo && !user && (
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">
                           <button

@@ -31,6 +31,8 @@ import { fileURLToPath } from "node:url";
  * the suite instead of leaving a category uncovered. Do not parse the TypeScript here: a parser would be a second
  * source of truth for the taxonomy.
  */
+import { selectCategoryRows } from "./lib/demo-sample-selection.mjs";
+
 const CATEGORIES = JSON.parse(
   readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/lib/demo/pickerCategories.json"), "utf8"),
 );
@@ -48,7 +50,14 @@ if (!Array.isArray(CATEGORIES) || CATEGORIES.length === 0) {
  * coverage line then read like a statement about the corpus when it was a statement about the window. Seventeen
  * queries, one per picker category, is the instrument that measures supply instead of luck.
  */
-const PER_CATEGORY_ROWS = 60;
+/**
+ * The fetch window per category, well above what a category keeps.
+ *
+ * At 60 the one-per-company rule starved four categories: their first 60 rows held fewer than 30 distinct employers
+ * (retail and hospitality 15, education 18, healthcare 22), so the sample could not fill a page from data that exists.
+ * The window is cheap - this runs once a day - so it is set to cover a category whose employers are concentrated.
+ */
+const PER_CATEGORY_ROWS = 300;
 
 /**
  * The country the sample is drawn from.
@@ -63,8 +72,12 @@ const PER_CATEGORY_ROWS = 60;
  */
 const SAMPLE_COUNTRY_CODE = "IN";
 
-/** Cards the demo can show per category: the guest's three, so every picker category can fill a whole demo. */
-const PER_CATEGORY = 3;
+/**
+ * Rows kept per category. The demo shows three open cards and then a masked list that keeps going, so this is the
+ * guest page's length (DEMO_GUEST_MAX_IDS), not three: a sample of three is what made the list stop at three cards.
+ */
+const PER_CATEGORY = 30;
+
 
 const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
@@ -108,26 +121,17 @@ async function rowsForCategory(category) {
     process.exit(1);
   }
   const rows = await res.json();
-  if (!Array.isArray(rows)) return { returned: 0, companies: 0, kept: [] };
-  const seenCompanies = new Set();
-  const kept = [];
-  for (const row of rows) {
-    const company = String(row.company || "").trim();
-    if (!company) continue;
-    const key2 = company.toLowerCase();
-    if (seenCompanies.has(key2)) continue;
-    seenCompanies.add(key2);
-    if (kept.length < PER_CATEGORY) kept.push(row);
-  }
-  return { returned: rows.length, companies: seenCompanies.size, kept };
+  if (!Array.isArray(rows)) return { returned: 0, companies: 0, kept: [], secondPass: 0 };
+  const { kept, companies, secondPass } = selectCategoryRows(rows, PER_CATEGORY);
+  return { returned: rows.length, companies, kept, secondPass };
 }
 
 const picked = [];
 const coverage = [];
 for (const category of CATEGORIES) {
-  const { returned, companies, kept } = await rowsForCategory(category);
+  const { returned, companies, kept, secondPass } = await rowsForCategory(category);
   picked.push(...kept);
-  coverage.push({ category, returned, companies, kept: kept.length });
+  coverage.push({ category, returned, companies, kept: kept.length, secondPass });
 }
 
 // The stored thing is the row, not a card: the app builds the card at read time through its own builder
@@ -159,6 +163,10 @@ const previous = (() => {
   }
 })();
 const short = coverage.filter((c) => c.kept < PER_CATEGORY);
+const repeated = coverage.filter((c) => c.secondPass > 0);
+// A category that cannot fill a page even with repeats has fewer active jobs than the page holds - that is a supply
+// fact, reported with its number rather than padded from another category.
+const supplyShort = coverage.filter((c) => c.returned < PER_CATEGORY);
 console.log(`generate-demo-sample: rows ${previous} -> ${entries.length} (${CATEGORIES.length} picker categories, up to ${PER_CATEGORY} each)`);
 console.log(
   `generate-demo-sample: coverage <kept>/<distinct companies>/<rows returned>, each from that category's own query ` +
@@ -168,10 +176,26 @@ console.log(
   "generate-demo-sample: coverage " +
     coverage.map((c) => `${c.category}=${c.kept}/${c.companies}/${c.returned}`).join(" "),
 );
-if (short.length) {
-  console.log("generate-demo-sample: short of three -> " + short.map((c) => `${c.category} (${c.kept})`).join(", "));
+if (repeated.length) {
+  console.log(
+    "generate-demo-sample: second pass needed (distinct companies in the window) -> " +
+      repeated.map((c) => `${c.category} (${c.companies} companies, +${c.secondPass} repeat rows)`).join(", "),
+  );
 } else {
-  console.log("generate-demo-sample: every picker category fills three");
+  console.log("generate-demo-sample: every picker category filled a page from distinct companies");
+}
+if (short.length) {
+  console.log(
+    "generate-demo-sample: short of " + PER_CATEGORY + " -> " + short.map((c) => `${c.category} (${c.kept})`).join(", "),
+  );
+} else {
+  console.log(`generate-demo-sample: every picker category fills ${PER_CATEGORY}`);
+}
+if (supplyShort.length) {
+  console.log(
+    "generate-demo-sample: fewer active jobs than a page in -> " +
+      supplyShort.map((c) => `${c.category} (${c.returned} rows)`).join(", "),
+  );
 }
 writeFileSync(target, JSON.stringify(out, null, 2) + "\n");
 console.log(`generate-demo-sample: wrote ${entries.length} rows to ${target}`);

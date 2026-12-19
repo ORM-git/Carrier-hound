@@ -28,15 +28,24 @@ export const DEMO_SESSION_TTL_SECONDS = 900;
  * Owner, 19 Dec: a guest gets a taste, not the shelf. That is a narrower rule than this ceiling, so it has its own
  * number below rather than pulling this one down under the signed-in tour, whose pool this still sizes.
  */
-export const DEMO_SESSION_MAX_IDS = 10;
+export const DEMO_SESSION_MAX_IDS = 30;
 
 /**
- * How many rows a guest's session names - the guest demo's whole weight.
+ * How many rows a guest's session names.
  *
- * Owner, 19 Dec: three cards, blurred, and the way to the rest is sign-up. Kept apart from DEMO_SESSION_MAX_IDS because
- * that one also sizes the signed-in tour's pool; a guest's three must not shrink the tour a signed-in reader gets.
+ * The demo is three open cards followed by a masked list that keeps going, so this is a page length rather than a
+ * taste: it is bounded by the sample's own size per category (thirty, see scripts/generate-demo-sample.mjs) and by
+ * DEMO_SESSION_MAX_IDS. Kept apart from that ceiling because the ceiling also sizes the signed-in tour's pool.
  */
-export const DEMO_GUEST_MAX_IDS = 3;
+export const DEMO_GUEST_MAX_IDS = 30;
+
+/**
+ * How many of those a guest sees in full.
+ *
+ * The rule this implements: the first three cards open with full detail, every card after them masked. It is a count
+ * of open cards from the top of the session's ids, which is what the session's `w` field carries.
+ */
+export const DEMO_GUEST_OPEN_IDS = 3;
 
 /** Domain separation, so this key can never collide with another use of the same secret. */
 const KEY_LABEL = "cm-demo-session-v1";
@@ -65,14 +74,29 @@ type DemoPayload = {
    */
   s?: "dummy" | "real";
   /**
-   * Guest session: minted for a visitor with no account, served from the pinned sample (src/lib/demo/demoSample.ts).
-   * The read route serves stored cards for this token and never queries the corpus - which is the whole reason the
-   * sample exists, so the flag is signed rather than inferred.
+   * Guest session: minted for a visitor with no account. Its first page is served from the pinned sample
+   * (src/lib/demo/demoSample.ts); the pages after it read the corpus with every identity field stripped. The flag is
+   * signed rather than inferred, because it decides which of those two a read is allowed to do.
    */
   g?: true;
+  /**
+   * The guest session's own id, and the thing the corpus page cap counts against (owner, 19 Dec: the list must not end,
+   * and the cap is per session rather than global). Signed like everything else, so a caller cannot move its own count
+   * by editing the token, and random at the mint so two sessions cannot share a count.
+   */
+  sid?: string;
 };
 
 const encoder = new TextEncoder();
+
+/** A random, signed session id. Not a secret and not a credential: it only names a count. */
+function newSessionId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let out = "";
+  for (let i = 0; i < bytes.length; i += 1) out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
 
 function toBase64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -128,6 +152,8 @@ export interface MintDemoSessionInput {
   scoreMode?: "dummy" | "real";
   /** True only for the guest demo. Signed into the token; never taken from the request. */
   guest?: boolean;
+  /** The guest session's id. Generated when a guest session is minted without one; ignored for a signed-in session. */
+  sessionId?: string;
 }
 
 /**
@@ -139,7 +165,7 @@ export interface MintDemoSessionInput {
  * shape either way.
  */
 export async function mintDemoSession(input: MintDemoSessionInput): Promise<string> {
-  const { ids, category, secret, now = Date.now(), openCards, scoreMode, guest } = input;
+  const { ids, category, secret, now = Date.now(), openCards, scoreMode, guest, sessionId } = input;
   if (!secret) throw new Error("demo session needs a signing secret");
   if (ids.length === 0) throw new Error("demo session needs at least one id");
   if (ids.length > DEMO_SESSION_MAX_IDS) throw new Error(`demo session holds at most ${DEMO_SESSION_MAX_IDS} ids`);
@@ -155,6 +181,7 @@ export async function mintDemoSession(input: MintDemoSessionInput): Promise<stri
     ...(openCards === undefined ? {} : { w: openCards }),
     ...(scoreMode === "dummy" || scoreMode === "real" ? { s: scoreMode } : {}),
     ...(guest === true ? { g: true as const } : {}),
+    ...(guest === true ? { sid: sessionId || newSessionId() } : {}),
   };
   const body = toBase64Url(encoder.encode(JSON.stringify(payload)));
   return `${body}.${await sign(body, secret)}`;
@@ -171,8 +198,10 @@ export interface VerifiedDemoSession {
    * way would let a token in flight do exactly that for its remaining fifteen minutes.
    */
   scoreMode: "dummy" | "real";
-  /** True when this token was minted for a guest, so the read route serves from the sample and not the corpus. */
+  /** True when this token was minted for a guest: the sample's page first, then the stripped corpus pages. */
   guest: boolean;
+  /** The guest session's id, when the token carries one. Absent on signed-in tokens and on tokens minted before it. */
+  sessionId?: string;
   /** Epoch milliseconds. */
   expiresAt: number;
   /** How many of the ids the tour leaves open, from the top. Undefined means every id is open (a guest session). */
@@ -233,6 +262,7 @@ export async function verifyDemoSession(
     // must never have is printing a number as the reader's own that no resume of theirs produced.
     scoreMode: scoreFlag === "real" ? "real" : "dummy",
     guest: record.g === true,
+    ...(typeof record.sid === "string" && record.sid ? { sessionId: record.sid } : {}),
     ...(openCards === undefined ? {} : { openCards: openCards as number }),
   };
 }
