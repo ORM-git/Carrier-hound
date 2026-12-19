@@ -318,6 +318,15 @@ export default function PricingOffer({
    * and offer a wheel in the same breath. A second CSS rule for the sheets is how the two drift apart.
    */
   const [offerLocked, setOfferLocked] = useState(false);
+  /**
+   * The offer could not be read. A money claim renders only when the row behind it was actually read (main, 19 Dec),
+   * so in this state the bar carries its sentence and nothing else: no countdown, no "Get my plan", and no timer can
+   * start one. Live on 81668d3a the page said "We could not load your discount just now. Regular prices apply." and
+   * then rendered "40% off expires in 10 min : 00 sec" beside a Get my plan button, with no pricing_offers row behind
+   * it at all - a reader in that state believes a discount that the checkout will not honour.
+   */
+  const [offerUnavailable, setOfferUnavailable] = useState(false);
+  const offerUnavailableRef = useRef(false);
   const lockedRef = useRef(false);
   const startFired = useRef(false);
   // Read by the imperative flow, which is created once and must see the latest answer.
@@ -777,6 +786,13 @@ export default function PricingOffer({
     function showOfferState(kind: "expired" | "used" | "unavailable") {
       lockedRef.current = true;
       setOfferLocked(true);
+      if (kind === "unavailable") {
+        offerUnavailableRef.current = true;
+        setOfferUnavailable(true);
+        // A timer already running is a countdown over an offer nobody read: it stops here, not at zero.
+        if (timer) clearInterval(timer);
+        timer = null;
+      }
       announceEligible(false);
       // A page left open from before this state was known must not hand out a claim either.
       document.body.classList.remove("cm-locked");
@@ -802,6 +818,10 @@ export default function PricingOffer({
     }
 
     function startTimer(expiresAt: number) {
+      // No countdown without a row behind it. This is the one gate every path goes through - the restored local offer,
+      // the server's own deadline, and the claim - so a failure that arrives first cannot be undone by a timer that
+      // arrives second.
+      if (offerUnavailableRef.current) return;
       if (timer) clearInterval(timer);
       bar.classList.remove("expired", "urgent");
       bar.classList.add("show");
@@ -1245,7 +1265,7 @@ export default function PricingOffer({
     <div id="cm-offer" data-cm-offer-locked={offerLocked ? "true" : undefined}>
       <style id="cm-offer-css">{OFFER_CSS}</style>
       <div className="cm-bar" id="cmBar" role="status">
-        <div className="cm-bar-live">
+        {!offerUnavailable && <div className="cm-bar-live">
           <div className="cm-bar-label">
             <span data-cm="offer"></span>% off expires in
           </div>
@@ -1260,14 +1280,16 @@ export default function PricingOffer({
               <small id="cmSecUnit">{INITIAL_COUNTDOWN.secondaryUnit}</small>
             </div>
           </div>
-        </div>
+        </div>}
         <div className="cm-bar-expired">
           Your <span data-cm="offer"></span>% offer has expired
         </div>
         <div className="cm-bar-note" id="cmBarNote" role="status"></div>
-        <button className="cm-bar-btn" id="cmBarBtn" type="button">
-          Get my plan
-        </button>
+        {!offerUnavailable && (
+          <button className="cm-bar-btn" id="cmBarBtn" type="button">
+            Get my plan
+          </button>
+        )}
       </div>
       <div className="cm-scrim" id="cmScrim" aria-hidden="true"></div>
       <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-labelledby="cmChoiceTitle">

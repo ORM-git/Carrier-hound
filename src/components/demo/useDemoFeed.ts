@@ -338,6 +338,8 @@ export function useDemoFeed(input: {
         // The sample's page says the list continues; the cursor is the first corpus page, which carries none.
         cursorRef.current = null;
         setHasMore(asRecord(payload)?.corpus === true);
+        // A fresh first page is a fresh walk: a refusal from an earlier one must not leave its sentence beside this list.
+        setRefused(false);
         setStatus("ready");
         return;
       }
