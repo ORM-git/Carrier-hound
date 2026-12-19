@@ -229,18 +229,30 @@ describe("the controls around the tour", () => {
     expect(reads.some((call) => call.url.includes("id="))).toBe(false);
   });
 
-  it("still records the marker when the funnel completes", { timeout: 25000 }, async () => {
+  it("still records the marker when the funnel completes, and ends a guest at sign-up", { timeout: 25000 }, async () => {
     // The completion path owns its own write; this pins it so the Exit change cannot quietly replace it.
     render(<JobsPage />);
     await pickCategory();
-    for (let step = 0; step < 5; step += 1) {
-      const control = await screen.findByRole("button", { name: /^(Next|Done)/i }, { timeout: 6000 });
-      fireEvent.click(control);
+    // The tour only shows the steps whose anchors are on screen, so walk whatever Nexts this feed has and stop at the
+    // last one rather than assuming a count.
+    await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    for (let step = 0; step < 8; step += 1) {
+      const next = screen.queryByRole("button", { name: /^Next\b/i });
+      if (!next) break;
+      fireEvent.click(next);
       await flush();
     }
+    // Owner, 18 Dec: "fir sign up khatam hoga to jobs me redirect kardena". The guest's last step is sign-up, and the
+    // button says so rather than promising a "Done" that lands somewhere else.
+    const last = await screen.findByRole("button", { name: /^Sign up\b/i }, { timeout: 6000 });
+    expect(screen.queryByRole("button", { name: /^Done\b/i })).toBeNull();
+    fireEvent.click(last);
+    await flush();
     await waitFor(() => expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1"));
     // The completion path marks the funnel, not a dismissal: the two must not be the same write.
     expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBeNull();
+    // And the exit is the sign-up that hands the reader back to the chooser, carrying the demo's own marker.
+    expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
   });
 
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {

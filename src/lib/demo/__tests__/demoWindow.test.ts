@@ -5,6 +5,7 @@
  * every state that is not honestly "in progress" has to answer false. Each case below is one that happens.
  */
 import { describe, expect, it } from "vitest";
+import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
 import {
   DEMO_OPEN_CARD_COUNT,
   DEMO_TOUR_MS,
@@ -81,10 +82,13 @@ describe("demoTourStateFromMetadata", () => {
 });
 
 describe("the window", () => {
-  it("opens the first seven positions and nothing after them", () => {
-    expect(DEMO_OPEN_CARD_COUNT).toBe(7);
+  it("opens the first five positions and nothing after them", () => {
+    // Owner, 18 Dec: "Jo catagory pick karega uska 5 jobs okk" - five open, the rest masked, on the demo as on the
+    // feed. The count is no longer this file's own: it comes from the one predicate the feed routes share.
+    expect(DEMO_OPEN_CARD_COUNT).toBe(5);
+    expect(DEMO_OPEN_CARD_COUNT).toBe(OPEN_ROWS_PER_CATEGORY);
     expect(Array.from({ length: 10 }, (_, i) => isDemoWindowOpen(i))).toEqual([
-      true, true, true, true, true, true, true, false, false, false,
+      true, true, true, true, true, false, false, false, false, false,
     ]);
   });
 

@@ -239,9 +239,30 @@ export function demoSignupHref(category: string): string {
   return `/signup?next=${encodeURIComponent(demoOnboardingHref(demoPricingHref(category)))}`;
 }
 
-/** Where step 5 sends the reader: an account is the only difference between the two. */
+/**
+ * Where step 5 sends the reader now (owner, 18 Dec, app chat): "fir sign up khatam hoga to jobs me redirect kardena
+ * okk if they will pay then start onboarding take resume then show them jobs", then, on what an account that has not
+ * paid does next: "sign up nhi hua he to sign up karake usko catagory choose k liye bolna then dummy score ke sath jobs
+ * dikha dena". So the tour ends at sign-up for a guest and at the category chooser for a reader who already has an
+ * account - never at the pricing page. Payment is the separate branch that opens onboarding, then the resume, then
+ * matched jobs; it is offered from the feed, not demanded here.
+ *
+ * The demo marker rides on the destination so the account hand-off can tell this arrival apart from a cold sign-up and
+ * land it on the chooser instead of the payment gate. A cold sign-up keeps the old path exactly.
+ */
 export function demoExitHref(input: { category: string; signedIn: boolean }): string {
-  return input.signedIn ? demoPricingHref(input.category) : demoSignupHref(input.category);
+  return input.signedIn ? demoEntryHref() : `/signup?next=${encodeURIComponent(demoEntryHref())}`;
+}
+
+/**
+ * Where the funnel's sign-up hands the reader: the demo's own category chooser, marked.
+ *
+ * Owner, 18 Dec 2026 (app chat): "sign up nhi hua he to sign up karake usko catagory choose k liye bolna then dummy
+ * score ke sath jobs dikha dena". So the account comes first, then the ask to choose a category, then that category's
+ * jobs. The marker is on the destination so the payment gate can tell this arrival from a cold one.
+ */
+export function demoEntryHref(): string {
+  return `${DEMO_ROUTE}?${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`;
 }
 
 /** The post-payment entry: onboarding first, with the resume it needs, then the app. */
@@ -254,6 +275,20 @@ export function isDemoOriginTarget(target: string | null | undefined): boolean {
   if (!target) return false;
   const path = target.split(/[?#]/)[0];
   if (path !== "/pricing") return false;
+  const queryAt = target.indexOf("?");
+  if (queryAt < 0) return false;
+  const params = new URLSearchParams(target.slice(queryAt + 1));
+  return params.get(DEMO_MARKER_PARAM) === DEMO_MARKER_VALUE;
+}
+
+/**
+ * Is this destination the demo's own entry, the marked chooser its sign-up lands on? Keyed to the explicit marker, so a
+ * cold sign-up that carries a plain /demo keeps the ordinary path, and a lookalike path never matches.
+ */
+export function isDemoEntryTarget(target: string | null | undefined): boolean {
+  if (!target) return false;
+  const path = target.split(/[?#]/)[0];
+  if (path !== DEMO_ROUTE) return false;
   const queryAt = target.indexOf("?");
   if (queryAt < 0) return false;
   const params = new URLSearchParams(target.slice(queryAt + 1));

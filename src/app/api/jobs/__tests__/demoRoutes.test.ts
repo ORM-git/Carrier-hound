@@ -486,8 +486,8 @@ describe("GET /api/jobs/demo", () => {
 
   it("opens the card with the company's hosted mark, and a masked row carries none of it", async () => {
     // Owner, 15 Dec: the tour's open cards must show the real mark, and the rows beyond the window must carry nothing
-    // in the response - including for a company whose mark we do host. The window itself is untouched: the same seven
-    // open, the same three masked.
+    // in the response - including for a company whose mark we do host. The window is five rows since the owner's 18 Dec
+    // rule ("Jo catagory pick karega uska 5 jobs okk"), so the same five open and the same five masked.
     const { body } = await mintSignedInSession();
     const HOSTED = "https://szakevhxhwpeskidvtfs.supabase.co/storage/v1/object/public/company-logos/acme/mark.png";
     db.jobRows = IDS.map((id) => ({
@@ -499,15 +499,15 @@ describe("GET /api/jobs/demo", () => {
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     const payload = await res.json();
     expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
-      false, false, false, false, false, false, false, true, true, true,
+      false, false, false, false, false, true, true, true, true, true,
     ]);
     // Open rows: the company mark reaches the card, through both fields the card reads.
     expect(payload.jobs[0].companyLogoUrl).toBe(HOSTED);
     expect(payload.jobs[0].logoUrl).toBe(HOSTED);
     expect(payload.jobs[0].companyDomain).toBe("acme.example");
-    expect(payload.jobs[6].companyLogoUrl).toBe(HOSTED);
+    expect(payload.jobs[4].companyLogoUrl).toBe(HOSTED);
     // Masked rows: same company, same hosted mark, and not one logo field leaves the server.
-    for (const row of payload.jobs.slice(7)) {
+    for (const row of payload.jobs.slice(5)) {
       expect(row.comp_masked).toBe(true);
       expect(row.companyLogoUrl).toBeNull();
       expect(row.logoUrl).toBeNull();
@@ -530,28 +530,27 @@ describe("GET /api/jobs/demo", () => {
     expect(payload.jobs[0].location).toBe("Toronto, ON");
   });
 
-  it("opens the first seven rows and masks the three beyond the window", async () => {
-    // Owner, 15 Dec: the tour shows the top six or seven cards fully open - company, logo, place and pay - and the three
-    // beyond the window keep the masking every other surface applies. The masking is the payload's job: a masked row
-    // carries no place and no pay, so there is nothing in the response to read behind the card.
-    //
-    // The window is a signed-in reader's, not a guest's: a guest session carries no count and opens every row, because
-    // the guest demo is the whole tour with nothing masked. The count rides in the token, which the mint signed from
-    // the tour's own state.
+  it("opens the first five rows and masks the five beyond the window, scores included", async () => {
+    // Owner, 18 Dec: "Jo catagory pick karega uska 5 jobs okk" and "niche ka score b masked kardena". The five open
+    // rows carry place and pay; the five beyond keep the masking every other surface applies, and carry no score
+    // either - the number is part of what the mask withholds, not a separate courtesy.
     const { body } = await mintSignedInSession();
     db.jobRows = IDS.map(jobRow).reverse();
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     const payload = await res.json();
     expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
-      false, false, false, false, false, false, false, true, true, true,
+      false, false, false, false, false, true, true, true, true, true,
     ]);
-    expect(payload.jobs[6].location).toBe("Toronto, ON");
-    expect(payload.jobs[6].salary).toContain("140");
-    expect(payload.jobs[7].location).toBe("");
-    expect(payload.jobs[7].salary).toBe("");
+    expect(payload.jobs[4].location).toBe("Toronto, ON");
+    expect(payload.jobs[4].salary).toContain("140");
+    expect(payload.jobs[4].score).not.toBeNull();
+    expect(payload.jobs[5].location).toBe("");
+    expect(payload.jobs[5].salary).toBe("");
+    expect(payload.jobs[5].score).toBeNull();
     expect(payload.jobs[9].location).toBe("");
     expect(payload.jobs[9].salary).toBe("");
+    expect(payload.jobs[9].score).toBeNull();
   });
 
   it("opens the row it is asked for, even beyond the window, because that read is the post-pricing return", async () => {

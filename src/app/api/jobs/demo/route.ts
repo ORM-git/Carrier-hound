@@ -224,7 +224,9 @@ export async function GET(request: Request) {
           card.companyLogoUrl = null;
           card.companyDomain = null;
         }
-        return { ...card, score: demoDummyScore(index) };
+        // Owner, 18 Dec: "niche ka score b masked kardena". A row past the window prints no score, exactly as it shows
+        // no company and no pay - the number is part of what the mask withholds, not a separate courtesy.
+        return { ...card, score: open ? demoDummyScore(index) : null };
       });
     if (guestJobs.length === 0) return json(NOT_FOUND, 404);
     const limited = await spendGuestReadBudget(request, session);
@@ -286,7 +288,8 @@ export async function GET(request: Request) {
     }
     return {
       ...card,
-      score: scoreForRow(byId.get(id), index),
+      // Same rule as the guest branch: a row past the window carries no score.
+      score: open ? scoreForRow(byId.get(id), index) : null,
     };
   });
   if (jobs.length === 0) {
