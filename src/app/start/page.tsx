@@ -26,6 +26,7 @@ import { consumeJustSignedUp } from "@/lib/auth/justSignedUp";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import { hardNavigate } from "@/lib/navigation/hardNavigate";
 import { isDemoEntryTarget } from "@/lib/demo/demoFunnel";
+import { signupFunnelHref, withOnboardingStep } from "@/lib/navigation/nextChain";
 
 type Phase = "checking" | "choose" | "complete";
 
@@ -214,7 +215,7 @@ export default function StartPage() {
         }
         if (plan?.isPro) {
           setPhase("complete");
-          go(`/onboarding?next=${encodeURIComponent(returnTo)}`);
+          go(withOnboardingStep(returnTo));
           return;
         }
         // A reader who just finished signup at /auth/callback has already answered the question this page asks, so they
@@ -226,7 +227,7 @@ export default function StartPage() {
         // sets no condition here: choosing View demo again is the reader's call and the demo handles a return visit.
         if (justSignedUp) {
           setPhase("complete");
-          go(`/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(returnTo)}`)}`);
+          go(signupFunnelHref(returnTo));
           return;
         }
         // Owner, 18 Dec 2026: a signed-in reader heading for Jobs does not get the chooser - but only once their
@@ -378,7 +379,7 @@ export default function StartPage() {
 
   // Payment, then onboarding, then wherever the reader was going. Built from the same nextPath the effect validated,
   // so the button and the paid branch cannot disagree about the destination.
-  const signupHref = `/pricing?next=${encodeURIComponent(`/onboarding?next=${encodeURIComponent(nextPath)}`)}`;
+  const signupHref = signupFunnelHref(nextPath);
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center px-4">
