@@ -108,17 +108,19 @@ export function readDemoSample(_env?: Record<string, any>): DemoSample | null {
 /**
  * The rows a tour shows, from the sample only.
  *
- * A named category takes that category's rows first and tops up from the rest, so a guest who picks something the
- * sample is thin on still gets a tour rather than a dead end - but never a row from outside the sample. No category
- * spreads the pick across categories, which is what the old live query did with its ten.
+ * A named category shows that category's rows and nothing else - fewer than the count, or none. It is deliberately not
+ * topped up from other categories (main, 19 Dec 2026): the owner picked Sales in onboarding and the feed showed
+ * Engineering, and padding a thin category with unrelated rows puts the same defect on the surface that sells the
+ * product. A category the sample cannot cover is a gap to report, never a different function's jobs.
+ *
+ * This ships with the rebuilt sample rather than before it: with the old 25-row sample it would have left whole picker
+ * categories showing an empty demo, which is a broken funnel rather than an honest one.
  */
 export function pickFromSample(sample: DemoSample, category: string, count: number): DemoSampleRow[] {
   const wanted = category.trim();
   const rows = sample.rows.filter((row) => row && row.id);
   if (wanted) {
-    const inCategory = rows.filter((row) => row.category === wanted);
-    const rest = rows.filter((row) => row.category !== wanted);
-    return [...inCategory, ...rest].slice(0, count);
+    return rows.filter((row) => row.category === wanted).slice(0, count);
   }
   // No category: one from each category first, so the tour opens on a spread rather than five rows of the same field.
   const seen = new Set<string>();
