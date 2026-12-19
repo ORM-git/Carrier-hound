@@ -158,7 +158,10 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
   useEffect(() => {
     getAuthUser().then((u) => {
       if (!u) {
-        router.replace("/login?returnTo=/tracker");
+        // The same return path the paywall branch uses (main, 19 Dec): a visitor who asks for /applications and signs in
+        // must land back on /applications, not on Tracker. The constant here was the earlier half of the same defect the
+        // paywall branch had - same wrong page, one step sooner in the flow.
+        router.replace(`/login?returnTo=${encodeURIComponent(returnPath)}`);
         return;
       }
       setUser(u);
@@ -175,7 +178,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
     };
     window.addEventListener("careermonke_tracker_updated", handleUpdate);
     return () => window.removeEventListener("careermonke_tracker_updated", handleUpdate);
-  }, [router]);
+  }, [router, returnPath]);
 
   // Scores for the tracked rows, from the same resolver the /jobs applied tab uses, so both surfaces print one number.
   useEffect(() => {

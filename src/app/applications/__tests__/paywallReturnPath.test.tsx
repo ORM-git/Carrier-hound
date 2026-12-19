@@ -9,6 +9,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 
 const h = vi.hoisted(() => ({
   pro: { isPro: false, isDefinitive: true } as any,
+  user: { id: "applications-user", email: "fixture@example.invalid" } as any,
   replace: vi.fn(),
   push: vi.fn(),
 }));
@@ -22,7 +23,7 @@ vi.mock("next/link", () => ({
   ),
 }));
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
-vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => ({ id: "applications-user", email: "fixture@example.invalid" }) }));
+vi.mock("@/lib/auth/session", () => ({ getAuthUser: async () => h.user }));
 vi.mock("@/lib/billing/subscription", () => ({ getProAccessStatus: async () => h.pro }));
 vi.mock("@/lib/tracker/storage", () => ({
   getTrackedApplications: async () => [],
@@ -47,6 +48,7 @@ import TrackerPage from "@/app/tracker/page";
 
 beforeEach(() => {
   h.pro = { isPro: false, isDefinitive: true };
+  h.user = { id: "applications-user", email: "fixture@example.invalid" };
   h.replace.mockClear();
 });
 afterEach(cleanup);
@@ -60,5 +62,19 @@ describe("where a paywalled reader is handed back to", () => {
   it("still hands /tracker back to /tracker", async () => {
     render(<TrackerPage />);
     await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/pricing?next=%2Ftracker"));
+  });
+
+  // Main, 19 Dec: the signed-out branch carried the same constant, so a visitor who asked for /applications and signed
+  // in landed on Tracker - the same wrong page one step earlier in the flow. Both branches now take the same path.
+  it("sends a signed-out visitor from /applications to sign in and back to /applications", async () => {
+    h.user = null;
+    render(<ApplicationsPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/login?returnTo=%2Fapplications"));
+  });
+
+  it("still sends a signed-out visitor from /tracker back to /tracker", async () => {
+    h.user = null;
+    render(<TrackerPage />);
+    await waitFor(() => expect(h.replace).toHaveBeenCalledWith("/login?returnTo=%2Ftracker"));
   });
 });
