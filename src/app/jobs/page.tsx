@@ -4,7 +4,7 @@ import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
 import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
-import { openingsByCard } from "@/lib/jobs/openingsByCard";
+import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
@@ -3017,8 +3017,10 @@ function JobsPageInner() {
   // One card per role, not one per requisition (owner, 13 Dec). The grouping is a view over the same list:
   // ordering, paging and every count that reads displayedJobs are unchanged, and each row of a group keeps its
   // own id, location and apply link inside the card's opened list.
-  const openings = useMemo(() => openingsByCard(displayedJobs), [displayedJobs]);
-  const listedJobs = useMemo(() => displayedJobs.filter((job) => openings.has(job.id)), [displayedJobs, openings]);
+  // The fold also carries the open row through: a group whose first row is masked and whose second row the server
+  // opened renders one card, and that card is open (owner, 19 Dec, via main). Position and newest date stay the
+  // group's; only the identity, place and pay come from the open row.
+  const { jobs: listedJobs, openings } = useMemo(() => listedCardRows(displayedJobs), [displayedJobs]);
   // Where the picked category stops and everything else begins. The boundary the reader sees is drawn from this, and
   // the rows after it print no score at all.
   const categorySplit = useMemo(() => splitByExactCategory(listedJobs, selectedCategory), [listedJobs, selectedCategory]);
