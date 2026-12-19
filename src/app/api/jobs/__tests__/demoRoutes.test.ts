@@ -1056,21 +1056,23 @@ describe("the guest corpus pages", () => {
   it("relaxes rather than ending when the reader's category runs out", async () => {
     const session = await mintGuest();
     db.corpusMode = true;
-    // Each rung has fewer rows than the page: five in the category, three a loose match, two outside both. One request
-    // must return all ten, from three reads, rather than stopping when the category runs dry at five.
-    db.corpusPages = [corpusRows(5), corpusRows(3, 20), corpusRows(2, 30)];
+    // The category has five rows left, the rest of the corpus has two more: one request must return all seven, from two
+    // reads, rather than stopping when the category runs dry at five.
+    db.corpusPages = [corpusRows(5), corpusRows(2, 30)];
     const res = await readCorpus(session.token);
     const body = await res.json();
-    expect(body.jobs).toHaveLength(10);
+    expect(body.jobs).toHaveLength(7);
     expect(body.hasMore).toBe(true);
 
-    // Every rung after the first carries the complement of the one before it, so no row is served twice: the loose read
-    // excludes the strict clause, and the widest read excludes the loose match.
+    // The second read is the complement of the STRICT clause, so no row is served twice and no row falls between the
+    // rungs. Two mutations belong to this assertion: drop the exclusion and a row can be served twice; point it at the
+    // loose match instead and every row only that match serves becomes unreachable while the list still looks endless.
     const queries = db.queries.filter((q) => q.limit > 0);
-    expect(queries).toHaveLength(3);
-    expect(queries[1].ors.some((clause) => clause.includes("ilike.%engineering%"))).toBe(true);
-    expect(queries[1].ors.some((clause) => clause.includes("category.not."))).toBe(true);
-    expect(queries[2].ors.some((clause) => clause.includes("title.not.ilike.%engineering%"))).toBe(true);
+    expect(queries).toHaveLength(2);
+    expect(queries[1].ors).toContain(
+      "category.not.in.(software,engineering,engineering-and-software,technology,architecture,dev,developer)"
+    );
+    expect(queries[1].ors.some((clause) => clause.includes("ilike"))).toBe(false);
 
     // And the cursor names the rung the walk is now on, so the next page continues there instead of restarting.
     const { readFeedTailCursor } = await import("@/lib/pagination/feedTailCursorSigning");
@@ -1113,7 +1115,7 @@ describe("the guest corpus pages", () => {
     db.corpusMode = true;
     // Two full pages, then a page the reader's own category has run dry for - the short page is where a list usually
     // ends, and it must not: the relaxed rungs answer, and the page still says there may be more.
-    db.corpusPages = [corpusRows(31), corpusRows(31, 31), [], [], corpusRows(4, 8)];
+    db.corpusPages = [corpusRows(31), corpusRows(31, 31), [], corpusRows(4, 8)];
     const first = await (await readCorpus(session.token)).json();
     expect(first.jobs).toHaveLength(30);
     expect(first.hasMore).toBe(true);
@@ -1146,6 +1148,9 @@ describe("the guest corpus pages", () => {
     // The per-visitor limit is out of the way for this case: it is the session cap under test, and 40 pages per five
     // minutes would stop the walk first.
     const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
+    // Every page serves a row, because a page is spent on rows served and not on a read that found nothing: two rows
+    // per request, since the strict rung is dry after one and the walk relaxes inside the same page.
+    db.corpusPages = Array.from({ length: 200 }, (_, i) => corpusRows(1, i));
     for (let i = 0; i < 100; i += 1) {
       searchRateLimitStore.clear();
       const res = await readCorpus(session.token);

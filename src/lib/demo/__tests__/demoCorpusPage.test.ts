@@ -127,40 +127,38 @@ describe("the opaque corpus id", () => {
 });
 
 describe("the relaxation ladder", () => {
-  it("is three rungs for a category and one for none", () => {
-    expect(demoCorpusRungs("engineering")).toEqual(["strict", "related", "any"]);
+  it("is two rungs for a category and one for none", () => {
+    // No loose category/title rung: a leading wildcard is a scan no index serves, and this is the one public path to the
+    // corpus. Dropping it costs the guest nothing, because "any" is the complement of "strict".
+    expect(demoCorpusRungs("engineering")).toEqual(["strict", "any"]);
     expect(demoCorpusRungs("")).toEqual(["any"]);
     expect(demoCorpusRungs(null)).toEqual(["any"]);
   });
 
   it("walks the rungs in order and stops after the last", () => {
-    expect(nextDemoCorpusRung("strict", "engineering")).toBe("related");
-    expect(nextDemoCorpusRung("related", "engineering")).toBe("any");
+    expect(nextDemoCorpusRung("strict", "engineering")).toBe("any");
     expect(nextDemoCorpusRung("any", "engineering")).toBeNull();
     expect(nextDemoCorpusRung("any", "")).toBeNull();
   });
 
-  it("makes each rung the rows the rungs before it did not serve", () => {
+  it("makes the second rung the rows the first did not serve, and the complement of the FIRST", () => {
     const strict = demoCorpusRungClauses("strict", "engineering");
-    const related = demoCorpusRungClauses("related", "engineering");
     const any = demoCorpusRungClauses("any", "engineering");
     // Strict: the catalog's own predicate, nothing excluded.
-    expect(strict.positive).toBeTruthy();
+    expect(strict.positive).toBe("category.in.(software,engineering,engineering-and-software,technology,architecture,dev,developer)");
     expect(strict.exclusions).toEqual([]);
-    // Related: the loose match, minus the strict clause (De Morgan, not a .not("or", ...)).
-    expect(related.positive).toContain("category.ilike.%engineering%");
-    expect(related.exclusions).toHaveLength(1);
-    expect(related.exclusions[0]).toContain("category.not.");
-    // Any: everything the loose match did not serve.
+    // Any: the complement of the strict clause (De Morgan, not a .not("or", ...)) - and specifically NOT the complement
+    // of the loose match that used to sit between them. That distinction is the whole cut: excluding the loose match
+    // would make every row only the loose match serves unreachable, and the walk would still look endless.
     expect(any.positive).toBeNull();
     expect(any.exclusions).toHaveLength(1);
-    expect(any.exclusions[0]).toContain("title.not.ilike.%engineering%");
-    expect(any.exclusions[0]).toContain("category.not.ilike.%engineering%");
+    expect(any.exclusions[0]).toBe("category.not.in.(software,engineering,engineering-and-software,technology,architecture,dev,developer)");
+    expect(any.exclusions[0]).not.toContain("ilike");
   });
 
   it("never leaves a rung un-excluded by accident", () => {
     // A rung that cannot write its complement is reported, so the route can skip it instead of repeating rows.
-    for (const rung of ["strict", "related", "any"] as const) {
+    for (const rung of ["strict", "any"] as const) {
       expect(demoCorpusRungClauses(rung, "engineering").unprovable).toBe(false);
     }
   });

@@ -16,6 +16,7 @@ import { applyBaseVisibility } from "@/lib/jobs/searchFilters";
 import { feedCursorSecret, readFeedTailCursor, signFeedTailCursor } from "@/lib/pagination/feedTailCursorSigning";
 import {
   DEMO_CORPUS_COLUMNS,
+  DEMO_CORPUS_MAX_PAGES,
   DEMO_CORPUS_PAGE_SIZE,
   DEMO_CORPUS_RATE_LIMIT,
   demoCorpusAnchorClause,
@@ -23,6 +24,7 @@ import {
   demoCorpusRungClauses,
   demoCorpusRungs,
   demoCorpusScore,
+  demoCorpusPagesUsed,
   nextDemoCorpusRung,
   takeDemoCorpusPage,
   toMaskedCorpusCard,
@@ -180,9 +182,11 @@ async function serveGuestCorpusPage(args: {
     secret,
     session.sessionId || `${session.category}|${session.ids.join(",")}`
   );
-  const page = takeDemoCorpusPage(sessionKey);
-  if (!page.allowed) {
-    log.info("demo corpus: session page cap reached", { pages: page.pages });
+  // Asked before the work, spent after it succeeds: a read that fails or finds nothing is not a page the reader used,
+  // and charging for it is how a walk ends early for a reason the reader never sees.
+  const pagesUsed = demoCorpusPagesUsed(sessionKey);
+  if (pagesUsed >= DEMO_CORPUS_MAX_PAGES) {
+    log.info("demo corpus: session page cap reached", { pages: pagesUsed });
     return json({ error: "page_limit", retryAfter: 0 }, 429);
   }
 
@@ -273,9 +277,12 @@ async function serveGuestCorpusPage(args: {
 
   if (!jobs.length) {
     // Only reachable when every rung is dry against the whole corpus, which means there is no visible row left to
-    // serve. An honest end here beats a loop that re-serves rows the reader has already seen.
+    // serve. An honest end here beats a loop that re-serves rows the reader has already seen - and it costs the
+    // reader no page, because there was nothing to charge for.
     return json({ jobs: [], nextCursor: null, hasMore: false });
   }
+
+  takeDemoCorpusPage(sessionKey);
 
   const lastRow: any = rows[rows.length - 1];
   const nextCursor = await signFeedTailCursor(

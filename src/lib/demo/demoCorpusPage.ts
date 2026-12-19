@@ -86,16 +86,21 @@ export const DEMO_CORPUS_COLUMNS = [
  * The relaxation ladder, in order. Each rung is a partition of the rows the rungs before it did not serve:
  *
  *   strict   rows the reader's chosen category selects (the same predicate the catalog counts);
- *   related  rows a loose category/title match selects, minus the strict ones;
  *   any      every other visible row.
  *
  * Every active row falls into exactly one rung, so a walk neither repeats a row nor ends while the corpus has one.
  * With no category in the token there is one rung and it is `any`.
+ *
+ * There was a third rung between them - a loose category/title match - and it is gone on purpose: its clause is
+ * `category.ilike.%c%,title.ilike.%c%`, a leading wildcard no btree serves, measured at 8,681 ms on the degraded
+ * fallback. On an unauthenticated endpoint whose only caps are per-isolate courtesy throttles, that arm must not be
+ * reachable at all. Dropping it does not narrow what a guest can see, because `any` is defined as the complement of
+ * `strict`: strict plus any is still the whole visible corpus.
  */
-export type DemoCorpusRung = "strict" | "related" | "any";
+export type DemoCorpusRung = "strict" | "any";
 
 export function demoCorpusRungs(category: string | null | undefined): DemoCorpusRung[] {
-  return category && category.trim() ? ["strict", "related", "any"] : ["any"];
+  return category && category.trim() ? ["strict", "any"] : ["any"];
 }
 
 export function nextDemoCorpusRung(rung: DemoCorpusRung, category: string | null | undefined): DemoCorpusRung | null {
@@ -117,13 +122,6 @@ export function demoStrictCategoryClause(category: string): string | null {
   return `category.in.(${spec.categories.join(",")})`;
 }
 
-/** The loose rung's clause: the wildcard an unrecognised category slug has always meant, over category and title. */
-export function demoRelatedCategoryClause(category: string): string | null {
-  const clean = sanitizeSearchQuery(category);
-  if (!clean) return null;
-  return `category.ilike.%${clean}%,title.ilike.%${clean}%`;
-}
-
 /**
  * What one rung's read adds, as clauses the route applies with `.or()`.
  *
@@ -140,17 +138,12 @@ export interface DemoCorpusRungClauses {
 
 export function demoCorpusRungClauses(rung: DemoCorpusRung, category: string | null | undefined): DemoCorpusRungClauses {
   const strict = demoStrictCategoryClause(category || "");
-  const related = demoRelatedCategoryClause(category || "");
   if (rung === "strict") return { positive: strict, exclusions: [], unprovable: false };
-  if (rung === "related") {
-    if (!related) return { positive: null, exclusions: [], unprovable: false };
-    if (!strict) return { positive: related, exclusions: [], unprovable: false };
-    const complement = negateClause(strict);
-    return { positive: related, exclusions: complement ? [complement] : [], unprovable: !complement };
-  }
-  // "any": every visible row the loose rung did not serve.
-  if (!related) return { positive: null, exclusions: [], unprovable: false };
-  const complement = negateClause(related);
+  // "any": every visible row the STRICT rung did not serve - the complement of the category predicate, never of the
+  // loose match that used to sit between the two. Excluding the wrong one is invisible from the outside: the walk still
+  // never ends, and the rows only the loose match would have served simply never appear.
+  if (!strict) return { positive: null, exclusions: [], unprovable: false };
+  const complement = negateClause(strict);
   return { positive: null, exclusions: complement ? [complement] : [], unprovable: !complement };
 }
 
@@ -260,6 +253,12 @@ export function toMaskedCorpusCard(row: any, opts: { id: string; score: number }
  * new one. Entries expire with the token that made them.
  */
 const sessionPages = new Map<string, { pages: number; expiresAt: number }>();
+
+/** How many pages this session has spent, without spending one. The route asks this before doing the work. */
+export function demoCorpusPagesUsed(sessionKey: string, now: number = Date.now()): number {
+  const entry = sessionPages.get(sessionKey);
+  return entry && entry.expiresAt > now ? entry.pages : 0;
+}
 
 export function takeDemoCorpusPage(sessionKey: string, now: number = Date.now()): { allowed: boolean; pages: number } {
   const existing = sessionPages.get(sessionKey);
