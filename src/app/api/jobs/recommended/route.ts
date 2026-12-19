@@ -3611,6 +3611,11 @@ async function cheapDegradedResponse(
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
     // reader whose entitlement is still unknown keeps the masked shape and says the plan is unknown.
     const proShape = deadlineIsPro === true && hasServiceKey;
+    // The same flag the handler reads (owner decision 5 Dec): location and salary are withheld from guests and Free.
+    // This function is outside the handler, so it reads the flag itself rather than reaching for a variable that is
+    // not in its scope - the first version of this masking threw a ReferenceError here and turned five deadline tests
+    // into 503s, which is what a scope mistake on a fallback path looks like from outside.
+    const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
     // description and the salary columns are here because a page from this path must be able to carry a real score
     // (owner, 15 Dec): a card that says "Not scored yet" is the state a reader reads as broken. description is the
     // expensive column, which is why the row count below is cut when this path has answers to score with.
@@ -3722,7 +3727,13 @@ async function cheapDegradedResponse(
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
     const reason = "deadline-fallback";
-    const jobs = rows.slice(0, rowLimit).map((row: any) => proShape ? {
+    // Owner, 19 Dec, via main: this answer is a fallback, not a different product. Every other path serves a guest a
+    // row with the location and the salary withheld (withLockedFields, the same call the two main row builders make),
+    // and this one served the real city - live, 18-19 Dec: a guest's pool-timeout answer carried location "" and
+    // salary "" with comp_masked true, while the deadline-fallback answer on the same request carried "San Francisco,
+    // California, United States" and no marker at all. A fallback is not an edge case on this route when eight of eight
+    // samples take one, so the masking is the shared function here, not a rule re-implemented for this path.
+    const jobs = rows.slice(0, rowLimit).map((row: any) => withLockedFields(proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
       company: row.company || "Verified Employer",
@@ -3774,7 +3785,7 @@ async function cheapDegradedResponse(
       logoUrl: null,
       logo_url: null,
       matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
-    });
+    }, lockOn, proShape));
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
     // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
     // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
