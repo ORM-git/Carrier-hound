@@ -7,7 +7,9 @@
  * fills the page: one per company first, a marked second pass only when the window is short, never a duplicate.
  */
 import { describe, expect, it } from "vitest";
-// @ts-expect-error - plain ESM module shared with scripts/generate-demo-sample.mjs
+// Plain ESM, shared with scripts/generate-demo-sample.mjs so the generator and these tests cannot drift. It resolves
+// and type-checks as it is; the suppression that used to sit here suppressed nothing, which tsc reports as an unused
+// directive and CI fails on. The comment is the bug, not the import.
 import { selectCategoryRows } from "../../../../scripts/lib/demo-sample-selection.mjs";
 
 const row = (id: string, company: string) => ({ id, company, title: `Job ${id}` });

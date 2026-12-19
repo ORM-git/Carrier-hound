@@ -1166,8 +1166,28 @@ describe("the guest corpus pages", () => {
     expect(next.status).toBe(200);
   });
 
-  it("rate-limits the corpus pages per visitor, and recovers when the window passes", async () => {
+  it("rate-limits the corpus pages per visitor on the in-process counter, and recovers when the window passes", async () => {
     db.corpusMode = true;
+    // The counter under test is the in-process fallback, made deterministic on purpose: the shared store needs Supabase,
+    // and whether this environment has a client - or a mock of the RPC that answers "allowed" unconditionally - is not
+    // something this case should depend on. A test that only trips its bound where the shared store happens to be absent
+    // proves nothing about the bound; one that drives the fallback proves the route's limit wiring and the counter it
+    // falls back to.
+    //
+    // NOT COVERED HERE, and worth saying rather than implying: enforcement in the SHARED store. That is a different
+    // code path (check_rate_limit RPC) and it is the one production runs when Supabase is configured. What is proven
+    // below is that the route asks for a bound of DEMO_CORPUS_RATE_LIMIT and refuses the request when the counter says
+    // so.
+    //
+    // The other half of why a generous page count is safe does not depend on either path: the loose category/title rung
+    // was removed from the guest ladder, so every corpus page is an indexable read rather than a leading-wildcard scan.
+    // If a clause like `category.ilike.%x%` is ever put back into a guest rung, this limit stops being the reason the
+    // walk is affordable.
+    delete (globalThis as any).__mockRateLimitClient;
+    const { _resetRateLimitClient } = await import("@/lib/api/sharedRateLimit");
+    _resetRateLimitClient();
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_URL;
     // No category, so the used-session budget stays out of the way: this is the corpus limit's own case.
     let refused: Response | null = null;
     for (let i = 0; i < 41; i += 1) {
