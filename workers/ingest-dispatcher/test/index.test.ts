@@ -73,6 +73,14 @@ describe("declared fires", () => {
     expect(firesAt(at("2026-12-11T04:20:00Z"))).toHaveLength(0);
   });
 
+  it("matches source-health at 04:30Z, the one fire GitHub's own schedule kept missing", () => {
+    expect(firesAt(at("2026-12-11T04:30:00Z"))).toMatchObject([
+      { workflow: "source-health-cron.yml", cron: "30 4 * * *" },
+    ]);
+    expect(firesAt(at("2026-12-11T04:31:00Z"))).toHaveLength(0);
+    expect(firesAt(at("2026-12-11T16:30:00Z"))).toHaveLength(0);
+  });
+
   it("does nothing on a tick that matches no declared fire", () => {
     expect(firesAt(at("2026-12-11T03:00:00Z"))).toHaveLength(0);
     expect(firesAt(at("2026-12-11T03:52:00Z"))).toHaveLength(0);
@@ -100,6 +108,11 @@ describe("the schedule copy cannot drift from the workflow files", () => {
       DECLARED_FIRES.filter((f) => f.workflow === "python-ingest.yml").map((f) => f.cron)
     );
     expect(Array.from(declared).sort()).toEqual(cronsIn("python-ingest.yml").sort());
+  });
+
+  it("source-health-cron.yml declares exactly the cron expressions the worker carries", () => {
+    const declared = new Set(DECLARED_FIRES.filter((f) => f.workflow === "source-health-cron.yml").map((f) => f.cron));
+    expect(Array.from(declared).sort()).toEqual(cronsIn("source-health-cron.yml").sort());
   });
 
   it("every declared fire has a valid UTC minute and hour", () => {
