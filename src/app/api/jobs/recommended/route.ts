@@ -38,7 +38,7 @@ import { runtimeFlagOn } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
-import { OPEN_ROWS_PER_CATEGORY } from "@/lib/jobs/openRows";
+import { OPEN_ROWS_PER_CATEGORY, enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
@@ -2996,17 +2996,18 @@ async function getHandler(
     // the first five rows of the reader's own page are open, the rest masked, and the five belong to the category they
     // asked for. This replaces the single open card of 16 Dec; the gate above it is unchanged (signed in, not Pro,
     // page 1), so no query parameter, header or client flag can widen it, and a Pro reader still gets everything.
-    const openRowIds: string[] = openCardForFreeReader && page === 1
-      ? [...paginatedJobs]
-          .filter((row: any) => row.comp_masked !== true)
-          .sort((a: any, b: any) => compareByRecommendedRanking(
-            { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
-            { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
-            null,
-          ))
-          .slice(0, OPEN_ROWS_PER_CATEGORY)
-          .map((row: any) => row.id)
-      : [];
+    const openRowIds: string[] = openRowIdsForPage(
+      [...paginatedJobs].filter((row: any) => row.comp_masked !== true),
+      {
+        enabled: openCardForFreeReader,
+        page,
+        compare: (a: any, b: any) => compareByRecommendedRanking(
+          { ...a, matchScore: sharedDisplayScore(a, displayAnswersFor(a), isPro, scoredAt), postedAt: a.posted_at || a.created_at || null, tierProvenance: tierProvenance?.get(a.id) },
+          { ...b, matchScore: sharedDisplayScore(b, displayAnswersFor(b), isPro, scoredAt), postedAt: b.posted_at || b.created_at || null, tierProvenance: tierProvenance?.get(b.id) },
+          null,
+        ),
+      },
+    );
     const openRowIdSet = new Set(openRowIds);
     /**
      * The one open card's company mark.
@@ -3072,7 +3073,7 @@ async function getHandler(
       };
     };
 
-    const formattedJobs = paginatedJobs.map((row: any) => {
+    const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -3184,6 +3185,33 @@ async function getHandler(
         logoUrl: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
         logo_url: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
       };
+    }), {
+      // Owner, 19 Dec (via main): the count is the rule, not a builder's opinion. For a signed-in Free reader exactly
+      // OPEN_ROWS_PER_CATEGORY rows of page one stay open and every other row is masked here, whatever the builder
+      // above decided and whether or not a resume, preferences or a score exists. Pro is untouched, and a guest's page
+      // carries no open row. Live the same day: one shape opened five, another opened none, and a page served after a
+      // resume opened all of them.
+      paid: isPro,
+      signedIn: Boolean(signedInUserId),
+      page,
+      mask: (job: any) => ({
+        ...job,
+        company: "Verified Employer",
+        companyGroupId: job.companyGroupId ?? null,
+        location: "",
+        salary: "",
+        salary_display: null,
+        salary_original: null,
+        applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
+        description: "",
+        skills: [],
+        logoUrl: null,
+        logo_url: null,
+        companyDomain: null,
+        companyLogoUrl: null,
+        comp_masked: true,
+      }),
     });
 
     // Owner, 13 Dec: a widened row is never silent. The rungs that actually put rows on THIS page are named in the
@@ -3519,7 +3547,7 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
  * Everything here is the masked shape on purpose: a Pro card would need the auth/entitlement reads that may be
  * exactly what hung, and a degraded page must never be the reason a paid field leaks.
  */
-async function cheapDegradedResponse(
+export async function cheapDegradedResponse(
   req: Request,
   timing: ReturnType<typeof recommendationTiming>,
   elapsedMs: number,
@@ -3753,7 +3781,15 @@ async function cheapDegradedResponse(
     // salary "" with comp_masked true, while the deadline-fallback answer on the same request carried "San Francisco,
     // California, United States" and no marker at all. A fallback is not an edge case on this route when eight of eight
     // samples take one, so the masking is the shared function here, not a rule re-implemented for this path.
-    const jobs = rows.slice(0, rowLimit).map((row: any) => withLockedFields(proShape ? {
+    // Owner, 19 Dec (via main): this path serves the same page as the ranked one, so it opens the same rows. Live that
+    // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
+    // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
+    const servedRows = rows.slice(0, rowLimit);
+    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1 }));
+    const jobs = servedRows.map((row: any) => {
+      const isOpen = openRowSet.has(String(row.id));
+      const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
+      return withLockedFields(proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
       company: row.company || "Verified Employer",
@@ -3782,13 +3818,13 @@ async function cheapDegradedResponse(
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: "Verified Employer",
+      company: isOpen ? (row.company || "Verified Employer") : "Verified Employer",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
-      salary: "",
-      salary_display: null,
-      salary_original: null,
+      salary: isOpen ? salaryText : "",
+      salary_display: isOpen ? (salaryText || null) : null,
+      salary_original: isOpen ? (salaryText || null) : null,
       category: row.category || "other",
       remote: Boolean(row.remote),
       remoteScope: row.remote_scope || undefined,
@@ -3805,7 +3841,8 @@ async function cheapDegradedResponse(
       logoUrl: null,
       logo_url: null,
       matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
-    }, lockOn, proShape));
+      }, lockOn, proShape || isOpen);
+    });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
     // false zero) and used to carry neither a cursor nor hasNextPage, so the reader's page had nothing to continue
     // from and simply stopped - the exact end-of-list the owner keeps reporting, just without the sentence. The rows
