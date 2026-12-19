@@ -819,8 +819,25 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         // saved full-time value and silently discarded the choice the reader had just made (audit, 13 Dec).
         const explicitJobType = Boolean(jobType) && !isExplicitClear(jobType);
         if (preferences?.employmentTypes?.length && !explicitJobType && !isExplicitClear(jobType)) recParams.set("employmentTypes", preferences.employmentTypes.join(","));
-        const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? salaryMin;
-        if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
+        // One salary floor per request, and the reader's own control wins.
+        //
+        // Main, 19 Dec 2026, live on 08d6c826: a reader with a saved 800000 moved the control to 12L, the chip read
+        // Rs12L+, and the request carried BOTH minSalary=800000 and salaryMin=1200000 - and the route reads minSalary
+        // first, so the feed answered the saved floor while the control showed the chosen one. That is a silently
+        // wrong filter, worse than the invisible floor #2799 fixed.
+        //
+        // The line this replaces preferred the saved row over the live control (`preferences.minSalary ?? salaryMin`),
+        // which is the same shape as the job-type and country bugs fixed directly above: the route reads the saved
+        // name first, so sending both answered the saved value and discarded the choice the reader had just made.
+        // A control that names a floor sends only `salaryMin`; only a request that names none falls back to the saved
+        // row, under the name the route has always read for it.
+        const explicitSalaryMin = salaryMin && Number(salaryMin) > 0 ? String(salaryMin) : "";
+        if (explicitSalaryMin) {
+          recParams.set("salaryMin", explicitSalaryMin);
+        } else {
+          const prefMinSalary = preferences?.minSalary ?? (preferences as any)?.min_salary ?? "";
+          if (prefMinSalary) recParams.set("minSalary", String(prefMinSalary));
+        }
         // An explicit clear (countryCode="all", what the bar sends when a saved country is removed) must not be
         // undone here. The route reads countryCode before country_code, so sending the saved row beside the clear
         // answered the saved country and the dismissal never applied: a reader who picked San Francisco on the
