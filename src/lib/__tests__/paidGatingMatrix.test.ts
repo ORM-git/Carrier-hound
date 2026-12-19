@@ -116,6 +116,10 @@ const SENTINEL_NUMBERS = [S.salaryMin, S.salaryMax];
 
 const ID = "11111111-1111-4111-8111-111111111111";
 const ID2 = "22222222-2222-4222-8222-222222222222";
+// A second requisition for ID's own role: same employer, same title. The page folds it into the card ID already
+// opens, so it must NOT spend one of the five open rows (main, 19 Dec - the distinct-role rule, kept pinned here and
+// not only in the count).
+const ID3 = "33333333-3333-4333-8333-333333333333";
 const NOW = Date.now();
 const iso = (h: number) => new Date(NOW - h * 3600e3).toISOString();
 
@@ -132,6 +136,10 @@ const fullRow = (id: string, hoursAgo: number, paid: Partial<Record<string, unkn
   ...paid,
 });
 
+// The roles the fixture seeds: two employers for one title, plus a duplicate of the first. A masked row in a body
+// carries no company_id, so the expected open count is read from here rather than from what came back.
+const SEEDED_ROLES = new Set([`co-sentinel|backend engineer`, `co-sentinel-2|backend engineer`]);
+
 // Mirrors the jobs_public view: gated columns are constants, no salary_min/max/currency, no company join.
 const VIEW_COLUMNS = ["id", "title", "location", "remote", "remote_scope", "remote_eligibility", "job_type", "category", "country",
   "country_code", "seniority", "verified", "source_type", "first_seen_at", "last_seen_at", "discovered_at", "posted_at", "created_at",
@@ -147,7 +155,16 @@ const sub = (user_id: string) => ({
 });
 
 function seed(paid: Partial<Record<string, unknown>> = {}) {
-  const jobs = [fullRow(ID, 1, paid), fullRow(ID2, 2, paid)];
+  // Two roles and one duplicate of the first (main, 19 Dec). Both rows used to share one title and one company_id,
+  // which is one role: under the distinct-role rule that page correctly carries ONE open card, so the old pin of two
+  // no longer described the rule. Two roles keep min(5, roles) meaningful, and the duplicate keeps the fold pinned.
+  const jobs = [
+    fullRow(ID, 1, paid),
+    // Same title, a different employer: a second role the reader's own preferences still admit, so the personalized
+    // pool keeps both rows and the role rule - not the relevance filter - is what the open count reflects.
+    fullRow(ID2, 2, { company_id: "co-sentinel-2", company_slug: "zqxv-sentinel-2", ...paid }),
+    fullRow(ID3, 3, paid),
+  ];
   db.tables = {
     jobs,
     jobs_public: jobs.map(viewRow),
@@ -273,7 +290,11 @@ describe("S1 GET /api/jobs/search (list)", () => {
     // employer identity may appear. The masked contract below runs over every other row, and the detector still
     // scans all of them - the open rows are excluded from the scan, not from the assertions about what masking means.
     const open = body.jobs.filter((j: any) => j.comp_masked === false);
-    expect(open.length, "the first five rows are open on page 1").toBe(Math.min(5, body.jobs.length));
+    // Five open rows are five open ROLES: a second requisition for a role already open is folded into that card and
+    // must not be opened again (main, 19 Dec). The role count comes from the seeded rows, not the body: the payload
+    // ships no company_id, so the body cannot say which role a row belongs to.
+    expect(open.length, "one open row per role, five at most, on page 1").toBe(Math.min(5, SEEDED_ROLES.size));
+    expect(body.jobs.filter((j: any) => j.id === ID3).every((j: any) => j.comp_masked !== false), "the duplicate role stays masked").toBe(true);
     for (const j of open) expect(j.company).not.toBe("Verified Employer");
     const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
     masked.forEach(expectFreeJob);
@@ -335,7 +356,9 @@ describe("S3 GET /api/jobs/recommended", () => {
     // Owner, 19 Dec: a signed-in Free reader's page 1 carries its first five rows open, not one. The masked contract
     // is asserted on every other row, and the open rows are asserted to be at most five and to be the opened ones.
     const open = body.jobs.filter((j: any) => j.comp_masked === false);
-    expect(open.length, "the first five open cards on page 1").toBe(Math.min(5, body.jobs.length));
+    // Same rule on the recommended path: five open ROLES, and a duplicate of an open role is not opened again.
+    expect(open.length, "one open card per role, five at most, on page 1").toBe(Math.min(5, SEEDED_ROLES.size));
+    expect(body.jobs.filter((j: any) => j.id === ID3).every((j: any) => j.comp_masked !== false), "the duplicate role stays masked").toBe(true);
     for (const j of open) expect(j.company).not.toBe("Verified Employer");
     const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
     expect(masked.length).toBe(body.jobs.length - open.length);
