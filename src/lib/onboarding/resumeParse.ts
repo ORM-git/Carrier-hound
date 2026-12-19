@@ -33,6 +33,21 @@ export const AI_PARSE_TIMEOUT_MS = 4000;
 
 export type ResumeParseStatus = "parsed" | "failed";
 
+/**
+ * The reason as the database will accept it tonight.
+ *
+ * onboarding_resume_profiles.failure_reason has CHECK (failure_reason IN ('no_text','scanned_pdf','parse_error')), so
+ * the two reasons added on 19 Dec 2026 - not_a_resume and garbled_text - cannot be stored yet: the save RPC writes the
+ * reason straight through and an unknown value fails the row, which would tell the reader we could not save what we
+ * read. TEMPORARY SHAPE: the outcome object and the API response carry the real reason (that is what the reader is
+ * told), and only the stored copy is folded back to parse_error. When the constraint is widened to the five values -
+ * written down as owed on 19 Dec 2026 - this function and its one call site are deleted, and nothing else changes,
+ * because the internal names are already the final ones.
+ */
+export function storedFailureReason(reason: ResumeTextFailure): ResumeTextFailure {
+  return reason === "not_a_resume" || reason === "garbled_text" ? "parse_error" : reason;
+}
+
 export interface ResumeParseOutcome {
   status: ResumeParseStatus;
   source: "ai" | "rules" | null;
@@ -106,7 +121,11 @@ export async function parseOnboardingResume(
     const aiResult = ai ? await runAi(extracted.text, ai, deps) : null;
     const profile = aiResult ? mergeAiProfile(aiResult, rules, now) : rules;
 
-    if (!hasProfileSignal(profile)) return failed("parse_error");
+    /* Readable and empty of resume content: an application form, a cover letter, a template. This used to be reported
+       as "parse_error", which blames the parser for a file it read perfectly and tells the reader nothing they can act
+       on. The reason now says what was found - no titles, no skills, no dates - and the message offers the one thing
+       that could change it: if this is a resume, re-export it and upload it again. */
+    if (!hasProfileSignal(profile)) return failed("not_a_resume");
     return { status: "parsed", source: aiResult ? "ai" : "rules", failureReason: null, profile };
   } catch (err: any) {
     log.warn("Resume parse failed", { error: err?.message });
@@ -152,7 +171,7 @@ export async function saveResumeProfile(
       p_storage_path: storagePath,
       p_parse_status: outcome.status,
       p_parse_source: outcome.status === "parsed" ? outcome.source : null,
-      p_failure_reason: outcome.status === "failed" ? outcome.failureReason ?? "parse_error" : null,
+      p_failure_reason: outcome.status === "failed" ? storedFailureReason(outcome.failureReason ?? "parse_error") : null,
       p_profile: outcome.profile ?? {},
     });
     const res = await Promise.race([rpcPromise, timeoutPromise]);

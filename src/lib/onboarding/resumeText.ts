@@ -11,7 +11,14 @@
  */
 
 import { isValidDocxZip } from "./step2Resume";
-export type ResumeTextFailure = "no_text" | "scanned_pdf" | "parse_error";
+export type ResumeTextFailure =
+  | "no_text"
+  | "scanned_pdf"
+  | "parse_error"
+  /** The text was read and carries no CV signal at all: an application form, a cover letter, a blank template. */
+  | "not_a_resume"
+  /** The text was read but is an encoding artifact rather than words: a font or encoding problem in the file. */
+  | "garbled_text";
 
 export interface ResumeTextResult {
   text: string;

@@ -35,7 +35,7 @@ const ACCEPT = `.pdf,.docx,${RESUME_MIME.pdf},${RESUME_MIME.docx}`;
 /** `parse` from POST /api/onboarding/resume (summary of the user's own parsed profile). */
 export interface ResumeParseSummary {
   status: "parsed" | "failed" | "unavailable";
-  reason?: "no_text" | "scanned_pdf" | "parse_error" | "not_stored" | null;
+  reason?: "no_text" | "scanned_pdf" | "parse_error" | "not_a_resume" | "garbled_text" | "not_stored" | null;
   source?: string | null;
   jobTitle?: string | null;
   skillsCount?: number;
@@ -58,9 +58,18 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
       : "We'll use your resume to rank your recommended jobs.";
   }
   if (p.status === "failed") {
-    return p.reason === "scanned_pdf"
-      ? "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences."
-      : "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
+    /* Three different failures, three different sentences. "We couldn't read details from this file" was shown for all
+       of them, so a reader who uploaded an application form was told the parse had failed at a file we read perfectly,
+       and had nothing to do next (measured 19 Dec 2026). Each reason now says what was actually found. */
+    if (p.reason === "scanned_pdf") {
+      return "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences.";
+    }
+    if (p.reason === "not_a_resume") {
+      // A genuine resume the rules cannot read lands in this state too, so the sentence has to leave that reader a way
+      // forward instead of telling them their CV is not a CV.
+      return "This file doesn't look like a resume - we couldn't find job titles, skills or dates in it. Your file is saved, and recommendations will use your preferences. If it is a resume, re-export it and upload it again.";
+    }
+    return "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
   }
   // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.
   // Say which half failed instead: the file is stored either way, the ranking input is not.

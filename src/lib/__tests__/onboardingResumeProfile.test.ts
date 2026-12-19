@@ -17,6 +17,7 @@ import {
   loadResumeProfileForRanking,
   parseOnboardingResume,
   saveResumeProfile,
+  storedFailureReason,
   summarizeOutcome,
   type ResumeParseOutcome,
 } from "../onboarding/resumeParse";
@@ -200,7 +201,7 @@ describe("parseOnboardingResume (extract + rules + existing AI operation)", () =
     expect(executeAi).not.toHaveBeenCalled();
   });
 
-  it("marks readable text with nothing usable as parse_error", async () => {
+  it("marks readable text with nothing usable as not_a_resume", async () => {
     const pdfText = "BT /F1 12 Tf (" + "lorem ipsum dolor sit amet ".repeat(4) + ") Tj ET";
     const pdf = new TextEncoder().encode(
       `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n` +
@@ -208,8 +209,11 @@ describe("parseOnboardingResume (extract + rules + existing AI operation)", () =
         `4 0 obj\n<< /Length ${pdfText.length} >>\nstream\n${pdfText}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`
     );
     const out = await parseOnboardingResume(pdf, "pdf", null, { now: NOW });
-    expect(out).toMatchObject({ status: "failed", failureReason: "parse_error" });
+    // Read perfectly and full of nothing: an application form or a cover letter. It is not a parse error, and telling
+    // the reader it was one gave them nothing to do (measured 19 Dec 2026).
+    expect(out).toMatchObject({ status: "failed", failureReason: "not_a_resume" });
   });
+
 });
 
 /** Table-aware fake of the service-role client for the two onboarding tables. */
@@ -417,6 +421,18 @@ describe("summarizeOutcome (response to Step 2)", () => {
       status: "failed",
       reason: "no_text",
     });
+  });
+
+  it("tells the reader the real reason while storing one the column allows", () => {
+    // The column's CHECK still holds only no_text/scanned_pdf/parse_error (widening it is owed), so the stored copy is
+    // folded back while the response keeps the honest reason. If these two ever silently agree on parse_error the
+    // reader is back to being told the parse failed at a file we read perfectly.
+    for (const reason of ["not_a_resume", "garbled_text"] as const) {
+      const outcome = { status: "failed" as const, source: null, failureReason: reason, profile: EMPTY_RESUME_PROFILE };
+      expect(summarizeOutcome(outcome, true)).toEqual({ status: "failed", reason });
+      expect(storedFailureReason(reason)).toBe("parse_error");
+    }
+    expect(storedFailureReason("scanned_pdf")).toBe("scanned_pdf");
   });
 });
 
