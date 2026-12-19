@@ -43,6 +43,7 @@ import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
@@ -562,6 +563,25 @@ async function getHandler(
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
     const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
+    // The floor's currency, resolved once for the whole request. The page reaches this route as `salaryMinCurrency`
+    // (the builder in service.ts puts that name on the wire), older callers and the search route as `salaryCurrency`,
+    // and a reader who never touched the control falls back to their saved preference. Order is deliberate: an
+    // explicit request param beats a saved preference, and the alias IS an explicit param, so it goes before the
+    // saved value. Two sites below used to resolve this differently - the hard filter ignored the alias and the
+    // below-floor marking read nothing but the alias - so one request could apply two different floors.
+    // What the request said, then what the profile saved, then the profile's COUNTRY, then USD - the order
+    // resolveFloorCurrency already uses on the search route. The country step is the one that matters here: the page
+    // sends salaryMinCurrency only when the profile has a currency, so a profile with a floor and no currency sends
+    // neither name, and reading that floor as dollars is the #1477 failure arriving through its own door (an INR
+    // reader's 20,00,000 becoming a two-million-dollar floor). One resolver on both routes, not two that agree
+    // sometimes.
+    const floorCurrencyOf = (): string | null =>
+      resolveFloorCurrency({
+        requested: querySalaryCurrency || searchParams.get("salaryMinCurrency"),
+        saved: dbAnswers.salaryCurrency,
+        country: dbAnswers.country,
+        countryCode: dbAnswers.countryCode,
+      }) ?? null;
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
@@ -586,7 +606,7 @@ async function getHandler(
       employmentTypes: employmentCleared ? [] : (queryEmployment ? queryEmployment.split(",").map((s) => s.trim()).filter(Boolean) : (dbAnswers.employmentTypes || [])),
       categories: dbAnswers.categories || [],
       minSalary: queryMinSalary ? Number(queryMinSalary) : (dbAnswers.minSalary ?? null),
-      salaryCurrency: querySalaryCurrency || dbAnswers.salaryCurrency || "USD",
+      salaryCurrency: floorCurrencyOf() ?? "USD",
       // The saved country NAME is derived from the saved locations (see the prefs read above), so a request that
       // names a country must not inherit it: with `countryCode=US` and saved locations India this line answered
       // "India", eligibilityCountries became ["India","US"], and isJobEligible is an ANY-match - so a Country: US
@@ -1104,13 +1124,15 @@ async function getHandler(
     // Owner, 15 Dec: the number carries the currency the reader entered it in, and this route was comparing it as if it
     // were USD. A reader whose target is INR 20,00,000 sent 2000000, the query asked for salary_min >= 2000000 in every
     // row's own currency, and only rows with no salary at all came back - so the floor looked like it did nothing. The
-    // search route has converted since the INR fix; this one never did. Both now read the currency the page sends
-    // (`salaryCurrency`, with `salaryMinCurrency` accepted as an alias) and convert to USD-yearly before the predicate.
+    // search route has converted since the INR fix; this one never did. Both now read the currency the page sends and
+    // convert to USD-yearly before the predicate. The name on the wire is `salaryMinCurrency` - read through
+    // floorCurrencyOf above, which accepts both names and the saved preference, so the filter and the below-floor
+    // marking below cannot disagree about which currency the floor was typed in.
     if (filters.salaryMin) {
       if (hasServiceKey) {
         const minVal = parseInt(filters.salaryMin, 10);
         if (!isNaN(minVal) && minVal > 0) {
-          const minUsdYearly = salaryMinToUsdYearly(minVal, querySalaryCurrency || dbAnswers.salaryCurrency || null);
+          const minUsdYearly = salaryMinToUsdYearly(minVal, floorCurrencyOf());
           query = applySalaryMin(query, minUsdYearly, salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
@@ -2187,7 +2209,7 @@ async function getHandler(
       ? new Map(cachedProvenance!.map((p) => [String(p.id), { tier: p.tier, relaxations: (p.relaxations ?? []) as Relaxation[] }]))
       : null;
     if (belowFloor) {
-      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), searchParams.get("salaryMinCurrency"));
+      const floorUsdYearly = salaryMinToUsdYearly(parseInt(salaryMinParam, 10), floorCurrencyOf());
       const marked = new Map<string, { tier: number; relaxations: Relaxation[] }>();
       for (const j of cappedJobs as any[]) {
         if (salaryBelowFloor(j, floorUsdYearly)) marked.set(String(j.id), { tier: 0, relaxations: [SALARY_FLOOR_RELAXATION] });
