@@ -333,6 +333,98 @@ describe("the controls around the tour", () => {
     expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
+  it("does not paint the empty state while the demo's own read is still in flight", { timeout: 25000 }, async () => {
+    // Owner walk, 19 Dec 2026 on cac71e89: the demo list showed "No positions currently found" before any card. The
+    // demo owns that slot - its own line when its read refuses or comes back empty, and nothing while it is loading.
+    let release: (value: unknown) => void = () => {};
+    const pending = new Promise((resolve) => { release = resolve; });
+    globalThis.fetch = (async (input: any, _init?: RequestInit) => {
+      const url = typeof input === "string" ? input : String(input?.input ?? input);
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 4200 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) {
+        await pending;
+        return jsonResponse({ token: "demo-token", ids: TEN.map((job) => job.id) });
+      }
+      if (url.startsWith("/api/jobs/demo?")) return jsonResponse({ jobs: TEN });
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    await pickCategory();
+    await flush();
+    // The demo's read has not answered: no card, and no empty-state sentence doing the loading state's job.
+    expect(screen.queryByText(/No positions currently found/i)).toBeNull();
+
+    release(null);
+    await waitFor(() => expect(screen.getAllByText("Demo Role 1").length).toBeGreaterThan(0));
+    expect(screen.queryByText(/No positions currently found/i)).toBeNull();
+  });
+
+  it("resolves to the one-open state when the restored document is shown again (Browser Back)", { timeout: 25000 }, async () => {
+    // Owner walk, 19 Dec 2026 on cac71e89: Back from the payment screen came back to five open cards. A restored
+    // document does not mount, so no effect runs; `pageshow` is how the browser announces it. jsdom cannot produce a
+    // real bfcache restore, so this cell drives the listener directly: the page is mounted on the tour with no marker,
+    // the marker appears (as it would have when the reader pressed Done), and the event is fired.
+    h.user = { id: "user-restore", email: "reader@example.com" } as never;
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads.some((call) => !call.url.includes("id="))).toBe(true);
+    });
+
+    window.localStorage.setItem("cm.demo.tourDone.v1", "1");
+    await act(async () => {
+      window.dispatchEvent(new Event("pageshow"));
+    });
+
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads[reads.length - 1].url).toContain("id=demo-1");
+    });
+  });
+
+  it("wires and unwires the restore listeners", { timeout: 25000 }, async () => {
+    // The provable half, kept apart from the cell above on purpose: jsdom has no bfcache, so what can be asserted
+    // honestly is that the page listens for both events while the demo is open and stops when it closes.
+    const added: string[] = [];
+    const removed: string[] = [];
+    const addSpy = vi.spyOn(window, "addEventListener").mockImplementation((type: string) => { added.push(type); });
+    const removeSpy = vi.spyOn(window, "removeEventListener").mockImplementation((type: string) => { removed.push(type); });
+    h.user = { id: "user-wire", email: "reader@example.com" } as never;
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    const view = render(<JobsPage />);
+    await flush();
+    expect(added).toContain("pageshow");
+    expect(added).toContain("popstate");
+    view.unmount();
+    expect(removed).toContain("pageshow");
+    expect(removed).toContain("popstate");
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
+  });
+
+  it("hands a guest who finished the tour to sign-up, carrying the demo's entry rather than /jobs", { timeout: 25000 }, async () => {
+    // Owner, 19 Dec 2026: "view job ke baad sign up ke baad catagory choose then view demo me 5 then payment then
+    // onboarding". The guest's last step carries a sign-in line; it used to send them to /jobs, which skipped the
+    // category and the demo. It now carries the funnel's own marked entry.
+    render(<JobsPage />);
+    await pickCategory();
+    await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    for (let step = 0; step < 8; step += 1) {
+      const next = screen.queryByRole("button", { name: /^Next\b/i });
+      if (!next) break;
+      fireEvent.click(next);
+      await flush();
+    }
+    const note = await screen.findByTestId("demo-tour-signin-note", {}, { timeout: 6000 });
+    fireEvent.click(note);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
+  });
+
   it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
     // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
     // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),

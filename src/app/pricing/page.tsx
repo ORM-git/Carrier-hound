@@ -242,6 +242,12 @@ export default function PricingPage() {
           setOffer(null);
           setPromoMsg("Code accepted. Your Pro access is unlocked.");
           setIsPro(true);
+          // Owner walk, 19 Dec 2026 on cac71e89: a 100%-off code IS the payment step, and the page used to stop here -
+          // the reader was Pro, nothing moved, and the only forward control was "Back to jobs", so onboarding was
+          // never offered. A granted code now leaves by the same destination a completed checkout would have used.
+          if (paidDestination && paidDestination !== "/pricing") {
+            window.location.assign(paidDestination);
+          }
         } else {
           setPromoMsg(
             granted.code === "PROMO_EXHAUSTED" ? "This code has been fully claimed."

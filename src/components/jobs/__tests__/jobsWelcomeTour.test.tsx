@@ -675,11 +675,15 @@ describe("/jobs hands the tour its guest-only ending", () => {
     expect(page).toMatch(/completeLabel=\{demo && !user \? "OK" : undefined\}/);
   });
 
-  it("puts the sign-in line on the same guest-only condition, and it leads to signup", () => {
-    const note = page.slice(page.indexOf("completeNote={"), page.indexOf("completeNote={") + 700);
+  it("puts the sign-in line on the same guest-only condition, and it leads into the funnel's entry", () => {
+    // Owner, 19 Dec 2026: the guest who finishes the tour signs up into the funnel, not into /jobs - the old
+    // destination skipped the category chooser and the demo entirely. The copy is unchanged; the destination is now
+    // the funnel's own entry (demoEntryHref), so the assertion follows the destination rather than the old literal.
+    const start = page.indexOf("completeNote={");
+    const note = page.slice(start, start + 1200);
     expect(note).toMatch(/demo && !user \? \(/);
     expect(note).toContain("Sign in for more jobs and your score.");
-    expect(note).toMatch(/router\.push\(`\/signup\?next=\$\{encodeURIComponent\("\/jobs"\)\}`\)/);
+    expect(note).toMatch(/router\.push\(`\/signup\?next=\$\{encodeURIComponent\(demoEntryHref\(\)\)\}`\)/);
     expect(note).toContain('data-testid="demo-tour-signin-note"');
   });
 });

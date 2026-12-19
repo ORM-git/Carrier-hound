@@ -687,6 +687,30 @@ describe("AuthCallbackPage token_hash confirmation and link-unusable recovery", 
     expect(calls).toHaveLength(1);
   });
 
+  it("token_hash: uses the destination the sign-up carried when the emailed link comes back without one", async () => {
+    // Owner walk, 19 Dec 2026 on cac71e89: the link came back as /auth/callback with no returnTo, the callback's own
+    // default (/jobs) took over, and the reader landed on payment with the category and the demo skipped. The sign-up
+    // writes the destination to a cookie as well; this is that cookie being read, and cleared once it is used.
+    const user = fakeDb.signUp("carried@example.test");
+    mockVerifyOtp.mockResolvedValueOnce({ data: { session: session(user.id) }, error: null });
+    document.cookie = `cm_signup_next=${encodeURIComponent("/demo?demo=1")}; path=/`;
+    mountAt("/auth/callback?token_hash=abc123&type=email");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledWith("/start?next=%2Fdemo%3Fdemo%3D1");
+    expect(document.cookie).not.toContain("cm_signup_next=");
+  });
+
+  it("token_hash: a destination the link does name wins over the cookie", async () => {
+    const user = fakeDb.signUp("named@example.test");
+    seedCompletedAccount(fakeDb, user.id);
+    mockVerifyOtp.mockResolvedValueOnce({ data: { session: session(user.id) }, error: null });
+    document.cookie = `cm_signup_next=${encodeURIComponent("/demo?demo=1")}; path=/`;
+    mountAt("/auth/callback?token_hash=abc123&type=email&returnTo=%2Fjobs");
+    await settle();
+    expect(mockReplace).toHaveBeenCalledWith("/jobs");
+    document.cookie = "cm_signup_next=; path=/; max-age=0";
+  });
+
   it("token_hash: a non-email OTP type is rejected locally with the recovery message", async () => {
     mountAt("/auth/callback?token_hash=abc123&type=bogus");
     await settle();
