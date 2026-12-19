@@ -253,18 +253,98 @@ function refsIn(text: string): number[] {
   return out;
 }
 
+/** ASCII85 (Adobe) decoder: `z` shorthand, optional `<~`/`~>` delimiters, whitespace ignored. */
+export function ascii85Decode(data: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  let tuple = 0;
+  let count = 0;
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i];
+    if (c === 0x7e) break; // "~" ends the data
+    if (c === 0x3c && data[i + 1] === 0x7e) { i++; continue; } // "<~" opener
+    if (c <= 0x20) continue; // whitespace is not significant
+    if (c === 0x7a) { // "z" is four zero bytes
+      if (count !== 0) return new Uint8Array(0);
+      out.push(0, 0, 0, 0);
+      continue;
+    }
+    if (c < 0x21 || c > 0x75) return new Uint8Array(0); // outside "!".."u"
+    tuple = tuple * 85 + (c - 33);
+    if (++count === 5) {
+      out.push(
+        Math.floor(tuple / 16777216) % 256,
+        Math.floor(tuple / 65536) % 256,
+        Math.floor(tuple / 256) % 256,
+        tuple % 256
+      );
+      tuple = 0;
+      count = 0;
+    }
+  }
+  // A partial final group is padded with "u" and drops the padding bytes it stands for.
+  if (count === 1) return new Uint8Array(0);
+  if (count > 1) {
+    for (let i = count; i < 5; i++) tuple = tuple * 85 + 84;
+    const bytes = [
+      Math.floor(tuple / 16777216) % 256,
+      Math.floor(tuple / 65536) % 256,
+      Math.floor(tuple / 256) % 256,
+      tuple % 256,
+    ];
+    out.push(...bytes.slice(0, count - 1));
+  }
+  return Uint8Array.from(out);
+}
+
+/** ASCIIHex decoder: hex digits, whitespace ignored, ">" ends the data. */
+export function asciiHexDecode(data: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  let hi = -1;
+  for (let i = 0; i < data.length; i++) {
+    const c = data[i];
+    if (c === 0x3e) break; // ">"
+    let v: number;
+    if (c >= 0x30 && c <= 0x39) v = c - 0x30;
+    else if (c >= 0x41 && c <= 0x46) v = c - 0x41 + 10;
+    else if (c >= 0x61 && c <= 0x66) v = c - 0x61 + 10;
+    else continue; // whitespace
+    if (hi < 0) hi = v;
+    else { out.push(hi * 16 + v); hi = -1; }
+  }
+  if (hi >= 0) out.push(hi * 16); // odd trailing digit is padded with 0
+  return Uint8Array.from(out);
+}
+
+/**
+ * Decodes a stream by applying its /Filter chain in order.
+ *
+ * Producers chain filters: reportlab writes content streams as
+ * `[ /ASCII85Decode /FlateDecode ]`, and every "Save to PDF" / print path has
+ * its own preference. Handling only a lone /FlateDecode left those content
+ * streams undecoded, so a text-extractable PDF came back as no_text.
+ */
 async function decodeStream(dict: string, raw: Uint8Array, budget: OutputBudget): Promise<Uint8Array | null> {
   const filterMatch = dict.match(/\/Filter\s*(\[[^\]]*\]|\/\w+)/);
   const filters = filterMatch ? filterMatch[1].match(/\/\w+/g) || [] : [];
   if (filters.length === 0) return raw;
-  if (filters.length === 1 && (filters[0] === "/FlateDecode" || filters[0] === "/Fl")) {
-    const out = await inflate(raw, "deflate");
-    if (!budget.take(out.byteLength)) return null;
-    // PNG predictors (rare in content streams) are not supported.
-    if (/\/Predictor\s+(1[0-5])/.test(dict)) return null;
-    return out;
+  // PNG predictors (rare in content streams) are not supported.
+  if (/\/Predictor\s+(1[0-5])/.test(dict)) return null;
+  let current = raw;
+  for (const filter of filters) {
+    if (filter === "/FlateDecode" || filter === "/Fl") {
+      const out = await inflate(current, "deflate");
+      if (!budget.take(out.byteLength)) return null;
+      current = out;
+    } else if (filter === "/ASCII85Decode" || filter === "/A85") {
+      current = ascii85Decode(current);
+    } else if (filter === "/ASCIIHexDecode" || filter === "/AHx") {
+      current = asciiHexDecode(current);
+    } else {
+      return null; // images (DCT/JPX/CCITT) and anything else are skipped
+    }
+    if (current.length === 0) return null;
   }
-  return null; // images (DCT/JPX/CCITT) and anything else are skipped
+  return current;
 }
 
 function parseObjects(bin: string, bytes: Uint8Array): Map<number, { dict: string; streamRaw?: Uint8Array }> {
