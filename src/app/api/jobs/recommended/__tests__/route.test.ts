@@ -3538,6 +3538,18 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
     expect(usd.jobs.map((j: any) => j.id)).toContain("unknown-salary-2");
   });
 
+  // Main, 19 Dec 2026: the same floor under the name the search builder actually sends. The comment above promised
+  // this alias long before the read implemented it, so a request carrying `salaryMinCurrency` was read as USD - the
+  // INR floor of 200000 became a $200,000 floor and the row that should have cleared it was excluded. One case,
+  // because the whole point is that two names exist and only one was honoured.
+  it("salaryMinCurrency is the same floor as salaryCurrency, not a silent USD", async () => {
+    const usd30k = mk("usd-30k-alias", "Software Engineer", { location: "Pune, India", country_code: "IN", salary_min: 30000, salary_max: 40000, currency: "USD", salary_period: "yearly" });
+    state.tables.jobs = [usd30k];
+    state.tables.jobs_public = [usd30k];
+    const alias = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?pageSize=25&salaryMin=200000&salaryMinCurrency=INR", TOKEN))).json();
+    expect(alias.jobs.map((j: any) => j.id)).toContain("usd-30k-alias");
+  });
+
   // 12 Dec: the saved-country superset used to reach the database as one or() whose country half is an
   // equality and whose remote half is three unindexed booleans. That shape seq-scans the visible table
   // (measured on jobs_public: 873-1613 ms, 642,459 rows removed) because no index can serve either half in

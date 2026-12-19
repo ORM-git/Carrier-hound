@@ -854,6 +854,14 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         appendPreferenceExclusionParams(recParams, prefExclusions);
         if (experience && experience !== "all" && experience.toLowerCase() !== "all experience") recParams.set("experience", experience);
         if (salaryMin) recParams.set("salaryMin", String(salaryMin));
+        // The currency the reader's control is denominated in, under the same name the search builder sends. Without
+        // it the route fell back to the saved onboarding answer and then to USD, so an INR reader's Rs 8L was read as
+        // $800,000: with SALARY_MIN_NORMALIZED_ENABLED on (it is on in production) that sets an INR-row threshold in
+        // the crores and excludes every Indian row that states a salary. The value was already here - the page passes
+        // salaryCurrency in - and this builder dropped it one line before the wire.
+        if (salaryMin && salaryCurrency && String(salaryCurrency).trim()) {
+          recParams.set("salaryMinCurrency", String(salaryCurrency).trim().toUpperCase());
+        }
         if (salaryMin && options.belowFloor) recParams.set("belowFloor", "1");
         if (sourceType && sourceType !== "all") recParams.set("sourceType", sourceType);
         if (company && company.trim() && company.toLowerCase() !== "all") recParams.set("company", company.trim());

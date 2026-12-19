@@ -586,7 +586,8 @@ async function getHandler(
     const queryLocations = searchParams.get("locations") || searchParams.get("location") || "";
     const queryEmployment = searchParams.get("employmentTypes") || searchParams.get("jobType") || "";
     const queryMinSalary = searchParams.get("minSalary") || searchParams.get("salaryMin") || searchParams.get("salary_min") || "";
-    const querySalaryCurrency = searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || "";
+    const querySalaryCurrency =
+      searchParams.get("salaryCurrency") || searchParams.get("salary_currency") || searchParams.get("salaryMinCurrency") || "";
     const queryCountry = searchParams.get("country") || "";
     const queryCountryCode = searchParams.get("countryCode") || searchParams.get("country_code") || "";
 
@@ -1112,8 +1113,10 @@ async function getHandler(
     // Owner, 15 Dec: the number carries the currency the reader entered it in, and this route was comparing it as if it
     // were USD. A reader whose target is INR 20,00,000 sent 2000000, the query asked for salary_min >= 2000000 in every
     // row's own currency, and only rows with no salary at all came back - so the floor looked like it did nothing. The
-    // search route has converted since the INR fix; this one never did. Both now read the currency the page sends
-    // (`salaryCurrency`, with `salaryMinCurrency` accepted as an alias) and convert to USD-yearly before the predicate.
+    // search route has converted since the INR fix; this one never did. Both now read the currency the page sends -
+    // `salaryCurrency`, `salary_currency`, and `salaryMinCurrency`, the name the search builder actually sends - and
+    // convert to USD-yearly before the predicate. The alias was documented here before it was implemented, so a
+    // request using the search builder's name was silently read as USD.
     if (filters.salaryMin) {
       if (hasServiceKey) {
         const minVal = parseInt(filters.salaryMin, 10);
