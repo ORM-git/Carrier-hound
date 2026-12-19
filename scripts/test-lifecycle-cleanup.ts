@@ -150,6 +150,13 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
       "Installed once at client boot from sentry.client.config.ts, beside the Sentry loader, and never torn down in the app: the page ending is the teardown. uninstallErrorCapture() removes both listeners by the same named handlers, and it exists so a test can undo the install - the scanner pairs clears by same-scope AST text, and the removals are in that exported function rather than in the install scope it reads.",
   },
   {
+    file: "src/lib/jobs/schedulePoolFallback.ts",
+    kind: "timeout",
+    snippetMatch: "setTimeout(start, delayMs)",
+    reason:
+      "schedulePoolFallback arms this timer and returns take()/cancel(); both call the same disarm() closure, which clearTimeout()s the handle before the read starts or is aborted, and the route calls one of them on every path - cancel when strict answers or the request is abandoned, take when strict times out. The scanner pairs clears by same-scope AST text and does not follow a returned closure.",
+  },
+  {
     file: "src/lib/billing/subscription.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener",

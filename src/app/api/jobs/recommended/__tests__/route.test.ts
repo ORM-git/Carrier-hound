@@ -27,6 +27,7 @@ vi.mock("@/components/monitoring/GlobalErrorReporter", () => ({ reportClientErro
 
 const state = vi.hoisted(() => ({
   users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
+  poolAbortSignals: [] as AbortSignal[],
   tables: {} as Record<string, any[]>,
   // Log of executed queries on jobs tables: selected columns, count option, rows and UTF-8 response bytes.
   queries: [] as Array<{ table: string; cols: string; count?: string; rows: number; bytes: number; ids: string[] }>,
@@ -145,6 +146,12 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "then") {
             if (state.hangWhen?.(table, selectedCols)) return () => new Promise(() => {});
             return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+          }
+          if (prop === "abortSignal") {
+            return (signal: AbortSignal) => {
+              state.poolAbortSignals.push(signal);
+              return b;
+            };
           }
           if (prop === "eq") {
             return (c: string, v: unknown) => {
@@ -5277,6 +5284,108 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
 
   afterEach(() => {
     delete (globalThis as any).caches;
+  });
+
+  // Generalised on purpose: a city, country, job type and page size that no measurement named still get the hedge,
+  // because the hedge is the fallback's own query and the cost it addresses is not specific to the sampled shape.
+  const hedgedUrl = "http://localhost/api/jobs/recommended?location=Bengaluru&country=IN&jobType=contract&pageSize=5";
+  // Phase marks only reach a caller that asks for them, and the hedge's own mark is the evidence it ran.
+  const hedgedReq = (url = hedgedUrl, init?: RequestInit) => new Request(url, {
+    ...init, headers: { "x-cm-timing": "full", ...(init?.headers as Record<string, string> | undefined) },
+  });
+  const hedgeBudgetHook = Symbol.for("careermonke.queryBudgetRace");
+
+  function setUpHedge() {
+    vi.stubEnv("RECOMMENDED_PLAIN_POOL_HEDGE", "1");
+    vi.useFakeTimers();
+    state.poolAbortSignals = [];
+    const jobs = state.tables.jobs.slice(0, 12).map((row: any) => ({ ...row, country_code: "IN", remote: false,
+      remote_scope: "onsite", location: "Bengaluru, Karnataka", job_type: "contract" }));
+    state.tables.jobs = state.tables.jobs_public = jobs;
+  }
+
+  it("an anonymous first page hedges a slow strict read and aborts it when strict answers first", async () => {
+    setUpHedge();
+    let races = 0;
+    (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>) => {
+      if (++races === 1) {
+        await vi.advanceTimersByTimeAsync(899);
+        expect(state.poolAbortSignals).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(state.poolAbortSignals).toHaveLength(1);
+      }
+      return work;
+    };
+    try {
+      const first = await recommendedRoute(hedgedReq());
+      const body = await first.json();
+      expect(first.status).toBe(200);
+      expect(first.headers.get("x-cm-degraded")).toBeNull();
+      expect(first.headers.get("Server-Timing")).not.toContain("hedged with strict");
+      expect(state.poolAbortSignals[0].aborted).toBe(true);
+      expect(body.jobs).toHaveLength(5);
+      expect(poolPuts()).toHaveLength(1);
+      const beforeHit = state.queries.length;
+      const cached = await recommendedRoute(hedgedReq(`${hedgedUrl}&cb=2`));
+      await vi.advanceTimersByTimeAsync(900);
+      expect(cached.status).toBe(200);
+      expect(state.queries).toHaveLength(beforeHit);
+      expect(state.poolAbortSignals).toHaveLength(1);
+    } finally {
+      delete (globalThis as any)[hedgeBudgetHook];
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("the hedge is reused when strict times out and the degraded rows are never cached", async () => {
+    setUpHedge();
+    let races = 0;
+    (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, _ms: number, timeout: unknown) => {
+      if (++races === 1) {
+        await vi.advanceTimersByTimeAsync(900);
+        expect(state.poolAbortSignals).toHaveLength(1);
+        return timeout;
+      }
+      return work;
+    };
+    try {
+      const response = await recommendedRoute(hedgedReq());
+      expect(response.status).toBe(200);
+      expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
+      expect(response.headers.get("x-cm-degraded-source")).toBe("fresh");
+      expect(response.headers.get("Server-Timing")).toContain('desc="hedged with strict"');
+      // Two budgeted reads only: the strict pool and the one hedged plain read. A third would be a duplicate.
+      expect(races).toBe(2);
+      expect(poolPuts()).toHaveLength(0);
+      expect((await response.json()).jobs).toHaveLength(5);
+    } finally {
+      delete (globalThis as any)[hedgeBudgetHook];
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("a signed-in read and a second page never start a hedge", async () => {
+    setUpHedge();
+    let races = 0;
+    (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, _ms: number, timeout: unknown) => {
+      const n = ++races;
+      if (n === 1 || n === 3) return timeout;
+      return work;
+    };
+    try {
+      const signedIn = await recommendedRoute(new Request(hedgedUrl, { headers: { Authorization: `Bearer ${TOKEN}`, "x-cm-timing": "full" } }));
+      expect(signedIn.headers.get("x-cm-degraded")).toBe("pool-timeout");
+      expect(signedIn.headers.get("Server-Timing")).not.toContain("hedged with strict");
+      const secondPage = await recommendedRoute(hedgedReq(`${hedgedUrl}&page=2`));
+      expect(secondPage.headers.get("Server-Timing")).not.toContain("hedged with strict");
+      expect(state.poolAbortSignals).toHaveLength(0);
+    } finally {
+      delete (globalThis as any)[hedgeBudgetHook];
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("a hit serves the same rows in the same order as a miss, without running the pool query", async () => {
