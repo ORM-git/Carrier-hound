@@ -722,8 +722,20 @@ describe("the score the demo shows", () => {
     // rows - the last being what proves the number is a constant of the position and not something computed from the
     // jobs the guest happened to get.
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
-    const readLadder = async () => {
-      const { body: session } = await mintSession();
+    // Owner, 19 Dec 2026: a chosen category shows its own rows and nothing else, so a mint for "engineering" against a
+    // sample that now holds only sales rows is an honest empty demo (404) - not a top-up. The second half therefore
+    // asks for the category its fixture rows actually carry, which is what the case is about: different rows, same
+    // three numbers.
+    const readLadder = async (category = "engineering") => {
+      const { POST } = await import("../demo/session/route");
+      const minted = await POST(
+        new Request("https://careermonke.test/api/jobs/demo/session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ category }),
+        })
+      );
+      const session = await minted.json();
       const { GET } = await import("../demo/route");
       const res = await GET(
         new Request(`https://careermonke.test/api/jobs/demo?token=${encodeURIComponent(session.token)}`)
@@ -753,7 +765,7 @@ describe("the score the demo shows", () => {
       delete row.apply_url;
       return { id, category: "sales", postedAt: row.posted_at, row };
     });
-    expect(await readLadder()).toEqual(first);
+    expect(await readLadder("sales")).toEqual(first);
   });
 });
 
@@ -792,6 +804,16 @@ describe("the guest budget", () => {
 
   it("counts a used category once however many times it is read, and refuses a new one past 40", async () => {
     process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    // This case mints forty categories, and since 19 Dec a category with no rows in the sample is an honest empty demo
+    // (404) rather than a topped-up one - so the fixture has to carry a row for each category the case will name. The
+    // subject here is the session budget, not the sample's coverage; that is pickerCategories.test.ts's job.
+    sample.rows = Array.from({ length: 41 }, (_, i) => {
+      const category = i === 0 ? "engineering" : `cat-${i}`;
+      const id = `88888888-8888-4888-8888-${String(i).padStart(12, "0")}`;
+      const row: any = { ...jobRow(id), category };
+      delete row.apply_url;
+      return { id, category, postedAt: row.posted_at, row };
+    });
     const engineering = (await mintFor("engineering")).body.token;
     for (let i = 0; i < 5; i += 1) {
       expect((await readWith(engineering)).res.status).toBe(200);
