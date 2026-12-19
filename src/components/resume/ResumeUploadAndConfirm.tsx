@@ -30,6 +30,7 @@ import {
   ParsedResumeResult,
 } from "@/lib/resume/types";
 import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile } from "@/lib/resume/parser";
+import { unionSectionSkills } from "@/lib/resume/skillsSectionUnion";
 import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
 import {
   getCandidateProfile,
@@ -139,9 +140,12 @@ export default function ResumeUploadAndConfirm({
       }
 
       const parsed: ParsedResumeResult = parseResumeText(text);
-      let profileResult = parsed.profile;
+      // Owner walk, 19 Dec: the scan above only knows the skills it has a word for, so a resume listing them under a
+      // SKILLS heading lost the rest (five stored, seven listed). The document's own section is the authority.
+      let profileResult = unionSectionSkills(parsed.profile, text);
       if (isProUser && getGroqApiKey()) {
-        profileResult = await extractResumeFactsWithGroq(text, parsed.profile);
+        // The model's answer replaces the scan's list rather than adding to it, so the section is put back on top.
+        profileResult = unionSectionSkills(await extractResumeFactsWithGroq(text, parsed.profile), text);
       }
       if (reviewOnly) parsedFileRef.current = file;
       setProfile(profileResult);
