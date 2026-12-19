@@ -9,7 +9,7 @@
 // its first render, whatever it then decides.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 const nav = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }));
 const billing = vi.hoisted(() => ({ isPro: false }));
@@ -79,6 +79,25 @@ describe("the sign-in branch after the demo", () => {
     expect(nav.push).toHaveBeenCalledWith(PRICING_HREF);
     fireEvent.click(demo);
     expect(nav.push).toHaveBeenCalledWith("/demo");
+  });
+
+  it("keeps the chooser when the check has settled, instead of replacing it with the deadline card", async () => {
+    // Owner, 19 Dec 2026, live walk on a brand-new account: the chooser appeared, and about fifteen seconds later the
+    // deadline card replaced it - "This is taking longer than usual ... We couldn't finish checking your account" -
+    // over a chain that had already answered. The deadline guards a chain that never settles; once the page has made
+    // its decision it must not overrule it, or a reader who just confirmed their email is told something is wrong with
+    // their account on their first screen.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      render(<StartPage />);
+      await waitFor(() => expect(screen.getByTestId("start-signup")).toBeTruthy());
+      await act(async () => { vi.advanceTimersByTime(16000); });
+      expect(screen.queryByText(/This is taking longer than usual/i)).toBeNull();
+      expect(screen.queryByTestId("start-continue")).toBeNull();
+      expect(screen.getByTestId("start-signup"), "the chooser is still the reader's screen").toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not show the chooser to a signed-in reader whose destination is Jobs", async () => {
