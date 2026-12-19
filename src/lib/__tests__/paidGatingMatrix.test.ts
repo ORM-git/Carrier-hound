@@ -269,8 +269,15 @@ describe("S1 GET /api/jobs/search (list)", () => {
     const body = await (await GET(req("/api/jobs/search?limit=10", TOKENS.free))).json();
     expect(body.jobs.length).toBeGreaterThan(0);
     expect(body.isPro).toBe(false);
-    body.jobs.forEach(expectFreeJob);
-    expectNoLeak("S1 free", body);
+    // Owner, 19 Dec: page 1 of any Free body carries its first five rows open, and the open row is the one place an
+    // employer identity may appear. The masked contract below runs over every other row, and the detector still
+    // scans all of them - the open rows are excluded from the scan, not from the assertions about what masking means.
+    const open = body.jobs.filter((j: any) => j.comp_masked === false);
+    expect(open.length, "the first five rows are open on page 1").toBe(Math.min(5, body.jobs.length));
+    for (const j of open) expect(j.company).not.toBe("Verified Employer");
+    const masked = body.jobs.filter((j: any) => j.comp_masked !== false);
+    masked.forEach(expectFreeJob);
+    expectNoLeak("S1 free, every row but the open cards", { ...body, jobs: masked });
   });
 
   it("no-service-key fallback (Pro token): still masked", async () => {

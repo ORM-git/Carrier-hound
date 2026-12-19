@@ -231,10 +231,12 @@ describe("I1 no company identity (name, id, slug, logo, domain) in non-Pro bodie
     // open rows are pinned: every row of this body, up to five, marked comp_masked: false. The fixture serves two, so
     // the count reads as "all of them, at most five" - a page that opened a sixth fails here. Every other surface and
     // tier still asserts zero leaks, unchanged.
-    const openRows = surface === "recommended" && tier === "free"
-      ? body.jobs.filter((j: any) => j.comp_masked === false)
-      : [];
-    if (surface === "recommended" && tier === "free") {
+    // Owner, 19 Dec: five open rows per page one is the rule on every list surface a Free reader sees - the search
+    // route and the recommended route both apply it now, so the allowance is the tier's and not one surface's. The two
+    // netlify surfaces run a separate handler that has not been given the rule, and a detail read has no page to open,
+    // so those are not counted here; the scan below still covers every row that is not open on every surface.
+    const openRows = tier === "free" ? body.jobs.filter((j: any) => j.comp_masked === false) : [];
+    if (tier === "free" && (surface === "search list" || surface === "recommended")) {
       expect(openRows, "the first five open cards on page 1").toHaveLength(Math.min(5, body.jobs.length));
       expect(identityLeaks({ jobs: openRows }), "the open cards are where the identity is allowed to appear").not.toEqual([]);
     }
