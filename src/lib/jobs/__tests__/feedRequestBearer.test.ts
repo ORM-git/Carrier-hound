@@ -53,11 +53,24 @@ describe("the feed request carries the reader's session", () => {
   });
 
   it("sends no Authorization header at all for a real guest", async () => {
+    // A guest carries no session cookie, so the guard returns before any auth read: no getSession, no refresh.
+    vi.stubGlobal("document", { cookie: "theme=dark" });
     getSession.mockResolvedValue({ data: { session: null } });
     refreshSession.mockResolvedValue({ data: { session: null } });
     await feed();
     const api = calls.find((c) => c.url.includes("/api/jobs/"));
     expect(api!.headers.Authorization).toBeUndefined();
+    expect(getSession, "a guest pays no auth read").not.toHaveBeenCalled();
+    expect(refreshSession, "a guest pays no refresh").not.toHaveBeenCalled();
+  });
+
+  it("still reads and refreshes when a session cookie is present but the read finds nothing", async () => {
+    vi.stubGlobal("document", { cookie: "sb-project-auth-token.0=chunk; theme=dark" });
+    getSession.mockResolvedValue({ data: { session: null } });
+    refreshSession.mockResolvedValue({ data: { session: { access_token: "tok-refreshed" } } });
+    await feed();
+    const api = calls.find((c) => c.url.includes("/api/jobs/"));
+    expect(api!.headers.Authorization).toBe("Bearer tok-refreshed");
   });
 
   it("still sends the request when the refresh throws", async () => {

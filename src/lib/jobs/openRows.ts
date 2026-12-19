@@ -25,11 +25,35 @@ export const OPEN_ROWS_PER_CATEGORY = 5;
  */
 export function openRowIdsForPage<T extends { id: unknown }>(
   rows: T[],
-  options: { enabled: boolean; page: number; compare?: (a: T, b: T) => number }
+  options: {
+    enabled: boolean;
+    page: number;
+    compare?: (a: T, b: T) => number;
+    /**
+     * The role a row belongs to, when the caller wants five open ROLES rather than five open rows. Two rows with the
+     * same key render as one card, so opening both spends one of the five on a card the reader never sees twice.
+     */
+    roleKey?: (row: T) => string;
+  }
 ): string[] {
   if (!options.enabled || options.page !== 1) return [];
   const ordered = options.compare ? [...rows].sort(options.compare) : [...rows];
-  return ordered.slice(0, OPEN_ROWS_PER_CATEGORY).map((row) => String(row.id));
+  // Owner, 19 Dec (via main): five open rows do not guarantee five open cards. The page folds one card per role -
+  // employer group plus normalised title - so two of the server's five falling in the same role render as one card and
+  // the reader sees four. Measured live: five opened, four drawn, the dropped pair being Insightec "Clinical
+  // Application Specialist" twice. With a roleKey the five are the first row of each of five distinct roles, so the
+  // fold cannot reduce them; the fold's own carry-through (listedCardRows) stays as the belt.
+  if (!options.roleKey) return ordered.slice(0, OPEN_ROWS_PER_CATEGORY).map((row) => String(row.id));
+  const taken = new Set<string>();
+  const ids: string[] = [];
+  for (const row of ordered) {
+    const key = options.roleKey(row);
+    if (taken.has(key)) continue;
+    taken.add(key);
+    ids.push(String(row.id));
+    if (ids.length === OPEN_ROWS_PER_CATEGORY) break;
+  }
+  return ids;
 }
 
 /**

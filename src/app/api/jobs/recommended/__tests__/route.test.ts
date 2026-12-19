@@ -2843,7 +2843,17 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const same = { ...base, posted_at: "2026-12-01T00:00:00.000Z", created_at: "2026-12-01T00:00:00.000Z", company: "Same Co", company_id: "co_same" };
       // Seven rows sharing one posting time, so the window has to cut: the five open are the first five in the READER's
       // order, and the two that fall outside it stay masked whatever order this route happens to produce.
-      const rows = ["aaa", "bbb", "ccc", "ddd", "eee", "fff", "ggg"].map((id) => ({ ...same, id: `job-${id}` }));
+      // Owner, 19 Dec (via main): the open rows are five distinct ROLES now, so these seven have to be seven roles -
+      // one company_id each - or the role-aware selection opens one card and this test measures the fold instead of the
+      // order. Title, score and posting time stay identical, which is what this test is about.
+      const rows = ["aaa", "bbb", "ccc", "ddd", "eee", "fff", "ggg"].map((id) => ({
+        ...same,
+        id: `job-${id}`,
+        company_id: `co_same_${id}`,
+      }));
+      // One more row that IS the same role as job-aaa (same company group, same title). Under the role rule it must
+      // not open, whatever its rank: a second open row of a role the reader already has open renders as the same card.
+      rows.push({ ...same, id: "job-dup", company_id: "co_same_aaa" });
       const before = { jobs: state.tables.jobs, jobs_public: state.tables.jobs_public };
       state.tables.jobs = rows;
       state.tables.jobs_public = rows;
@@ -2854,17 +2864,32 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers")
         )).json();
         const open = body.jobs.filter((job: any) => job.comp_masked === false);
-        expect(open).toHaveLength(OPEN_ROWS_PER_CATEGORY);
         // Owner, 19 Dec: the five is his product decision, so it is pinned here as a literal. Every other count cell
         // derives its expectation from OPEN_ROWS_PER_CATEGORY, which means changing the constant moves both sides and
-        // those cells cannot see it. Seven rows in, exactly five open, and the sixth in the reader's order stays masked.
+        // those cells cannot see it. Eight rows in, exactly five open.
         expect(open).toHaveLength(5);
+        // The roles are read from the fixture, not from the payload: a masked row carries the keyed group id and an open
+        // row the company id, so the two shapes cannot be compared field for field.
+        const roleById = new Map(rows.map((r: any) => [r.id, `${r.company_id}\u0000${String(r.title).trim().toLowerCase()}`]));
         // The order the reader sees, from the same comparator the browser uses over the same page.
         const readerOrder = [...body.jobs].sort((a: any, b: any) => compareByRecommendedRanking(a, b, null)).map((j: any) => j.id);
+        const firstFiveRoles: string[] = [];
+        for (const id of readerOrder) {
+          const role = roleById.get(id)!;
+          if (!firstFiveRoles.includes(role)) firstFiveRoles.push(role);
+          if (firstFiveRoles.length === OPEN_ROWS_PER_CATEGORY) break;
+        }
+        // The open rows are the first five distinct ROLES in the reader's order. Compared as sets: the route selects in
+        // its own array order with its own comparator over raw rows, and the reader's order here is taken over the
+        // formatted payload, so the two agree on WHICH roles open rather than on the sequence they were picked in.
+        expect(open.map((j: any) => roleById.get(j.id)).sort()).toEqual([...firstFiveRoles].sort());
+        // And a duplicate role past them stays masked, even though it outranks some of the five by row order.
+        expect(body.jobs.find((j: any) => j.id === "job-dup").comp_masked).not.toBe(false);
         const openIds = new Set(open.map((j: any) => j.id));
-        for (const id of readerOrder.slice(0, OPEN_ROWS_PER_CATEGORY)) expect(openIds.has(id)).toBe(true);
-        for (const id of readerOrder.slice(OPEN_ROWS_PER_CATEGORY)) expect(openIds.has(id)).toBe(false);
-        for (const id of readerOrder.slice(5)) expect(openIds.has(id)).toBe(false);
+        for (const id of readerOrder.slice(readerOrder.indexOf(readerOrder.find((i) => !openIds.has(i)) ?? readerOrder[0]))) {
+          if (roleById.get(id) && firstFiveRoles.includes(roleById.get(id)!)) continue;
+          expect(openIds.has(id), `${id} is not one of the five open roles`).toBe(false);
+        }
         // And the two orders really do disagree in this fixture, which is what makes the assertion above mean
         // something: the row this route left at index 0 is not the row the browser ranks first.
         expect(readerOrder[0]).toBe("job-aaa");

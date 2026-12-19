@@ -1907,6 +1907,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
  * session, refresh once before giving up.
  */
 async function sessionAccessToken(): Promise<string | undefined> {
+  // A reader with no session cookie at all is a guest: there is nothing to read and nothing to refresh, so the guest
+  // path pays no extra round trip (main, 19 Dec: guest latency is the path being brought down, and this fix must not
+  // make it worse). The cookie test is the same shape hasStoredSession uses on the jobs page.
+  if (typeof document !== "undefined" && !/(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(document.cookie)) return undefined;
   try {
     const supabase = createClient();
     // One recovery for either failure (keeper, 19 Dec): a read that answers null - a cold navigation, or a token the

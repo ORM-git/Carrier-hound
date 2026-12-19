@@ -21,6 +21,7 @@ import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { openRowIdsForPage } from "@/lib/jobs/openRows";
+import { cardKey } from "@/lib/jobs/openingsByCard";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -313,7 +314,7 @@ export async function cheapDegradedResponse(
     // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
     // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
     const servedRows = rows.slice(0, rowLimit);
-    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1 }));
+    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedRows.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
       const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
