@@ -263,10 +263,11 @@ describe("the controls around the tour", () => {
     await pickCategory();
     const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
     fireEvent.click(exits[0]);
-    // The dismissal is its own marker. The funnel's marker stays unset, because a reader who only closed the tour has
-    // not run the funnel and must not come back to the masked one-open state.
+    // Main, 19 Dec: Exit writes both markers - the dismissal keeps the overlay shut, and the funnel marker is what the
+    // session-keyed downgrade reads. For a guest the phase still stays "tour" (that effect needs a session), so the
+    // demo's open cards below are unchanged.
     expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBe("1");
-    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBeNull();
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
 
     // A reload of the same URL, with the markers the reader's browser now holds.
     cleanup();
@@ -356,6 +357,33 @@ describe("the controls around the tour", () => {
     );
     // And never back to the chooser, which is where it used to go.
     expect(h.router.push).not.toHaveBeenCalledWith("/demo?demo=1");
+  });
+
+  it("brings a signed-in reader who pressed Exit back to the one-open state, not a tour phase with no overlay", { timeout: 25000 }, async () => {
+    // Main, 19 Dec 2026: Exit writes the funnel marker too, and this is why - the downgrade effect keys on that marker,
+    // so without it a signed-in reader who pressed Exit came back to a page still in the tour phase whose overlay would
+    // not open. The failure this cell pins is the state, not the marker: the last demo read on the return is the
+    // single-id one.
+    h.user = { id: "user-exit", email: "reader@example.com" } as never;
+    render(<JobsPage />);
+    await pickCategory();
+    const exits = await screen.findAllByRole("button", { name: /^Exit( tour)?$/i }, { timeout: 6000 });
+    fireEvent.click(exits[0]);
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    expect(window.localStorage.getItem("cm.demo.tourDismissed.v1")).toBe("1");
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
+
+    // The return, in the cold-load order the downgrade was written for: the session lands after the demo effect.
+    cleanup();
+    fetchCalls.length = 0;
+    window.history.replaceState({}, "", "/demo?category=engineering");
+    render(<JobsPage />);
+    await waitFor(() => {
+      const reads = demoCalls().filter((call) => call.url.startsWith("/api/jobs/demo?"));
+      expect(reads.length).toBeGreaterThan(0);
+      expect(reads[reads.length - 1].url).toContain("id=demo-1");
+    });
+    expect(screen.queryByText(/QUICK TOUR/i)).toBeNull();
   });
 
   it("still opens the tour for a reader with a session, and Exit closes it without navigating", { timeout: 15000 }, async () => {

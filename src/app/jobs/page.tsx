@@ -1017,10 +1017,17 @@ function JobsPageInner() {
 
   // Step five: an account first if they have none, then the pricing tab. A reader who already signed up goes straight
   // to pricing - the demo is the only thing that needed the account step.
-  // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. Exit records the DISMISSAL, not the funnel's
-  // own marker: a reader who dismissed the tour and reloads must come back to the demo they were looking at (ten open
-  // cards with their scores), not to the masked one-open state that the completion path (exitDemoToPricing) marks.
+  // Owner, 16 Dec 2026: the tour appears once, after the reader's choice. Main, 19 Dec 2026: Exit writes the funnel's
+  // marker as well as the dismissal, so the two ways out of the tour leave one state rather than two. Without it, the
+  // downgrade effect above never runs for a reader who pressed Exit - it keys on this marker - and a signed-in reader
+  // came back to a page still in the tour phase with the overlay suppressed: a demo with no way forward. A guest's
+  // return is unchanged, because that effect needs a session; the guest keeps the three cards and the sign-in line.
   const exitDemoTour = useCallback(() => {
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
+      } catch {}
+    }
     markDemoTourDismissed();
     setDemoTourClosed(true);
   }, []);
