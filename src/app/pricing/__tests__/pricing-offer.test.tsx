@@ -945,6 +945,18 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector("#cmBarNote")!.textContent).toContain("could not load your discount");
     expect(localStorage.getItem("cm_offer_v1")).toBeNull();
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+    // And no money claim anywhere: live on 81668d3a this state said "Regular prices apply" and then rendered "40% off
+    // expires in 10 min : 00 sec" beside a Get my plan button, with no offer row behind it. The countdown and the
+    // button are not in the document at all, so there is nothing for a later timer to light up.
+    expect(container.querySelector(".cm-bar-live")).toBeNull();
+    expect(container.querySelector("#cmMin")).toBeNull();
+    expect(container.querySelector("#cmBarBtn")).toBeNull();
+    // And the timer cannot come back: the bar stays a sentence even after the clock would have ticked.
+    await act(async () => {
+      vi.advanceTimersByTime(30000);
+    });
+    expect(container.querySelector("#cmMin")).toBeNull();
+    expect(container.querySelector("#cmBarBtn")).toBeNull();
   });
 
   it("no offer yet: wheel opens, spin POSTs once and shows server amounts, claim closes sheets", async () => {
