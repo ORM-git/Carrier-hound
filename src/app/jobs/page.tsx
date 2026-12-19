@@ -696,6 +696,13 @@ function JobsPageInner() {
   const showScoresNotice = Boolean(scoresUnavailableKey) && resumeSettled && !resumeNotScorable && !feedDegradedReason;
   const noticeWiderSet = feedWiderSet || showScoresNotice;
   const noticeReason = feedDegradedReason ?? (showScoresNotice ? "scores-unavailable" : null);
+  // Owner walk, 19 Dec: a deadline-fallback page told a reader with a failed resume parse two stories at once - the
+  // line above the list said the ranking timed out, the cards said "Upload your resume to get the score", and a retry
+  // cleared the line while the cards kept the other story. Nothing on that page could be ranked, because there is no
+  // scorable resume to rank it against, so the line takes the card's story for that reader (the notice still carries
+  // the retry). While the presence read is still landing the line keeps its neutral wording rather than claiming
+  // either story and being contradicted a moment later.
+  const deadlineNeedsResume = resumeSettled && resumeNotScorable;
   // A windowed page is not wider than the filters and is not a failure: it is the same search over a shorter time
   // range. It gets the same line above the list, because the reader needs to know why the list is shorter than the
   // corpus and why it ends where it does.
@@ -4571,6 +4578,7 @@ function JobsPageInner() {
                         <FeedDegradedNotice
                           reason={noticeReason}
                           windowDays={noticeWindowDays}
+                          needsResume={deadlineNeedsResume}
                           onRetry={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);

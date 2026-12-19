@@ -52,6 +52,8 @@ afterEach(() => {
 describe("a degraded continuation", () => {
   it("renders the degraded state with the rows kept and Retry, and is not reported as an error", async () => {
     h.user = USER;
+    // A reader whose resume can be scored: the ranking sentence is true for them and this test pins it.
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
     h.transport = async ({ page: p }: any) => {
       if (p >= 2) {
         // The shape the route answers when the read runs out of budget and carries nothing: degraded, no rows.
