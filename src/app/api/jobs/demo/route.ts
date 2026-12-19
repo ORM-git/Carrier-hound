@@ -237,6 +237,16 @@ async function serveGuestCorpusPage(args: {
       hasMore = true;
       break;
     }
+    // An exact fill: the page is full and this rung may have more below its anchor. The rung must NOT advance here.
+    // Advancing signs the cursor with the NEXT rung's name and THIS rung's last row, so the next page starts the new
+    // rung below a row it never served - and every row of that rung above the anchor is lost for the walk. The suite
+    // was green while that happened, because every paging case used a 31-row page or a short one and never an exact
+    // fill; the pin for this is in demoRoutes.test.ts. Keeping the rung here costs one extra read when the rung is
+    // actually dry at the anchor: the next page asks, gets nothing, and only then advances.
+    if (rows.length >= DEMO_CORPUS_PAGE_SIZE) {
+      hasMore = true;
+      break;
+    }
     // A rung that answered nothing at this anchor is where the list would have ended. It relaxes instead.
     const next = nextDemoCorpusRung(rung, session.category);
     if (!take.length) {

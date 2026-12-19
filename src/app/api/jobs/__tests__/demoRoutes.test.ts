@@ -1079,6 +1079,35 @@ describe("the guest corpus pages", () => {
     expect(cursor?.id).toBe(corpusId(31));
   });
 
+  it("continues the same rung when a page fills exactly, instead of skipping the rows above the new rung's anchor", async () => {
+    // A rung that returns exactly the page size with more below it is the case this loop used to get wrong: it advanced
+    // the rung and cleared the anchor, then signed the cursor from the last row of the OLD rung under the NEW rung's
+    // name - so the next page started the new rung below a row it had never served and everything newer in it was lost.
+    // Every other paging case here uses a 31-row page or a short one, which is why a green suite walked past it.
+    const session = await mintGuest();
+    db.corpusMode = true;
+    db.corpusPages = [corpusRows(30), corpusRows(2, 40)];
+    const first = await (await readCorpus(session.token)).json();
+    expect(first.jobs).toHaveLength(30);
+    expect(first.hasMore).toBe(true);
+
+    const { readFeedTailCursor } = await import("@/lib/pagination/feedTailCursorSigning");
+    const cursor = await readFeedTailCursor(first.nextCursor, "service-role-test-key");
+    // The SAME rung, anchored on the row it actually served last - not the next rung, and not an empty anchor.
+    expect(cursor?.rung).toBe("strict");
+    expect(cursor?.id).toBe(corpusId(29));
+    expect(cursor?.at).toBeTruthy();
+
+    // And the next page asks from that anchor, in that rung: nothing above it can be skipped, because it is still the
+    // list the reader was already walking.
+    db.queries = [];
+    const second = await (await readCorpus(session.token, `&cursor=${encodeURIComponent(first.nextCursor)}`)).json();
+    expect(second.jobs.map((j: any) => j.id)).not.toContain(first.jobs[0].id);
+    const paged = db.queries.filter((q) => q.limit > 0);
+    expect(paged[0].ors.some((clause) => clause.includes(`posted_at.lt."`))).toBe(true);
+    expect(paged[0].ors.some((clause) => clause.includes(corpusId(29)))).toBe(true);
+  });
+
   it("keeps going page after page, and only reports an end when nothing is left", async () => {
     const session = await mintGuest();
     db.corpusMode = true;
