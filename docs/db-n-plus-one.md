@@ -49,6 +49,8 @@ pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
 
 `src/lib/jobs/service.ts` used to retry the session read in a `for (let attempt = 0; attempt < 2; attempt++)` loop, and
 that loop is gone: a null from `getSession()` does not throw, so the loop broke on the first read with no token and the
-feed request went out unauthenticated. `sessionAccessToken()` now reads once and, if there is no session, refreshes
-once - two calls, sequential, bounded by construction rather than by a loop counter, so there is no loop header left
-for this guard to watch.
+feed request went out unauthenticated. `sessionAccessToken()` now reads once and, if that read answers null or throws,
+refreshes once - one read plus one refresh, sequential, bounded by construction rather than by a loop counter, so there
+is no loop header left for this guard to watch. A throwing read is the same state as a null one for this caller (the
+token is not in hand), which is why both are answered by the same single refresh: the loop's own recovery for a throw
+is kept, without the loop.

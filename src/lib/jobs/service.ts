@@ -1909,7 +1909,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 async function sessionAccessToken(): Promise<string | undefined> {
   try {
     const supabase = createClient();
-    const { data: { session } } = await supabase.auth.getSession();
+    // One recovery for either failure (keeper, 19 Dec): a read that answers null - a cold navigation, or a token the
+    // SDK has not loaded yet - and a read that throws - a storage or network fault inside getSession - are the same
+    // state for this caller, the token is not in hand, and both are answered by the same single refresh. The loop this
+    // replaced retried a throw and often recovered; dropping that turned one transient throw into a tokenless page,
+    // which is the regression its own test pins. A read that keeps failing still sends no token and the page still
+    // loads: a guest page is recoverable, a failed page is not.
+    let session: { access_token?: string } | null = null;
+    try {
+      session = (await supabase.auth.getSession()).data.session;
+    } catch {
+      session = null;
+    }
     if (session?.access_token) return session.access_token;
     const refreshed = await supabase.auth.refreshSession().catch(() => null);
     return refreshed?.data?.session?.access_token ?? undefined;
