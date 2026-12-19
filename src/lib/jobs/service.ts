@@ -1190,6 +1190,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         };
       }
       if (res.ok && !bodyUnreadable) {
+        // Which cut this page took, if any: the body's own field first, the header as the fallback the route also
+        // publishes. Both name "budget" or "deadline"; anything else is not a cut this client knows how to describe.
+        const partialFromBody = json.partial === true && typeof json.partialReason === "string" ? json.partialReason.trim() : "";
+        const partialFromHeader = (res.headers?.get?.("x-cm-partial") || "").trim();
+        const partialReason = partialFromBody || partialFromHeader || null;
         rememberSearchSession(params, json);
         trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
         return {
@@ -1197,7 +1202,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
-          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
+          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows. A page
+          // this route cut short is `partial` below, not this: the routes answer a rows-carrying short page with their
+          // own marking, and `degraded` now only ever arrives with no rows. The parse stays for that 503 body - see
+          // src/app/jobs/degradedServeReport.ts for the record of why.
           isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
           // The statement-timeout ladder answers a 200 with the reader's filters narrowed to a posted_at window, and it
           // names the window in the body and the header. A page that does not say so is shorter than the corpus for a
@@ -1207,6 +1215,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
+          // A page cut short by the search's own budget or deadline. It carries real rows and says so in the body
+          // (`partial: true`, `partialReason`) and on x-cm-partial; the client ignored both, so a reader whose page was
+          // truncated by time was handed a short list that looked complete (19 Dec). This is not the `degraded` shape:
+          // the rows are the reader's own, ranked - what is missing is the rest of them.
+          // Rows in hand, so this never reaches the zero-row block below: a partial page with no rows keeps the
+          // fail-closed answer it has today.
+          ...(partialReason && (json.jobs || []).length > 0
+            ? { widerSet: true, degradedReason: partialReason }
+            : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };
       } else if (res.ok) {
