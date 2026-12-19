@@ -2826,6 +2826,12 @@ function JobsPageInner() {
     // arriving first and being replaced by the demo's unmasked ones is a flash that reads as "masked on one pass,
     // unmasked on another" (keeper, 14 Dec). Same rule during the tour: the demo's rows or skeletons, never the feed's.
     if (demo && !demoResolved) return [];
+    // The category step is a full-screen overlay over the page, and nothing behind it is read: the chooser is the whole
+    // screen, so a list built under it is work nobody sees. Measured on build a308d0ca, signed out, /demo: 75 masked
+    // cards rendered under the overlay on the demo's first screen - wasted work on a phone and a list visible at the
+    // edges. Nothing leaks (they are masked) and nothing changes when the chooser is answered, because the tour's own
+    // rows replace whatever is here.
+    if (demo && demoPhase === "category") return [];
     if (demo && demoPhase === "tour") return demoFeed.rows;
     // The post-onboarding demo: its own unmasked ten while the tour runs, and the masked feed again if the read
     // cannot answer (already demoed, flag off, expired token) - the reader is never left on an empty page.
