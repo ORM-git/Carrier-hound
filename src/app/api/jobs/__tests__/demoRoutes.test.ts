@@ -296,6 +296,50 @@ describe("POST /api/jobs/demo/session", () => {
     expect(typeof body.token).toBe("string");
   });
 
+  it("asks the pool for the category a signed-in reader picked, not the biggest bucket", async () => {
+    // Owner, 19 Dec 2026: "catagory choose then view demo me 5" - the five are the chosen category's. A signed-in
+    // mint used to pass DEMO_DEFAULT_CATEGORY, so a reader who picked Sales toured Engineering: the same bug he
+    // reported on the feed at 12:01 ("Mene sales ka choose Kiya to ... engineering ka dikha rha he").
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-pick", user_metadata: {} };
+    db.jobRows = IDS.slice(0, 3).map((id) => jobRow(id));
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category: "sales" }),
+      })
+    );
+    expect(res.status).toBe(200);
+    // The read the route made carries the pick. (The fixture builder answers every category, so the request is the
+    // fact worth pinning here; the guest cases above pin the rows a category actually returns.)
+    expect(
+      db.queries.some((q) => q.eqs.some(([column, value]) => column === "category" && value === "sales"))
+    ).toBe(true);
+    expect(
+      db.queries.some((q) => q.eqs.some(([column, value]) => column === "category" && value === "engineering"))
+    ).toBe(false);
+  });
+
+  it("still opens the biggest bucket when a signed-in reader names no category", async () => {
+    process.env.NEXT_PUBLIC_GUEST_DEMO_ENABLED = "1";
+    db.signedInUser = { id: "user-none", user_metadata: {} };
+    db.jobRows = IDS.slice(0, 3).map((id) => jobRow(id));
+    const { POST } = await import("../demo/session/route");
+    const res = await POST(
+      new Request("https://careermonke.test/api/jobs/demo/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(
+      db.queries.some((q) => q.eqs.some(([column, value]) => column === "category" && value === "engineering"))
+    ).toBe(true);
+  });
+
   // Owner, 16 Dec 2026: one account runs the tour twice - a dummy one before payment and the real one after the
   // resume - so each tour has its own finished stamp and neither may block the other.
   it("gives a reader who has already had the dummy tour no second dummy window", async () => {
