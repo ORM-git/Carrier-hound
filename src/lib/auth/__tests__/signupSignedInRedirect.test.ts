@@ -121,6 +121,46 @@ const run = async (request: NextRequest) => {
   return middleware(request);
 };
 
+describe("an unfinished signup asking for the feed lands on the feed, not the chooser", () => {
+  // Founder's flow, 19 Dec: signed-in unfinished signup goes to Jobs, limited view if unpaid, no chooser on arrival.
+  // The chooser was this rewrite, not a decision - so the unpaid branch leaves a feed destination alone and block 4b
+  // serves the limited feed. These cases are the pair that keeps the change from becoming a skipped gate: the feed is
+  // exempted, and everything else still gets the rewrite.
+  beforeEach(() => {
+    account.onboardingCompleted = false;
+    account.paidGate = "unpaid";
+  });
+
+  it("sends the reader to /jobs instead of /start when the destination is the feed", async () => {
+    const res = await run(withSession("/login?returnTo=%2Fjobs"));
+    const target = new URL(res.headers.get("location") || "");
+    expect(target.pathname).toBe("/jobs");
+    expect(target.search).toBe("");
+  });
+
+  it("keeps the rewrite for a job detail, which is not the feed", async () => {
+    const res = await run(withSession("/login?returnTo=%2Fjobs%3Fid%3Dabc"));
+    const location = decodeURIComponent(res.headers.get("location") || "");
+    expect(location).toContain("/start?next=");
+    expect(location).toContain("/jobs?id=abc");
+  });
+
+  it("keeps the rewrite for pricing", async () => {
+    const res = await run(withSession("/login?returnTo=%2Fpricing"));
+    const location = decodeURIComponent(res.headers.get("location") || "");
+    expect(location).toContain("/start?next=");
+    expect(location).toContain("/pricing");
+  });
+
+  it("still sends an unfinished PAID reader to onboarding, feed destination included", async () => {
+    account.paidGate = "paid";
+    const res = await run(withSession("/login?returnTo=%2Fjobs"));
+    const location = decodeURIComponent(res.headers.get("location") || "");
+    expect(location).toContain("/onboarding?next=");
+    expect(location).toContain("/jobs");
+  });
+});
+
 describe("/signup: a signed-in reader never sees the sheet", () => {
   it("answers a signed-in reader before the page renders, and sends them to the feed", async () => {
     const res = await run(withSession("/signup"));
@@ -145,10 +185,11 @@ describe("/signup: a signed-in reader never sees the sheet", () => {
   it("applies the same paid gate /login applies, rather than inventing a second rule", async () => {
     account.onboardingCompleted = false;
     account.paidGate = "unpaid";
-    const res = await run(withSession("/signup"));
+    // A destination that is NOT the feed: the gate must keep sending this reader to the chooser exactly as before.
+    const res = await run(withSession("/signup?next=%2Fsettings"));
     const location = decodeURIComponent(res.headers.get("location") || "");
     expect(location).toContain("/start?next=");
-    expect(location).toContain("next=/jobs");
+    expect(location).toContain("/settings");
   });
 
   it("cannot redirect a reader to /signup itself when the destination names it", async () => {
