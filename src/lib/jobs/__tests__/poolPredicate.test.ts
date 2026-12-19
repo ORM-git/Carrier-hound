@@ -160,10 +160,17 @@ const preferences = {
 } as any;
 
 let calls: Array<{ method: string; args: any[] }> = [];
+// ONE fake for the whole test, built on the first createClient() and reused after that (keeper, 19 Dec). The service
+// reaches for a client more than once - the pool read, then the session read on the feed path - and a factory that
+// built a fresh fake each time reassigned `calls` to the new, empty recorder while the query's clauses had been
+// recorded on the old one. The assertions then read an empty list and failed about the predicate, which was right all
+// along. A recorder that silently swaps itself is the same class of gap as a test that stays green under its own
+// mutation.
+let fake: ReturnType<typeof fakeSupabase> | null = null;
 
 vi.mock("@/lib/supabase/client", () => ({
   createClient: () => {
-    const fake = fakeSupabase([INDIA, USA]);
+    if (!fake) fake = fakeSupabase([INDIA, USA]);
     calls = fake.calls;
     return fake.client;
   },
@@ -172,6 +179,7 @@ vi.mock("@/lib/supabase/client", () => ({
 afterEach(() => {
   vi.clearAllMocks();
   calls = [];
+  fake = null;
 });
 
 const runPool = async (over: Record<string, unknown> = {}) => {
