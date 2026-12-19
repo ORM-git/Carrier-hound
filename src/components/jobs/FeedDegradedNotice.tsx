@@ -19,11 +19,20 @@ export default function FeedDegradedNotice({
   reason,
   windowDays,
   onRetry,
+  needsResume = false,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
   windowDays?: number | null;
   onRetry?: () => void;
+  /**
+   * The reader has no scorable resume (none uploaded, or an upload whose parse did not land).
+   * Owner walk, 19 Dec: on that page the ranking sentence and the cards contradicted each other -
+   * "This list could not be ranked in time" above "Upload your resume to get the score". Nothing on
+   * that page was rankable, so the ranking story is false for them; the card's sentence is the true
+   * one, and this line says the same thing instead of the other story. Recovery stays either way.
+   */
+  needsResume?: boolean;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -39,7 +48,9 @@ export default function FeedDegradedNotice({
     return (
       <div className="text-xs text-[#64748B] px-1 py-0.5 flex flex-wrap items-center gap-2" data-testid="feed-degraded-wider">
         <span data-testid="feed-degraded-deadline">
-          This list could not be ranked in time, so it shows recent jobs instead.
+          {needsResume
+            ? "This list shows recent jobs instead, and the match score needs your resume."
+            : "This list could not be ranked in time, so it shows recent jobs instead."}
         </span>
         {windowSpan}
         {onRetry && (

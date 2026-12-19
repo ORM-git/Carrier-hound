@@ -37,7 +37,40 @@ describe("a degraded feed answer that carries rows", () => {
   // ranked, scored rows, and those rows say so themselves with their own "Broader match" pill, so the page shows no
   // banner for them (pinned in the next test). This one is the shape the service still produces: reason
   // deadline-fallback, which never ranked anything and so cannot mark its rows.
+  /**
+   * Owner walk, 19 Dec: after a resume upload whose parse failed, the deadline-fallback page carried two stories -
+   * "This list could not be ranked in time" above cards that said "Upload your resume to get the score" - and a
+   * retry cleared the line while the cards kept theirs. A reader with no scorable resume was never rankable, so the
+   * ranking story is false for them and the card's sentence is the one that stands.
+   */
+  it("does not tell a reader with no scorable resume that the ranking timed out", async () => {
+    h.user = { id: "fx-nofree", email: "nofree@example.invalid" };
+    h.isPro = true;
+    // No candidate profile behind the resume: the state a failed parse leaves (unconfirmed/none).
+    h.candidateProfile = async () => null;
+    h.transport = async () => ({
+      ...page([fixtureJob(1), fixtureJob(2)], false, 2),
+      widerSet: true,
+      degradedReason: "deadline-fallback",
+    });
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0));
+    // One story, and it is the card's: the line above the list no longer claims a ranking timed out.
+    const line = await screen.findByTestId("feed-degraded-deadline");
+    expect(line.textContent).not.toMatch(/could not be ranked in time/i);
+    expect(line.textContent).toMatch(/match score needs your resume/i);
+    expect(document.body.textContent).not.toMatch(/could not be ranked in time/i);
+    expect(document.body.textContent).toMatch(/Upload your resume to get the score/i);
+    // Recovery is not what changes: the retry is still offered on that page.
+    expect(screen.getByTestId("feed-degraded-retry")).not.toBeNull();
+  });
+
   it("says why a deadline fallback could not be ranked, and still renders its rows", async () => {
+    // A reader whose resume can be scored: the ranking story is true for them (and is the only story they get,
+    // since their cards carry a number rather than the upload prompt).
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
     h.transport = async () => ({
       ...page([fixtureJob(1), fixtureJob(2)], false, 2),
       widerSet: true,
