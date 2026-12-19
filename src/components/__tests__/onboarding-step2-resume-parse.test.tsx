@@ -132,4 +132,28 @@ describe("describeResumeParse", () => {
     expect(describeResumeParse({ status: "unavailable", reason: "not_stored" })).toMatch(/couldn't save what we read/);
     expect(describeResumeParse(null)).toBeNull();
   });
+
+  it("says what was found, not that the parse failed, when the file reads but has no resume in it", () => {
+    // Measured 19 Dec 2026: a reader uploaded an application form and was told the parse had failed at a file we read
+    // perfectly. "We couldn't read details from this file" is the sentence for a file we could not read at all.
+    const said = describeResumeParse({ status: "failed", reason: "not_a_resume" })!;
+    expect(said).toMatch(/doesn't look like a resume/);
+    expect(said).not.toMatch(/couldn't read details/);
+    // A genuine resume the rules cannot read lands in the same state, so the sentence has to leave that reader a way
+    // forward rather than telling them their CV is not a CV.
+    expect(said).toMatch(/re-export it and upload it again/);
+  });
+
+  it("says the file's text could not be decoded when it is an encoding artifact", () => {
+    const said = describeResumeParse({ status: "failed", reason: "garbled_text" })!;
+    expect(said).toMatch(/not make words of it/);
+    expect(said).toMatch(/Re-export it as a PDF/);
+    expect(said).not.toMatch(/couldn't read details/);
+    expect(said).not.toMatch(/scanned image/);
+  });
+
+  it("keeps the scanned and the generic sentences apart from both", () => {
+    expect(describeResumeParse({ status: "failed", reason: "scanned_pdf" })).toMatch(/scanned image/);
+    expect(describeResumeParse({ status: "failed", reason: "parse_error" })).toMatch(/couldn't read details/);
+  });
 });
