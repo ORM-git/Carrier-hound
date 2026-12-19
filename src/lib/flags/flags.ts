@@ -164,6 +164,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended and /api/jobs/search relax one filter at a time when the strict pool runs short, in the ladder order (salary, date, work model, job type, level, location, category, country), and mark every widened row. OFF (explicit false) = the feed ends at the strict pool, as before." },
   { envVar: "CONTINUATION_POOL_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended builds a continuation pool when no cached ids exist." },
+  { envVar: "RECOMMENDED_PLAIN_POOL_HEDGE", rule: "strict_one", defaultEnabled: false, scope: "server",
+    description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
   { envVar: "RECOMMENDED_STAGE_MARKS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended adds per-stage Server-Timing marks to the degraded shape, and only to a caller that asks with `x-cm-timing: full`. Off, or without the header, the header is one coarse total." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
