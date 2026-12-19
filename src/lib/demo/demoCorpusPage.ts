@@ -53,15 +53,19 @@ export const DEMO_CORPUS_MAX_PAGES = 100;
  * The per-visitor limit on corpus pages, and why these numbers.
  *
  * This is now the only public path to the corpus, so it carries its own limit rather than borrowing the demo mint's:
- * 40 pages per 5 minutes per IP is 1,200 masked rows, an order of magnitude more than a reader scrolls and small
- * enough that a scraper's throughput is bounded by something other than its own patience. The rows it would collect
- * carry no company, no logo, no salary, no location, no description, no apply URL and no usable id (see
- * toMaskedCorpusCard), which is what makes a generous page count safe: what a scraper gets is a list of job titles.
+ * 200 pages per 5 minutes per IP is 6,000 masked rows. It was 40, and 40 was wrong in two ways the live walk showed
+ * (main, 19 Dec): 40 pages is about four presses at 30 rows a page, and a fresh load then 429s on the page's own
+ * automatic follow-up because the IP budget was already spent; and an office or campus shares one IP, so a handful of
+ * visitors could turn the demo off for everyone behind it. The cost argument that made 40 sensible was the loose
+ * category/title rung, and that rung is gone - every corpus page is now an indexable read. The bound on one walk is the
+ * per-session page cap, not this. The rows a scraper would collect carry no company, no logo, no salary, no location,
+ * no description, no apply URL and no usable id (see toMaskedCorpusCard), which is what makes a generous page count
+ * safe: what it gets is a list of job titles.
  *
  * The counter is shared (Supabase) when the RPC is available and in-process otherwise - the same honesty the demo's
  * existing used-session budget records: without the shared store this is a courtesy throttle per instance, not a guard.
  */
-export const DEMO_CORPUS_RATE_LIMIT = { maxRequests: 40, windowSeconds: 300 };
+export const DEMO_CORPUS_RATE_LIMIT = { maxRequests: 200, windowSeconds: 300 };
 
 /**
  * The columns a corpus page reads. `description` is here and never in the payload: the experience label is derived from

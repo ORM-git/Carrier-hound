@@ -4813,7 +4813,7 @@ function JobsPageInner() {
                           the next page belongs under the cards. It is a button as well as a sentinel for the same reason
                           the feed's is - a reader whose automatic continuation stops is never left at the bottom of the
                           list with nothing to press. Nothing here replaces a row that is already drawn. */}
-                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && (
+                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && !demoFeed.refused && (
                         <div className="pt-4 pb-2 text-center [overflow-anchor:none]" data-testid="demo-corpus-tail" aria-live="polite">
                           <div ref={demoCorpusSentinelRef} aria-hidden="true" data-testid="demo-corpus-sentinel" />
                           {demoFeed.loadingMore ? (
@@ -4830,6 +4830,15 @@ function JobsPageInner() {
                             </button>
                           )}
                         </div>
+                      )}
+                      {/* A refusal is not an end (main, 19 Dec, from the live walk): when the server says no, the rows
+                          stay, the tail goes, and the reader is told plainly that more needs an account - next to the
+                          sign-in line that is already there. No spinner left running, no button that does nothing, and
+                          no automatic retry: retrying into a rate limit is a loop. */}
+                      {demo && demoPhase === "tour" && demoFeed.refused && (
+                        <p className="pt-3 text-center text-xs text-[#475569]" data-testid="demo-corpus-refused">
+                          You have reached the end of what the demo shows. Sign in to keep browsing jobs.
+                        </p>
                       )}
                       {demo && !user && (
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">

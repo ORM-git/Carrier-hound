@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from "vitest";
 import {
   DEMO_CORPUS_MAX_PAGES,
   DEMO_CORPUS_PAGE_SIZE,
+  DEMO_CORPUS_RATE_LIMIT,
   _resetDemoCorpusPages,
   demoCorpusAnchorClause,
   demoCorpusJobId,
@@ -191,6 +192,14 @@ describe("the corpus score", () => {
 describe("the per-session page cap", () => {
   beforeEach(() => {
     _resetDemoCorpusPages();
+  });
+
+  it("pins the per-visitor limit at 200 pages per five minutes, with the session cap as the real bound", () => {
+    // 40 was the first number and it was wrong twice over: four presses at 30 rows a page, and an office or campus
+    // shares one IP, so a few visitors could turn the demo off for everyone behind them. The loose rung that made 40
+    // sensible is gone, so every page is an indexable read; what bounds one walk is the session cap, not this.
+    expect(DEMO_CORPUS_RATE_LIMIT).toEqual({ maxRequests: 200, windowSeconds: 300 });
+    expect(DEMO_CORPUS_MAX_PAGES).toBe(100);
   });
 
   it("allows a long walk and refuses the page after the cap", () => {
