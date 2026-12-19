@@ -31,6 +31,11 @@ const DIR = path.join(__dirname, "fixtures", "postgrest-source-visibility");
 const RECORDED = path.join(DIR, "recorded.json");
 const LIVE = process.env.POSTGREST_URL?.replace(/\/$/, "");
 const RECORD = Boolean(LIVE && process.env.RECORD === "1");
+// The recording below was made against a 1,000-row pool, and these exchanges are pinned byte for byte - including
+// `offset=0&limit=1000`. The route's default is 400 since 19 Dec 2026 (RECOMMENDED_POOL_ROWS), so the suite replays the
+// size it recorded rather than the fixture being re-keyed by hand: a key rewritten to limit=400 would claim the server
+// answered a request nobody sent. The default and the knob are pinned by poolRowsBound.test.ts.
+process.env.RECOMMENDED_POOL_ROWS = "1000";
 const SUPABASE_URL = "http://supabase.test";
 const SECRET = "0".repeat(48); // matches the local postgrest.conf: zero-entropy, local-only, not a real key
 
