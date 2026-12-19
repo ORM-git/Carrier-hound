@@ -68,11 +68,19 @@ describe("a response that carries rows renders its rows, degraded or not", () =>
     expect(res.isDegraded).toBe(true);
   });
 
-  it("search: 200 + degraded + rows renders the rows", async () => {
+  // Main, 19 Dec 2026: the rows render AND the state travels. The old assertion here was isDegraded === false, which
+  // is what made a rows-carrying degraded search answer render as an ordinary list - or, through the error flag, as
+  // "Couldn't load jobs" over rows we had in hand. Both are lies to the reader; the recommended path already carried
+  // the state and this path now does too.
+  it("search: 200 + degraded + rows renders the rows and carries the state", async () => {
     globalThis.fetch = vi.fn(async () => jsonResponse({ jobs: rows(10), totalCount: null, hasNextPage: false, degraded: "budget" })) as any;
     const res = await searchCall();
     expect(res.jobs).toHaveLength(10);
-    expect(res.isDegraded).toBe(false);
+    expect(res.isDegraded).toBe(true);
+    expect(res.degradedReason).toBe("budget");
+    // With rows in hand the answer is not a failed request: the page renders the list with the notice instead of the
+    // "Couldn't load jobs" block.
+    expect(res.error).toBeUndefined();
   });
 });
 

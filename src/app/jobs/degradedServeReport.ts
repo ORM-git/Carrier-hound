@@ -17,13 +17,16 @@ export function reportNonDeadlineDegradedAnswer(res: {
   if (!res.isDegraded || rows === 0) return;
   const reason = res.degradedReason ?? "unnamed";
   if (reason === "deadline-fallback") return;
-  // Owner, 17 Dec: a cached degraded pool is served back for up to a minute, so the event fired on every serve and
-  // reported a fresh pool timeout each time. The cached entry is keyed on the full URL with a 60 second TTL, and the
-  // 06:16:28 event carried pool=9ms strict=9ms total=152ms - the cost of a cache read, with the real overrun behind it
-  // up to a minute earlier on a different request. The route already publishes which serve this was, so the report says
-  // it rather than inferring it: pooldegradedcache is pushed only on the cached-degraded path, and poolcache carries
-  // hit|miss|off in its desc. Absence of pooldegradedcache is NOT "fresh" - an older header has neither mark - so an
-  // unmarked answer stays unknown rather than being called fresh.
+  // Owner, 17 Dec: a cached degraded pool used to be served back for up to a minute, so the event fired on every serve
+  // and reported a fresh pool timeout each time. The cached entry was keyed on the full URL with a 60 second TTL, and
+  // the 06:16:28 event carried pool=9ms strict=9ms total=152ms - the cost of a cache read, with the real overrun behind
+  // it up to a minute earlier on a different request. That entry is gone: the route no longer writes or reads a degraded
+  // edge entry, so a new degraded answer is a fresh read. This still parses the value, because an answer served from an
+  // entry written before that change can still be in flight, and because the mark is what tells the report not to fire
+  // again for an overrun that already happened on another request. The route publishes which serve this was, so the
+  // report says it rather than inferring it: poolcache carries hit|miss|off in its desc, and pooldegradedcache is still
+  // read for an answer that carries it. Absence of either mark is NOT "fresh" - an older header has neither mark - so
+  // an unmarked answer stays unknown rather than being called fresh.
   // Owner, 16 Dec: an event that says only "something was slow" cannot be acted on. The route already publishes the
   // phase durations, so the report carries the ones that answer the question - how much of the budget the pool read
   // took and how much the route spent - and says "?" for a mark the answer did not carry, so a missing mark is

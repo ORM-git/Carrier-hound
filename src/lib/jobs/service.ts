@@ -1197,8 +1197,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
-          // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
-          isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
+          // Main, 19 Dec 2026: the search path carries the state the recommended path carries, so a rows-carrying
+          // degraded answer renders its rows with the same notice instead of the "Couldn't load jobs" block. "No jobs"
+          // when there are jobs, and "couldn't load" when we did load something, are the same lie from opposite ends.
+          // Zero rows still fail closed: there is nothing to show, and the block is the honest answer for that.
+          isDegraded: Boolean(json.degraded),
+          ...(json.degraded
+            ? {
+                degradedReason: typeof json.degraded === "string" ? json.degraded : res.headers?.get?.("x-cm-degraded") || null,
+                serverTiming: res.headers?.get?.("server-timing") ?? null,
+                degradedSource: degradedSourceFromHeader(res.headers?.get?.("x-cm-degraded-source")),
+              }
+            : {}),
           // The statement-timeout ladder answers a 200 with the reader's filters narrowed to a posted_at window, and it
           // names the window in the body and the header. A page that does not say so is shorter than the corpus for a
           // reason the reader cannot see (route.ts:1923, x-cm-windowed).
@@ -1207,7 +1217,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
-          ...(json.degraded ? { error: "degraded" } : {}),
+          // The error state is for the zero-row answer only: with rows in hand the page has something to render, and
+          // an error flag there is what used to turn a loaded page into "Couldn't load jobs".
+          ...(json.degraded && (json.jobs || []).length === 0 ? { error: "degraded" } : {}),
         };
       } else if (res.ok) {
         // Two reads of the same 200 and neither body could be read. The search itself is not the thing that
