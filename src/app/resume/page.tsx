@@ -327,19 +327,20 @@ export default function ResumePage() {
           </div>
 
           {/* Owner walk, 19 Dec: this button said "Add Resume" and one row existed before and after - a reader who
-              pressed it expecting a second resume lost the first. The page stores one profile per account, and the
-              label now says what the press does instead of promising an addition it cannot make. */}
+              pressed it expecting a second resume lost the first. The page stores one profile per account, so the
+              label says what the press does. There is no "Add" case to branch to: this row only renders inside
+              `candidate &&`, so the false branch was a state the page cannot be in. */}
           <button
             type="button"
             data-testid="upload-resume-button"
-            title={candidate ? "Replaces your current primary resume" : undefined}
+            title="Replaces your current primary resume"
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[13px] font-semibold text-[#0F172A] transition shadow-2xs self-start sm:self-auto cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#93C5FD]"
           >
             <span className="w-4 h-4 rounded bg-[#EFF6FF] text-[#2563EB] flex items-center justify-center font-bold text-xs">
               +
             </span>
-            <span>{candidate ? "Replace resume" : "Add Resume"}</span>
+            <span>Replace resume</span>
           </button>
         </div>
 
@@ -711,7 +712,11 @@ export default function ResumePage() {
                 className="min-h-[44px] px-5 py-2 rounded-full bg-blue-600 text-white font-semibold disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2"
               >
                 {isParsing && <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" aria-hidden="true" />}
-                {isParsing ? "Uploading..." : "Upload resume"}
+                {/* Same rule as the pill in the candidate row, and the same reason: this page stores one resume per
+                    account. A reader who has a file saved but unconfirmed is replacing it, and the empty state already
+                    says so in its heading ("Your resume file is uploaded") - the control now agrees with it instead of
+                    inviting an upload that overwrites. */}
+                {isParsing ? "Uploading..." : storedResumeFile ? "Replace resume" : "Upload resume"}
               </button>
               <button type="button" onClick={() => router.push("/resume/manual")} disabled={isParsing} className="min-h-[44px] px-5 py-2 rounded-full border border-slate-300 font-semibold disabled:opacity-60">Fill manually</button>
             </div>
