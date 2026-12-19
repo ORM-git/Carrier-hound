@@ -101,6 +101,22 @@ type PoolIntent = {
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+/**
+ * Rows each pool arm FETCHES, which is the knob for the cost this route pays on the edge worker.
+ *
+ * Owner, 19 Dec 2026: a filtered reader's pool read was cut at the 1800ms budget while the database answered the same
+ * query in 131.9ms. The gap is the route, not the database - two arms fetching RECOMMENDED_POOL_SIZE (1000) rows each,
+ * merged and parsed on the edge worker to fill a 25-card page. 2,000 rows over the wire for 25 cards is the defect;
+ * this bounds what each arm asks for.
+ *
+ * A knob rather than a new fixed number because the number that works is a measurement, not an argument: the page must
+ * still fill, and the walker is the only place that can say whether 400 does. `RECOMMENDED_POOL_ROWS` raises it without
+ * another cut if a page comes back short, and the merge and the cache key follow this value so the pool is still one
+ * size everywhere it matters.
+ */
+const POOL_ROWS_DEFAULT = 400;
+const POOL_ROWS_MIN = 100;
+const POOL_ROWS_MAX = RECOMMENDED_POOL_SIZE;
 // The per-company cap the feed serves under (capJobsPerCompany's own default, named once), and how far a cursor page
 // may read on to fill itself after the cap has removed rows from the window it was given.
 const COMPANY_CAP_PER_PAGE = 3;
@@ -935,6 +951,13 @@ async function getHandler(
       return query.or(negated);
     };
 
+    // How many rows each pool arm asks for (see POOL_ROWS_DEFAULT). Clamped, so a bad env value cannot ask for more
+    // than the pool has ever been or fewer than a page can use.
+    const poolRowsRequested = (() => {
+      const raw = parseInt(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv) || String(POOL_ROWS_DEFAULT), 10);
+      const value = Number.isFinite(raw) && raw > 0 ? raw : POOL_ROWS_DEFAULT;
+      return Math.min(POOL_ROWS_MAX, Math.max(POOL_ROWS_MIN, value));
+    })();
     const buildPoolQuery = (tierAnswers: OnboardingAnswers, skipRelevance = false, withDescription = false, tail?: { cursor: { postedAt: string | null; id: string }; from: number; to: number; keyset?: boolean }, filters: typeof strictFilters = strictFilters, worldwideOnly = false, postedAfter?: string, countryArm?: "country" | "remote", intent?: PoolIntent, exceptionOnly = false, rung?: { excludeStrict?: StrictDimension; limit?: number }, eligibilitySubset = false) => {
     // Excluded skills are applied to the fetched pool in memory (below), never by swapping the base relation for
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
@@ -1220,8 +1243,8 @@ async function getHandler(
           : dbPaging
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
             : rung?.limit
-              ? Math.min(rung.limit, RECOMMENDED_POOL_SIZE) - 1
-              : RECOMMENDED_POOL_SIZE - 1
+              ? Math.min(rung.limit, poolRowsRequested) - 1
+              : poolRowsRequested - 1
       );
     };
 
@@ -1669,7 +1692,7 @@ async function getHandler(
       return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
-        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowsRequested), error: null };
       });
     };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
@@ -1709,7 +1732,7 @@ async function getHandler(
       // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
       // `skills` is part of the key because the exclusion needs that column: a pool read with it and one without are
       // different row shapes, and a cached row set that lacks skills cannot have the exclusion applied to it.
-      return `feedpool:v1:${targetTable}:${RECOMMENDED_POOL_SIZE}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
+      return `feedpool:v1:${targetTable}:${poolRowsRequested}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
         + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
         + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
@@ -1959,8 +1982,8 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          if (from >= RECOMMENDED_POOL_SIZE) {
-            // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
+          if (from >= poolRowsRequested) {
+            // The window starts at or past the ranked pool (the newest poolRowsRequested rows the filters match),
             // so this depth is not something a retry can reach: the same offset costs the same budget on every
             // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
             // something that might work next time"), so answer the end of the list instead - no degraded reason, no
