@@ -20,6 +20,7 @@ export default function FeedDegradedNotice({
   windowDays,
   onRetry,
   needsResume = false,
+  scored = false,
 }: {
   reason?: string | null;
   /** The last N days of postings, when the server narrowed this page to a posted_at window. */
@@ -33,6 +34,14 @@ export default function FeedDegradedNotice({
    * one, and this line says the same thing instead of the other story. Recovery stays either way.
    */
   needsResume?: boolean;
+  /**
+   * The rows on this page carry a score. Owner walk, 19 Dec: the deadline answer scores every row it serves, so
+   * "could not be ranked in time" was false while the cards printed 68/68/56. The other half of the sentence is still
+   * true and is the part the owner asked for on 14 Dec - the list is the newest rows corpus-wide, not the reader's
+   * ranked list, and the reader deserves to be told why the order is not theirs. So the claim that failed goes, and
+   * the disclosure stays.
+   */
+  scored?: boolean;
 }) {
   // Owner, 16 Dec, via main: the route already computes this and the page threw it away. A windowed page is the
   // reader's own filters over a shorter time range, so it says the range, with the number, instead of leaving a list
@@ -50,7 +59,9 @@ export default function FeedDegradedNotice({
         <span data-testid="feed-degraded-deadline">
           {needsResume
             ? "This list shows recent jobs instead, and the match score needs your resume."
-            : "This list could not be ranked in time, so it shows recent jobs instead."}
+            : scored
+              ? "This list shows the newest jobs rather than your ranked matches."
+              : "This list could not be ranked in time, so it shows recent jobs instead."}
         </span>
         {windowSpan}
         {onRetry && (

@@ -707,6 +707,7 @@ function JobsPageInner() {
   // range. It gets the same line above the list, because the reader needs to know why the list is shorter than the
   // corpus and why it ends where it does.
   const noticeWindowDays = feedWindowDays;
+
   // Which read the route named when it could not build the list. A failure that says "the jobs directory" for a
   // filter or preference read tells the reader the wrong story; the card names the read instead.
   const [feedFailureReason, setFeedFailureReason] = useState<FeedFailureReason | null>(null);
@@ -2947,6 +2948,17 @@ function JobsPageInner() {
   ]);
 
   const displayedJobs = filteredJobs;
+  /**
+   * Whether the deadline answer on this page arrived scored. Owner walk, 19 Dec: it did - 68/68/68/56/56/56/50 with
+   * nothing "Not scored yet" - and the line above the list still said the ranking had failed. The route's deadline
+   * row builder maps every row through sharedDisplayScore, so the ranking happened; what did not happen is the
+   * reader's own ranked order. The notice says that instead of claiming a failure that did not occur, and keeps the
+   * retry, which is the one thing that can still produce the reader's order.
+   */
+  const deadlineAnswerScored =
+    noticeReason === "deadline-fallback" &&
+    displayedJobs.length > 0 &&
+    displayedJobs.every((job) => typeof job.matchScore === "number");
   /* A salary floor is a comparison, and a row with no salary has nothing to compare: the card prints "Unlisted" in
      the salary slot (src/lib/jobs/jobFacts.ts) and the floor keeps it rather than hiding it (owner decision recorded
      in src/lib/salary/minFilter.ts: unknown is not too low, and 82.5% of active rows carry no salary at all).
@@ -4585,6 +4597,7 @@ function JobsPageInner() {
                           reason={noticeReason}
                           windowDays={noticeWindowDays}
                           needsResume={deadlineNeedsResume}
+                          scored={deadlineAnswerScored}
                           onRetry={() => {
                             setIsDegraded(false);
                             setLoadingJobs(true);
