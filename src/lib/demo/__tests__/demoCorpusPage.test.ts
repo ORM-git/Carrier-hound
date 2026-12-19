@@ -195,7 +195,7 @@ describe("the per-session page cap", () => {
     _resetDemoCorpusPages();
   });
 
-  it("allows a walk of ten pages and refuses the eleventh", () => {
+  it("allows a long walk and refuses the page after the cap", () => {
     for (let i = 1; i <= DEMO_CORPUS_MAX_PAGES; i += 1) {
       expect(takeDemoCorpusPage("session-a").allowed).toBe(true);
     }
@@ -208,6 +208,7 @@ describe("the per-session page cap", () => {
     const now = Date.now();
     for (let i = 0; i < DEMO_CORPUS_MAX_PAGES; i += 1) takeDemoCorpusPage("session-c", now);
     expect(takeDemoCorpusPage("session-c", now).allowed).toBe(false);
+    expect(DEMO_CORPUS_MAX_PAGES).toBe(100);
     // Fifteen minutes is the token's own lifetime, so a new token is a new walk.
     expect(takeDemoCorpusPage("session-c", now + 16 * 60 * 1000).allowed).toBe(true);
   });

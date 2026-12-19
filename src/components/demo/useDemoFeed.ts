@@ -39,6 +39,18 @@ export interface DemoFeed {
   topRow: LiveJob | null;
   /** Only "unavailable" means the funnel is dark; see DemoFeedStatus for what the other failures mean. */
   status: DemoFeedStatus;
+  /**
+   * Whether the server said there are more rows after the ones held (owner, 19 Dec: the demo's list must not end).
+   *
+   * The sample's own page answers `corpus: true`, so this is true from the first page of a tour. It goes false only
+   * when the server says so - a read that found nothing left, or a refusal that is not worth retrying - never because
+   * a page happened to be short.
+   */
+  hasMore: boolean;
+  /** True while the next page is in flight, so the list can say it is loading without replacing what it has. */
+  loadingMore: boolean;
+  /** Appends the next page. Safe to call while one is in flight (it does nothing) and from a scroll sentinel. */
+  loadMore: () => void;
   /** Retry after a refusal, for the category step's fallback path. */
   retry: () => void;
   /**
@@ -155,10 +167,64 @@ export function useDemoFeed(input: {
   const [status, setStatus] = useState<DemoFeedStatus>("idle");
   const [retryAfterSeconds, setRetryAfterSeconds] = useState<number | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   // The token outlives the phase change: the post-pricing read has to name the same ten the tour showed.
   const sessionRef = useRef<{ key: string; token: string; ids: string[] } | null>(null);
+  // The page position the server handed back, and a guard so a second request cannot start from a stale cursor.
+  const cursorRef = useRef<string | null>(null);
+  const loadingMoreRef = useRef(false);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
+  /**
+   * The next page, appended.
+   *
+   * Owner, 19 Dec: "List khatam nhi honi chyiye". The rows the tour already holds stay where they are and the new ones
+   * go under them - a page that replaced the list would jump the reader back to the top mid-scroll, which is the
+   * behaviour this is here to avoid. The cursor the server hands back is the position; the first corpus page carries
+   * none, which is what `corpus=1` asks for.
+   *
+   * A refusal ends the walk rather than the list: `hasMore` goes false and what is on screen stays. The one refusal
+   * that could be retried is the rate limit, and that is the server's own bound - it is reported to the caller, not
+   * swallowed into a spinner that never resolves.
+   */
+  const loadMore = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session || loadingMoreRef.current) return;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    (async () => {
+      const cursor = cursorRef.current;
+      const query = cursor ? `&cursor=${encodeURIComponent(cursor)}` : "&corpus=1";
+      const res = await fetch(`/api/jobs/demo?token=${encodeURIComponent(session.token)}${query}`, {
+        headers: { ...(await demoAuthHeaders()), accept: "application/json" },
+      });
+      if (!res.ok) {
+        setHasMore(false);
+        return;
+      }
+      const payload = await res.json().catch(() => null);
+      const next = readDemoRows(payload);
+      const record = asRecord(payload);
+      const nextCursor = typeof record?.nextCursor === "string" && record.nextCursor ? record.nextCursor : null;
+      cursorRef.current = nextCursor;
+      if (next.length) {
+        setRows((held) => {
+          // A row the list already shows is not shown twice: the cursor is a position, and a page that repeated one
+          // would be a duplicated card under a reader's thumb.
+          const seen = new Set(held.map((row) => row.id));
+          return [...held, ...next.filter((row) => !seen.has(row.id))];
+        });
+      }
+      setHasMore(record?.hasMore === true && Boolean(nextCursor));
+    })()
+      .catch(() => setHasMore(false))
+      .finally(() => {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      });
+  }, []);
 
   useEffect(() => {
     if (!enabled || phase === "category") {
@@ -174,6 +240,8 @@ export function useDemoFeed(input: {
       setStatus(next);
       setRows([]);
       setTopRow(null);
+      cursorRef.current = null;
+      setHasMore(false);
     };
 
     const fail = () => setStatusSafe("unavailable");
@@ -231,11 +299,15 @@ export function useDemoFeed(input: {
           return;
         }
         if (!res.ok) return fail();
-        const list = readDemoRows(await res.json().catch(() => null));
+        const payload = await res.json().catch(() => null);
+        const list = readDemoRows(payload);
         if (!list.length) return setStatusSafe("empty");
         if (cancelled) return;
         setRows(list);
         setTopRow(null);
+        // The sample's page says the list continues; the cursor is the first corpus page, which carries none.
+        cursorRef.current = null;
+        setHasMore(asRecord(payload)?.corpus === true);
         setStatus("ready");
         return;
       }
@@ -268,5 +340,5 @@ export function useDemoFeed(input: {
     };
   }, [enabled, category, phase, attempt, idsKey]);
 
-  return { rows, topRow, status, retry, retryAfterSeconds };
+  return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, loadMore };
 }

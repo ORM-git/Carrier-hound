@@ -1793,6 +1793,8 @@ function JobsPageInner() {
   const cardlessDecisionsRef = useRef(0);
   const seenAtDecisionRef = useRef(0);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  /** The demo's own tail sentinel: the tour's list asks for its next corpus page from here (owner, 19 Dec). */
+  const demoCorpusSentinelRef = useRef<HTMLDivElement | null>(null);
   const autoLoadArmedRef = useRef(true);
   // Bounded look-ahead (see refillTarget): the rendered page the reader has read into, the
   // last page the current request chain aims for, and ONE coalesced refill asked for while that
@@ -2616,6 +2618,30 @@ function JobsPageInner() {
   // is the rule: no single response can leave the reader with a list that has stopped growing and nothing to press.
   const tailCanAsk = Boolean(hasNextPage) || (!tailEndProven && Boolean(lastGoodCursorRef.current));
   const canLoadMore = activeTab === "recommended" && tailCanAsk;
+
+  /**
+   * The demo's list asks for its next page from its own tail.
+   *
+   * Owner, 19 Dec: "List khatam nhi honi chyiye". The tour's rows come from the demo read, not from the feed, so the
+   * feed's sentinel never fires for them - this is that sentinel for the demo's list. It asks while the server says
+   * there is more, appends, and leaves what is already on screen where it is: no spinner replaces rows and nothing
+   * scrolls the reader anywhere. The margin is the same one the feed's sentinel uses, so the next page is in flight
+   * before the reader reaches the end of what is drawn.
+   */
+  useEffect(() => {
+    if (!demo || demoPhase !== "tour") return;
+    if (!demoFeed.hasMore || demoFeed.loadingMore) return;
+    const el = demoCorpusSentinelRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) demoFeed.loadMore();
+      },
+      { rootMargin: "600px 0px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [demo, demoPhase, demoFeed.hasMore, demoFeed.loadingMore, demoFeed.rows.length]);
 
   // Keep the feed supplied while scrolling on every screen size. Cards the reader has seen drive the
   // bounded refill; the tail sentinel is the fallback when the reader outruns the network, and it still
@@ -4751,6 +4777,28 @@ function JobsPageInner() {
                           that it belongs under the cards whenever a guest is capped. It lived only inside the tour's last
                           step, so a guest who had taken the tour came back to the capped cards with no way forward on the
                           page itself. Same words and same destination as the tour's note, so the two cannot drift. */}
+                      {/* The demo's own tail (owner, 19 Dec): the tour's list keeps going, so the control that asks for
+                          the next page belongs under the cards. It is a button as well as a sentinel for the same reason
+                          the feed's is - a reader whose automatic continuation stops is never left at the bottom of the
+                          list with nothing to press. Nothing here replaces a row that is already drawn. */}
+                      {demo && demoPhase === "tour" && demoFeed.status === "ready" && demoFeed.hasMore && (
+                        <div className="pt-4 pb-2 text-center [overflow-anchor:none]" data-testid="demo-corpus-tail" aria-live="polite">
+                          <div ref={demoCorpusSentinelRef} aria-hidden="true" data-testid="demo-corpus-sentinel" />
+                          {demoFeed.loadingMore ? (
+                            <p className="text-xs text-[#475569] py-3" role="status">
+                              Loading more jobs...
+                            </p>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => demoFeed.loadMore()}
+                              className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition cursor-pointer min-h-[44px]"
+                            >
+                              Load more jobs
+                            </button>
+                          )}
+                        </div>
+                      )}
                       {demo && !user && (
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">
                           <button

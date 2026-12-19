@@ -1111,10 +1111,14 @@ describe("the guest corpus pages", () => {
     expect((await res.json()).error).toBe("invalid_cursor");
   });
 
-  it("stops one session at ten pages and lets a new session walk its own", async () => {
+  it("stops one session only after a hundred pages, and lets a new session walk its own", async () => {
     db.corpusMode = true;
     const session = await mintGuest();
-    for (let i = 0; i < 10; i += 1) {
+    // The per-visitor limit is out of the way for this case: it is the session cap under test, and 40 pages per five
+    // minutes would stop the walk first.
+    const { searchRateLimitStore } = await import("@/lib/api/sharedRateLimit");
+    for (let i = 0; i < 100; i += 1) {
+      searchRateLimitStore.clear();
       const res = await readCorpus(session.token);
       expect(res.status).toBe(200);
     }

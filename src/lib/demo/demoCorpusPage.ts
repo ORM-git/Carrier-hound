@@ -41,12 +41,13 @@ export const DEMO_CORPUS_PAGE_SIZE = 30;
 /**
  * How many corpus pages one session may read.
  *
- * The token lives fifteen minutes and a reader who is scrolling hard gets through a page every few seconds, so ten
- * pages is a generous reading of "the list does not end" and still bounds one session at 300 rows. It is per session,
- * not global: a new session starts its own count, which is what makes the cap a bound on a single walk rather than a
- * ceiling on the demo.
+ * A hundred pages is 3,000 rows, which no reader reaches in the token's fifteen minutes; the per-visitor rate limit
+ * below is the bound that actually bites (40 pages per five minutes). Ten pages was the first number here and it was
+ * wrong in the same way the three-row sample was: a wall at 300 rows is still a list that ends, which is the thing
+ * this cut exists to remove. It stays a cap rather than nothing so one runaway client cannot page forever on one
+ * session, and it stays per session so a new session starts its own count.
  */
-export const DEMO_CORPUS_MAX_PAGES = 10;
+export const DEMO_CORPUS_MAX_PAGES = 100;
 
 /**
  * The per-visitor limit on corpus pages, and why these numbers.
