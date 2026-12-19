@@ -68,9 +68,28 @@ describe("a saved salary floor is shown by the control that applies it", () => {
     h.prefs = { minSalary: 800000, salaryCurrency: "INR", countryCode: "IN" } as any;
     const seen: any[] = [];
     h.transport = async (opts: any) => { seen.push(opts); return page([fixtureJob(1)], false, 1); };
+
+    // Main, 19 Dec 2026: "the control never shows the saved floor at any point during the mount when the URL names
+    // 250000 - assert across the render sequence, not just the final state." Recorded for every label the control
+    // carries while the page mounts, because a floor that flashes and is replaced is still a floor the reader had no
+    // chance to see. (The discriminating case for the seeding rule itself is in the salaryFloorSeed unit test: the
+    // control does not render early enough for this sequence to catch the seeding decision on its own.)
+    const labels: string[] = [];
+    const record = () => {
+      const el = document.querySelector('[aria-label^="Min Salary filter:"]');
+      const label = el?.getAttribute("aria-label");
+      if (label && labels[labels.length - 1] !== label) labels.push(label);
+    };
+    const observer = new MutationObserver(record);
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-label"] });
+
     await mount("/jobs?salaryMin=250000");
+    record();
+    observer.disconnect();
 
     expect(String(seen[seen.length - 1]?.salaryMin)).toBe("250000");
     expect(screen.getByLabelText(/Min Salary filter:/).getAttribute("aria-label")).toMatch(/₹2.5L/);
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels.filter((l) => /₹8L/.test(l))).toEqual([]);
   });
 });

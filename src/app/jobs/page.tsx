@@ -114,6 +114,7 @@ import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } f
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
+import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
 import { visibleFeedKey } from "@/lib/jobs/feedVisibleKey";
 import { feedRequestIdentity } from "@/lib/jobs/feedRequestIdentity";
 import JobsProductTour from "@/components/jobs/JobsProductTour";
@@ -551,16 +552,17 @@ function JobsPageInner() {
      nor undo it, and the applied-filters row did not list it either. Seeded once from the saved value, only when the
      request did not name one; from then on it is the reader's own filter: shown in the control, listed with the others
      and sent by name. */
+  // The request as it arrived. Read once, at first render: by the time the preferences read answers, the URL-sync
+  // effect has already rewritten the URL without its parameters, so a guard that read window.location at seed time saw
+  // an empty request and seeded the saved floor over the reader's own.
+  const [requestSearch] = useState(() => (typeof window !== "undefined" ? window.location.search : ""));
   const salaryFloorSeededRef = useRef(false);
   useEffect(() => {
     if (salaryFloorSeededRef.current || !preferences) return;
     salaryFloorSeededRef.current = true;
-    const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-    const fromRequest = params?.get("salaryMin") ?? params?.get("minSalary") ?? params?.get("salary_min") ?? null;
-    if (fromRequest && Number(fromRequest) > 0) return;
-    const saved = Number(preferences.minSalary ?? 0);
-    if (Number.isFinite(saved) && saved > 0) setSelectedSalaryMin(String(saved));
-  }, [preferences]);
+    const seed = savedSalaryFloorSeed(requestSearch, preferences.minSalary);
+    if (seed) setSelectedSalaryMin(seed);
+  }, [preferences, requestSearch]);
 
   // Clear all/presets reset the session, not the account. Keep the empty sentinel when
   // there is no preference to restore. A direct chip removal still explicitly overrides it.
