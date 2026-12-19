@@ -5186,6 +5186,9 @@ function JobsPageInner() {
                 // funnel's own entry - the category chooser - instead of to /jobs, which skipped both the category and
                 // the demo and dropped them straight on the feed.
                 onClick={() => router.push(`/signup?next=${encodeURIComponent(demoEntryHref())}`)}
+                // The visible copy is the accessible name; the static audit's tag scanner cannot see through the
+                // template literal in onClick, so the name is stated here as well (audit-static-a11y, BUTTON-NO-NAME).
+                aria-label="Sign in for more jobs and your score"
                 data-testid="demo-tour-signin-note"
                 className="font-semibold text-blue-600 hover:text-blue-700 underline underline-offset-2 cursor-pointer"
               >
