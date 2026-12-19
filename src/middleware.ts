@@ -891,7 +891,7 @@ async function middlewareImpl(request: NextRequest) {
               });
               return response;
             }
-            const categoryStep = `/demo?${DEMO_PHASE_PARAM}=${DEMO_CATEGORY_PHASE}&next=${encodeURIComponent("/jobs")}`;
+            const categoryStep = `/demo?${DEMO_PHASE_PARAM}=${DEMO_CATEGORY_PHASE}&next=${encodeURIComponent(`${pathname}${search}`)}`;
             const toCategoryStep = NextResponse.redirect(new URL(categoryStep, request.url));
             for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
             return toCategoryStep;
