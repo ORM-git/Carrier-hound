@@ -1134,12 +1134,17 @@ export default function PricingOffer({
           return;
         }
         if (o && o.status === "expired") {
-          showOfferState(o.status);
-          // Lapsed without a payment. Same relay: "Anyone who has not paid with the offer stays eligible, and keeps
-          // getting the drawer on every pricing visit" - with the promo path only, because this reader has already
-          // had their one spin. An Apply arrival is no longer an exception (owner, 18 Dec): the drawer opens, and a
-          // checkout already on screen still keeps it behind the entry through openChoice's own guard.
-          announceEligible(false);
+          // Lapsed without a payment, which means no paid order: offerStatus reports "used" whenever the reader has
+          // one, so "expired" here can only be an unpaid lapse. The server reissues that row on the next issue call
+          // (issue_pricing_offer rewrites a lapsed row for a user with no paid order), so "expired" is NOT "you have
+          // had your spin" and the wheel must stay reachable - otherwise nothing ever calls the issue route and the
+          // reissue is unreachable from the page. Only a consumed offer hides the wheel, and that arrives as "used".
+          //
+          // So: no expired banner, no offerLocked, and the page is told the reader IS eligible so its own entry keeps
+          // rendering. The drawer opens with both choices, and the spin is what rewrites the row. An Apply arrival is
+          // no exception; a checkout already on screen still keeps the drawer behind the entry through openChoice's
+          // own guard.
+          announceEligible(true);
           autoOpenTimer = setTimeout(autoOpenChoice, CONFIG.autoOpenDelayMs);
           return;
         }
