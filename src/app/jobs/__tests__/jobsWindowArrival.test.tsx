@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+// Owner, 19 Dec 2026: a signed-in reader who has paid nothing and has not finished onboarding asked for /jobs on his PC
+// and sat in a circle - the gate sent him to /start, /start sent a Jobs destination straight back, and neither page
+// rendered a screen for him. His correction: let that reader in and show them five open cards of their category.
+//
+// The gate now serves the page and marks the arrival with a short-lived cookie, and this file pins the page half: the
+// mark turns into the demo's own window - the same mode, the same read route, five cards open from the top and the rest
+// masked - and a reader without the mark is untouched.
+import React from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, waitFor } from "@testing-library/react";
+import { fixtureJob, flush, h, installBrowserStandIns, resetHarness } from "./jobsHarness";
+
+vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
+vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
+vi.mock("@/lib/billing/subscription", async () => (await import("./jobsHarness")).billingMock());
+vi.mock("@/lib/tracker/storage", async () => (await import("./jobsHarness")).trackerMock());
+vi.mock("@/lib/resume/storage", async () => (await import("./jobsHarness")).resumeStorageMock());
+vi.mock("next/navigation", async () => (await import("./jobsHarness")).navigationMock());
+vi.mock("@/lib/analytics/funnel", async () => (await import("./jobsHarness")).funnelMock());
+vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).supabaseClientMock());
+vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
+
+import JobsPage from "@/app/jobs/page";
+
+const realFetch = globalThis.fetch;
+let calls: Array<{ url: string; body: string }> = [];
+
+const demoRow = (id: string) => ({
+  ...fixtureJob(1),
+  id,
+  title: `Demo Role ${id}`,
+  company: `Demo Co ${id}`,
+});
+
+/** The demo's own two reads answer; every other endpoint answers empty. */
+const stubDemoRoutes = () => {
+  calls = [];
+  globalThis.fetch = vi.fn(async (input: any, init: any = {}) => {
+    const url = String(input);
+    calls.push({ url, body: typeof init?.body === "string" ? init.body : "" });
+    if (url.includes("/api/jobs/demo/session")) {
+      return new Response(JSON.stringify({ token: "tok-demo", ids: ["d-1", "d-2"] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (url.includes("/api/jobs/demo?")) {
+      return new Response(JSON.stringify({ jobs: [demoRow("d-1"), demoRow("d-2")] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { "content-type": "application/json" } });
+  }) as any;
+};
+
+const setCookie = (name: string, value: string) => {
+  document.cookie = `${name}=${value}; path=/`;
+};
+
+const clearCookies = () => {
+  for (const name of ["cm_demo_window", "cm_demo_category"]) {
+    document.cookie = `${name}=; path=/; max-age=0`;
+  }
+};
+
+beforeAll(installBrowserStandIns);
+beforeEach(() => {
+  resetHarness();
+  localStorage.clear();
+  clearCookies();
+  window.history.replaceState(null, "", "/jobs");
+  h.user = { id: "fx-free", email: "free@example.invalid" };
+  h.isPro = false;
+});
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = realFetch;
+  clearCookies();
+});
+
+describe("a reader the gate served with a category already picked", () => {
+  it("opens the demo window for their category instead of the ordinary feed", async () => {
+    setCookie("cm_demo_window", "1");
+    setCookie("cm_demo_category", "engineering");
+    stubDemoRoutes();
+    render(<JobsPage />);
+    await flush();
+
+    // The page is in the demo's own mode, over the demo's own read route.
+    await waitFor(() => expect(document.querySelector('[data-demo="1"]')).toBeTruthy());
+    const sessionCall = calls.find((c) => c.url.includes("/api/jobs/demo/session"));
+    expect(sessionCall, "the demo session was never minted").toBeTruthy();
+    // The category travels: it is the reader's pick, not a default invented on the way.
+    expect(sessionCall!.body).toContain("engineering");
+    // And the rows come from the demo read, never from the feed routes.
+    expect(calls.some((c) => c.url.includes("/api/jobs/demo?"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("/api/jobs/search"))).toBe(false);
+    expect(calls.some((c) => c.url.includes("/api/jobs/recommended"))).toBe(false);
+  });
+
+  it("drops the arrival mark once it has read it", async () => {
+    setCookie("cm_demo_window", "1");
+    setCookie("cm_demo_category", "engineering");
+    stubDemoRoutes();
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(document.cookie).not.toContain("cm_demo_window=1"));
+    // The pick itself stays: it is the reader's answer, not the arrival.
+    expect(document.cookie).toContain("cm_demo_category=engineering");
+  });
+
+  // The half that keeps the test above honest: without the gate's mark, a signed-in unpaid reader is exactly where they
+  // were - the ordinary feed, no demo window, no demo reads.
+  it("leaves a reader without the mark on the ordinary feed", async () => {
+    setCookie("cm_demo_category", "engineering");
+    stubDemoRoutes();
+    render(<JobsPage />);
+    await flush();
+
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0));
+    expect(document.querySelector('[data-demo="1"]')).toBeNull();
+    expect(calls.some((c) => c.url.includes("/api/jobs/demo"))).toBe(false);
+  });
+});

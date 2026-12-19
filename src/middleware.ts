@@ -7,6 +7,8 @@ import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
 import {
+  DEMO_CATEGORY_PHASE,
+  DEMO_PHASE_PARAM,
   DEMO_REQUIRE_RESUME_PARAM,
   DEMO_REQUIRE_RESUME_VALUE,
   DEMO_ROUTE,
@@ -14,6 +16,11 @@ import {
   isDemoOnboardingTarget,
   isDemoOriginTarget,
 } from "@/lib/demo/demoFunnel";
+import {
+  DEMO_CATEGORY_COOKIE,
+  DEMO_WINDOW_COOKIE,
+  DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS,
+} from "@/lib/demo/demoCategoryCookie";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
 import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
@@ -863,10 +870,33 @@ async function middlewareImpl(request: NextRequest) {
           // hands an unpaid reader to pricing and keeps onboarding for the paid one. "unknown" keeps the
           // old destination, because a failed plan read is not evidence that the reader has not paid.
           const paidGate = await evaluatePaidGate(adminClient, userId);
-          const gateDestination =
-            paidGate === "unpaid"
-              ? `/start?next=${encodeURIComponent(getValidReturnUrl(`${pathname}${search}`))}`
-              : onboardingRedirectFor(`${pathname}${search}`);
+          // Owner, 19 Dec 2026: an unpaid reader who has not finished onboarding is not bounced any more. He asked for
+          // /jobs and was sent to /start, which sends a Jobs destination straight back here - a circle that never
+          // rendered a screen for him (measured 19 Dec, desktop: /jobs -> 307 /start?next=%2Fjobs -> /jobs). Onboarding
+          // is not the precondition for seeing five jobs; the category is.
+          //
+          // So the unpaid branch splits on the category cookie and nothing else: with one, the page is served and the
+          // marker below tells it to open the demo window; without one, the reader goes to the demo's own category step
+          // (the page at /demo in its "category" phase) carrying /jobs as where to continue. The paid branch, the
+          // completed branch, the "unknown" fall-through and the ONBOARDING_DONE_COOKIE write below are untouched.
+          if (paidGate === "unpaid") {
+            const pickedCategory = request.cookies.get(DEMO_CATEGORY_COOKIE)?.value;
+            if (pickedCategory) {
+              response.cookies.set(DEMO_WINDOW_COOKIE, "1", {
+                path: "/",
+                maxAge: DEMO_WINDOW_COOKIE_MAX_AGE_SECONDS,
+                sameSite: "lax",
+                httpOnly: false,
+                secure: true,
+              });
+              return response;
+            }
+            const categoryStep = `/demo?${DEMO_PHASE_PARAM}=${DEMO_CATEGORY_PHASE}&next=${encodeURIComponent("/jobs")}`;
+            const toCategoryStep = NextResponse.redirect(new URL(categoryStep, request.url));
+            for (const cookie of response.cookies.getAll()) toCategoryStep.cookies.set(cookie);
+            return toCategoryStep;
+          }
+          const gateDestination = onboardingRedirectFor(`${pathname}${search}`);
           const redirect = NextResponse.redirect(new URL(gateDestination, request.url));
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
           return redirect;
