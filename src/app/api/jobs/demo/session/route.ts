@@ -436,10 +436,11 @@ export async function POST(request: Request) {
     secret,
     scoreMode: "dummy",
     guest: true,
-    // Owner, 19 Dec: a guest sees the shape of the feed and none of its contents. Zero open cards masks every row the
-    // session names, while the rows themselves stay in the token so the three cards render blurred in place rather
-    // than the feed coming back empty.
-    openCards: 0,
+    // Owner, 19 Dec 2026, 12:11: "sab dikhaoo 3 cards sab dikhaoo demo ke time ... udhar b dikhaoo sara open logo
+    // bagera ke sath" - the three demo cards are fully open: company, logo, place, pay, job type and the dummy score.
+    // This was 0 (every row masked) until that message; the number is the guest's own card count, not the feed's
+    // OPEN_ROWS_PER_CATEGORY, because a guest gets three and a signed-in non-Pro reader gets five.
+    openCards: DEMO_GUEST_MAX_IDS,
   });
   return json({ token, ids });
 }
