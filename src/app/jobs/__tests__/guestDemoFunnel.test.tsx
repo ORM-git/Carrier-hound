@@ -312,6 +312,35 @@ describe("the controls around the tour", () => {
     expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
+  it("does not paint the empty state while the demo's own read is still in flight", { timeout: 25000 }, async () => {
+    // Owner walk, 19 Dec 2026 on cac71e89: the demo list showed "No positions currently found" before any card. The
+    // demo owns that slot - its own line when its read refuses or comes back empty, and nothing while it is loading.
+    let release: (value: unknown) => void = () => {};
+    const pending = new Promise((resolve) => { release = resolve; });
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : String(input?.input ?? input);
+      if (url.startsWith("/api/jobs/categories")) {
+        return jsonResponse({ categories: [{ id: "engineering", label: "Engineering", count: 4200 }] });
+      }
+      if (url.startsWith("/api/jobs/demo/session")) {
+        await pending;
+        return jsonResponse({ token: "demo-token", ids: TEN.map((job) => job.id) });
+      }
+      if (url.startsWith("/api/jobs/demo?")) return jsonResponse({ jobs: TEN });
+      return jsonResponse({}, false, 404);
+    }) as typeof fetch;
+
+    render(<JobsPage />);
+    await pickCategory();
+    await flush();
+    // The demo's read has not answered: no card, and no empty-state sentence doing the loading state's job.
+    expect(screen.queryByText(/No positions currently found/i)).toBeNull();
+
+    release(null);
+    await waitFor(() => expect(screen.getAllByText("Demo Role 1").length).toBeGreaterThan(0));
+    expect(screen.queryByText(/No positions currently found/i)).toBeNull();
+  });
+
   it("resolves to the one-open state when the restored document is shown again (Browser Back)", { timeout: 25000 }, async () => {
     // Owner walk, 19 Dec 2026 on cac71e89: Back from the payment screen came back to five open cards. A restored
     // document does not mount, so no effect runs; `pageshow` is how the browser announces it. jsdom cannot produce a

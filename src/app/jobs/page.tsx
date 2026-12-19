@@ -828,6 +828,16 @@ function JobsPageInner() {
   // /demo and a client-side arrival from /signup, /start or any in-app link have to enter demo mode the same way; the
   // capture above only ever protects the arrival's own params from the filter-sync rewrite.
   const demoPathname = usePathname();
+  /**
+   * Is this page the demo's, as far as the empty state is concerned?
+   *
+   * Owner walk, 19 Dec 2026 on cac71e89: /demo painted "No positions currently found" before any card. `demo` is set in
+   * an effect, so the first paint is not in demo mode yet and the feed's own (empty) list reached the empty state; the
+   * demo's rows replaced it a moment later. The address is known during the first render, so the address is what
+   * suppresses the sentence: on the demo the demo owns this slot - its own line when its read refuses or comes back
+   * empty, and nothing at all while it is still in flight. Every other page keeps the empty state exactly as it was.
+   */
+  const onDemoAddress = demo || isDemoRoute(demoPathname ?? (typeof window !== "undefined" ? window.location.pathname : null));
   // Owner, 18 Dec: search_performed. The debounced value and the count are the two facts a search has, and they only
   // exist together once a response has landed - which is why this keys on both instead of firing from the debounce (no
   // count yet) or from the three setTotalCount paths (three copies of one event). Once per query+sort+surface: the ref
@@ -4628,7 +4638,7 @@ function JobsPageInner() {
                         )}
                       </div>
                     </div>
-                  ) : displayedJobs.length === 0 && !(canLoadMore && (loadMoreError || autoLoadPaused)) ? (
+                  ) : displayedJobs.length === 0 && !onDemoAddress && !(canLoadMore && (loadMoreError || autoLoadPaused)) ? (
                     /* Zero rows says something in every state where nothing else does (17 Dec). The old suppression
                        covered every continuation, including one merely in flight - and the tail renders under cards,
                        so a column with no cards and a continuation running showed nothing at all: no sentence, no
