@@ -1922,6 +1922,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       // The strict pool hangs (60s), so the handler is still waiting when the deadline fires; the cheap read is the
       // next jobs query and it answers normally.
+      // The lock is on in production, so the five-open rule is tested with it on: the open rows keep their values and
+      // carry comp_masked false, and the masked shape carries the marker. Flag off, the payload is untouched by design.
+      process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
       const restore = await hangFirstJobsQueries(1);
       try {
         const res = await recommendedRoute(
@@ -1939,10 +1942,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // deadline used to come back isPro:false with every row unscored.
         expect(body.isPro).toBeUndefined();
         expect(body.entitlementUnknown).toBe(true);
+        // Owner, 19 Dec (via main): the five-open rule is the same on every path that builds a page, so a degraded
+        // page opens the same five rows the ranked path opens instead of masking the lot. With five rows on the page
+        // that is all of them, and the marker says so; what this answer must never do is decide the count itself.
+        expect(body.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(5);
         for (const job of body.jobs) {
-          expect(job.company).toBe("Verified Employer");
+          expect(job.comp_masked).toBe(false);
           expect(job.applyUrl).toBe("");
-          expect(job.salary).toBe("");
           expect(job.matchScore).toBeNull();
         }
       } finally {
@@ -2189,10 +2195,21 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(freeRes.headers.get("x-cm-degraded"), "masking must not invent a reason code").toBe("deadline-fallback");
         const freeBody = await freeRes.json();
         expect(freeBody.jobs.length).toBeGreaterThan(0);
-        for (const job of freeBody.jobs) {
-          expect(job.location, "a Free reader's deadline answer must not carry the city").toBe("");
-          expect(job.salary, "a Free reader's deadline answer must not carry the salary").toBe("");
-          expect(job.comp_masked, "and it must say so, the marker every other masked row carries").toBe(true);
+        // Owner, 19 Dec (via main): exactly five rows of the page are open for a Free reader on every path, so the
+        // deadline answer opens the first five and masks anything past them. What it may not do is open none, which is
+        // what it did live that day, or open all of them.
+        const openFree = freeBody.jobs.filter((job: any) => job.comp_masked === false);
+        const maskedFree = freeBody.jobs.filter((job: any) => job.comp_masked === true);
+        expect(openFree, "the fallback opens the five, not zero").toHaveLength(Math.min(5, freeBody.jobs.length));
+        expect(maskedFree).toHaveLength(freeBody.jobs.length - openFree.length);
+        for (const job of openFree) {
+          expect(job.location, "an open row keeps the city it was served with").toContain("San Francisco");
+          expect(job.salary.length, "an open row keeps the salary").toBeGreaterThan(0);
+        }
+        for (const job of maskedFree) {
+          expect(job.location).toBe("");
+          expect(job.salary).toBe("");
+          expect(job.comp_masked).toBe(true);
         }
 
         // The hang is per request: this request's first jobs read has to be the one that does not answer.

@@ -14,6 +14,25 @@
 export const OPEN_ROWS_PER_CATEGORY = 5;
 
 /**
+ * Which rows of a page are the reader's open rows.
+ *
+ * One rule, one place, for every path that can serve a Free reader a page: the first OPEN_ROWS_PER_CATEGORY rows of
+ * page one, in the order that page serves them. The ranked page and the deadline fallback both call this, so the two
+ * cannot drift - and the fallback cannot serve a page of cards with no open row at all. That happened live on 19 Dec:
+ * a signed-in Free reader whose feed took the deadline fallback saw every card masked, because that path had no
+ * open-row logic of its own. `compare` is the reader's order when the caller has one; without it the rows are used in
+ * the order they will be served.
+ */
+export function openRowIdsForPage<T extends { id: unknown }>(
+  rows: T[],
+  options: { enabled: boolean; page: number; compare?: (a: T, b: T) => number }
+): string[] {
+  if (!options.enabled || options.page !== 1) return [];
+  const ordered = options.compare ? [...rows].sort(options.compare) : [...rows];
+  return ordered.slice(0, OPEN_ROWS_PER_CATEGORY).map((row) => String(row.id));
+}
+
+/**
  * The open rows are the first rows a reader sees.
  *
  * Owner, 19 Dec 2026: "starting ka 5 blur nhi hona chyiye" - a statement about what is on screen, not about which ids
@@ -43,4 +62,30 @@ export function openRowsFirst<T extends { comp_masked?: boolean | null }>(rows: 
   // memo below from re-rendering a list that did not change.
   if (open.length === 0 || masked.length === 0) return rows;
   return [...open, ...masked];
+}
+
+/**
+ * The invariant, applied at the boundary of a feed page.
+ *
+ * For a signed-in Free reader exactly OPEN_ROWS_PER_CATEGORY rows of page one may be open and every other row must be
+ * masked - whatever the builder did, whatever a cache held, and whether or not a resume, preferences or a score
+ * exists. Pro is untouched (they see everything). A guest's page has no open row at all. `mask` re-masks one row in
+ * the caller's own shape, because only the caller knows which fields its cards read.
+ *
+ * This exists because the same rule was being decided in several builders and each one got it wrong differently in a
+ * single day: the deadline fallback opened none, and a page served after a resume opened all of them. One count, one
+ * place, applied last, so a builder cannot be wrong about it in either direction.
+ */
+export function enforceOpenRowCount<T extends { comp_masked?: boolean | null }>(
+  jobs: T[],
+  options: { paid: boolean; signedIn: boolean; page: number; mask: (job: T) => T }
+): T[] {
+  if (options.paid) return jobs;
+  const limit = options.signedIn && options.page === 1 ? OPEN_ROWS_PER_CATEGORY : 0;
+  let open = 0;
+  return jobs.map((job) => {
+    if (job.comp_masked !== false) return job;
+    if (open < limit) { open += 1; return job; }
+    return options.mask(job);
+  });
 }

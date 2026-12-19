@@ -1,0 +1,139 @@
+/**
+ * The deadline fallback serves the same page as the ranked path, so it opens the same rows.
+ *
+ * Owner rule, 19 Dec: signed in and not Pro, exactly five rows of page one are open per category and every other row
+ * is masked - with a resume, without one, with a score, without one. The count is the rule.
+ *
+ * Live that day, in one afternoon, three shapes were wrong in three directions: the ranked page opened five, the
+ * deadline fallback opened none (every card masked), and a page served after a resume opened all of them. These cases
+ * pin the fallback's count and fail on zero and on all.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const ROW_COUNT = 8;
+
+function jobRows(n = ROW_COUNT) {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `job-${i + 1}`,
+    title: `Engineer ${i + 1}`,
+    company: `Company ${i + 1}`,
+    company_id: `co_${i + 1}`,
+    category: "engineering",
+    remote: false,
+    remote_scope: "onsite",
+    job_type: "full-time",
+    location: `City ${i + 1}, India`,
+    country_code: "IN",
+    country: "IN",
+    salary_min: 100000 + i,
+    salary_max: 120000 + i,
+    currency: "INR",
+    salary_period: "year",
+    salary_text: "100k - 120k",
+    source_type: "direct",
+    source: "direct",
+    status: "active",
+    is_active: true,
+    posted_at: new Date().toISOString(),
+    created_at: new Date().toISOString(),
+  }));
+}
+
+function fakeClient(rows: any[]) {
+  const builder: any = {};
+  const read = () => Promise.resolve({ data: rows, count: rows.length, error: null });
+  for (const method of ["select", "eq", "in", "or", "order", "range", "limit", "is", "not", "gte", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
+    builder[method] = () => builder;
+  }
+  builder.maybeSingle = read;
+  builder.single = read;
+  builder.then = (onFulfilled: any, onRejected: any) => read().then(onFulfilled, onRejected);
+  builder.catch = () => builder;
+  return { from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
+}
+
+async function fallback(req: Request, resolved: any, rows = jobRows()) {
+  (globalThis as any).__mockSupabaseClient = fakeClient(rows);
+  const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
+  const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
+  const timing = recommendationTiming(null);
+  const res = await cheapDegradedResponse(
+    req,
+    timing,
+    900,
+    800,
+    undefined,
+    resolved,
+    { server: [], stage: [], on: false },
+    Date.now() + 3000,
+  );
+  return { res, body: await res.json() };
+}
+
+beforeEach(() => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+  process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
+});
+
+afterEach(() => {
+  delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.LOCK_LOCATION_SALARY_ENABLED;
+});
+
+const signedIn = (url = "http://localhost/api/jobs/recommended?page=1&pageSize=25") =>
+  new Request(url, { headers: { Authorization: "Bearer test-token" } });
+
+describe("the deadline fallback opens exactly five rows for a signed-in Free reader", () => {
+  it("opens the first five and masks the rest", async () => {
+    const { body } = await fallback(signedIn(), { isPro: false, userId: "u-1", answers: null });
+    expect(body.jobs).toHaveLength(ROW_COUNT);
+    const open = body.jobs.filter((j: any) => j.comp_masked === false);
+    const masked = body.jobs.filter((j: any) => j.comp_masked === true);
+    // Exactly five: this fails on zero and on all.
+    expect(open).toHaveLength(5);
+    expect(masked).toHaveLength(ROW_COUNT - 5);
+    // The open rows are the first five as served, and they keep the employer, the place and the pay.
+    expect(open.map((j: any) => j.id)).toEqual(["job-1", "job-2", "job-3", "job-4", "job-5"]);
+    expect(open[0].company).toBe("Company 1");
+    expect(open[0].location).toBe("City 1, India");
+    expect(open[0].salary).toContain("1,00,000");
+    // The masked rows carry none of it.
+    expect(masked[0].company).toBe("Verified Employer");
+    expect(masked[0].location).toBe("");
+    expect(masked[0].salary).toBe("");
+  });
+
+  it("keeps the count at five when a resume is present", async () => {
+    const answers = {
+      resumeProfile: {
+        skills: ["JavaScript", "TypeScript"],
+        yearsOfExperience: 1.5,
+        preferredRoles: ["Engineer"],
+        jobTitles: ["Engineer"],
+        seniority: null,
+      },
+    };
+    const { body } = await fallback(signedIn(), { isPro: false, userId: "u-1", answers });
+    expect(body.jobs.filter((j: any) => j.comp_masked === false)).toHaveLength(5);
+    expect(body.jobs.filter((j: any) => j.comp_masked === true)).toHaveLength(ROW_COUNT - 5);
+  });
+
+  it("opens nothing for a guest", async () => {
+    const { body } = await fallback(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"), { isPro: null });
+    expect(body.jobs.filter((j: any) => j.comp_masked === false)).toHaveLength(0);
+    expect(body.jobs.filter((j: any) => j.comp_masked === true)).toHaveLength(ROW_COUNT);
+  });
+
+  it("opens everything for a Pro reader", async () => {
+    const { body } = await fallback(signedIn(), { isPro: true, userId: "u-1", answers: null });
+    expect(body.jobs.filter((j: any) => j.comp_masked === false)).toHaveLength(ROW_COUNT);
+  });
+
+  it("opens five, not more, when the page carries fewer rows than the cap", async () => {
+    const { body } = await fallback(signedIn(), { isPro: false, userId: "u-1", answers: null }, jobRows(3));
+    expect(body.jobs.filter((j: any) => j.comp_masked === false)).toHaveLength(3);
+  });
+});
