@@ -106,6 +106,13 @@ type PoolIntent = {
 export const runtime = "edge";
 
 const RECOMMENDED_POOL_SIZE = 1000;
+// How long a HEALTHY pool stays cached. 45s meant any quiet minute was a cold read: measured on 86bb87f92dd6, a read
+// wrote the entry and a read 50 seconds later missed it, while a read 1 second later hit it in 5-9ms. The ads shape
+// straddles the 1800ms strict cap, so most of its reads that miss the cap store nothing and the next reader pays the
+// whole cold path again. Five minutes turns "cold on every read after a quiet minute" into "cold once every five".
+// The cost is freshness: a healthy pool can be up to five minutes old, so a job posted inside that window does not
+// appear on this shape until the entry expires. A degraded answer is still never stored.
+const POOL_CACHE_TTL_SECONDS = 300;
 // The per-company cap the feed serves under (capJobsPerCompany's own default, named once), and how far a cursor page
 // may read on to fill itself after the cap has removed rows from the window it was given.
 const COMPANY_CAP_PER_PAGE = 3;
@@ -1799,7 +1806,7 @@ async function getHandler(
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
     if (!abandoned.value && poolCacheName && poolCacheState === "miss" && poolOutcome.kind === "ok" && !poolOutcome.result?.error
       && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
-      await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, 45);
+      await writeEdgePayload(edgeCacheKey(req.url, poolCacheName), poolOutcome.result.data, POOL_CACHE_TTL_SECONDS);
     }
     // Owner, 16 Dec: a row that carries stored scoring inputs is scored from them and never from its text; a row that
     // does not is scored from its text exactly as today. That fallback is PER ROW on purpose - the backfill is running

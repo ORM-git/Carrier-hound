@@ -5620,6 +5620,17 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     }
   });
 
+  it("a healthy pool is stored for five minutes, not forty-five seconds", async () => {
+    // The TTL is the whole of this change: 45 seconds meant any quiet minute was a cold read on a shape that straddles
+    // the strict cap, and a read that misses the cap stores nothing at all. Pinned as a literal because the number is
+    // the decision - a future edit that moves it should have to change this line and say why.
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
+    expect(res.status).toBe(200);
+    const key = [...store.keys()].find((k) => decodeURIComponent(k).includes("feedpool"));
+    if (!key) throw new Error(`no feedpool entry was written; writes: ${JSON.stringify(puts)}`);
+    expect(store.get(key)!.headers.get("Cache-Control")).toContain("max-age=300");
+  });
+
   it("a hit serves the same rows in the same order as a miss, without running the pool query", async () => {
     const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", TOKEN));
     const firstBody = await first.json();
