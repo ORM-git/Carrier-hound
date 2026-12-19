@@ -439,10 +439,31 @@ export function extractLocationAndHeadline(lines: string[]): { location: string 
     const place = placeName(line);
     if (!place) continue;
     const prev = i > 0 ? lines[i - 1] : "";
-    const headline = prev && looksLikeTitleLine(prev) ? cleanField(prev, PROFILE_LIMITS.titleChars) : null;
+    const headline = prev && isHeadlineCandidate(prev) ? cleanField(prev, PROFILE_LIMITS.titleChars) : null;
     return { location: place, headline };
   }
   return { location: null, headline: null };
+}
+
+/**
+ * The line above the location is a headline only when it names a role.
+ *
+ * Measured profile, 19 Dec 2026: preferredRoles came back as ["Bhubaneswar"] with no job titles. The header block
+ * was a bare city line above the country line. The city was not in the registry, so the scan fell through to the
+ * country, and the line above it - the city itself - was taken as the headline and split into a preferred role. A
+ * place in someone's roles steers their whole feed to jobs they cannot take, so the candidate has to look like a role:
+ *  - a place is never a headline, whatever the registry knows about it;
+ *  - a one-word candidate has to carry a role word ("Manager", "Engineer"), because a bare title-cased word is far
+ *    more often the next line of the address block than a job title. Multi-word candidates are unchanged.
+ */
+function isHeadlineCandidate(line: string): boolean {
+  if (!looksLikeTitleLine(line)) return false;
+  if (placeName(line)) return false;
+  // A contact line sits in the same header block and passes every shape test above: "CONTACT NO: 0917 123 4567" is
+  // five words, starts with a capital and ends in a digit. A label or a phone-length digit run is not a role.
+  if (/^\s*(?:contact|phone|mobile|tel|telephone|email|e-mail|address|whatsapp)\b/i.test(line)) return false;
+  if (/\d{6,}/.test(line)) return false;
+  return line.trim().split(/\s+/).length >= 2 || ROLE_WORDS.test(line);
 }
 
 const DEGREE = /\b(bachelor|master|b\.?\s?tech|m\.?\s?tech|b\.?e\b|m\.?e\b|b\.?sc|m\.?sc|b\.?s\b|m\.?s\b|b\.?a\b|m\.?a\b|bca|mca|mba|bba|ph\.?d|doctorate|diploma|associate'?s? degree|high school|class xii|hsc|ssc)/i;

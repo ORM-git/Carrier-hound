@@ -528,3 +528,32 @@ describe("location is a place, not a title-cased comma pair (checklist row 34)",
     expect(stored?.location).toBeNull();
   });
 });
+
+describe("a place line is not a headline (measured profile, 19 Dec 2026)", () => {
+  // A stored profile came back with preferredRoles ["Bhubaneswar"], jobTitles [], seniority null, from a resume that
+  // parsed. The header block was a bare city line above the country line. The city is not in the registry, so the
+  // location scan fell through to the country and took the line above it - the city - as the headline, which
+  // rolesFromHeadline then split into a preferred role. A place in someone's roles steers the whole feed.
+  const addressBlock = (place: string) =>
+    ["MARK ALLEN CARDOS", "CONTACT NO: 0917 123 4567", place, "India", "Skills", "Communication"].join("\n");
+
+  it("does not turn the city above the country line into a preferred role", () => {
+    expect(parseResumeProfileRules(addressBlock("Bhubaneswar"), NOW).preferredRoles).toEqual([]);
+  });
+
+  it("does not turn a known city above the country line into a preferred role either", () => {
+    // The registry hit is not what makes it a place: any city line in that position is part of the address block.
+    const p = parseResumeProfileRules(addressBlock("Bangalore"), NOW);
+    expect(p.preferredRoles).toEqual([]);
+  });
+
+  it("keeps a one-word role as a headline", () => {
+    const text = ["Priya Sharma", "Manager", "Bangalore, India", "Skills", "SQL"].join("\n");
+    expect(parseResumeProfileRules(text, NOW).preferredRoles).toContain("Manager");
+  });
+
+  it("keeps a multi-word headline", () => {
+    const text = ["Priya Sharma", "Senior Data Analyst", "Bangalore, India", "Skills", "SQL"].join("\n");
+    expect(parseResumeProfileRules(text, NOW).preferredRoles).toContain("Senior Data Analyst");
+  });
+});
