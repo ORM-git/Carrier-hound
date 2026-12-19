@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { mintDemoSession, verifyDemoSession, DEMO_SESSION_TTL_SECONDS } from "../demoSession";
+import { DEMO_GUEST_MAX_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession, verifyDemoSession, DEMO_SESSION_TTL_SECONDS } from "../demoSession";
 
 const SECRET = "service-role-key-for-tests";
 const IDS = Array.from({ length: 10 }, (_, i) => `job-${i + 1}`);
 
 describe("the demo session token", () => {
+  it("pins the guest demo's weight at three, and the session ceiling above it at ten", () => {
+    // Owner, 19 Dec: a guest gets three blurred cards, not the tour's ten. The ceiling stays ten because it also sizes
+    // the signed-in tour's pool, which this change must not touch.
+    expect(DEMO_GUEST_MAX_IDS).toBe(3);
+    expect(DEMO_SESSION_MAX_IDS).toBe(10);
+  });
+
   it("round-trips the ten ids and the category", async () => {
     const token = await mintDemoSession({ ids: IDS, category: "engineering", secret: SECRET });
     const read = await verifyDemoSession(token, { secret: SECRET });
