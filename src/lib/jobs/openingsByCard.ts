@@ -23,6 +23,10 @@ export interface ListableJob {
 export interface OpeningSummary<T = ListableJob> {
   /** The row whose card this is: the first of the group in feed order. */
   cardId: string;
+  /** The group's first row whose comp_masked is false, when it has one. The card shows this row's identity. */
+  openRow?: T;
+  /** The group's newest posting, by postedAt (then date). The card keeps its date, whatever row it shows. */
+  newestRow?: T;
   /** How many open requisitions the card stands for. Always >= 1. */
   count: number;
   /** Every distinct location across the group, in first-seen order. */
@@ -69,7 +73,9 @@ export function cardKey(job: ListableJob): string {
  * One summary per card, keyed by the id of the group's first row in feed order, so the card sits exactly
  * where its first row ranked. Rows are never removed: the caller still renders every row it was given.
  */
-export function openingsByCard<T extends ListableJob>(rows: T[]): Map<string, OpeningSummary<T>> {
+export function openingsByCard<T extends ListableJob & { comp_masked?: boolean | null; postedAt?: string | null; date?: string | null }>(
+  rows: T[]
+): Map<string, OpeningSummary<T>> {
   const groups = new Map<string, T[]>();
   for (const row of rows) {
     const key = cardKey(row);
@@ -79,6 +85,11 @@ export function openingsByCard<T extends ListableJob>(rows: T[]): Map<string, Op
   }
 
   const out = new Map<string, OpeningSummary<T>>();
+  const postedMs = (row: T): number => {
+    const raw = row.postedAt || row.date || null;
+    const ms = raw ? Date.parse(String(raw)) : Number.NaN;
+    return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+  };
   for (const bucket of groups.values()) {
     const first = bucket[0];
     const locations: string[] = [];
@@ -87,7 +98,73 @@ export function openingsByCard<T extends ListableJob>(rows: T[]): Map<string, Op
         if (!locations.some((seen) => norm(seen) === norm(place))) locations.push(place);
       }
     }
-    out.set(first.id, { cardId: first.id, count: bucket.length, locations, rows: bucket });
+    // The card keeps the group's position (its first row) and the group's newest posting, and shows the identity of
+    // the group's first OPEN row when it has one (owner, 19 Dec, via main). Without this the fold rendered the group's
+    // first row whatever state it was in, so a group whose first row was masked and whose second row the server had
+    // opened rendered a masked card and the opened row never reached the screen - measured live: the server opened
+    // five, the page drew four.
+    const openRow = bucket.find((member) => member.comp_masked === false);
+    let newestRow = bucket[0];
+    for (const member of bucket) if (postedMs(member) > postedMs(newestRow)) newestRow = member;
+    out.set(first.id, { cardId: first.id, count: bucket.length, locations, rows: bucket, openRow, newestRow });
   }
   return out;
+}
+
+/**
+ * The rows a card view renders, one per card.
+ *
+ * Same fold as openingsByCard, plus the merge that makes an opened row survive it: the card keeps its group's position
+ * and its group's newest posted date, and carries the open row's identity, place and pay when the group has an open
+ * row. A group whose first row is masked and whose second row is open therefore renders ONE card, and that card is
+ * open. Rows the fold does not represent are still not rendered - one card per role is unchanged.
+ *
+ * Deliberately not copied from the open row: applyUrl and description. A Free reader's open card leads to pricing, not
+ * to the posting.
+ */
+export function listedCardRows<T extends ListableJob & {
+  comp_masked?: boolean | null;
+  postedAt?: string | null;
+  date?: string | null;
+  companyId?: string | null;
+  company_id?: string | null;
+  companyDomain?: string | null;
+  companyLogoUrl?: string | null;
+  logoUrl?: string | null;
+  logo_url?: string | null;
+  location?: string | null;
+  salary?: string | null;
+  salary_display?: string | null;
+  salary_original?: string | null;
+}>(rows: T[]): { jobs: T[]; openings: Map<string, OpeningSummary<T>> } {
+  const openings = openingsByCard(rows);
+  const jobs: T[] = [];
+  for (const row of rows) {
+    const summary = openings.get(row.id);
+    if (!summary) continue;
+    const openRow = summary.openRow;
+    if (!openRow || openRow.id === row.id) {
+      jobs.push(row);
+      continue;
+    }
+    jobs.push({
+      ...row,
+      company: openRow.company,
+      companyGroupId: openRow.companyGroupId,
+      companyId: openRow.companyId,
+      company_id: openRow.company_id,
+      companyDomain: openRow.companyDomain,
+      companyLogoUrl: openRow.companyLogoUrl,
+      logoUrl: openRow.logoUrl,
+      logo_url: openRow.logo_url,
+      location: openRow.location,
+      salary: openRow.salary,
+      salary_display: openRow.salary_display,
+      salary_original: openRow.salary_original,
+      comp_masked: false,
+      date: summary.newestRow?.date ?? row.date,
+      postedAt: summary.newestRow?.postedAt ?? row.postedAt,
+    });
+  }
+  return { jobs, openings };
 }
