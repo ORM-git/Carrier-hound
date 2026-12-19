@@ -17,6 +17,10 @@ import {
   heartbeatRetryBudget,
   resetHeartbeatRetryBudget,
   lockRetry,
+  retryDelayFor,
+  evaluateWriteErrorBudget,
+  recordIngestRun,
+  __setIngestRunsCapabilityForTests,
   rowsInSourceForBudget,
   writeErrorBudget,
   shouldFailShard,
@@ -452,6 +456,16 @@ async function main() {
     { lockDeadErr, touches: lockDead.log.batchedTouches.length, lockDeadStats });
   lockRetry.delayMs = lockSaved;
 
+  // The wait is the behaviour: the suite zeroes lockRetry.delayMs to run fast, so without this check deleting the
+  // wait leaves everything green. A lock timeout means another writer held the row for the role's whole 5s window.
+  check('the lock wait outlasts the 5s lock window, and a statement timeout keeps the cheap ladder',
+    lockRetry.delayMs >= 5000
+      && retryDelayFor({ code: '55P03' }, 0, 500) === lockRetry.delayMs
+      && retryDelayFor({ code: '55P03' }, 1, 500) === lockRetry.delayMs
+      && retryDelayFor({ code: '57014' }, 0, 500) === 500
+      && retryDelayFor({ code: '57014' }, 1, 500) === 1000,
+    { lockDelay: lockRetry.delayMs, lock: retryDelayFor({ code: '55P03' }, 0, 500), statement: retryDelayFor({ code: '57014' }, 1, 500) });
+
   const capped = fakeClient(rows, { touchFails: Infinity, failCode: '57014' });
   const cappedStats = stats();
   heartbeatRetryBudget.remaining = 0;
@@ -536,11 +550,12 @@ async function main() {
   // the unchanged rows: this section asserts both sides, so a regression in either direction is red.
   // The budget is judged on failed STATEMENTS, not on the rows a failed statement carried. One contended 50-id
   // heartbeat chunk is one failure; charging its fifty rows read a lock race as fifty bad rows and failed the shard.
+  //
+  // This calls the same function the ingest loop calls. It used to reimplement the comparison here, which meant a test
+  // could stay green while the production line changed underneath it - the defect this section exists to catch.
   const budgetVerdict = (s: { inserted: number; updated: number; skipped: number; failed: number; failedStatements?: number; failedUnchanged?: number; unchanged?: number }) => {
-    const rows = rowsInSourceForBudget(s);
-    const budget = writeErrorBudget(rows);
-    const statements = s.failedStatements ?? s.failed;
-    return { rows, budget, statements, exceeded: statements > budget };
+    const verdict = evaluateWriteErrorBudget(s);
+    return { rows: verdict.rowsInSource, budget: verdict.budget, statements: verdict.failedStatements, exceeded: verdict.exceeded };
   };
 
   resetHeartbeatRetryBudget();
@@ -586,6 +601,59 @@ async function main() {
         summary: { writeErrorBudgetExceeded: true },
       }) === false,
     { persistentStats, persistentVerdict });
+
+  // ---- 10c. The record agrees with the exit code ------------------------------------------------
+  // recordIngestRun was never called by a test, so the status rule was unpinned: a run that crossed its budget but
+  // inserted something first recorded "warning" with an empty error while shouldFailShard() was true and the process
+  // exited 1. This drives the real function with a client that captures the row it would write.
+  const runClient = () => {
+    const captured: { inserted?: any; updated?: any } = {};
+    const chain: any = {};
+    const pass = () => chain;
+    Object.assign(chain, {
+      select: pass, order: pass, limit: pass, eq: pass, lt: pass, gte: pass, lte: pass, in: pass, is: pass,
+      insert: async (rows: any[]) => { captured.inserted = rows[0]; return { error: null }; },
+      update: (row: any) => { captured.updated = row; return chain; },
+      then: (resolve: (v: any) => any) => resolve({ data: [], error: null }),
+    });
+    return { client: { from: () => chain } as any, captured };
+  };
+  const runSummary = (overrides: Record<string, unknown>) => ({
+    startedAt: '2026-12-19T00:00:00.000Z',
+    completedAt: '2026-12-19T00:01:00.000Z',
+    durationSeconds: 60,
+    dryRun: false,
+    totalFetched: 0,
+    totalInserted: 0,
+    totalUpdated: 0,
+    totalSkipped: 0,
+    totalFailed: 0,
+    sources: [{ sourceId: 'greenhouse:acme', sourceName: 'Acme', type: 'greenhouse', fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 }],
+    ...overrides,
+  } as any);
+
+  __setIngestRunsCapabilityForTests(true);
+  const crossed = runClient();
+  const crossedWritten = await recordIngestRun(crossed.client, runSummary({ totalInserted: 5, totalFailed: 50, writeErrorBudgetExceeded: true }), {
+    isDryRun: false, isShardedRun: false, isScheduledRun: false,
+  });
+  check('a run that crossed its budget records failed, even though it inserted rows first',
+    crossedWritten === true && crossed.captured.inserted?.status === 'failed',
+    { crossedWritten, status: crossed.captured.inserted?.status, error: crossed.captured.inserted?.error });
+
+  const toleratedRun = runClient();
+  await recordIngestRun(toleratedRun.client, runSummary({ totalInserted: 5, totalFailed: 1, writeErrorBudgetExceeded: false }), {
+    isDryRun: false, isShardedRun: false, isScheduledRun: false,
+  });
+  check('a failed write inside the budget still records warning, not failed',
+    toleratedRun.captured.inserted?.status === 'warning', { status: toleratedRun.captured.inserted?.status });
+
+  const cleanRun = runClient();
+  await recordIngestRun(cleanRun.client, runSummary({ totalInserted: 5 }), {
+    isDryRun: false, isShardedRun: false, isScheduledRun: false,
+  });
+  check('a clean run records success', cleanRun.captured.inserted?.status === 'success', { status: cleanRun.captured.inserted?.status });
+  __setIngestRunsCapabilityForTests(false);
 
   // ---- 11. A body that was paid for and dropped is its own number -------------------------------
   // The detail pass fetches one body per posting for some adapters, and the body only exists on the row it was

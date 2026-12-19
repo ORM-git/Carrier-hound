@@ -1504,6 +1504,36 @@ export function shouldFailShard(summary: Pick<IngestionRunSummary, 'totalFailed'
   return summary.writeErrorBudgetExceeded === true;
 }
 
+/** What the per-source budget says about one source, in the numbers it was decided on. */
+export interface WriteErrorBudgetVerdict {
+  rowsInSource: number;
+  budget: number;
+  failedStatements: number;
+  failedRows: number;
+  exceeded: boolean;
+}
+
+/**
+ * The per-source budget decision, in one place.
+ *
+ * Judged on failed statements, not on the rows a failed statement carried: one contended 50-id heartbeat chunk is
+ * one failure, and charging its fifty rows is what turned a lock race into a failed shard. It lives here rather than
+ * inline in the loop so a test calls the same function the shard calls; a test that reimplements the comparison can
+ * stay green while the production line changes underneath it.
+ */
+export function evaluateWriteErrorBudget(
+  stats: Pick<SourceStats, 'inserted' | 'updated' | 'skipped' | 'failed'> & {
+    unchanged?: number;
+    failedUnchanged?: number;
+    failedStatements?: number;
+  }
+): WriteErrorBudgetVerdict {
+  const rowsInSource = rowsInSourceForBudget(stats);
+  const budget = writeErrorBudget(rowsInSource);
+  const failedStatements = stats.failedStatements ?? stats.failed;
+  return { rowsInSource, budget, failedStatements, failedRows: stats.failed, exceeded: failedStatements > budget };
+}
+
 /**
  * What happened to the posting bodies this fetch paid a request for.
  *
@@ -1565,8 +1595,12 @@ const isRetryableWriteError = (e: any): boolean => isStatementTimeout(e) || isLo
  */
 export const lockRetry = { delayMs: 6000 };
 
-/** Delay before retrying `error` on `attempt`: the statement-timeout ladder, or past the lock window. */
-const retryDelayFor = (error: any, attempt: number, retryDelayMs: number): number =>
+/**
+ * Delay before retrying `error` on `attempt`: the statement-timeout ladder, or past the lock window.
+ * Exported so a test can pin the wait itself; the suite zeroes `lockRetry.delayMs` to run fast, which is exactly
+ * why deleting the wait used to leave everything green.
+ */
+export const retryDelayFor = (error: any, attempt: number, retryDelayMs: number): number =>
   isLockTimeout(error) ? lockRetry.delayMs : retryDelayMs * (attempt + 1);
 
 /**
@@ -3305,12 +3339,9 @@ async function main() {
     summary.totalSkipped += stats.skipped;
     summary.totalFailed += stats.failed;
     // Per-source write-error budget: tolerate a failed row, fail the shard only when the budget is crossed.
-    const rowsInSource = rowsInSourceForBudget(stats);
-    const sourceBudget = writeErrorBudget(rowsInSource);
-    // Judged on failed statements, not on the rows a failed statement carried: one contended 50-id heartbeat chunk
-    // is one failure, and charging its fifty rows is what turned a lock race into a failed shard.
-    const failedStatements = stats.failedStatements ?? stats.failed;
-    if (failedStatements > sourceBudget) {
+    const verdict = evaluateWriteErrorBudget(stats);
+    const { rowsInSource, budget: sourceBudget, failedStatements } = verdict;
+    if (verdict.exceeded) {
       summary.writeErrorBudgetExceeded = true;
       console.warn(
         `   ⚠️ [Write Error Budget] ${source.name}: ${failedStatements} failed write statement(s) (${stats.failed} row(s)) exceeds the budget of ${sourceBudget} for ${rowsInSource} rows; the shard will exit non-zero and expiry stays vetoed.`
