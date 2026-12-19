@@ -27,7 +27,6 @@ flagged cron follow-up below.
 
 | `src/app/api/admin/mfa/recover/route.ts` | `for (const f of factors)` | Bounded: a verified admin's own TOTP factors (normally one, two while a stale factor is being replaced). Each delete is a Supabase Auth admin call, not a table read, and they are sequential on purpose so a partial failure leaves a known number removed rather than a race. |
 | `src/app/api/jobs/recommended/route.ts` | `for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)` | Bounded batching, not per-record: the lean scoring-inputs path fetches description text for the rows on ONE page that carry no stored scoring inputs, in slices of 100 (the id list becomes the query string), so N rows cost ceil(N/100) round trips. Fail-closed: a chunk that errors stops the loop and the request is answered the non-lean way. |
-| `src/lib/jobs/service.ts` | `for (let attempt = 0; attempt < 2; attempt++)` | Bounded: a two-attempt retry of ONE session read before the feed request, not a per-record fan-out. The read stamps the request's Authorization header; when it failed, the request went out as a guest and a signed-in reader got a page of rows with no scores. At most two reads per feed request, and the loop stops on the first answer. |
 
 <!-- guard-entries: file | loop-header-text, parsed by nPlusOneGuard.test.ts -->
 ```guard
@@ -44,5 +43,14 @@ pattern: src/lib/companies/logoQueue.ts | for (let i = 0; i < unique.length; i +
 pattern: src/app/api/jobs/recommended/route.ts | for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK)
 pattern: src/app/api/admin/promo-codes/route.ts | for (let i = 0; i < MAX_TRIES; i++)
 pattern: src/app/api/admin/mfa/recover/route.ts | for (const f of factors)
-pattern: src/lib/jobs/service.ts | for (let attempt = 0; attempt < 2; attempt++)
 ```
+
+## The feed request's session read (19 Dec)
+
+`src/lib/jobs/service.ts` used to retry the session read in a `for (let attempt = 0; attempt < 2; attempt++)` loop, and
+that loop is gone: a null from `getSession()` does not throw, so the loop broke on the first read with no token and the
+feed request went out unauthenticated. `sessionAccessToken()` now reads once and, if that read answers null or throws,
+refreshes once - one read plus one refresh, sequential, bounded by construction rather than by a loop counter, so there
+is no loop header left for this guard to watch. A throwing read is the same state as a null one for this caller (the
+token is not in hand), which is why both are answered by the same single refresh: the loop's own recovery for a throw
+is kept, without the loop.

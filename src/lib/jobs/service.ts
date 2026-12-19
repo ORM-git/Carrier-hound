@@ -776,17 +776,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // (page.tsx:1262-1280 before the gate opens, page.tsx:1966-1968 for a page the server stamped not-computed);
       // the fetch path did not. Only a throw is retried: a null session is a guest, which is an answer, not a
       // failure, and retrying it would double every guest's first request.
-      let token: string | undefined;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          const supabase = createClient();
-          const { data: { session } } = await supabase.auth.getSession();
-          token = session?.access_token;
-          break;
-        } catch {
-          // Unauthenticated guest or testing environment. One retry before sending without a token.
-        }
-      }
+      // One read, and one refresh attempt when the read finds nothing: a null from getSession is not a guest (see
+      // sessionAccessToken). This is the read that decides whether the route personalizes the feed at all.
+      const token = await sessionAccessToken();
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
@@ -1904,6 +1896,40 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
 }
 
 /**
+ * The session's access token, as the feed requests need it.
+ *
+ * A null from getSession() is not evidence of a guest: on a cold navigation the cookie session may not be restored yet,
+ * and a token refresh in flight reads the same way. The page's own bootstrap already answers this with one refresh
+ * attempt (getAuthUser, src/lib/auth/session.ts); the feed request did not, so it went out with no Authorization header,
+ * the route resolved the reader as a guest and answered the non-personalized body - measured live on build df70d4d23b2a,
+ * account cmwalk1610, a signed-in Free reader with a resume: cookies-only request personalized false and zero open rows,
+ * the identical request with the bearer personalized true and five open. Same rule here: read, and if there is no
+ * session, refresh once before giving up.
+ */
+async function sessionAccessToken(): Promise<string | undefined> {
+  try {
+    const supabase = createClient();
+    // One recovery for either failure (keeper, 19 Dec): a read that answers null - a cold navigation, or a token the
+    // SDK has not loaded yet - and a read that throws - a storage or network fault inside getSession - are the same
+    // state for this caller, the token is not in hand, and both are answered by the same single refresh. The loop this
+    // replaced retried a throw and often recovered; dropping that turned one transient throw into a tokenless page,
+    // which is the regression its own test pins. A read that keeps failing still sends no token and the page still
+    // loads: a guest page is recoverable, a failed page is not.
+    let session: { access_token?: string } | null = null;
+    try {
+      session = (await supabase.auth.getSession()).data.session;
+    } catch {
+      session = null;
+    }
+    if (session?.access_token) return session.access_token;
+    const refreshed = await supabase.auth.refreshSession().catch(() => null);
+    return refreshed?.data?.session?.access_token ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * The five open rows on a page this browser built itself.
  *
  * Owner, 19 Dec (via main): a reader with a resume is served by the client-side pool path - the browser reads
@@ -1932,13 +1958,7 @@ export async function openFirstRowsForFreeReader(
   // to ask with. Exported so the tests can hold both of those lines - they are the ones a leak would ship through.
   if (opts.isPro || !opts.signedIn) return;
   if (jobs.length === 0) return;
-  let token: string | undefined;
-  try {
-    const { data: { session } } = await createClient().auth.getSession();
-    token = session?.access_token;
-  } catch {
-    return;
-  }
+  const token = await sessionAccessToken();
   if (!token) return;
   try {
     const res = await fetch(`/api/jobs/search?${params.toString()}`, {
