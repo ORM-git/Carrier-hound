@@ -532,10 +532,12 @@ export default function PricingOffer({
     const scrim = $("cmScrim"),
       scrim2 = $("cmScrim2");
 
-    /* Owner's standing rule (18 Dec 2026, live walk): the discount sheet opens ONCE per session. It was on every
-       pricing visit from 17 Dec, and that is what put a full-viewport scrim over the plan selector on every arrival -
-       a reader who tapped "Buy Monthly" while it was up hit the scrim, not the button. Only the automatic open is
-       gated: the page's own "Try your luck" entry and a reset are explicit requests and still open it. */
+    /* A limit adopted after a live walk on 18 Dec 2026 - NOT an owner instruction. The walk found the sheet opening on
+       every pricing visit from 17 Dec, and a full-viewport scrim over the plan selector on every arrival meant a reader
+       who tapped "Buy Monthly" while it was up hit the scrim, not the button. The owner never ruled on this: the
+       once-per-session limit was an internal instruction to that walk, and an earlier version of this comment credited
+       it to him in error. The evidence of harm is real; the attribution was not. Only the automatic open is gated: the
+       page's own "Try your luck" entry and a reset are explicit requests and still open it. */
     const AUTO_SHEET_KEY = "cm_offer_autosheet";
 
     /* A closed sheet must leave the tab order and the accessibility tree. All three sat off-screen with
