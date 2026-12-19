@@ -62,7 +62,7 @@ import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { continueAcrossTiers, type Relaxation } from "@/lib/checklist/tierContinuation";
-import { planRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
+import { planRungs, planWalkRungs, rungLabels, orderRelaxations, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION } from "@/lib/jobs/relaxationLadder";
 import { negateClause } from "@/lib/jobs/clauseNegation";
 import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
@@ -2438,6 +2438,15 @@ async function getHandler(
         // The ladder owns the rung -> relaxation name mapping, so a rung can never be planned under one name and
         // stepped under another.
       }).map((rung) => RUNG_RELAXATION[rung]);
+      // A filter gives way only when the stricter set was READ and came up short (main, 19 Dec). A strict pool cut at
+      // its budget is not an exhausted corpus: live, 18-19 Dec, the ads shape (US, full-time, San Francisco) answered
+      // `x-cm-relaxed: job_type,other_countries` from a pool that had been CUT, so a reader who asked for full-time US
+      // jobs in San Francisco was shown other countries' rows because a deadline expired. The filter-preserving rungs
+      // stay available on a cut pool - they answer with older rows the reader did ask for, which beats an empty page -
+      // and every rung that widens a filter waits until the pool has answered. The set lives in relaxationLadder.ts
+      // beside the order, so the rule is written once and says why.
+      const strictPoolAnswered = poolOutcome.kind === "ok" && !poolDegraded;
+      const walkOrder: Relaxation[] = planWalkRungs(declaredOrder, strictPoolAnswered);
       const rowsById = new Map<string, any>(cappedJobs.map((j: any) => [j.id, j]));
       rowsByIdForLadder = rowsById;
       const pools = [{ tier: 0, freshness: "fresh" as const, jobs: cappedJobs.map((j: any) => ({ canonicalJobId: j.id })) }];
@@ -2470,12 +2479,12 @@ async function getHandler(
       // below the anchor is passed over only because it served nothing (so the page still shows a single rung), and the
       // next request starts at the rung this one stopped on.
       if (rungWalk) {
-        let idx = rungWalkStart ? declaredOrder.indexOf(rungWalkStart) : 0;
+        let idx = rungWalkStart ? walkOrder.indexOf(rungWalkStart) : 0;
         let served: any[] = [];
         let more = false;
         let servedRung: Relaxation | null = null;
-        while (idx >= 0 && idx < declaredOrder.length && served.length === 0) {
-          const rung = declaredOrder[idx];
+        while (idx >= 0 && idx < walkOrder.length && served.length === 0) {
+          const rung = walkOrder[idx];
           const spec = relaxTier[rung]!;
           // Behind the same seam as every other read that decides whether the list goes on, so a test can make exactly
           // this read not answer (owner, 14 Dec: the chain must not shorten because a read was slow).
@@ -2541,11 +2550,11 @@ async function getHandler(
           for (const row of served) {
             // Every row on a rung page names the one rung that let it in. Nothing else is marked on the card (owner,
             // 15 Dec): the provenance is data, and the chip keeps reading the reader's own category.
-            tierProvenance.set(String(row.id), { tier: (servedRung ? declaredOrder.indexOf(servedRung) : 0) + 1, relaxations: [servedRung] });
+            tierProvenance.set(String(row.id), { tier: (servedRung ? walkOrder.indexOf(servedRung) : 0) + 1, relaxations: [servedRung] });
           }
           strictContinuationRows = served;
           cursorPageServed = true;
-          const nextRung = more ? servedRung : (declaredOrder[declaredOrder.indexOf(servedRung) + 1] ?? null);
+          const nextRung = more ? servedRung : (walkOrder[walkOrder.indexOf(servedRung) + 1] ?? null);
           strictContinuationHasNext = more || Boolean(nextRung);
           rungWalkNext = nextRung;
         } else if (rungWalkNext === undefined) {
@@ -2607,7 +2616,7 @@ async function getHandler(
       });
       const widenedOk = tierFanout.ok;
       const usedPools = widenedOk ? pools : pools.slice(0, 1);
-      const usedOrder = widenedOk ? declaredOrder : [];
+      const usedOrder = widenedOk ? walkOrder : [];
       const continued = continueAcrossTiers({
         plan: { declaredOrder: usedOrder, tiers: [{ tier: 0, relaxes: null }, ...usedOrder.map((r, i) => ({ tier: i + 1, relaxes: r }))] },
         pools: usedPools,
@@ -2626,7 +2635,7 @@ async function getHandler(
         tierProvenance = composed;
       }
       if (!tierProvenance) tierProvenance = new Map(cappedJobs.map((j: any) => [j.id, { tier: 0, relaxations: [] }]));
-      ladderRungs = declaredOrder;
+      ladderRungs = walkOrder;
     }
     if (tierContinuationOn && ladderRungs.length > 0) serverTiming.push(`tier;dur=${Date.now() - tierStart}`);
     // Owner, 13 Dec: "khatam nhi hona chyiye" - the list never ends. When this page reaches the bottom of the

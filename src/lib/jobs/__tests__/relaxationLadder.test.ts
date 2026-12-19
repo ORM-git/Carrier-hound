@@ -1,6 +1,6 @@
 // The relaxation ladder's vocabulary and order (owner, 13 Dec). Pure functions, no route, no database.
 import { describe, expect, it } from "vitest";
-import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
+import { FILTER_PRESERVING_RELAXATIONS, FILTER_PRESERVING_RUNGS, LADDER_RUNGS, planWalkRungs, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAXATION, orderRelaxations, planRungs, rungLabels } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
@@ -100,5 +100,27 @@ describe("a summary is put back into ladder order", () => {
     // Reasons that are not rungs keep a fixed place after the rungs.
     expect(orderRelaxations(["work_model", "other_countries", "salary"])).toEqual(["other_countries", "salary", "work_model"]);
     expect(orderRelaxations([])).toEqual([]);
+  });
+});
+
+describe("what may give way when the strict pool was cut short", () => {
+  it("names exactly one filter-preserving rung, and it is the date floor", () => {
+    expect([...FILTER_PRESERVING_RUNGS]).toEqual(["date"]);
+    expect([...FILTER_PRESERVING_RELAXATIONS]).toEqual(FILTER_PRESERVING_RUNGS.map((r) => RUNG_RELAXATION[r]));
+    for (const rung of ["job_type", "seniority", "place", "category", "other_countries"] as const) {
+      expect(FILTER_PRESERVING_RELAXATIONS.has(RUNG_RELAXATION[rung])).toBe(false);
+    }
+  });
+
+  it("walks the whole plan on an answered pool and only the date floor on a cut one", () => {
+    // Both halves matter. The first is the owner's feature (the feed never ends, it loosens one filter at a time) and
+    // must survive this rule; the second is the rule - live, 18-19 Dec, a reader who asked for full-time US jobs in
+    // San Francisco was answered with other job types and other countries because a deadline expired.
+    const plan = ["date", "job_type", "seniority", "place", "category", "other_countries"];
+    expect(planWalkRungs(plan, true)).toEqual(plan);
+    expect(planWalkRungs(plan, false)).toEqual(["date"]);
+    // A request that set no date filter has nothing left to walk, which is the honest answer: the page is short and
+    // says so rather than widening.
+    expect(planWalkRungs(["job_type", "other_countries"], false)).toEqual([]);
   });
 });
