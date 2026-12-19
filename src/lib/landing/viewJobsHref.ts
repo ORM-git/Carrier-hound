@@ -39,3 +39,52 @@ export const VIEW_JOBS_AUTH_HREF = viewJobsHrefFor(true);
 // Still resolved at build time, so a stale flag cannot make the landing disagree with itself; it no longer decides
 // anything about the CTA.
 export const VIEW_JOBS_FLAG_AT_BUILD = DEMO_FUNNEL_ENABLED_AT_BUILD;
+
+/**
+ * Where a landing job CTA must actually land, decided on the server.
+ *
+ * Owner walk, 19 Dec: the CTAs above are rendered with the signed-in destination and swapped to the demo only after
+ * hydration, so a guest who clicks one before that swap - or on a slow connection, where hydration is late - reaches
+ * the sign-up form with the category pick and the demo skipped. That is the order he ruled out ("view job, category,
+ * demo, then signup"), and it was a race the page could never win reliably.
+ *
+ * The server settles it instead: a request for the CTA's own URL, with no session, goes to the demo. The CTA is the
+ * only thing that carries `next=/jobs`, so nothing else that asks for sign-up is affected, and a reader with a
+ * session is never redirected.
+ */
+export const LANDING_CTA_NEXT = "/jobs";
+
+/** Is this referer the site's own landing page? */
+function isLandingReferer(referer: string | null, requestOrigin: string): boolean {
+  if (!referer) return false;
+  try {
+    const ref = new URL(referer);
+    if (ref.origin !== requestOrigin) return false;
+    return ref.pathname === "/" || ref.pathname === "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The landing CTA's shape, and nothing else.
+ *
+ * The auth suite owns /signup and pins what must not redirect: a guest arriving with a query string the server cannot
+ * use still gets the page (signupSignedInRedirect.test.ts, "serves the page to a guest carrying no cookie at all on a
+ * query-string arrival"). A rule keyed on `next=/jobs` alone took that request too, so the rule is narrowed to the one
+ * request it was written for: the CTA's own URL - `next` and nothing else - clicked from the site's own landing page.
+ * Anything else, including every arrival the auth flow already handles, is left exactly as it was.
+ */
+export function landingCtaRedirectTarget(
+  requestUrl: URL,
+  referer: string | null,
+  hasSession: boolean
+): string | null {
+  if (requestUrl.pathname !== "/signup") return null;
+  if (requestUrl.searchParams.get("next") !== LANDING_CTA_NEXT) return null;
+  if (hasSession) return null;
+  // Only `next`: an arrival carrying anything else is the auth flow's, not the CTA's.
+  if ([...requestUrl.searchParams.keys()].length !== 1) return null;
+  if (!isLandingReferer(referer, requestUrl.origin)) return null;
+  return VIEW_JOBS_DEMO_HREF;
+}

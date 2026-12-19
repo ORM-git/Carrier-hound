@@ -23,6 +23,7 @@ import {
 } from "@/lib/demo/demoCategoryCookie";
 import { getValidReturnUrl } from "@/lib/auth/returnTo";
 import { createLogger } from "@/lib/observability/logger";
+import { landingCtaRedirectTarget } from "@/lib/landing/viewJobsHref";
 import { MIDDLEWARE_TIMING_HEADER, startTiming, withMiddlewareTiming } from "@/lib/observability/serverTiming";
 
 const log = createLogger({ context: { module: "middleware" } });
@@ -624,6 +625,19 @@ async function middlewareImpl(request: NextRequest) {
   // 1. Always allow static assets and internal _next paths
   if (isStaticAssetPath(pathname)) {
     return NextResponse.next();
+  }
+
+  // 1a0. The landing's job CTA for a guest. The CTA is rendered with the signed-in destination and swapped to the
+  // demo after hydration, so a click before that swap reached the sign-up form with the category pick and the demo
+  // skipped - the order the owner ruled out on 16 Dec ("view job, category, demo, then signup"). The server decides
+  // it here instead of racing the page; only the CTA carries next=/jobs, and a session is never redirected.
+  {
+    const ctaTarget = landingCtaRedirectTarget(
+      request.nextUrl,
+      request.headers.get("referer"),
+      hasSupabaseAuthCookie(request)
+    );
+    if (ctaTarget) return NextResponse.redirect(new URL(ctaTarget, request.url));
   }
 
   // 1a. Early access redirect: permanently redirect /early-access to /signup (HTTP 301)
