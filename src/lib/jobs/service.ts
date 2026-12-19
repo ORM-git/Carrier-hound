@@ -1794,48 +1794,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // The pool read's clause is a substring prefilter, so it also returns rows from other places whose text contains
       // the pattern. The same authority the routes use decides what this path serves, before anything is ranked.
       const admittedPoolRows = filterRowsByLocation(data || [], location);
-      const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) => {
-        const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
-          ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
-          : null;
-        // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
-        const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
-        return {
-          id: row.id,
-          title: row.title || "Untitled Position",
-          company: (isPro && row.company && row.company !== "Verified Employer")
-            ? row.company
-            : "Verified Employer",
-          companyId: row.company_id || row.companyId || null,
-          company_id: row.company_id || row.companyId || null,
-          location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
-          date: formatPostedDate(row.posted_at || row.created_at),
-          salary: "",
-          comp_masked: row.comp_masked === true,
-          category: row.category || "other",
-          role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
-          top_keywords: resolvedKeywords,
-          remote: Boolean(row.remote),
-          is_remote: Boolean(row.is_remote ?? row.remote),
-          remoteScope: row.remote_scope || undefined,
-          remoteEligibility: row.remote_eligibility || undefined,
-          country: displayCountry(row.country_code, row.country),
-          type: wireJobType(row.job_type),
-          directSource: Boolean(row.verified),
-          applyUrl: "",
-          applyDestination: classifyApplyDestination(""),
-          description: "",
-          skills: [],
-          postedAt: row.posted_at || row.created_at,
-          firstSeenAt: row.first_seen_at ?? null,
-          logoUrl: resolvedLogo,
-          logo_url: resolvedLogo,
-          scoreRevision: scoreInputRevision(row, isPro, scoredAt),
-          // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
-          // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
-          matchScore: isPro ? null : freeCardScore(row),
-        };
-      });
+      const mappedJobs: LiveJob[] = admittedPoolRows.map((row: any) =>
+        poolRowToLiveJob(row, { isPro, scoredAt, freeCardScore })
+      );
 
       // If user is verified as Pro on the client, fetch unlocked details from server endpoint.
       if (isPro && mappedJobs.length > 0) {
@@ -1845,20 +1806,18 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       // The pool path decides its own rows, so it also has to ask which of them are open. One request carrying this
       // reader's own query, first page only, signed-in Free only; a guest and a Pro reader make none.
       if (page === 1 && mappedJobs.length > 0) {
-        const openParams = new URLSearchParams({
-          q: (search || "").trim(),
-          page: "1",
-          pageSize: String(OPEN_ROWS_PER_CATEGORY),
+        const openParams = openRowsRequestParams({
+          search,
+          category,
+          remoteOnly,
+          location,
+          jobType,
+          workModel,
+          datePosted: effectiveDatePosted,
+          countryCode,
+          salaryMin,
+          sortBy,
         });
-        if (category && category !== "all") openParams.set("category", category);
-        if (remoteOnly) openParams.set("remoteOnly", "true");
-        if (location && location !== "all") openParams.set("location", location);
-        if (jobType && jobType !== "all") openParams.set("jobType", jobType);
-        if (workModel && workModel !== "all") openParams.set("workModel", workModel);
-        if (effectiveDatePosted) openParams.set("datePosted", effectiveDatePosted);
-        if (countryCode && countryCode !== "all") openParams.set("country_code", countryCode);
-        if (salaryMin) openParams.set("salaryMin", String(salaryMin));
-        if (sortBy) openParams.set("sortBy", sortBy);
         await openFirstRowsForFreeReader(mappedJobs, openParams, { isPro, signedIn: signedInSession });
       }
 
@@ -2014,6 +1973,125 @@ function liveJobFromOpenRow(row: any): LiveJob {
     comp_masked: false,
     matchScore: typeof row.matchScore === "number" ? row.matchScore : null,
   } as LiveJob;
+}
+
+/**
+ * The mask flag a row carries, kept three-valued.
+ *
+ * `comp_masked` is the one signal the card trusts about whether a value may be read (JobCardContent.tsx:179): true
+ * means the server withheld this row's values, false means it opened the row for this reader, and anything else means
+ * nobody decided. The pool path reads the `jobs_public` view, which has no comp_masked column, so every pool row used
+ * to be stamped false by a `row.comp_masked === true` test - the same answer for "the server opened it" as for "no
+ * column here". That one collapsed value killed the blur on every masked pool card and left openRowsFirst with no
+ * masked row to separate, so the rows the server really opened could not lead the page (measured live 19 Dec on build
+ * 460578e642e9). Absent stays absent here, and every caller decides what absent means for its own surface.
+ */
+export function compMaskedFromRow(row: { comp_masked?: boolean | null } | null | undefined): boolean | null {
+  if (row?.comp_masked === true) return true;
+  if (row?.comp_masked === false) return false;
+  return null;
+}
+
+/**
+ * The query the pool path sends to learn which of its rows the server opened.
+ *
+ * The reader's own query, first page only. The batch is deliberately WIDER than the five the page opens: the route
+ * opens the first five DISTINCT roles among the rows it is handed (openRows.ts:46-62), so a batch of exactly five that
+ * happens to carry two rows of one role can only yield four open rows. Measured live 19 Dec: 8aad4bb8 and 9d1bf919
+ * were both Tipalti "Director, Customer Onboarding" (company_id ae3c180b), the batch came back with four open and one
+ * masked, and the walker drew four open cards for a reader entitled to five. A wider batch gives the picker room to
+ * reach the fifth distinct role; the duplicate it passes over comes back masked and the card folds it away anyway.
+ *
+ * Exported so the width and the filter plumbing are held by a test rather than by a comment.
+ */
+export function openRowsRequestParams(input: {
+  search?: string | null;
+  category?: string | null;
+  remoteOnly?: boolean | null;
+  location?: string | null;
+  jobType?: string | null;
+  workModel?: string | null;
+  datePosted?: string | null;
+  countryCode?: string | null;
+  salaryMin?: string | number | null;
+  sortBy?: string | null;
+}): URLSearchParams {
+  const params = new URLSearchParams({
+    q: (input.search || "").trim(),
+    page: "1",
+    pageSize: String(OPEN_ROWS_PER_CATEGORY * 2),
+  });
+  if (input.category && input.category !== "all") params.set("category", input.category);
+  if (input.remoteOnly) params.set("remoteOnly", "true");
+  if (input.location && input.location !== "all") params.set("location", input.location);
+  if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);
+  if (input.workModel && input.workModel !== "all") params.set("workModel", input.workModel);
+  if (input.datePosted) params.set("datePosted", input.datePosted);
+  if (input.countryCode && input.countryCode !== "all") params.set("country_code", input.countryCode);
+  if (input.salaryMin) params.set("salaryMin", String(input.salaryMin));
+  if (input.sortBy) params.set("sortBy", input.sortBy);
+  return params;
+}
+
+/**
+ * One `jobs_public` row as the pool path's card reads it.
+ *
+ * Extracted from the mapper so a test can drive the REAL mapping with a row shaped the way the view actually serves it -
+ * no `comp_masked` column at all - instead of only exercising a helper beside it. Reverting the mask line below to
+ * `row.comp_masked === true` reds that test; nothing else in the suite notices, which is how the bug shipped.
+ */
+export function poolRowToLiveJob(
+  row: any,
+  opts: { isPro: boolean; scoredAt: any; freeCardScore?: (row: any) => number | null }
+): LiveJob {
+  const isPro = opts.isPro;
+  const resolvedLogo = (isPro && row.company && row.company !== "Verified Employer")
+    ? (row.logo_url || row.logoUrl || row.companies?.logo_url || null)
+    : null;
+  // Masked base rows (isPro here is only a client claim): title-only keywords; a server Pro unlock below restores the full set.
+  const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
+  return {
+    id: row.id,
+    title: row.title || "Untitled Position",
+    company: (isPro && row.company && row.company !== "Verified Employer")
+      ? row.company
+      : "Verified Employer",
+    companyId: row.company_id || row.companyId || null,
+    company_id: row.company_id || row.companyId || null,
+    location: row.comp_masked === true ? "" : (row.location || (row.remote ? "Remote (Worldwide)" : "Remote")),
+    date: formatPostedDate(row.posted_at || row.created_at),
+    salary: "",
+    // Three-valued, never two. The pool reads the `jobs_public` view and that view has no comp_masked column at all, so
+    // `row.comp_masked === true` answered FALSE for every pool row - and false is the card's signal for "the server
+    // opened this row for you" (JobCardContent.tsx:179). Every masked pool card therefore took the readable branch,
+    // printed the mapper's substitutes (place "Remote", pay "Unlisted") instead of blurring them, and openRowsFirst
+    // (openRows.ts:78) found no masked row to separate, so the rows the server really opened could not lead the page.
+    // Measured live 19 Dec on build 460578e642e9: ten masked cards, no blur, place "Remote", pay "Unlisted". Absent
+    // stays absent here: only an explicit true masks, only an explicit false opens.
+    comp_masked: compMaskedFromRow(row),
+    category: row.category || "other",
+    role_category: row.role_category || detectRoleCategory(row.title, row.category, row.skills),
+    top_keywords: resolvedKeywords,
+    remote: Boolean(row.remote),
+    is_remote: Boolean(row.is_remote ?? row.remote),
+    remoteScope: row.remote_scope || undefined,
+    remoteEligibility: row.remote_eligibility || undefined,
+    country: displayCountry(row.country_code, row.country),
+    type: wireJobType(row.job_type),
+    directSource: Boolean(row.verified),
+    applyUrl: "",
+    applyDestination: classifyApplyDestination(""),
+    description: "",
+    skills: [],
+    postedAt: row.posted_at || row.created_at,
+    firstSeenAt: row.first_seen_at ?? null,
+    logoUrl: resolvedLogo,
+    logo_url: resolvedLogo,
+    scoreRevision: scoreInputRevision(row, isPro, opts.scoredAt),
+    // Pro: set by the server unlock below. Free (owner, 28 Nov): the onboarding/filter score from the same shared scorer
+    // on these masked rows (no description, skills or salary), clamped like the server. Never a browser fit/resume score.
+    matchScore: isPro ? null : (opts.freeCardScore ? opts.freeCardScore(row) : null),
+  };
 }
 
 export async function openFirstRowsForFreeReader(
@@ -2335,7 +2413,9 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
                 salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),
                 salary_display: job.salary_display || null,
                 salary_original: job.salary_original || null,
-                comp_masked: job.comp_masked === true,
+                // Three-valued for the same reason as the pool mapper above: a payload that never decided this row's
+                // mask (a guest's row carries no comp_masked at all) must not read as "the server opened it".
+                comp_masked: compMaskedFromRow(job),
                 category: stripHtmlAndExecutableMarkup(job.category || "other"),
                 role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
                 top_keywords: Array.isArray(job.top_keywords) && job.top_keywords.length > 0
