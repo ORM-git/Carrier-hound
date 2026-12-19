@@ -845,8 +845,13 @@ function JobsPageInner() {
     // browser's own: once the tour has been taken, a return to /demo opens the one-open state instead of touring
     // again. An explicit phase in the URL still wins, because that is the pricing return and it must not be
     // second-guessed.
+    // Owner, 19 Dec 2026: a guest is capped at three cards at every point, not only while the tour is open. The
+    // post-pricing state is the SIGNED-IN shape - the one open row on top of the whole masked feed - so sending a
+    // returning guest there handed them 74 masked cards and no way on (main, live on a467bcb5). A guest stays in the
+    // tour phase, which is the demo's own three rows; the tour overlay is suppressed below by the same marker, so the
+    // return visit is three cards and the sign-in line rather than the tour a second time.
     const takenOnce =
-      phase === "tour" && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
+      phase === "tour" && Boolean(user) && typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1";
     setDemoPhase(takenOnce ? "post_pricing" : phase);
     setDemoResolved(true);
   }, [demo]);
@@ -3344,7 +3349,11 @@ function JobsPageInner() {
   // own path (Done, or a tap on a card) still ends the demo; this only hides the overlay.
   // The reader's own dismissal counts from the first render, so a reload never flashes the popup before an effect can
   // close it. hasDismissedTour() is false during SSR, which is also the state the server renders.
-  const [demoTourClosed, setDemoTourClosed] = useState(() => hasDemoTourDismissed());
+  // A guest who has already taken the tour closes it by taking it: the OK button writes the done marker rather than the
+  // dismissal one, and the phase now stays "tour" for them, so the marker is what keeps the overlay from reopening.
+  const [demoTourClosed, setDemoTourClosed] = useState(
+    () => hasDemoTourDismissed() || (typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1")
+  );
   // A tap that arrives while the billing read is still in the air is never answered with a guess: it waits for the
   // plan, shows the detail skeleton meanwhile, and then takes the branch the answer earns. Owner, 15 Dec: the detail
   // is Pro's alone, so "unknown" may not fall through to the listing (that was the leak), and it may not fall through
@@ -4682,6 +4691,21 @@ function JobsPageInner() {
                           never left at the bottom of the list with nothing to press (owner, 15 Dec, measured live at
                           1280x720: the walk stopped at 205 cards and no control ever rendered). Same component, same
                           label, same styling; it is a safety net, not the cure. */}
+                      {/* Owner, 19 Dec 2026: "a line telling them to sign in for more jobs and a score", and main's rule
+                          that it belongs under the cards whenever a guest is capped. It lived only inside the tour's last
+                          step, so a guest who had taken the tour came back to the capped cards with no way forward on the
+                          page itself. Same words and same destination as the tour's note, so the two cannot drift. */}
+                      {demo && !user && (
+                        <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">
+                          <button
+                            type="button"
+                            onClick={() => router.push(`/signup?next=${encodeURIComponent("/jobs")}`)}
+                            className="text-sm font-semibold text-blue-600 hover:text-blue-700 underline underline-offset-2 cursor-pointer"
+                          >
+                            Sign in for more jobs and your score.
+                          </button>
+                        </div>
+                      )}
                       {showLoadMoreTail && (
                         // overflow-anchor:none: otherwise scroll anchoring keeps this block in view as cards are
                         // inserted above it, the sentinel stays visible and pages chain-load.
