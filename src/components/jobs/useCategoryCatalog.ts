@@ -5,6 +5,16 @@ import { fetchJsonShared } from "@/lib/jobs/sharedJsonFetch";
 
 export type CategoryOption = { id: string; label: string; count: number };
 
+/**
+ * How long the hook waits before asking again when the answer was "the counts failed, so here is no list".
+ *
+ * Owner, 23:19 tonight: a first /demo load showed "Categories are unavailable right now." while the same request
+ * answered in 1ms, and a reload a minute later listed all nineteen. The 1ms is the tell - the route answers a failed
+ * count read immediately and deliberately stores nothing, so the next read is a fresh one and it succeeded. The
+ * picker is the funnel's first interactive step now, so a blip there is a dead screen at the worst moment.
+ */
+const DEGRADED_RETRY_MS = 700;
+
 type CatalogState = {
   options: CategoryOption[];
   loading: boolean;
@@ -36,6 +46,9 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
   // null, not "": an unfiltered first run has an empty query string, and an empty-string sentinel would make that
   // first fetch look like a repeat and never happen.
   const lastKey = useRef<string | null>(null);
+  // How many options are on screen right now. A degraded answer must not empty a list the reader is already using,
+  // so the retry below is only for the case where there is nothing to keep.
+  const shownCount = useRef(0);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -56,18 +69,50 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
         headers: { accept: "application/json" },
       });
 
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    /** A "no list, the counts failed" answer: a failed read dressed as a successful one. */
+    const isDegradedEmpty = (body: { categories?: CategoryOption[]; degraded?: boolean }) =>
+      Boolean(body?.degraded) && !(Array.isArray(body?.categories) && body.categories.length > 0);
+
     read()
       // One retry: the failure this covers is a blip (a dropped socket, a gateway answer, an edge cold start), and a
       // single one used to empty the picker for the whole session.
       .catch(() => read())
       .then((body: { categories?: CategoryOption[]; degraded?: boolean; approximate?: boolean }) => {
         if (cancelled) return;
+        // A degraded answer is retried too, and the list keeps saying it is loading while it does. The route answers
+        // this shape when the count read fails, which is a moment, not a fact about the data - and the picker is the
+        // one surface where "nothing to click" is the whole screen.
+        if (isDegradedEmpty(body) && shownCount.current === 0) {
+          retryTimer = setTimeout(() => {
+            if (cancelled) return;
+            read()
+              .then((again: { categories?: CategoryOption[]; degraded?: boolean; approximate?: boolean }) => {
+                if (cancelled) return;
+                if (isDegradedEmpty(again)) {
+                  // Twice is a real answer: nothing to show, and the surface says so rather than offering a list it
+                  // cannot back.
+                  setState({ options: [], loading: false, degraded: true, approximate: false });
+                  return;
+                }
+                const answeredAgain = Array.isArray(again.categories) ? again.categories : [];
+                shownCount.current = answeredAgain.length;
+                setState({ options: answeredAgain, loading: false, degraded: false, approximate: Boolean(again.approximate) });
+              })
+              .catch(() => {
+                if (cancelled) return;
+                setState({ options: [], loading: false, degraded: true, approximate: false });
+              });
+          }, DEGRADED_RETRY_MS);
+          return;
+        }
         const answered = Array.isArray(body.categories) ? body.categories : [];
         // A degraded answer carries no counts at all, so it is not an answer about which categories exist: keep the
         // list already on screen instead of replacing it with nothing. A healthy empty answer is still taken as-is -
         // under these filters there is no category, and offering a stale one would be a dead end.
         setState((prev) => {
           const keepPrevious = Boolean(body.degraded) && prev.options.length > 0;
+          shownCount.current = keepPrevious ? prev.options.length : answered.length;
           return {
             options: keepPrevious ? prev.options : answered,
             loading: false,
@@ -88,6 +133,7 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
       });
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [countryCode, jobType]);
 

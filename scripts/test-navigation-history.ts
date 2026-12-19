@@ -58,20 +58,26 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     // added two navigations of its own - the deadline's fallback and the loop guard's login door. Lowering the number
     // to match what a text scan could see would have blinded this guard to half the file; the number went up because
     // the file really does navigate from more places.
+    // 19 Dec 2026: eight, not seven. The demo funnel's sign-up now exits to the demo's own category chooser instead
+    // of to pricing, so the file navigates from one more place (the marked-chooser branch, guarded by the callback's
+    // one-shot record). The extra "router.replace(returnTo)" shape is the same navigation seen by the snippet matcher,
+    // so that count goes to three with it. This is the file really navigating from one more place, not the guard
+    // seeing less.
+    //
     // 18 Dec 2026, later: seven, not ten, because three of those navigations stopped being router.replace calls.
     // The deadline's fallback and the loop guard's login door now render a screen with buttons instead of navigating,
     // and the two Jobs branches that leave a misbehaving client (the plan-read timeout and the catch) replace the
     // document through hardNavigate. This count is what the file really does; it went down because the file navigates
     // from fewer places, not because the guard sees less.
     file: "src/app/start/page.tsx",
-    expectedCount: 7,
+    expectedCount: 8,
     requiredSnippets: [
       { snippet: "router.replace(`/login?returnTo=", count: 1 },
       { snippet: 'router.replace("/settings?tab=privacy&state=deletion_pending")', count: 1 },
       { snippet: 'router.replace("/jobs")', count: 1 },
       { snippet: "router.replace(`/onboarding?next=", count: 1 },
       { snippet: "router.replace(`/pricing?next=", count: 1 },
-      { snippet: "router.replace(returnTo)", count: 2 },
+      { snippet: "router.replace(returnTo)", count: 3 },
     ],
   },
   // Non-admin SSR guard fallback (2 sites) replaces unauthorized `/admin` entry so Back does not loop
