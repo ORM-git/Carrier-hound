@@ -4005,7 +4005,13 @@ function JobsPageInner() {
             <div className="mt-5 rounded-2xl bg-white p-4 shadow-sm">
               <JobFunctionPicker
                 tier={categoryTier}
-                value={demoCategory}
+                // Owner, 19 Dec 2026: "default me computer science rakhdo". The reader who lands here sees their
+                // category already chosen rather than a blank list next to a sentence saying the demo opens on it. The
+                // value is the same one the continue button records, read from the same helper, so a reader who looks
+                // and a reader who just continues cannot end up in different places. It is a visual state only: no
+                // cookie is written until the reader picks or continues, so an arrival that is abandoned leaves nothing
+                // durable behind.
+                value={demoCategory || DEMO_DEFAULT_CATEGORY}
                 onChange={(picked) => {
                   const next = (picked || "").trim();
                   if (!next) return;
