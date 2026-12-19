@@ -59,8 +59,11 @@ describe("/resume when the file is stored but no profile row was confirmed", () 
     await waitFor(() => expect(screen.getByTestId("resume-empty-state")).toBeTruthy());
     expect(screen.queryByText("Add your resume")).toBeNull();
     expect(screen.getByText("Your resume file is uploaded")).toBeTruthy();
-    // The two ways forward are unchanged: no new step, no redesign.
-    expect(screen.getByRole("button", { name: "Upload resume" })).toBeTruthy();
+    // The two ways forward are unchanged: no new step, no redesign. The label moved, and this assertion used to pin the
+    // old one: it said "Upload resume" for a reader whose file is already stored, which is the state this whole case is
+    // about. The page stores one resume per account, so that press replaces the file - the heading above it already
+    // says "Your resume file is uploaded", and the control now agrees (owner walk, 19 Dec).
+    expect(screen.getByRole("button", { name: "Replace resume" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Fill manually" })).toBeTruthy();
   });
 
