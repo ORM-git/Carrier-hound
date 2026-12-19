@@ -224,9 +224,10 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
-    // Owner, 18 Dec 2026 (live walk, 7 of 7 visits in one session, dismissed each time): once per session. It was
-    // every visit from 17 Dec, and a sheet that covers the plan selector on every arrival is what swallowed the tap
-    // on Buy Monthly. A second load in the same session leaves it closed; the page's own "Try your luck" still opens.
+    // A limit adopted after a live walk on 18 Dec 2026, NOT an owner instruction: 7 of 7 visits in one session, each
+    // dismissed, and a sheet covering the plan selector on every arrival swallowed the tap on Buy Monthly. The walk is
+    // real evidence of harm; the "owner's rule" attribution that used to sit here was an agent's paraphrase of an
+    // internal instruction to that walk, and it was wrong. A second load in the same session leaves it closed.
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(sessionStorage.getItem("cm_offer_autosheet")).toBe("1");
   });
