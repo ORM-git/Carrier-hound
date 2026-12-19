@@ -1575,13 +1575,23 @@ async function getHandler(
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
       const askedAt = Date.now();
-      const query = Promise.resolve(q);
+      // Owner, 19 Dec 2026, on the feed that took 3.5-6.2s while the database answered in 130ms: a read the budget
+      // gives up on used to keep running. The retry that follows then competed with it for the same connection pool,
+      // so a timeout cost MORE than the read it abandoned - the opposite of what a budget is for. The read is now
+      // aborted when the budget wins: supabase-js carries the signal on the builder, so the request is cancelled at
+      // the server rather than left to finish into a result nobody reads.
+      const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
+      const query = Promise.resolve(withAbort);
       query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
       const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
         query.then((result: any) => ({ kind: "ok" as const, result })),
         budget,
         { kind: "timeout" } as const,
       );
+      if (outcome.kind === "timeout") {
+        try { controller?.abort(); } catch { /* an abort that throws has nothing left to cancel */ }
+      }
       // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
       // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
       if (stageMarksOn) {
