@@ -5682,3 +5682,44 @@ describe("a degraded pool is never cached and never served back", () => {
     }
   }, 30000);
 });
+
+// A Full-time filter means "typed full-time or unstated" (owner, 19 Dec, via main).
+// ---------------------------------------------------------------------------------------------------
+describe("a Full-time filter returns typed full-time rows and unstated ones", () => {
+  const row = (id: string, jobType: string, ageDays: number) => ({
+    id, title: `Marketing Manager ${id}`, company: `Company ${id}`, company_id: `co_${id}`, category: "marketing",
+    job_type: jobType, location: "San Francisco, CA", country_code: "US", country: "United States", remote: false,
+    remote_scope: "onsite", remote_eligibility: null, status: "active", is_active: true, verified: true,
+    posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    first_seen_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+    apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Python"],
+    logo_url: `https://cdn.example.com/${id}.png`, source_type: "direct", source: "direct",
+  });
+
+  it("returns a typed full-time row and an unstated one, and a part-time filter returns neither", async () => {
+    // 450,022 of 744,919 active rows state no type, and a Full-time filter used to exclude every one of them: a reader
+    // filtering full-time saw 209,870 rows and was silently denied the 450,022 that never said. The widening is named in
+    // jobFilters.ts (UNSTATED_JOB_TYPE) with its cost - a genuinely part-time role stored as 'job' appears under a
+    // full-time filter and not under a part-time one.
+    const rows = [row("ft-1", "full-time", 1), row("unstated-1", "job", 2), row("pt-1", "part-time", 3)];
+    state.tables.jobs = rows;
+    state.tables.jobs_public = rows;
+    const full = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&jobType=full-time&_cb=unstated-full")
+    );
+    expect(full.status).toBe(200);
+    const fullIds = (await full.json()).jobs.map((j: any) => j.id);
+    expect(fullIds).toContain("ft-1");
+    expect(fullIds, "an unstated row must be admitted by a Full-time filter").toContain("unstated-1");
+    expect(fullIds, "a part-time row must not be").not.toContain("pt-1");
+
+    const part = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&jobType=part-time&_cb=unstated-part")
+    );
+    expect(part.status).toBe(200);
+    const partIds = (await part.json()).jobs.map((j: any) => j.id);
+    expect(partIds).toEqual(["pt-1"]);
+  });
+});
