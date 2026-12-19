@@ -101,25 +101,43 @@ describe("/jobs onboarding gate: a broken profile read serves the feed", () => {
   // The positive control: without this, the two tests above would pass on a gate that never redirects
   // at all, which is the opposite defect. It is the reason this file exists.
   //
-  // Since 16 Dec 2026 an unfinished account pays before it is onboarded (owner: "signup ke baad payment
-  // karna uske baad hi onboarding and resume"), so the destination for a reader with no plan is pricing,
-  // carrying the feed. The paid path is covered in paidOnboardingGate.test.ts.
-  it("still sends a signed-in account with no onboarding work and no plan to the choice", async () => {
+  // Owner, 19 Dec 2026: an unfinished, unpaid reader who asked for /jobs is no longer sent to /start. He is sent to the
+  // category step, because the category - not onboarding - is what the five open cards need, and /start's own Jobs
+  // branch sends a Jobs destination straight back to /jobs, which is the circle he sat in on his PC (measured 19 Dec:
+  // /jobs -> 307 /start?next=%2Fjobs -> /jobs, no screen in between). The paid path still goes to onboarding; it is
+  // covered in paidOnboardingGate.test.ts.
+  it("sends a signed-in account with no onboarding work and no plan to the category step, not to /start", async () => {
     db.mode = "empty";
     const res = await run();
     const location = res.headers.get("location") || "";
-    expect(location).toContain("/start?next=");
+    expect(location).not.toContain("/start");
+    expect(location).toContain("/demo");
+    expect(location).toContain("phase=category");
     expect(decodeURIComponent(location)).toContain("next=/jobs");
+  });
+
+  // The reader who has already picked a category: the page is served, and the arrival carries the marker the page reads
+  // to open the demo's window. This is the half that ends the bounce for the reader who is in it.
+  it("serves the page, and marks the arrival, when the category is already known", async () => {
+    db.mode = "empty";
+    const request = signedInRequest("/jobs");
+    request.cookies.set("cm_demo_category", "engineering");
+    const { middleware } = await import("@/middleware");
+    const res = await middleware(request);
+    expect(res.headers.get("location")).toBeNull();
+    expect(res.status).toBeLessThan(300);
+    const set = res.headers.get("set-cookie") || "";
+    expect(set).toContain("cm_demo_window=1");
   });
 
   // The failure mode worth losing sleep over: a gate that redirects a page into itself. The target of
   // the /jobs redirect must be a page the gate does not touch, so an unfinished reader always has
-  // somewhere to land and finish their profile.
+  // somewhere to land.
   it("cannot loop: the page it redirects to is not itself gated", async () => {
     db.mode = "empty";
     const first = await run("/jobs");
     const location = first.headers.get("location") || "";
-    expect(location).toContain("/start");
+    expect(location).toContain("/demo");
     const target = new URL(location);
     const second = await run(target.pathname + target.search);
     // The page is served, not redirected again: that is what makes the loop impossible.

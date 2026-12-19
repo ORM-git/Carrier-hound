@@ -141,21 +141,30 @@ const asAnonymous = () => {
 const returnToOf = (res: Response) => new URL(location(res)).searchParams.get("returnTo") || "";
 
 describe("payment before onboarding", () => {
-  // Owner, 16 Dec 2026: the choice comes first - Sign up or View demo - because the demo now runs before payment.
-  // The destination still travels with the reader: /start receives it as its own next=, and both of its branches
-  // carry it on. This asserts the carrying, not just that /start was reached - a test that passes with the feature
-  // removed is not a test.
-  it("sends an unpaid, unfinished account to the choice, carrying the feed as its destination", async () => {
+  // Owner, 16 Dec 2026: the choice came first - Sign up or View demo - because the demo runs before payment.
+  // Owner, 19 Dec 2026: that is no longer the first stop for a gated /jobs reader. After sign-in the reader picks a
+  // category - the default is already set - and then lands on the feed, so the destination of an unpaid /jobs request
+  // is the demo's category step, carrying /jobs as its own next=. The choice page still comes before payment on the
+  // other arrivals, and the /start cases below still assert it. What these two assert is the half that has not
+  // changed: the reader's own destination travels with them. A test that passes with the carrying removed is not a
+  // test.
+  it("sends an unpaid, unfinished account to the category step, carrying the feed as its destination", async () => {
     const res = await run("/jobs");
-    expect(location(res)).toContain("/start?next=");
-    expect(decodeURIComponent(location(res))).toContain("next=/jobs");
+    const target = new URL(location(res));
+    // The category step, named by its phase rather than by a path prefix: this is the demo page in its "category"
+    // state, and a path-only assertion would pass for the tour, the pricing step or the demo's own landing.
+    expect(target.pathname).toBe("/demo");
+    expect(target.searchParams.get("phase")).toBe("category");
+    expect(target.searchParams.get("next")).toBe("/jobs");
   });
 
-  it("carries the reader's own query, not just the path", async () => {
+  it("carries the reader's own query into the category step, not just the path", async () => {
     // A gated reader who was looking at one job must come back to that job, not to the bare feed.
     const res = await run("/jobs?id=job-123");
-    expect(location(res)).toContain("/start?next=");
-    expect(decodeURIComponent(decodeURIComponent(location(res)))).toContain("next=/jobs?id=job-123");
+    const target = new URL(location(res));
+    expect(target.pathname).toBe("/demo");
+    expect(target.searchParams.get("phase")).toBe("category");
+    expect(target.searchParams.get("next")).toBe("/jobs?id=job-123");
   });
 
   it("sends an unpaid reader away from onboarding too, carrying the onboarding arrival", async () => {
@@ -198,7 +207,7 @@ describe("payment before onboarding", () => {
   it("cannot loop: the page it redirects to is served, not redirected again", async () => {
     const first = await run("/jobs");
     const target = new URL(location(first));
-    expect(target.pathname).toBe("/start");
+    expect(target.pathname).toBe("/demo");
     const second = await run(target.pathname + target.search);
     expect(second.headers.get("location")).toBeNull();
     expect(second.status).toBe(200);

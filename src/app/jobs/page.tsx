@@ -130,6 +130,15 @@ import {
 import { DemoFunnelProvider } from "@/components/demo/DemoFunnelContext";
 import { rateLimitedNotice, useDemoFeed } from "@/components/demo/useDemoFeed";
 import {
+  DEMO_CATEGORY_COOKIE,
+  DEMO_DEFAULT_CATEGORY,
+  clearDemoWindowMarker,
+  demoCategoryOrDefault,
+  hasDemoWindowMarker,
+  readCookieValue,
+  writeDemoCategoryCookie,
+} from "@/lib/demo/demoCategoryCookie";
+import {
   DEMO_FLAGS_OFF,
   DEMO_ROUTE,
   demoCategoryHref,
@@ -804,7 +813,19 @@ function JobsPageInner() {
     });
     demoFirstCommitRef.current = false;
     if (entry) demoEntryRef.current = entry;
-    setDemo(onDemoRoute);
+    // Owner, 19 Dec 2026: a signed-in reader who has paid nothing and has not finished onboarding asked for /jobs, and
+    // the gate used to send them to /start, which sent them straight back - a circle with no screen in it. The gate now
+    // serves this page and marks the arrival with a short-lived cookie. This is the one place that turns the mark into
+    // the demo's own window: the same mode, the same read route (/api/jobs/demo), five cards open from the top and the
+    // rest masked. Nothing here is a second implementation of the demo, and the feed routes are not involved at all.
+    const windowArrival = !onDemoRoute && hasDemoWindowMarker(typeof document !== "undefined" ? document.cookie : "");
+    if (windowArrival) {
+      const picked = readCookieValue(typeof document !== "undefined" ? document.cookie : "", DEMO_CATEGORY_COOKIE);
+      demoEntryRef.current = { active: true, category: demoCategoryOrDefault(picked), phase: "tour" };
+      // One arrival, not a mode: a reader who pays or finishes onboarding stops being marked, so the mark goes now.
+      clearDemoWindowMarker();
+    }
+    setDemo(onDemoRoute || windowArrival);
   }, [demoPathname]);
 
   const [demoPhase, setDemoPhase] = useState<DemoPhase | null>(null);
@@ -3930,6 +3951,22 @@ function JobsPageInner() {
       ? demoFlagsFor({ category: demoCategory, phase: demoPhase, openJobId: demoOpenJobId })
       : DEMO_FLAGS_OFF;
 
+  /**
+   * Leave the category step for the destination that sent the reader here, when there is one.
+   *
+   * Owner, 19 Dec: the gate sends an unpaid reader to this step with /jobs in `next`, and that reader must land on the
+   * feed with their five open cards - not on the guest tour, which is a different journey with a different ending. The
+   * destination is validated here the same way every other return path in the app validates one, so the parameter can
+   * never walk the reader off-site.
+   */
+  const leaveToPickedDestination = (): boolean => {
+    if (typeof window === "undefined") return false;
+    const next = new URLSearchParams(window.location.search).get("next") || "";
+    if (!next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return false;
+    window.location.assign(next);
+    return true;
+  };
+
   return (
     <DemoFunnelProvider flags={demoFlags}>
     <div data-demo={demo ? "1" : undefined} className={`cm-jobs-reference ${isListView ? "cm-mobile-list" : "cm-mobile-detail"} min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col font-sans`}>
@@ -3972,6 +4009,10 @@ function JobsPageInner() {
                 onChange={(picked) => {
                   const next = (picked || "").trim();
                   if (!next) return;
+                  // Owner, 19 Dec: the pick is recorded before anything navigates, because a reader who came from the
+                  // /jobs gate continues straight to /jobs and the gate reads this cookie on the way back.
+                  writeDemoCategoryCookie(next);
+                  if (leaveToPickedDestination()) return;
                   // The choice moves the page into the tour and rewrites the URL to the one the funnel already uses,
                   // so a reload lands on the same tour rather than asking again.
                   setDemoCategory(next);
@@ -3988,6 +4029,10 @@ function JobsPageInner() {
                 type="button"
                 data-testid="demo-category-skip"
                 onClick={() => {
+                  // Owner, 19 Dec: a reader who just continues gets the default category, recorded the same way a pick
+                  // is, so /jobs opens their window instead of asking again. "default me computer science rakhdo".
+                  writeDemoCategoryCookie(DEMO_DEFAULT_CATEGORY);
+                  if (leaveToPickedDestination()) return;
                   setDemoCategory("");
                   setDemoPhase("tour");
                   window.history.replaceState({}, "", DEMO_ROUTE);

@@ -25,18 +25,22 @@ describe("/jobs onboarding gate wiring", () => {
     expect(middleware).toContain("onboardingRedirectFor(`${pathname}${search}`)");
   });
 
-  it("fails open: the only redirect in the gate is the incomplete branch", () => {
+  it("every redirect in the gate is inside the incomplete branch", () => {
     const start = middleware.indexOf('if (pathname === "/jobs"');
     const end = middleware.indexOf("// 4a. Onboarding route guard", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const gate = middleware.slice(start, end);
-    const redirects = gate.split("NextResponse.redirect").length - 1;
-    expect(redirects).toBe(1);
     const incompleteAt = gate.indexOf('state === "incomplete"');
-    const redirectAt = gate.indexOf("NextResponse.redirect");
-    expect(redirectAt).toBeGreaterThan(incompleteAt);
     expect(incompleteAt).toBeGreaterThan(-1);
+    // This test used to count the redirects and expect exactly one. A count is the weaker assertion: it passes
+    // whenever the total happens to match, so a redirect added above the branch that is supposed to own it stays
+    // green as long as another one disappears somewhere else. What the count was standing in for is the position -
+    // the gate fails open because every exit it has sits inside the incomplete branch - so that is what is asserted
+    // now, for every redirect rather than for the first one.
+    const redirects = [...gate.matchAll(/NextResponse\.redirect/g)].map((match) => match.index ?? -1);
+    expect(redirects.length, "the gate must still redirect somewhere, or this asserts nothing").toBeGreaterThan(0);
+    for (const at of redirects) expect(at).toBeGreaterThan(incompleteAt);
   });
 
   it("caches only a positive answer", () => {
