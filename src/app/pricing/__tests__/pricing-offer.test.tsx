@@ -820,19 +820,51 @@ describe("signed-in offer (server API)", () => {
     process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = previousKey;
   });
 
-  it("expired offer: no wheel, and the page says the offer has expired", async () => {
+  // Main, 19 Dec 2026: the server reissues a lapsed row for a reader with no paid order, but the page treated
+  // "expired" as "you have had your spin" and withdrew the wheel from BOTH entries - the sheet's button and the page's
+  // own link. With nothing to click, nothing ever called the issue route, so the reissue was unreachable and the
+  // migration changed nothing a reader could see.
+  //
+  // "expired" can only mean an unpaid lapse: offerStatus answers "used" whenever the reader has a paid order. So this
+  // state keeps the wheel on both entries, and the spin is what rewrites the row.
+  it("expired offer with no paid order: the wheel is offered again, on both entries", async () => {
     mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
     });
-    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
-    // Lapsed without a payment, so this reader has not paid with the offer and keeps the drawer: "Anyone who has not
-    // paid with the offer stays eligible, and keeps getting the drawer on every pricing visit." No spin to offer.
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
-    expect(container.querySelector("#cmTryLuckBtn")).toBeNull();
-    expect(container.querySelector("#cmBarNote")!.textContent).toContain("has expired");
-    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
+    // Entry 1: the drawer's own button renders again, because offerLocked is not set for this state.
+    expect(container.querySelector("#cmTryLuckBtn")).not.toBeNull();
+    // Entry 2: the page's link renders from cm:offer-eligible, which this state no longer withdraws.
+    expect(container.querySelector('[data-testid="pricing-try-luck"]')).not.toBeNull();
+    // And no expired banner: the offer is not gone, so the page must not say it is.
+    expect((container.querySelector("#cmBarNote")!.textContent || "")).not.toContain("has expired");
+  });
+
+  it("the spin on a lapsed row is what rewrites it, and it hands back a live offer", async () => {
+    // The initial read answers expired; the issue call the spin makes answers active, which is what the reissue does.
+    mockFetch
+      .mockResolvedValueOnce({ ok: true, json: async () => activeOffer({ status: "expired" }) })
+      .mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "active" }) });
+    await mount();
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(mockFetch).toHaveBeenCalledWith("/api/billing/offer", expect.objectContaining({ method: "POST" }));
+    // The issue call answered active, so the discount is live: the plans carry it, which is the whole point of the
+    // reissue being reachable from the page.
+    expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).toContain("40% off applied");
   });
 
   it("a failed offer read is stated, never papered over with the local guest offer", async () => {
@@ -940,8 +972,10 @@ describe("signed-in offer (server API)", () => {
     expect(container.querySelector('[data-plan-card="monthly"]')!.textContent).not.toContain("40% off applied");
   });
 
+  // The consumed state is the one that has no wheel: a paid reader gets nothing to spin. (An expired-but-unpaid row is
+  // the opposite case now - the server reissues it, so the wheel stays reachable.)
   it("an account with no live offer has no wheel in the layout, and cannot spin one up", async () => {
-    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "expired" }) });
+    mockFetch.mockResolvedValue({ ok: true, json: async () => activeOffer({ status: "used" }) });
     await mount();
     await act(async () => {
       vi.advanceTimersByTime(2000);
