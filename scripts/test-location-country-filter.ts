@@ -229,7 +229,13 @@ async function run() {
     console.log("  [PASS] src/lib/jobs/service.ts uses countryFilter() in main and category queries");
   }
 
-  if (!usesCountryRule(searchRouteCode)) {
+  // The search route resolves a country NAME as well as a code, so it goes through explicitCountryConstraint() - which
+  // is countryFilter() + countryEqualityOnly() plus the name resolution, in src/lib/countries. The scan's point is that
+  // the route must not spell its own country clause and must keep both branches of the answer (the in-list expression
+  // and the single code); that is what it asserts here, one level up from where it used to look.
+  const usesCountryConstraintRule = (code: string) =>
+    code.includes("explicitCountryConstraint(") && code.includes("countryEqualityOnly(") && hasBothCountryBranches(code);
+  if (!usesCountryRule(searchRouteCode) && !usesCountryConstraintRule(searchRouteCode)) {
     failures.push("src/app/api/jobs/search/route.ts: does not use countryFilter() + countryEqualityOnly() + countryClause.code!");
   } else {
     console.log("  [PASS] src/app/api/jobs/search/route.ts uses countryFilter()");

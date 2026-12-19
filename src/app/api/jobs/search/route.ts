@@ -44,7 +44,7 @@ import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRat
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
-import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, countryFilter, displayCountry } from "@/lib/countries";
+import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
@@ -969,17 +969,26 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     if (filterBar.countryCode && filterBar.countryCode.trim() && filterBar.countryCode.toLowerCase() !== "all") {
-      const code = sanitizeSearchQuery(filterBar.countryCode).toUpperCase().trim();
-      if (code) {
-        // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one
-        // country_code list, where XX is the reserved remote-anywhere sentinel written at ingest. A null
-        // country_code matches nothing.
-        // No location text is compared. OFF keeps the historical OR clause unchanged.
-        const countryClause = countryFilter(code, countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }));
-        if (countryClause.kind === "or") {
-          query = query.or(countryClause.expr);
+      // Accept both ISO codes ("IN") and full names ("India"). This route uppercased the raw value and matched
+      // country_code, so a country NAME matched nothing and the page came back empty - measured live on 19 Dec:
+      // /api/jobs/search?country=India returned 0 rows and hasMore false, the same call with country=IN returned 25,
+      // while /api/jobs/recommended?countryCode=India already normalised and returned 25. One helper, both callers, so
+      // the two routes cannot answer the same request differently.
+      const rawCountry = sanitizeSearchQuery(filterBar.countryCode).trim();
+      if (rawCountry) {
+        const resolvedCodes = normalizeUserCountries([rawCountry]).codes;
+        // Owner flag CM_COUNTRY_EQUALITY_ONLY (strict "true"): the picked country code plus XX in one country_code
+        // list, where XX is the reserved remote-anywhere sentinel written at ingest. A null country_code matches
+        // nothing. No location text is compared. OFF keeps the historical OR clause unchanged.
+        const pickedCountry = explicitCountryConstraint(
+          resolvedCodes,
+          rawCountry,
+          countryEqualityOnly({ [COUNTRY_EQUALITY_FLAG]: getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) }),
+        );
+        if (pickedCountry.kind === "or") {
+          query = query.or(pickedCountry.expr);
         } else {
-          query = query.eq("country_code", countryClause.code);
+          query = query.eq("country_code", pickedCountry.code);
         }
       }
     }

@@ -85,6 +85,18 @@ function getCountryTables() {
 }
 
 /**
+ * Does this location name the country as a whole word?
+ *
+ * `\bindia\b` matches "India", "india (in)" and "remote - india", and does not match "Indianapolis". The reverse
+ * direction the old substring check also allowed (`name.includes(lower)`) is gone with it: "in" is a word of no
+ * country name, and it was matching India by accident rather than by meaning.
+ */
+function nameMatchesAsWord(haystack: string, name: string): boolean {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`\\b${escaped}\\b`, "i").test(haystack);
+}
+
+/**
  * Normalizes user onboarding location preferences into unique ISO country codes and display names.
  * Ignores generic worldwide tags (which signify no geographic restriction).
  */
@@ -133,10 +145,28 @@ export function normalizeUserCountries(locations: string[] | null | undefined): 
       continue;
     }
 
-    // 4. Substring country name match (e.g., "India (IN)" or "United States of America")
+    // 3b. A comma tail that names a US state is a US location, before any country name is looked for.
+    //
+    // "Albuquerque, New Mexico" contains the word "Mexico", and "Santa Fe, New Mexico" names a state whose name is a
+    // country's. Read as a country name they resolve to MX, which puts US jobs under a Mexico filter. A location whose
+    // last segment is a US state is a US location; that is what the tail says, and it is what the table below is for.
+    // Bare ambiguous names are deliberately NOT resolved here: "Georgia" is both a state and a country, and changing
+    // that answer is a product decision, not a defect fix.
+    const tail = lower.includes(",") ? lower.slice(lower.lastIndexOf(",") + 1).trim() : "";
+    if (tail && US_STATES[tail]) {
+      codeSet.add("US");
+      nameSet.add(COUNTRY_CODE_TO_NAME["US"]);
+      continue;
+    }
+
+    // 4. Whole-word country name match (e.g., "India (IN)" or "United States of America").
+    //
+    // Whole words, not substrings: `lower.includes(name)` matched "india" inside "Indianapolis" and "mexico" inside
+    // "New Mexico", so a US city-plus-state string resolved to IN or MX. Measured on the helper directly: "Indianapolis,
+    // Indiana" -> IN, "Albuquerque, New Mexico" -> MX, "Indiana" -> IN. A country name only counts as a word of its own.
     let matched = false;
     for (const [name, code] of Object.entries(nameToCode)) {
-      if (lower.includes(name) || name.includes(lower)) {
+      if (nameMatchesAsWord(lower, name)) {
         codeSet.add(code);
         nameSet.add(COUNTRY_CODE_TO_NAME[code]);
         matched = true;
