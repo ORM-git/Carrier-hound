@@ -38,6 +38,29 @@ describe("a degraded feed answer that carries rows", () => {
   // banner for them (pinned in the next test). This one is the shape the service still produces: reason
   // deadline-fallback, which never ranked anything and so cannot mark its rows.
   /**
+   * Owner walk, 19 Dec: the deadline answer arrived scored (68/68/68/56/56/56/50, nothing "Not scored yet") under a
+   * line that said the ranking had failed. The ranking did happen; what did not is the reader's own order, and the
+   * notice keeps saying that - the 14 Dec rule that the reader is told why the order is not theirs - while dropping
+   * the claim that was false.
+   */
+  it("tells a scored deadline page it is the newest jobs, not a ranking that failed", async () => {
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    h.transport = async () => ({
+      ...page([fixtureJob(1, { matchScore: 68 }), fixtureJob(2, { matchScore: 56 })], false, 2),
+      widerSet: true,
+      degradedReason: "deadline-fallback",
+    });
+    render(<JobsPage />);
+    await flush();
+
+    const line = await screen.findByTestId("feed-degraded-deadline");
+    expect(line.textContent).toMatch(/newest jobs rather than your ranked matches/i);
+    expect(line.textContent).not.toMatch(/could not be ranked in time/i);
+    // The disclosure and the recovery both stay: the order is not theirs, and Try again is what can fix that.
+    expect(screen.getByTestId("feed-degraded-retry")).not.toBeNull();
+  });
+
+  /**
    * Owner walk, 19 Dec: after a resume upload whose parse failed, the deadline-fallback page carried two stories -
    * "This list could not be ranked in time" above cards that said "Upload your resume to get the score" - and a
    * retry cleared the line while the cards kept theirs. A reader with no scorable resume was never rankable, so the
