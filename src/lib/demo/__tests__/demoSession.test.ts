@@ -1,15 +1,28 @@
 import { describe, expect, it } from "vitest";
-import { DEMO_GUEST_MAX_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession, verifyDemoSession, DEMO_SESSION_TTL_SECONDS } from "../demoSession";
+import { DEMO_GUEST_MAX_IDS, DEMO_GUEST_OPEN_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession, verifyDemoSession, DEMO_SESSION_TTL_SECONDS } from "../demoSession";
 
 const SECRET = "service-role-key-for-tests";
 const IDS = Array.from({ length: 10 }, (_, i) => `job-${i + 1}`);
 
 describe("the demo session token", () => {
-  it("pins the guest demo's weight at three, and the session ceiling above it at ten", () => {
-    // Owner, 19 Dec: a guest gets three blurred cards, not the tour's ten. The ceiling stays ten because it also sizes
-    // the signed-in tour's pool, which this change must not touch.
-    expect(DEMO_GUEST_MAX_IDS).toBe(3);
-    expect(DEMO_SESSION_MAX_IDS).toBe(10);
+  it("pins the guest's page length, its three open cards, and the ceiling above both", () => {
+    // The rule this implements: the first three cards open with full detail, every card after them masked, and the
+    // list keeps going to the sample's end rather than stopping at three. The old numbers (three total, all masked)
+    // were a misread of that rule, so this pin moves with the rule rather than the code moving to the pin.
+    expect(DEMO_GUEST_OPEN_IDS).toBe(3);
+    expect(DEMO_GUEST_MAX_IDS).toBe(30);
+    expect(DEMO_SESSION_MAX_IDS).toBeGreaterThanOrEqual(DEMO_GUEST_MAX_IDS);
+  });
+
+  it("carries the open-card boundary: three open, every card after them masked", async () => {
+    const thirty = Array.from({ length: DEMO_GUEST_MAX_IDS }, (_, i) => `job-${i + 1}`);
+    const token = await mintDemoSession({ ids: thirty, category: "engineering", secret: SECRET, openCards: DEMO_GUEST_OPEN_IDS, guest: true });
+    const read = await verifyDemoSession(token, { secret: SECRET });
+    expect(read).not.toBeNull();
+    expect(read!.ids).toHaveLength(DEMO_GUEST_MAX_IDS);
+    expect(read!.openCards).toBe(3);
+    // The boundary is a count from the top: index 0..2 open, index 3 and after masked.
+    expect(read!.openCards).toBeLessThan(read!.ids.length);
   });
 
   it("round-trips the ten ids and the category", async () => {
@@ -65,8 +78,8 @@ describe("the demo session token", () => {
     // An empty category is no longer a refusal: the demo asks for none since 15 Dec, so the normal token carries "".
     await expect(mintDemoSession({ ids: IDS, category: "", secret: SECRET })).resolves.toBeTypeOf("string");
     await expect(mintDemoSession({ ids: IDS, category: "engineering", secret: "" })).rejects.toThrow();
-    await expect(
-      mintDemoSession({ ids: [...IDS, "job-13"], category: "engineering", secret: SECRET })
-    ).rejects.toThrow();
+    // One id past the ceiling is still a refusal.
+    const overCeiling = Array.from({ length: DEMO_SESSION_MAX_IDS + 1 }, (_, i) => `job-${i + 1}`);
+    await expect(mintDemoSession({ ids: overCeiling, category: "engineering", secret: SECRET })).rejects.toThrow();
   });
 });

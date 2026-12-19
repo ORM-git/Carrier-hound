@@ -17,13 +17,18 @@
  * asked for a dummy score, not a visibly broken one. The values are fixed per position in the tour, so the same tour
  * shows the same numbers to everyone.
  */
-export const DEMO_DUMMY_SCORES = [86, 81, 78, 74, 71, 69, 66, 63, 61, 58] as const;
+export const DEMO_DUMMY_SCORES = [
+  86, 81, 78, 74, 71, 69, 66, 63, 61, 58,
+  56, 54, 52, 50, 48, 46, 44, 42, 40, 38,
+  37, 36, 35, 34, 33, 32, 31, 30, 29, 28,
+] as const;
 
 /**
  * The placeholder score for a row, by its position in the tour.
  *
- * Past the end of the ladder the last value repeats rather than inventing a number: the session holds at most ten ids
- * (DEMO_SESSION_MAX_IDS), so this is a guard for a caller that ignores that ceiling, not a case the tour reaches.
+ * Past the end of the ladder the last value repeats rather than inventing a number. The ladder carries one value per
+ * id a guest page can hold (DEMO_GUEST_MAX_IDS = 30), so a full page still reads as a ladder rather than as the same
+ * number repeated from row ten; the repeat is the guard for a caller that ignores the ceiling.
  */
 export function demoDummyScore(index: number): number {
   if (!Number.isFinite(index) || index < 0) return DEMO_DUMMY_SCORES[DEMO_DUMMY_SCORES.length - 1];

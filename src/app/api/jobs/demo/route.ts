@@ -211,11 +211,15 @@ export async function GET(request: Request) {
     const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : wanted.length;
     const guestJobs = wanted
       .filter((id) => stored.has(id))
-      .map((id, index) => {
+      .map((id) => {
         const row = stored.get(id)!;
         // The window is the only thing that opens a guest row, and naming one id does not get around it: a guest has no
         // post-pricing return - that single-row read is the signed-in reader's - so the token's openCards is the whole
         // instrument for identity here.
+        // The position is the row's place in the token, never its place in this request. Read off the request, a
+        // `&id=` for the fourth card arrives as index 0 and comes back open, which is the mask defeated one id at a
+        // time by a guest who can read the ids out of its own token.
+        const index = session.ids.indexOf(id);
         const open = isDemoWindowOpen(index, openCardsForGuest);
         // One builder: the sample stores the corpus row, so the guest card is toDemoCard's output. The apply link is
         // blanked here as well as deleted from the stored row, so a stale sample written before that deletion cannot

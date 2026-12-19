@@ -28,15 +28,24 @@ export const DEMO_SESSION_TTL_SECONDS = 900;
  * Owner, 19 Dec: a guest gets a taste, not the shelf. That is a narrower rule than this ceiling, so it has its own
  * number below rather than pulling this one down under the signed-in tour, whose pool this still sizes.
  */
-export const DEMO_SESSION_MAX_IDS = 10;
+export const DEMO_SESSION_MAX_IDS = 30;
 
 /**
- * How many rows a guest's session names - the guest demo's whole weight.
+ * How many rows a guest's session names.
  *
- * Owner, 19 Dec: three cards, blurred, and the way to the rest is sign-up. Kept apart from DEMO_SESSION_MAX_IDS because
- * that one also sizes the signed-in tour's pool; a guest's three must not shrink the tour a signed-in reader gets.
+ * The demo is three open cards followed by a masked list that keeps going, so this is a page length rather than a
+ * taste: it is bounded by the sample's own size per category (thirty, see scripts/generate-demo-sample.mjs) and by
+ * DEMO_SESSION_MAX_IDS. Kept apart from that ceiling because the ceiling also sizes the signed-in tour's pool.
  */
-export const DEMO_GUEST_MAX_IDS = 3;
+export const DEMO_GUEST_MAX_IDS = 30;
+
+/**
+ * How many of those a guest sees in full.
+ *
+ * The rule this implements: the first three cards open with full detail, every card after them masked. It is a count
+ * of open cards from the top of the session's ids, which is what the session's `w` field carries.
+ */
+export const DEMO_GUEST_OPEN_IDS = 3;
 
 /** Domain separation, so this key can never collide with another use of the same secret. */
 const KEY_LABEL = "cm-demo-session-v1";

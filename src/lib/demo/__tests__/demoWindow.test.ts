@@ -98,9 +98,10 @@ describe("the window", () => {
     expect(isDemoWindowOpen(1, 1)).toBe(false);
   });
 
-  it("openCards 0 masks every row the session names, which is the guest's whole feed", () => {
-    // Owner, 19 Dec: a guest sees the shape of the feed and none of its contents. The mint passes 0, so no index is
-    // inside the window - the three cards still render, blurred, in their own places.
+  it("a count of 0 masks every row the session names", () => {
+    // The helper's floor, not a rule about the guest: a session that opens nothing opens nothing at index 0 included.
+    // The guest's own boundary is three from the top (DEMO_GUEST_OPEN_IDS), so this case is what a read falls back to
+    // when a token carries no window at all.
     for (const index of [0, 1, 2, 3, 4, 9]) {
       expect(isDemoWindowOpen(index, 0)).toBe(false);
     }
