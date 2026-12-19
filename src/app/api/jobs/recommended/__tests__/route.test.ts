@@ -2108,10 +2108,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         logo_url: `https://cdn.example.com/${id}.png`,
       });
       // The New York rows are newer, so a newest-first read with the location dropped serves them first - which is
-      // exactly what the live page did.
+      // exactly what the live page did. The San Francisco contract rows are newer than the San Francisco full-time
+      // ones, so a read that carries the location but not the job type serves those first - which is the second half
+      // of the same defect (main, 19 Dec: this answer keeps the reader's filters and gives way on the date only).
       const ny = Array.from({ length: 6 }, (_, i) => row(`ny-${i}`, `Front Desk Coordinator ${i}`, "New York, NY", "full-time", 0.2 + i / 10));
-      const sf = Array.from({ length: 6 }, (_, i) => row(`sf-${i}`, `Marketing Manager ${i}`, "San Francisco, CA", "contract", 1 + i));
-      state.tables.jobs = [...ny, ...sf];
+      const sfContract = Array.from({ length: 6 }, (_, i) => row(`sfc-${i}`, `Marketing Manager ${i}`, "San Francisco, CA", "contract", 1 + i));
+      const sfFullTime = Array.from({ length: 6 }, (_, i) => row(`sff-${i}`, `Marketing Lead ${i}`, "San Francisco, CA", "full-time", 3 + i));
+      state.tables.jobs = [...ny, ...sfContract, ...sfFullTime];
       state.tables.jobs_public = state.tables.jobs;
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       const restore = await hangFirstJobsQueries(1);
@@ -2125,11 +2128,14 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.jobs.length).toBeGreaterThan(0);
         for (const job of body.jobs) {
           expect(job.location).toContain("San Francisco");
+          // The job type the reader ticked is carried now. It used to be dropped, and the answer named it - a page of
+          // contract roles under a Full-time filter, from a deadline rather than from the set running out.
+          expect(job.type).toBe("full-time");
         }
-        // The job type filter is still not carried by this read - and now it says so, instead of answering
-        // `x-cm-relaxed: none` while it had dropped every filter but category.
-        expect(res.headers.get("x-cm-relaxed")).toContain("job_type");
-        expect(body.relaxed?.rungs).toContain("job_type");
+        // Nothing but the date cutoff is dropped here, and this request set no date filter, so nothing was widened.
+        expect(res.headers.get("x-cm-relaxed") ?? "none").not.toContain("job_type");
+        expect(res.headers.get("x-cm-relaxed") ?? "none").not.toContain("other_countries");
+        expect(body.relaxed?.rungs ?? []).not.toContain("job_type");
 
       } finally {
         restore();
@@ -5673,6 +5679,60 @@ describe("a cached degraded pool, for a guest and for a signed-in reader", () =>
     } finally {
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       state.hangWhen = null;
+    }
+  }, 30000);
+});
+
+// The last-resort read honours the reader's filters too (main, 19 Dec).
+// ---------------------------------------------------------------------------------------------------
+describe("the cheap recent read after a timed-out pool", () => {
+  const row = (id: string, location: string, jobType: string, country: string, ageDays: number) => ({
+    id, title: `Marketing Manager ${id}`, company: `Company ${id}`, company_id: `co_${id}`,
+    category: "marketing", job_type: jobType, location, country_code: country, country: country === "US" ? "United States" : "India",
+    remote: false, remote_scope: "onsite", remote_eligibility: null, status: "active", is_active: true, verified: true,
+    posted_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    created_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    first_seen_at: new Date(Date.now() - ageDays * 86400000).toISOString(),
+    salary_min: 90000, salary_max: 120000, currency: "USD", salary_period: "year", salary_text: "$90k - $120k",
+    apply_url: `https://careers.example.com/${id}`, description: `Description ${id}`, skills: ["Python"],
+    logo_url: `https://cdn.example.com/${id}.png`, source_type: "direct", source: "direct",
+  });
+
+  it("serves the reader's job type, country and city, or the honest failure - never another city's rows", async () => {
+    // Live, 18-19 Dec: three of eight samples of the ads shape (US, full-time, San Francisco) took this path, and the
+    // read carried the category and nothing else - so a timed-out pool answered a San Francisco full-time search with
+    // whatever was newest. The New York and India rows here are newer than the San Francisco ones, so a read without
+    // the filters serves them first.
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "500";
+    const newer = [
+      // In the reader's own city and country, and newer than the rows they asked for: the location and country are
+      // decided in memory after this read, so only the job type can keep these off the page.
+      ...Array.from({ length: 4 }, (_, i) => row(`ny-${i}`, "New York, NY", "full-time", "US", 0.2 + i / 10)),
+      ...Array.from({ length: 4 }, (_, i) => row(`in-${i}`, "Bengaluru, India", "full-time", "IN", 0.3 + i / 10)),
+      ...Array.from({ length: 4 }, (_, i) => row(`sfc-${i}`, "San Francisco, CA", "contract", "US", 0.4 + i / 10)),
+    ];
+    const wanted = Array.from({ length: 4 }, (_, i) => row(`sf-${i}`, "San Francisco, CA", "full-time", "US", 2 + i));
+    state.tables.jobs = [...newer, ...wanted];
+    state.tables.jobs_public = state.tables.jobs;
+    let seen = 0;
+    state.hangWhen = (table) => table.startsWith("jobs") && seen++ === 0;
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=5&jobType=full-time&country_code=US&location=San%20Francisco&_cb=cheap-filters")
+      );
+      // Either the read finds the reader's rows or it fails honestly; what it may not do is answer with someone else's.
+      if (res.status === 200) {
+        const body = await res.json();
+        for (const job of body.jobs) {
+          expect(job.location).toContain("San Francisco");
+          expect(job.type).toBe("full-time");
+        }
+      } else {
+        expect([503]).toContain(res.status);
+      }
+    } finally {
+      state.hangWhen = null;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }
   }, 30000);
 });
