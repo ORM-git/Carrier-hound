@@ -278,7 +278,12 @@ export async function POST(req: Request) {
     // If unset or any other value, return 503 with generic config error (never env var name or value).
     const configuredMode = getRuntimeEnv("RAZORPAY_MODE", cfEnv);
     if (configuredMode !== "test" && configuredMode !== "live") {
-      log.error("Payment configuration error: invalid or missing mode");
+      // The response stays generic; the log says which value was wrong, so the next occurrence is a one-line diagnosis
+      // instead of an investigation. Never the value itself, only its name and whether it was absent or unusable.
+      log.error("Payment configuration error: mode absent or not test/live", {
+        key: "RAZORPAY_MODE",
+        state: configuredMode ? "unusable" : "absent",
+      });
       // Distinct analytics code per condition (18 Dec): all four config paths used to report RAZORPAY_CONFIG_ERROR, so a
       // checkout that failed this way could not be told apart from the other three without the Cloudflare log. The
       // user-facing code below is unchanged - only the captured code is more specific.
@@ -298,7 +303,10 @@ export async function POST(req: Request) {
     const keySecret = getRuntimeEnv("RAZORPAY_KEY_SECRET", cfEnv);
 
     if (!keyId || !keySecret) {
-      log.error("Payment configuration error: missing credentials");
+      log.error("Payment configuration error: gateway credentials absent", {
+        key: !keyId ? "RAZORPAY_KEY_ID" : "RAZORPAY_KEY_SECRET",
+        state: "absent",
+      });
       captureOrderFailure("ORDER_RAZORPAY_CREDENTIALS_MISSING", user?.id, null, cfEnv);
       return NextResponse.json(
         {
@@ -316,7 +324,11 @@ export async function POST(req: Request) {
     const resolvedMode = getRazorpayKeyMode(keyId);
     const expectedPrefix = configuredMode === "test" ? "rzp_test_" : "rzp_live_";
     if (!keyId.startsWith(expectedPrefix) || resolvedMode !== configuredMode) {
-      log.error("Payment configuration error: key prefix does not match configured mode");
+      log.error("Payment configuration error: key prefix does not match configured mode", {
+        key: "NEXT_PUBLIC_RAZORPAY_KEY_ID",
+        state: "prefix_mismatch",
+        mode: configuredMode,
+      });
       captureOrderFailure("ORDER_RAZORPAY_KEY_MODE_MISMATCH", user?.id, null, cfEnv);
       return NextResponse.json(
         {
@@ -332,7 +344,11 @@ export async function POST(req: Request) {
       isProductionHost(req, deps, cfEnv) &&
       (keyId.startsWith("rzp_test_") || configuredMode === "test")
     ) {
-      log.error("FATAL CONFIGURATION ERROR: Razorpay test keys refused on production host");
+      log.error("FATAL CONFIGURATION ERROR: Razorpay test keys refused on production host", {
+        key: "RAZORPAY_MODE",
+        state: "test_on_production_host",
+        mode: configuredMode,
+      });
       captureOrderFailure("RAZORPAY_TEST_KEYS_ON_PROD", user?.id, null, cfEnv);
       return NextResponse.json(
         {
