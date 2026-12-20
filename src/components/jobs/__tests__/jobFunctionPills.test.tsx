@@ -102,11 +102,21 @@ describe("JobFunctionPicker job function tree", () => {
     expect(expander.disabled).toBe(true);
   });
 
-  it("searching a pill name keeps its category and section open", () => {
+  it("a search narrows to the matching pill and its own section", () => {
     render(<JobFunctionPicker value="" onChange={() => {}} onSelect={() => {}} />);
     fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "warehouse" } });
+    // The pill matched, so its category and its section are shown open.
     expect(screen.getByText("Warehouse Manager")).toBeTruthy();
+    expect(screen.getByText("Logistics Operations")).toBeTruthy();
+    // A sibling section that matched neither by name nor by pill is hidden rather than shown empty.
     expect(screen.queryByText("Procurement and Facilities")).toBeNull();
+  });
+
+  it("a search that matches a section by name keeps all of its pills", () => {
+    render(<JobFunctionPicker value="" onChange={() => {}} onSelect={() => {}} />);
+    fireEvent.change(screen.getByLabelText("Search job functions"), { target: { value: "logistics operations" } });
+    expect(screen.getByText("Warehouse Manager")).toBeTruthy();
+    expect(screen.getByText("Logistics Manager")).toBeTruthy();
   });
 
   it("does not render the tree without an onSelect handler", () => {

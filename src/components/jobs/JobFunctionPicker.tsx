@@ -186,7 +186,25 @@ export default function JobFunctionPicker({
                     </div>
 
                     {catOpen &&
-                      cat.sections.map((sec) => {
+                      cat.sections
+                        .filter((sec) => {
+                          if (!q) return true;
+                          // A search narrows to what matched: the category by name, the section by name, or the pill by
+                          // name. A section that matches by name keeps all its pills, so picking a sibling is still one
+                          // click; a section reached only through a pill shows only the pills that matched.
+                          return (
+                            cat.category.toLowerCase().includes(q) ||
+                            sec.section.toLowerCase().includes(q) ||
+                            sec.pills.some((pill) => pill.pill.toLowerCase().includes(q))
+                          );
+                        })
+                        .map((sec) => {
+                        const catMatchesByName = cat.category.toLowerCase().includes(q);
+                        const secMatchesByName = sec.section.toLowerCase().includes(q);
+                        const visiblePills =
+                          !q || catMatchesByName || secMatchesByName
+                            ? sec.pills
+                            : sec.pills.filter((pill) => pill.pill.toLowerCase().includes(q));
                         const secOpen = openSection === sec.section || Boolean(q);
                         const secActive = selection?.category === cat.category && selection?.section === sec.section && !selection?.pill;
                         return (
@@ -214,7 +232,7 @@ export default function JobFunctionPicker({
                               </button>
                             </div>
                             {secOpen &&
-                              sec.pills.map((pill) => {
+                              visiblePills.map((pill) => {
                                 const pillActive =
                                   selection?.category === cat.category &&
                                   selection?.section === sec.section &&
