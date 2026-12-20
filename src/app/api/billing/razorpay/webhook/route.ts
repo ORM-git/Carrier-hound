@@ -428,11 +428,26 @@ export async function POST(req: Request) {
           }
         }
       } else {
-        const { data: subRow } = await supabaseAdmin
+        /* Fail closed on a lookup error (20 Dec). Dropping the error left subRow null, which skipped the provider,
+           mode and banned-user refusals below in one go - a DB blip turned three refusals into a grant attempt, with
+           the only remaining check inside fulfil_subscription_renewal. Refusing here keeps the route's own guard
+           load-bearing instead of decorative. */
+        const { data: subRow, error: subLookupErr } = await supabaseAdmin
           .from("subscriptions")
           .select("id, user_id, provider, metadata")
           .eq("subscription_id", cleanSubId)
           .maybeSingle();
+
+        if (subLookupErr) {
+          log.error("[Razorpay Webhook] DB error querying subscriptions for grant", {
+            error: subLookupErr.message,
+            subId: cleanSubId,
+          });
+          return NextResponse.json(
+            { error: "Database error checking subscription before grant", code: "DATABASE_ERROR" },
+            { status: 500 }
+          );
+        }
 
         if (subRow) {
           if (subRow.provider && subRow.provider !== "razorpay") {
