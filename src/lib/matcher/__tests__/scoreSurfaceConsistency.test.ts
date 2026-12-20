@@ -255,7 +255,15 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     // The fallback now lives in one helper (displayAnswersFor) so the printed score and the stamped revision always use
     // the same answers object, which is the whole point of the stricter revision.
     expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const baseDisplayAnswers = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),");
+    // 20 Dec: the route computes a row's score ONCE and stamps both matchScore and scoreBasis from it, in both row
+    // shapes, so the number and the basis cannot disagree. The property this guards is unchanged - the recommended
+    // route still scores through sharedDisplayScore over displayAnswersFor(row) - so the assertion follows the call
+    // site rather than being dropped.
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: servedRowScore,");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(servedRowScore),");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(maskedRowScore),");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
 });
