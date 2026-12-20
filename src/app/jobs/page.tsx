@@ -402,7 +402,7 @@ function JobsPageInner() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   /**
-   * Jobright job function for the phone sheet (18 Dec structure). Empty strings mean unset, so every request built
+   * Job function for the phone sheet (18 Dec structure: category, section, pill). Empty strings mean unset, so every request built
    * before this existed is unchanged. A pill is always sent with its section, so a pill that no longer exists
    * degrades to its section through the API's relaxation ladder rather than to an empty list.
    */
