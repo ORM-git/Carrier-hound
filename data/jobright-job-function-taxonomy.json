@@ -1,0 +1,505 @@
+{
+ "source": "jobright.ai/jobs/recommend job-function picker",
+ "captured": "2026-12-18",
+ "categories": 19,
+ "sections": 85,
+ "pills": 288,
+ "taxonomy": {
+  "Software/Internet/AI": {
+   "Backend Engineering": [
+    "Backend Engineer",
+    "Full Stack Engineer",
+    "Python Engineer",
+    "Java Engineer",
+    "C/C++ Engineer",
+    ".Net Engineer",
+    "Golang Engineer",
+    "Salesforce Developer",
+    "Blockchain Engineer"
+   ],
+   "Data & Analytics": [
+    "Data Analyst",
+    "Data Scientist",
+    "Data Engineer",
+    "Business/BI Analyst",
+    "Power BI Developer",
+    "ETL Developer",
+    "Data Warehouse Engineer"
+   ],
+   "Machine Learning & AI": [
+    "Machine Learning Engineer",
+    "AI Engineer",
+    "Machine Learning/AI Researcher",
+    "Machine Learning, Deep Learning",
+    "LLM Engineer",
+    "Machine Learning, Model Training and Inference",
+    "Machine Learning, Computer Vision",
+    "Machine Learning, Operations (ML Ops)",
+    "Machine Learning, Search System",
+    "Machine Learning, Infrastructure",
+    "Data Annotation/AI Tutor",
+    "Machine Learning, Ads"
+   ],
+   "Frontend/Mobile/Game": [
+    "Frontend Software Engineer",
+    "React Developer",
+    "UI/UX Developer",
+    "Android Developer",
+    "Game Developer",
+    "iOS/Swift Developer",
+    "Flutter Developer",
+    "Unity Developer",
+    "Unreal Engine Developer",
+    "AR/VR Developer"
+   ],
+   "System Reliability & Security": [
+    "DevOps",
+    "Cyber Security Analyst",
+    "Cyber Security Engineer",
+    "Cloud Security Engineer",
+    "Systems Engineer",
+    "Network Security Engineer",
+    "Network Engineer",
+    "Site Reliability Engineer (SRE)",
+    "SoC Analyst"
+   ],
+   "Technical Support": [
+    "IT Support Specialist",
+    "Help Desk Technician/Desktop Support Technician",
+    "Database Administrator",
+    "System Administrator",
+    "Network Support Specialist",
+    "Salesforce Administrator"
+   ],
+   "Testing": [
+    "Software Testing/Quality Assurance Engineer",
+    "Automation Test Engineer",
+    "QA Manager"
+   ],
+   "Project Management": [
+    "Project/Program Manager",
+    "Technical Project Manager",
+    "Scrum Master"
+   ],
+   "Technical Leadership": [
+    "Engineering Manager",
+    "Software Architect",
+    "Engineering Director/VP",
+    "CTO"
+   ],
+   "Technical Sales": [
+    "Solutions Architect/Forward Deployed Engineer",
+    "Sales Engineer",
+    "Technical Writing",
+    "Developer Relations",
+    "Technical Account Manager"
+   ]
+  },
+  "Consulting": {
+   "IT Consulting": [
+    "Business Analyst",
+    "Data Consultant",
+    "IT Consultant",
+    "Cyber Security Consultant"
+   ],
+   "Business Strategy & Management Consulting": [
+    "Business Strategy Consultant",
+    "Market Research Analyst",
+    "Operations Consultant",
+    "Change Management Consultant"
+   ],
+   "Financial Advisory": [
+    "Financial Consultant",
+    "Risk Management Consultant",
+    "Mergers & Acquisitions (M&A) Consultant"
+   ]
+  },
+  "Marketing": {
+   "SEO and Content Marketing": [
+    "Content Marketing/Strategy",
+    "Social Media Management",
+    "SEO",
+    "Copywriter"
+   ],
+   "Brand and Communications Marketing": [
+    "Brand Manager",
+    "Public Relations",
+    "Event Marketing Specialist",
+    "Community Manager"
+   ],
+   "Growth Marketing": [
+    "Growth Marketing",
+    "Performance Marketing",
+    "Advertising Specialist"
+   ],
+   "Product Marketing": [
+    "Product Marketing"
+   ],
+   "Lifecycle and Email Marketing": [
+    "Email Marketing",
+    "Lifecycle Marketing"
+   ]
+  },
+  "Finance": {
+   "Investment/Financing": [
+    "Financial Analyst",
+    "Risk Analyst",
+    "Quantitative Analyst/Researcher",
+    "Equity Analyst",
+    "Portfolio Manager",
+    "Asset Manager",
+    "Investment Manager",
+    "Securities Trader"
+   ],
+   "Banking": [
+    "Credit Analyst",
+    "Investment Banker",
+    "Commercial Banker",
+    "Loan Officer"
+   ],
+   "VC/PE": [
+    "Investment Analyst/Associate",
+    "Portfolio Operations Manager",
+    "Investor Relations Manager",
+    "Investment Direct/VP",
+    "Investment Partner",
+    "Fundraising Manager"
+   ],
+   "Corporate Finance": [
+    "Corporate Finance Analyst",
+    "Treasury"
+   ],
+   "Insurance": [
+    "Underwriter",
+    "Actuary"
+   ]
+  },
+  "Product": {
+   "Product Management": [
+    "Product Manager",
+    "Product Analyst",
+    "Technical Product Manager",
+    "AI Product Manager",
+    "Product Manager, B2B/SaaS",
+    "Product Manager, Consumer Software",
+    "Product Manager, Hardware/Robotics/IoT",
+    "Game Designer"
+   ]
+  },
+  "Healthcare": {
+   "Healthcare IT": [
+    "Healthcare Data Analyst",
+    "Healthcare Data Scientist",
+    "Healthcare IT Specialist",
+    "EHR (Electronic Health Records) System Administrator"
+   ],
+   "Health Product & Operations Management": [
+    "Health Product Manager",
+    "Healthcare Quality Improvement Specialist",
+    "Clinical Operations Manager",
+    "Healthcare Compliance Manager"
+   ],
+   "Clinical & Regulatory": [
+    "Clinical Research Associate",
+    "Clinical Research Scientist",
+    "Biostatistician",
+    "Medical Writer",
+    "Regulatory Affairs Specialist"
+   ],
+   "Drug Discovery & Development": [
+    "Biologist",
+    "Biochemist",
+    "Chemist",
+    "Pharmacologist",
+    "Formulation Scientist",
+    "Toxicologist",
+    "DMPK Scientist"
+   ],
+   "Biomedical Engineering & Technology": [
+    "Biomedical Engineer",
+    "Clinical Engineer",
+    "Biomedical Equipment Technician"
+   ]
+  },
+  "Electrical Engineering": {
+   "Electronics & Hardware": [
+    "Embedded Software Engineer",
+    "Electronics Engineer",
+    "Hardware Engineer",
+    "Systems Integration Engineer",
+    "FPGA Engineer",
+    "PCB Engineer",
+    "ASIC Engineer",
+    "RF (Radio Frequency) Engineer"
+   ],
+   "Electrical & Automation": [
+    "Electrical Engineer",
+    "Robotics Engineer",
+    "Automation Engineer",
+    "Controls Engineer",
+    "Electromechanical Engineer"
+   ],
+   "Telecommunications": [
+    "Network Engineer",
+    "Telecommunications Engineer",
+    "Wireless/Antenna Engineer"
+   ],
+   "Semiconductors & Chips": [
+    "IC Design Engineer",
+    "Digital IC Verification Engineer",
+    "Analog IC Design Engineer"
+   ],
+   "Testing": [
+    "Hardware Test Engineer",
+    "Electrical Test Engineer"
+   ],
+   "Technical Project Management": [
+    "Project/Program Manager"
+   ],
+   "Sales & Technical Support": [
+    "Solutions Architect",
+    "Sales Engineer"
+   ],
+   "Electrical Vehicles": [
+    "Battery Engineer",
+    "Motor Engineer"
+   ],
+   "Aerospace Engineering": [
+    "Aerospace Engineer"
+   ]
+  },
+  "Human Resource/Administrative/Legal": {
+   "Executive and Administrative": [
+    "Data Entry Clerk",
+    "Administrative Assistant",
+    "Executive Assistant",
+    "Office Manager",
+    "Receptionist",
+    "Chief of Staff"
+   ],
+   "Human Resource": [
+    "Human Resource Specialist",
+    "Recruiter/Sourcer",
+    "Recruiting Coordinator",
+    "HR Business Partner",
+    "Human Resource Manager/Director",
+    "Payroll Specialist"
+   ],
+   "Legal": [
+    "Paralegal",
+    "Corporate Counsel"
+   ]
+  },
+  "Sales": {
+   "Business Development": [
+    "Business Development",
+    "Partnership"
+   ],
+   "Inside Sales": [
+    "Sales Development Representative",
+    "Inside Sales Representative",
+    "Account Executive, SMB"
+   ],
+   "Sales Management": [
+    "Sales Manager",
+    "Regional Sales Manager",
+    "Sales Director/VP"
+   ],
+   "Sales Operations": [
+    "Sales Operations Specialist",
+    "Sales Support"
+   ],
+   "Outside Sales": [
+    "Enterprise Sales",
+    "Field Sales Representative",
+    "Channel Sales"
+   ],
+   "Retail Sales": [
+    "Retail Sales",
+    "Store Manager"
+   ],
+   "Medical Sales": [
+    "Medical Sales",
+    "Medical Device Sales"
+   ],
+   "Financial Sales": [
+    "Financial Advisor",
+    "Insurance Sales"
+   ],
+   "Real Estate Sales/Leasing": [
+    "Real Estate Sales",
+    "Leasing Manager"
+   ],
+   "Automotive Sales": [
+    "Automotive Sales"
+   ]
+  },
+  "Production/Manufacturing": {
+   "Mechanical Design & Manufacturing": [
+    "Mechanical Engineer",
+    "Manufacturing Engineer",
+    "Process Engineer",
+    "Industrial Engineer",
+    "Mechatronics Engineer"
+   ],
+   "Technical Project Management": [
+    "Project/Program Manager"
+   ],
+   "Operations & Safety": [
+    "Operations Manager/Director",
+    "Safety Engineer"
+   ],
+   "Quality Management": [
+    "Quality Assurance Specialist"
+   ],
+   "Automotive R&D & Manufacturing": [
+    "Automotive Engineer",
+    "Autonomous Driving System Engineer",
+    "Powertrain Engineer"
+   ],
+   "Chemical Engineering": [
+    "Chemical Engineer",
+    "Laboratory Technician"
+   ],
+   "Environmental Protection": [
+    "EHS (Environment, Health, Safety) Engineer"
+   ]
+  },
+  "Customer Service": {
+   "Customer Service": [
+    "Customer Service Representative",
+    "Customer Service Manager"
+   ],
+   "Customer Support": [
+    "Customer Support"
+   ],
+   "Customer Success": [
+    "Customer Success"
+   ]
+  },
+  "Creative & Design": {
+   "UI/UX Design": [
+    "UX Designer",
+    "UI Designer",
+    "Graphic Designer",
+    "UX Researcher"
+   ],
+   "Art/3D/Animation": [
+    "Creative/Art Director",
+    "Video Editor",
+    "Illustrator",
+    "3D Designer",
+    "Motion Designer",
+    "Animator"
+   ],
+   "Environmental Design": [
+    "Interior Designer",
+    "Landscape Designer"
+   ],
+   "Industrial Design": [
+    "Industrial Designer"
+   ]
+  },
+  "Logistics/Supply Chain": {
+   "Supply Chain Management": [
+    "Supply Chain Manager",
+    "Inventory Manager"
+   ],
+   "Logistics Operations": [
+    "Logistics Manager",
+    "Warehouse Manager",
+    "Distribution Center Manager"
+   ],
+   "Procurement and Facilities": [
+    "Procurement Manager",
+    "Facilities Manager"
+   ]
+  },
+  "Public Sector and Government": {
+   "Non-profit": [
+    "Program Manager",
+    "Volunteer Coordinator",
+    "Fundraising Coordinator"
+   ],
+   "Policy and Planning": [
+    "Policy Analyst"
+   ],
+   "Public Administration": [
+    "Government Relations Manager"
+   ]
+  },
+  "Legal Services": {
+   "Compliance & Risk Management": [
+    "Risk Analyst",
+    "Compliance Specialist"
+   ],
+   "Paralegals & Legal Support": [
+    "Legal Assistant",
+    "Paralegal"
+   ],
+   "Legal Operations & Administration": [
+    "Case Manager",
+    "Legal Operations Manager",
+    "Court Clerk"
+   ],
+   "Legal Practice": [
+    "Intellectual Property Lawyer",
+    "Litigation Lawyer",
+    "Immigration Lawyer",
+    "Criminal Lawyer",
+    "Family Lawyer"
+   ]
+  },
+  "Education and Training": {
+   "Academic Teaching": [
+    "Higher Education Teaching",
+    "K-12 Teaching"
+   ],
+   "Corporate Training and Development": [
+    "Corporate Training and Development"
+   ],
+   "Educational Administration": [
+    "Educational Administration",
+    "Academic Dean"
+   ]
+  },
+  "Accounting": {
+   "Accounting": [
+    "Accountant",
+    "Controller"
+   ],
+   "Tax and Audit": [
+    "Auditor",
+    "Tax Specialist"
+   ]
+  },
+  "Real Estate/Architecture": {
+   "Construction": [
+    "Construction Project Manager",
+    "Civil Engineer",
+    "Structural Engineer"
+   ],
+   "Real Estate": [
+    "Property Manager",
+    "Leasing Consultant"
+   ],
+   "Architecture": [
+    "Architect",
+    "Urban Planner",
+    "Landscape Architect"
+   ]
+  },
+  "Energy/Environmental": {
+   "Energy Engineering": [
+    "Renewable Energy Engineer",
+    "Energy Engineer",
+    "Power Systems Engineer",
+    "Nuclear Engineer"
+   ],
+   "Environmental Engineering": [
+    "Environmental Scientist",
+    "Environmental Engineer"
+   ]
+  }
+ }
+}
