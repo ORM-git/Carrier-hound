@@ -5409,6 +5409,10 @@ function JobsPageInner() {
           onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
+          // Live, 20 Dec 2026: steps 3 and 4 promised that every card names the company and carries location, salary
+          // and level, while 30 of the 33 cards on the guest's own screen read "Verified Employer" with dots. Any
+          // reader whose feed is masked hears the masked copy, so the tour describes the screen under it.
+          cardsMasked={!isPro}
           // The demo's last step is the end of the taste, not the end of the tour (owner, 19 Dec): a guest closes it
           // with "OK" and the way on to a full feed is the sign-in line above the button. A reader who already has an
           // account exits to the feed, where "Done" is still the honest word.

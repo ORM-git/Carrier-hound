@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
-import JobsProductTour, { TOUR_STEPS, FILTERS_STEP_LOCKED_DESCRIPTION } from "../JobsProductTour";
+import JobsProductTour, {
+  TOUR_STEPS,
+  FILTERS_STEP_LOCKED_DESCRIPTION,
+  COMPANY_STEP_MASKED_DESCRIPTION,
+  FACTS_STEP_MASKED_DESCRIPTION,
+} from "../JobsProductTour";
 import {
   shouldShowFirstJobsWelcome,
   consumeFirstRunMarker,
@@ -637,6 +642,49 @@ describe("the filters step, when filters are locked", () => {
     mountTour(false);
     expect(screen.getByText(/Narrow the list anytime by location, job type, work model and experience level\./)).toBeInTheDocument();
     expect(screen.queryByText(FILTERS_STEP_LOCKED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+});
+
+// Live, 20 Dec 2026: a guest's demo screen showed 3 open cards and 30 masked ones reading "Verified Employer" with
+// dots, while steps 3 and 4 promised that every card names the company and carries location, work model, level,
+// experience and salary. The tour is the part that was wrong, because a guest's cards are masked by design.
+describe("steps 3 and 4, when the feed masks cards", () => {
+  afterEach(cleanup);
+
+  function mountTour(cardsMasked?: boolean) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} cardsMasked={cardsMasked} />);
+  }
+
+  it("does not promise that every card names the company", () => {
+    mountTour(true);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText("Company and role")).toBeInTheDocument();
+    expect(screen.getByText(COMPANY_STEP_MASKED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/Each card names the company and the role up front/)).not.toBeInTheDocument();
+  });
+
+  it("says which cards carry location, work model, level, experience and salary", () => {
+    mountTour(true);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText("Job details on the card")).toBeInTheDocument();
+    expect(screen.getByText(FACTS_STEP_MASKED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/sit on the card itself, so the first pass needs no click/)).not.toBeInTheDocument();
+  });
+
+  it("an unmasked reader keeps the original lines", () => {
+    mountTour(false);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText(/Each card names the company and the role up front/)).toBeInTheDocument();
+    expect(screen.queryByText(COMPANY_STEP_MASKED_DESCRIPTION)).not.toBeInTheDocument();
   });
 });
 

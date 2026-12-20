@@ -59,6 +59,18 @@ export const TOUR_STEPS: TourStepDefinition[] = [
 export const FILTERS_STEP_LOCKED_DESCRIPTION =
   "Tap a filter to see what Pro unlocks - the category you picked stays free.";
 
+/**
+ * Live, 20 Dec 2026: a guest's demo feed carries three open cards and thirty masked ones, and every masked card reads
+ * "Verified Employer" with dots where location, salary and level would be. Steps 3 and 4 were still promising that
+ * every card names the company and carries those facts, so the tour taught the reader not to believe the screen under
+ * it. A masked reader now gets the same steps told truthfully: the open cards carry the facts, the masked ones do not.
+ */
+export const COMPANY_STEP_MASKED_DESCRIPTION =
+  "The cards you can open name the company and the role up front. The masked ones keep both hidden until Pro.";
+
+export const FACTS_STEP_MASKED_DESCRIPTION =
+  "The open cards carry location, work model, level, experience and salary. Masked cards keep those blank.";
+
 export interface JobsProductTourProps {
   isActive: boolean;
   onComplete: () => void;
@@ -71,6 +83,8 @@ export interface JobsProductTourProps {
   onStepChange?: (index: number, total: number) => void;
   /** True when filters other than category open the paywall for this reader (see FILTERS_STEP_LOCKED_DESCRIPTION). */
   filtersLocked?: boolean;
+  /** True when the feed masks cards for this reader (guest, or a signed-in reader without Pro). */
+  cardsMasked?: boolean;
   /**
    * What the last step's button says. The demo funnel now ends at sign-up (owner, 18 Dec: "fir sign up khatam hoga to
    * jobs me redirect kardena"), so a guest's last button names the step it actually takes. Every other run keeps
@@ -83,6 +97,21 @@ export interface JobsProductTourProps {
    * place the step's own copy sits.
    */
   completeNote?: ReactNode;
+}
+
+/**
+ * The copy a step shows this reader. Two steps describe facts that only an open card carries, so a reader whose feed
+ * is masked reads the masked version instead of a promise the screen breaks two lines below it.
+ */
+export function stepDescription(
+  step: TourStepDefinition,
+  filtersLocked: boolean,
+  cardsMasked: boolean
+): string {
+  if (filtersLocked && step.id === "filters") return FILTERS_STEP_LOCKED_DESCRIPTION;
+  if (cardsMasked && step.id === "company") return COMPANY_STEP_MASKED_DESCRIPTION;
+  if (cardsMasked && step.id === "facts") return FACTS_STEP_MASKED_DESCRIPTION;
+  return step.description;
 }
 
 interface TargetRect {
@@ -98,6 +127,7 @@ export default function JobsProductTour({
   onExit,
   onStepChange,
   filtersLocked = false,
+  cardsMasked = false,
   completeLabel = "Done",
   completeNote,
 }: JobsProductTourProps) {
@@ -539,7 +569,7 @@ export default function JobsProductTour({
             {activeStep.title}
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed mb-4">
-            {filtersLocked && activeStep.id === "filters" ? FILTERS_STEP_LOCKED_DESCRIPTION : activeStep.description}
+            {stepDescription(activeStep, filtersLocked, cardsMasked)}
           </p>
           {isLastStep && completeNote ? <div className="mb-4 text-xs leading-relaxed">{completeNote}</div> : null}
         </div>
