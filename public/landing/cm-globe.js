@@ -21,7 +21,10 @@ const pins=[...box.children],reduce=matchMedia('(prefers-reduced-motion:reduce)'
 const counts=new Map();
 function paintCounts(){pins.forEach((p,i)=>{const n=counts.get(M[i][0]);if(typeof n!=='number'||!(n>0))return;const b=p.querySelector('b');if(b)b.textContent=M[i][2]+' · '+n.toLocaleString('en-US')})}
 try{fetch('/api/radar',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.cities))return;for(const c of d.cities){if(c&&typeof c.totalCount==='number')counts.set(c.id,c.totalCount)}paintCounts()}).catch(()=>{})}catch(e){}
-let ro=null,io=null,globe=null,phi=-.6,theta=.25,drag=null,dPhi=0,dTheta=0,anchors=null,live=false,raf=0,cs=null,frames=0;
+ /* The advance stays OUTSIDE the gate: gating it too would halve the globe's own speed, which looks a fix and is
+    worse. One .0025 per frame as before; the render below happens on every other frame. */
+ if(!reduce&&!drag)phi+=.0025;
+ if((frames=(frames+1)%2)===0){
 const clampT=v=>Math.max(-.6,Math.min(.8,v));
 function tick(){
  /* Main, 20 Dec 2026: the globe renders on every other frame. Its own motion is unchanged - the same .0025 per update,
@@ -51,9 +54,35 @@ function start(){const w=cv.offsetWidth;if(!w)return;
  requestAnimationFrame(()=>cv.classList.add('ready'));
  ro=new ResizeObserver(()=>{const s=cv.offsetWidth;if(s)globe.update({width:s,height:s});cs=null}).observe(cv)}
 io=new IntersectionObserver(es=>{live=es[0].isIntersecting;if(live){if(!globe)start();if(globe&&!raf)raf=requestAnimationFrame(tick)}},{rootMargin:'200px'});io.observe(cv);
-cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.classList.add('drag');cv.setPointerCapture(e.pointerId)});
-cv.addEventListener('pointermove',e=>{if(!drag)return;dPhi=(e.clientX-drag.x)/220;dTheta=(e.clientY-drag.y)/700});
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};dragMoved=false;cv.classList.add('drag');cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)dragMoved=true;dPhi=(e.clientX-drag.x)/220;dTheta=(e.clientY-drag.y)/700});
 for(const n of ['pointerup','pointercancel'])cv.addEventListener(n,()=>{if(!drag)return;phi+=dPhi;theta=clampT(theta+dTheta);dPhi=dTheta=0;drag=null;cv.classList.remove('drag')});
+/* Owner item 7 (20 Dec 2026): the copy says "tap to see every live open role there", so a tap opens that city's roles.
+   The marker anchors are cobe's own 1px divs, one per hub, carrying the marker's screen position as a percentage of the
+   canvas - the same values the pins are placed from. A tap picks the nearest one that is on the visible side of the
+   globe and within 9% of the canvas, so a tap on empty space still does nothing. A drag is not a tap: the pointer has
+   to stay within 6px, which is why pointermove records it. Keyboard: Enter or Space opens the hub nearest the centre,
+   because the canvas is focusable and a mouse-only affordance is not an affordance. */
+function cityAt(clientX,clientY){
+ if(!anchors)return null;
+ const r=cv.getBoundingClientRect();
+ if(!r.width||!r.height)return null;
+ const x=(clientX-r.left)/r.width*100,y=(clientY-r.top)/r.height*100;
+ let best=-1,bd=1e9;
+ for(let i=0;i<anchors.length;i+=1){const ax=parseFloat(anchors[i].style.left),ay=parseFloat(anchors[i].style.top);
+  if(!isFinite(ax)||!isFinite(ay))continue;
+  const d=Math.hypot(ax-x,ay-y);if(d<bd){bd=d;best=i}}
+ if(best<0||bd>9)return null;
+ const root=cs||(cs=getComputedStyle(D.documentElement));
+ if(root.getPropertyValue('--cobe-visible-'+M[best][0])==='')return null;
+ return M[best][2]}
+function openCity(city){
+ if(!city)return;
+ const next='/jobs?location='+encodeURIComponent(city);
+ const signedIn=/(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(D.cookie||'');
+ location.href=signedIn?next:'/signup?next='+encodeURIComponent(next)}
+cv.addEventListener('click',e=>{if(dragMoved)return;openCity(cityAt(e.clientX,e.clientY))});
+cv.addEventListener('keydown',e=>{if(e.key!=='Enter'&&e.key!==' ')return;e.preventDefault();const r=cv.getBoundingClientRect();openCity(cityAt(r.left+r.width/2,r.top+r.height/2))});
 cv.addEventListener('keydown',e=>{const d={ArrowLeft:-.25,ArrowRight:.25}[e.key];if(d){e.preventDefault();phi+=d}});
 return ()=>{live=false;cancelAnimationFrame(raf);raf=0;if(io)io.disconnect();if(ro)ro.disconnect();if(globe&&globe.destroy)globe.destroy();globe=null}
 }
