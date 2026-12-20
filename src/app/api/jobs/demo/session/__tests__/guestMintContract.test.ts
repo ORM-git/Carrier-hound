@@ -27,7 +27,11 @@ describe("the guest demo mint", () => {
     expect(guest).not.toMatch(/openCards:\s*0,/);
   });
 
-  it("leaves the signed-in mint's own window alone", () => {
-    expect(SOURCE).toMatch(/openCards: tourLive \? Math\.min\(DEMO_OPEN_CARD_COUNT, picked\.ids\.length\) : 1,/);
+  /* Owner, 20 Dec: "baki ka b score dikhao baki 4 ka". The signed-in mint used to narrow its window to one card in
+     the return state, which is why one card carried a number and four did not. The window is the funnel's five in
+     both states now; what the read still does is refuse to score anything beyond the window. */
+  it("opens the full five-card window for the signed-in mint, return state included", () => {
+    expect(SOURCE).toMatch(/openCards:\s*Math\.min\(DEMO_OPEN_CARD_COUNT,\s*picked\.ids\.length\),/);
+    expect(SOURCE).not.toMatch(/openCards: tourLive \?/);
   });
 });
