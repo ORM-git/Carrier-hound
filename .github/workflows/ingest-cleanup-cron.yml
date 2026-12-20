@@ -10,7 +10,20 @@ name: Corpus Cleanup (daily)
 #
 # --cleanup-only returns before any source selection (scripts/ingest.ts:1279), so there is nothing here that
 # depends on a shard having run first.
-
+#
+# DISPATCH TRAP - read before dispatching this by hand (20 Dec 2026).
+#
+# The Run workflow dialog's dry_run control is a hidden input that keeps its stale `false`. When the
+# checkbox is ticked by hand the form submits BOTH `inputs[dry_run]=false` and `inputs[dry_run]=true`,
+# and GitHub takes the FIRST value, so a dispatch that looked dry ran LIVE (run 50640082813, killed
+# about thirty seconds in). If you must dispatch: read the submitted FormData and confirm it carries
+# one value, `true`, before pressing; or dispatch through the API with an explicit body.
+#
+# The deeper problem is the shape, not the control: this job's first live step can expire a quarter
+# of the catalogue, and it sits one checkbox away from a dialog. When this is next touched, the dry
+# run should be its own job (no delete path in it at all) and live should require an input that is
+# not a checkbox, typed on purpose. Until then, treat every manual dispatch as live.
+#
 on:
   schedule:
     # 21:41 UTC: the 20:17 fire is allowed 120 minutes so it can still be running at 19:45, and the next fire is
