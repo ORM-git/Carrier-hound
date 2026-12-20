@@ -25,7 +25,11 @@ describe("High-Volume Multi-Source Ingestion & Schema Enrichment", () => {
     expect(detectCompanyCategory("Google", "google", "google.com")).toBe("MNC_BIGTECH");
     expect(detectCompanyCategory("Stripe", "stripe", "stripe.com")).toBe("HIGH_PRODUCT_YC");
     expect(detectCompanyCategory("Tata Consultancy Services", "tcs", "tcs.com", "IN")).toBe("INDIAN_IT_AND_OTHER");
-    expect(detectCompanyCategory("Acme Robotics Lab", "acme-robotics", "acmerobotics.io", "US")).toBe("OTHER_STARTUPS");
+    // Row 43: no evidence is not a category. This used to answer OTHER_STARTUPS, which made "Startups" the residue
+    // of the classifier rather than a bucket. The guard below reds the moment that fallback comes back.
+    expect(detectCompanyCategory("Acme Robotics Lab", "acme-robotics", "acmerobotics.io", "US")).toBeNull();
+    expect(detectCompanyCategory("Apollo Hospitals", "apollo-hospitals", "apollohospitals.com", "IN")).toBeNull();
+    expect(detectCompanyCategory(null, null, null, null)).toBeNull();
   });
 
   it("classifies jobs into the 5 canonical role categories", () => {

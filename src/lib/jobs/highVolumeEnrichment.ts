@@ -567,14 +567,49 @@ function normalizeToken(value: string | null | undefined): string {
 
 /**
  * Classifies a company into one of the 4 canonical categories:
- * 'MNC_BIGTECH' | 'HIGH_PRODUCT_YC' | 'OTHER_STARTUPS' | 'INDIAN_IT_AND_OTHER'
+ * 'MNC_BIGTECH' | 'HIGH_PRODUCT_YC' | 'OTHER_STARTUPS' | 'INDIAN_IT_AND_OTHER', or null when there is no
+ * evidence either way.
+ *
+ * Row 43: the last line here used to be `return 'OTHER_STARTUPS'`. Every employer the lists did not name - which
+ * is most of the corpus - was therefore called a startup, and "Startups" stopped being a category and became the
+ * residue of the classifier: one paid choice that matched nine jobs in ten, and a card that printed "Startups"
+ * for a company nobody had classified. The four buckets are not exhaustive of reality, so the honest answer for a
+ * company with no evidence is that we do not know: null, which the column allows (companies_category_check
+ * accepts NULL), which the match score already renders as unknown, and which every Industry / Company type
+ * include treats as "never matched" - the same rule the 24-sector industry axis has always used.
+ *
+ * There is no positive startup signal in this classifier (name, slug and domain are all it reads), so a real
+ * OTHER_STARTUPS answer needs a data source it does not have yet. It is never invented here.
  */
+/**
+ * Words that may follow a listed employer's name in its own legal or trading name ("Google India", "Stripe
+ * Technologies", "Infosys BPM"). The prefix rule exists for those; without a boundary it also names a different
+ * employer that merely begins with a listed one - "Apollo Hospitals" was read as Apollo GraphQL and printed a
+ * hospital group as Product / YC (row 43's accuracy half: a changed result set is not proof of membership).
+ * A listed name followed by anything else is a different company and gets no category from this list.
+ */
+const COMPANY_NAME_CONTINUATIONS = [
+  'inc', 'incorporated', 'ltd', 'limited', 'llc', 'plc', 'corp', 'corporation', 'co', 'company', 'group',
+  'holdings', 'global', 'international', 'technologies', 'technology', 'tech', 'solutions', 'services',
+  'systems', 'software', 'labs', 'private', 'pvt',
+  'india', 'usa', 'us', 'uk', 'canada', 'australia', 'ireland', 'singapore', 'germany', 'japan', 'emea',
+  'apac', 'americas', 'europe', 'brasil', 'brazil', 'mexico', 'poland', 'romania', 'israel',
+];
+
+/** True when a normalised token IS the listed name, or begins with it and continues only with a known suffix. */
+function tokenIsListedCompany(token: string, name: string): boolean {
+  if (token === name) return true;
+  if (!token.startsWith(name)) return false;
+  const rest = token.slice(name.length);
+  return COMPANY_NAME_CONTINUATIONS.some((continuation) => rest.startsWith(continuation));
+}
+
 export function detectCompanyCategory(
   companyName: string | null | undefined,
   slug?: string | null,
   domain?: string | null,
   countryCode?: string | null
-): CompanyCategory {
+): CompanyCategory | null {
   const normName = normalizeToken(companyName);
   const normSlug = normalizeToken(slug);
   const normDomain = normalizeToken(domain ? domain.split('.')[0] : '');
@@ -589,13 +624,13 @@ export function detectCompanyCategory(
 
   for (const token of candidates) {
     for (const mnc of Array.from(MNC_BIGTECH_SLUGS)) {
-      if (mnc.length >= 5 && token.startsWith(mnc)) return 'MNC_BIGTECH';
+      if (mnc.length >= 5 && tokenIsListedCompany(token, mnc)) return 'MNC_BIGTECH';
     }
     for (const yc of Array.from(HIGH_PRODUCT_YC_SLUGS)) {
-      if (yc.length >= 5 && token.startsWith(yc)) return 'HIGH_PRODUCT_YC';
+      if (yc.length >= 5 && tokenIsListedCompany(token, yc)) return 'HIGH_PRODUCT_YC';
     }
     for (const it of Array.from(INDIAN_IT_AND_OTHER_SLUGS)) {
-      if (it.length >= 5 && token.startsWith(it)) return 'INDIAN_IT_AND_OTHER';
+      if (it.length >= 5 && tokenIsListedCompany(token, it)) return 'INDIAN_IT_AND_OTHER';
     }
   }
 
@@ -607,7 +642,7 @@ export function detectCompanyCategory(
     return 'INDIAN_IT_AND_OTHER';
   }
 
-  return 'OTHER_STARTUPS';
+  return null;
 }
 
 /**
