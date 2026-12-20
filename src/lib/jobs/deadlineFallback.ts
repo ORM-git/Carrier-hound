@@ -372,7 +372,14 @@ export async function cheapDegradedResponse(
     // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
     // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
     const servedRows = rows.slice(0, rowLimit);
-    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
+    // Live, 20 Dec 2026, build 2475223960ae: a signed-in Free reader's deadline page served 25 cards and opened none,
+    // while the same session's healthy page opened five. The gate was `deadlineIsPro === false`, and this path is the
+    // one that runs when the plan read has not answered - so on the slow requests that produce a deadline page the plan
+    // is UNKNOWN, the comparison is false, and the window never opens. The row shape below is the masked one whenever
+    // `proShape` is false, which is also the unknown case, so the window has to follow the shape rather than the plan:
+    // a reader who is not known to be Pro gets the masked page WITH its five open rows, which is what the ranked route
+    // does (`isSignedIn && !isPro`) and what the client draws for the same reader a moment later.
+    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro !== true, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedRows.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
       // The number AND the label that lets a card print it, computed once for both row shapes (20 Dec). This path built
