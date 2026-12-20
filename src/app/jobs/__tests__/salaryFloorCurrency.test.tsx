@@ -60,10 +60,14 @@ describe("the currency a salary floor is read in", () => {
     expect(last().salaryCurrency).toBe("USD");
   });
 
-  it("still says dollars when nothing in the profile names a currency", async () => {
+  it("reads rupees when the profile names neither a country nor a currency", async () => {
+    // This cell used to assert null here, and null is what the floor then read as dollars. The contract changed on
+    // 20 Dec 2026: the feed defaults to India (owner, 19 Dec 2026, "Kardoo india"), and the floor resolves its country
+    // through the same resolver, so a reader who names nothing is on an INR feed and an INR floor. The assertion is
+    // inverted because the rule inverted, not because it was in the way.
     h.prefs = {};
     await mount("/jobs?salaryMin=250000");
-    expect(last().salaryCurrency).toBeNull();
+    expect(last().salaryCurrency).toBe("INR");
   });
 
   it("reads the chip in the reader's currency, not dollars", async () => {

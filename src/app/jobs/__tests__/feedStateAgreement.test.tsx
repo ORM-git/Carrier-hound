@@ -57,8 +57,11 @@ describe("the feed's surfaces agree with the filter state", () => {
     const p = panel();
     expect(p.queryByText(/No filters applied/)).toBeNull();
     expect(p.getByText("Salary")).toBeTruthy();
-    // Same label the filter bar renders for the same value: one formatter, so the two cannot drift.
-    expect(p.getByText("$100k+/year")).toBeTruthy();
+    // Same label the filter bar renders for the same value: one formatter, so the two cannot drift. The currency is
+    // INR now, because the floor resolves its country through the feed's resolver and this reader names no country
+    // (20 Dec 2026; before that the same value read as dollars). The subject of this cell is unchanged - the panel and
+    // the served page agree about the floor - only the currency the formatter is given.
+    expect(p.getByText("₹1L+/year")).toBeTruthy();
   });
 
   it("the panel lists the experience filter", async () => {
