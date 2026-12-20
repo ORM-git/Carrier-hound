@@ -2,6 +2,7 @@ import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
 import { extractJobExperience } from "../jobs/jobExperience";
+import { skillValuePart } from "../jobs/skillKey";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -94,7 +95,12 @@ export function areSkillsGenuineMatch(skillA: string, skillB: string): boolean {
  */
 export function normalizeSkillToTokens(skill: string): { original: string; tokens: Set<string> } {
   const tokens = new Set<string>();
-  const clean = skill.trim().toLowerCase();
+  // Row 62 (20 Dec 2026): a resume that files its skills under its own headings ("Frameworks & Libraries: React")
+  // reaches matching as the whole line. The server scorer strips that label with skillValuePart; this path did not, so
+  // the same candidate matched React on the server and matched nothing in the browser fit score - measured on one
+  // posting: plain React 11.67, labelled React 5.00, Vue 5.00. One label, one value, on both paths. The stored string
+  // is untouched: this is matching only, the field classifier keeps reading what the resume wrote.
+  const clean = skillValuePart(skill).trim().toLowerCase();
   if (!clean) return { original: skill, tokens };
 
   // 1. Direct canonical check on the full skill string
@@ -785,7 +791,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * scoring. Only the number changes: the breakdown a Free read returns keeps its hidden tiles, and no skills list is
  * shown. The number a row gets changes for a Free viewer, so a cached row scored under 11 cannot be reused under 12.
  */
-export const MATCH_SCORE_VERSION = 12;
+export const MATCH_SCORE_VERSION = 13;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

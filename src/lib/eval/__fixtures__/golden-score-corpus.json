@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 12,
+  "scoreVersion": 13,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -225,6 +225,28 @@
         "GraphQL"
       ],
       "description": "React, TypeScript and GraphQL. 3+ years of experience required.",
+      "posted_at": "2026-12-12T00:00:00Z"
+    },
+    {
+      "id": "g14",
+      "title": "Full Stack Engineer",
+      "company": "Fixture Co",
+      "category": "engineering",
+      "location": "Remote",
+      "remote": true,
+      "skills": [],
+      "description": "We build with React, TypeScript and Node.js every day. You will own features end to end and work with a small product team on the platform we sell to enterprises.",
+      "posted_at": "2026-12-12T00:00:00Z"
+    },
+    {
+      "id": "g15",
+      "title": "Software Engineer",
+      "company": "Fixture Co",
+      "category": "engineering",
+      "location": "Remote",
+      "remote": true,
+      "skills": [],
+      "description": "",
       "posted_at": "2026-12-12T00:00:00Z"
     }
   ],
@@ -803,6 +825,70 @@
       "score": 0,
       "label": "low",
       "fitScore": 18,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g14",
+      "profile": "fe-senior-remote",
+      "score": 31.699539473684215,
+      "label": "low",
+      "fitScore": 77.08333333333333,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g14",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 22,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g14",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 30.5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g14",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 12,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g15",
+      "profile": "fe-senior-remote",
+      "score": 55.440000000000005,
+      "label": "good",
+      "fitScore": 58.75,
+      "fitLabel": "good"
+    },
+    {
+      "job": "g15",
+      "profile": "data-mid-berlin",
+      "score": 0,
+      "label": "low",
+      "fitScore": 52,
+      "fitLabel": "moderate"
+    },
+    {
+      "job": "g15",
+      "profile": "entry-any",
+      "score": 0,
+      "label": "low",
+      "fitScore": 55.5,
+      "fitLabel": "good"
+    },
+    {
+      "job": "g15",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 12,
       "fitLabel": "low"
     }
   ]
