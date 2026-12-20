@@ -11,6 +11,23 @@ Re-record after changing any filter the test drives:
 3. `POSTGREST_URL=http://127.0.0.1:54330 RECORD=1 npx vitest run src/lib/jobs/__tests__/sourceVisibility.postgrest.test.ts`
 4. Run it again without `RECORD` (live) and without `POSTGREST_URL` (replay): both must pass.
 
+## Provenance of the current recording (the ranked pool reads 500 rows, 20 Dec)
+
+Re-recorded because the ranked pool changed from 1,000 rows to 500 (`RECOMMENDED_POOL_SIZE` in
+`src/app/api/jobs/recommended/route.ts`, owner, 19 Dec, on the performance lane's numbers: 636ms at 1,000 rows against
+317ms at 500). Every recorded exchange on the recommended route carries `limit=` in its key, so all of them became
+stale at once and the harness failed on four cells plus its own "no stale evidence" check. That is the harness working:
+a changed filter must not pass on the old evidence.
+
+- PostgREST 16.6 (`/tmp/pgr/postgrest`, the static linux x86_64 build already pinned above) in front of PostgreSQL 17.12
+  (`@embedded-postgres/linux-x64@17.12.0-beta.19`), both on 127.0.0.1, with this directory's own `postgrest.conf`
+  (JWT secret all zeroes, `db-anon-role = anon`). Production was not contacted; the cluster is the same local one that
+  carries `schema.sql`.
+- Sequence: RECORD=1 run, then a LIVE run (requests go to the local PostgREST and are compared), then a REPLAY run (no
+  server). 9/9 tests passed in each mode.
+- What changed in `recorded.json`: the request keys only. Ten exchanges move from `limit=1000` to `limit=500` and the
+  recorded bodies are what the local PostgREST answered for those. No filter, no column list and no ordering changed.
+
 ## Provenance of the current recording (work-model label consistency)
 
 `recorded.json` was re-recorded against a real local stack, not edited by hand:
