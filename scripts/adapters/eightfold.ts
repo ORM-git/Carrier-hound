@@ -1,6 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { isStubDescription } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -44,8 +45,22 @@ export interface EightfoldPosition {
   positionUrl?: string;
 }
 
+/** Detail fetches per board per run. One posting per request, so the window is small and rotates. */
+const DETAIL_CAP = 25;
+
 export class EightfoldAdapter implements SourceAdapter {
   readonly type = 'eightfold';
+  /** A stored body is reused instead of refetched; only rows without one are worth a detail request. */
+  readonly preloadsKnownJobs = true;
+
+  /**
+   * Where this run's detail window starts. Without a rotating window a board always spends its budget on
+   * the same first postings, so the tail never gets a body and the backlog looks static.
+   */
+  private windowStart(total: number): number {
+    if (total <= DETAIL_CAP) return 0;
+    return Math.floor(Date.now() / 3_600_000) % total;
+  }
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const [hostRaw, domainRaw] = source.target.split(':');
@@ -78,6 +93,7 @@ export class EightfoldAdapter implements SourceAdapter {
     const nowIso = new Date().toISOString();
     const seen = new Set<string>();
     const out: NormalizedJob[] = [];
+    const window = this.windowStart(all.length);
     for (const p of all) {
       if (!p || p.id == null || !p.name) continue;
       const id = String(p.id);
@@ -90,6 +106,24 @@ export class EightfoldAdapter implements SourceAdapter {
       const remote = wl === 'remote' || detectRemote(title, location);
       const posted = typeof p.postedTs === 'number' ? new Date(p.postedTs * 1000) : null;
       const applyUrl = p.positionUrl ? `https://${host}${p.positionUrl}` : `https://${host}/careers/job/${id}`;
+
+      // Body: reuse what is stored, otherwise one detail request for the postings inside this run's window.
+      const storedBody = ctx?.knownJobs?.get(`${slug}-${id}`)?.description ?? null;
+      let description: string | null = null;
+      if (!isStubDescription(storedBody)) {
+        description = storedBody;
+      } else {
+        const inWindow =
+          all.length <= DETAIL_CAP ||
+          ((out.length - window + all.length) % all.length) < DETAIL_CAP;
+        if (inWindow) {
+          const detail = await politeFetchJson<{ data?: { jobDescription?: string } }>(
+            `https://${host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}`
+          );
+          const body = detail?.data?.jobDescription;
+          if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+        }
+      }
       out.push({
         source: 'eightfold',
         source_type: 'ats',
@@ -104,7 +138,7 @@ export class EightfoldAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
-        description: null,
+        description,
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

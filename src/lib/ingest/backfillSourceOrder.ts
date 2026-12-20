@@ -14,6 +14,10 @@ export const DETAIL_MODE_SOURCES = [
   'careerplug',
   'rippling',
   'successfactors',
+  // SmartRecruiters belongs here: its own shard pass caps at 50 details per board per run, which is
+  // why 30,289 active rows still hold the "<title> at <company>" stub and 2,764 hold nothing
+  // (measured 20 Dec 2026). The shard keeps handling new postings; this drains the backlog.
+  'smartrecruiters',
 ] as const;
 
 export const LIST_MODE_SOURCES = ['workable', 'breezy'] as const;

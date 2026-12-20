@@ -242,8 +242,8 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       }
       const stored = ctx?.knownJobs?.get(`${slug}-${j.id}`);
       // A stored row is only "a detail we already have" when its description is not the list-only
-      // stub this adapter writes when it runs out of budget. Otherwise a deferred posting would be
-      // treated as fetched forever and never get its real description.
+      // stub this adapter used to write when it ran out of budget ("<title> at <company>", the shape
+      // 30,289 rows still carry). That stub is treated as missing so those rows get a real body.
       const listStub = `${cleanText(j.name)} at ${companyName}`;
       if (stored && stored.description && stored.description.trim().length > 0 && stored.description !== listStub) {
         storedMap.set(j.id, stored);
@@ -329,9 +329,12 @@ export class SmartRecruitersAdapter implements SourceAdapter {
           sec.qualifications?.text,
           sec.additionalInformation?.text,
         ].filter(Boolean).join('\n\n');
-        description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : `${title} at ${companyName}`;
+        // No sections means no body: store none. "Title at Company" is not a description - it passed
+        // every 60-character body gate downstream, so 30,289 active rows looked described (measured
+        // 20 Dec 2026) and the scorer refused them for a requirement they never carried.
+        description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : null;
       } else {
-        description = `${title} at ${companyName}`;
+        description = null;
       }
 
       // Structured salary extraction
@@ -378,7 +381,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       }
 
       // Fallback to description regex parsing if no structured compensation exists
-      if (!salaryText && salaryMin == null && salaryMax == null && description !== `${title} at ${companyName}`) {
+      if (!salaryText && salaryMin == null && salaryMax == null && description) {
         const fallback = parseSalary(description, { title, location });
         if (fallback.salary_min != null || fallback.salary_max != null) {
           salaryText = fallback.salary_text;

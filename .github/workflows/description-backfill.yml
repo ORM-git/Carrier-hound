@@ -24,6 +24,14 @@ name: Job description backfill
 # request per second per registrable domain (paylocity has a 2s floor), plus one request per board for
 # workable and breezy. Two hours covers a large slice; the run is resumable and re-running continues
 # where it stopped.
+#
+# WHY ONE JOB PER SOURCE (20 Dec 2026). This used to be a single job that walked the sources in a fixed
+# order inside one 120-minute budget. It starts on oracle every day, and oracle alone is ~60k detail
+# requests at 1 req/s, so every run was killed by the job timeout while still on oracle: runs 4, 5 and 6
+# (17-19 Dec) all completed as `cancelled` at exactly 120 minutes, and the five sources behind oracle were
+# never reached. The backlog looked like a code problem and was a schedule problem. Each source now gets
+# its own job and its own 120-minute budget, on its own registrable domain, so they do not contend for the
+# per-domain rate floor. max-parallel keeps the fleet polite.
 
 on:
   schedule:
@@ -56,11 +64,19 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read   # the guard below reads in-progress ingest runs
 
 jobs:
   backfill:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      # One slow source must not cancel the others; a failure stays visible on its own job.
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        # Detail sources first: they hold the rows with no body at all.
+        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy]
     steps:
       - uses: actions/checkout@v7
 
@@ -72,7 +88,27 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Backfill descriptions
+      # A backfill and an ingest fetching the same board at the same time is a 429 waiting to happen, and the
+      # matrix multiplies the chance of it. This skips the fire instead of racing; the next scheduled run picks
+      # the backlog up unchanged, because every write is conditional on the row having no body.
+      - name: Skip while an ingest is running
+        id: ingest_guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for wf in ingest.yml python-ingest.yml board-ingest.yml; do
+            running=$(gh run list --workflow "$wf" --status in_progress --limit 1 --json databaseId --jq 'length' 2>/dev/null || echo 0)
+            if [ "${running:-0}" != "0" ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Skipping this fire: $wf is in progress. A backfill racing an ingest on the same boards is how 429s start."
+              exit 0
+            fi
+          done
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Backfill descriptions (${{ matrix.source }})
+        if: steps.ingest_guard.outputs.skip != 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
@@ -87,7 +123,11 @@ jobs:
           else
             MODE="apply"
           fi
+          # A scheduled run always takes its source from the matrix; a dispatch may still override it.
           SOURCE="${DISPATCH_SOURCE:-all}"
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            SOURCE="${{ matrix.source }}"
+          fi
           LIMIT="${DISPATCH_LIMIT:-5000}"
           ARGS="--source=${SOURCE} --limit=${LIMIT}"
           if [ "$MODE" != "apply" ]; then
