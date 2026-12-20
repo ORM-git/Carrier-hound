@@ -145115,5 +145115,12 @@
     "type": "smartrecruiters",
     "target": "zinghr",
     "enabled": true
+  },
+  {
+    "id": "ashby-lotus",
+    "name": "Lotus AI",
+    "type": "ashby",
+    "target": "lotus",
+    "enabled": true
   }
 ]
