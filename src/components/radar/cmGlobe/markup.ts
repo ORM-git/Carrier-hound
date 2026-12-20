@@ -176,7 +176,11 @@ export const CM_GLOBE_MARKUP = `<body>
 </style>
 <div class="dock">
   <div class="chips" id="chips" role="group" aria-label="Filter roles"></div>
-  <div class="tk" aria-live="polite"><i></i><span id="tkTxt">Watching for new roles</span></div>
+  <!-- The status pill that read "Watching for new roles" is gone. Nothing ever wrote to its live region: the text was
+       the template's own, so the page promised monitoring - a watch, an alert, a notification - that Radar has no
+       control for anywhere. Live, 20 Dec 2026, a Pro reader saw the promise with nothing behind it. The chips and the
+       All roles control stay, so the dock is not empty. The .tk rules remain in the style block and in design.css
+       because they style nothing now; removing dead CSS is a separate, mechanical change. -->
 </div>
 
 <style>
