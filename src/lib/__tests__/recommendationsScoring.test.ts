@@ -115,6 +115,8 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       // Owner, 14 Dec: a stated zero is only legitimate when the job stated something. Measured on the 600 newest rows,
       // 373 list no skills of their own (62%) and every one of them produced a stated 0 of 35 - the largest part filled
       // with a guess about a posting that said nothing. Silence is unstated now, and names the job as the silent side.
+      // 20 Dec (row 2): assert the state, not the sentence. The reason string moved when the evidence set landed, and a
+      // cell pinned to the old wording reds on copy instead of behaviour - which is exactly what it did on #2900.
       const silent = scoreJobRecommendation(
         { title: "Controls Engineer", category: "engineering", description: "PLC programming and industrial controls." },
         answers,
@@ -122,13 +124,31 @@ describe("Deterministic Recommendation Scoring Engine", () => {
       );
       expect(silent.breakdown.stated.skills).toBe(false);
       expect(unstatedSidesFor(silent.breakdown).skills).toBe("job");
-      expect(silent.reasons.join(" ")).toContain("lists no skills of its own");
+      expect(silent.breakdown.skillsScore).toBe(0);
     });
 
-    it("a description that does mention one of your skills still earns the part", () => {
-      // The rule must not turn the scan off: a positive match still counts, and still pays.
-      const found = scoreJobRecommendation(
+    it("a body under the derivation's 60-character floor evidences nothing, so the part is unstated", () => {
+      // 20 Dec (row 2), inverted from the old expectation on purpose. The evidence set is derived by extractSkillsFromJob,
+      // which ignores a body under 60 characters - the same floor the write-time derivation (deriveScoringInputs) applies,
+      // because a body that short cannot state a requirement. This description is 57 characters and names React, so the
+      // old plain scan of any body matched it and paid; the evidence set does not, and the part is unstated for every
+      // candidate. What was lost: a match on a stub-length body, and a resume skill outside the taxonomy named in any
+      // body. What was bought: one evidence set on every path, so the same job scores the same on the feed, the detail and
+      // the Tracker instead of on whichever text the route happened to fetch.
+      const short = scoreJobRecommendation(
         { title: "Controls Engineer", category: "engineering", description: "PLC work with a React dashboard for the operator console." },
+        answers,
+        now
+      );
+      expect(short.breakdown.stated.skills).toBe(false);
+      expect(unstatedSidesFor(short.breakdown).skills).toBe("job");
+    });
+
+    it("a taxonomy skill named in a substantive body still earns the part", () => {
+      // The other half of the answer, so the floor is the only thing that costs a mention: at or above 60 characters the
+      // same function the write-time derivation calls scans the body, and a match still pays.
+      const found = scoreJobRecommendation(
+        { title: "Controls Engineer", category: "engineering", description: "PLC work with a React dashboard for the operator console, plus on-call rotation and code review." },
         answers,
         now
       );
