@@ -94,7 +94,10 @@ describe("a fallback page carries numbers a Free reader's card may print", () =>
   it("stamps the Free lane on every scored row, so the card's gate lets the number through", async () => {
     const { cardMatchScore } = await import("@/lib/matcher/displayScore");
     const { displayMatchScore } = await import("@/lib/matcher/scoring");
-    const { body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    const { res, body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    // The response names where its answers came from, so the next diagnosis is a read rather than an inference: the
+    // handler had already resolved them for this request.
+    expect(res.headers.get("x-cm-answers-source")).toBe("resolved");
     const scored = body.jobs.filter((j: any) => typeof j.matchScore === "number");
     expect(scored.length, "the fallback scored nothing, so this case would prove nothing").toBeGreaterThan(0);
 
@@ -122,6 +125,19 @@ describe("a fallback page carries numbers a Free reader's card may print", () =>
       // The same row prints for a Pro reader: the number is real, the audience is what differs.
       expect(cardMatchScore(row, null, true, true)).toBe(displayMatchScore(row, null));
     }
+  });
+
+  it("names the source of its answers, so an unscored page can say which of the three missed", async () => {
+    // Four state words and nothing else: where the answers came from, or that there were none. Before this the only
+    // witness was a worker-tail log line, and a cold cache, a reader with no resume and a reader with no answers all
+    // looked the same in the payload.
+    const resolvedRead = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    expect(resolvedRead.res.headers.get("x-cm-answers-source")).toBe("resolved");
+
+    // A request whose pre-pool group never finished, with no user to read answers for: nothing to read, nothing cached.
+    const nothing = await fallback({ isPro: false });
+    expect(nothing.res.headers.get("x-cm-answers-source")).toBe("none");
+    expect(nothing.body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
   });
 
   it("says whether the row was scored, so the placeholder and the number agree", async () => {

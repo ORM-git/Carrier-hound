@@ -116,12 +116,20 @@ export async function cheapDegradedResponse(
   // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
   // instead of claiming Free.
   const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
+  // Which of the three sources the answers came from, as one of four state words. Published as a header (20 Dec): the
+  // only witness used to be a worker-tail log line, and every diagnosis of "why is this page unscored" tonight was
+  // inference from numbers that could not distinguish a cold cache from a reader with no resume. Declared here because
+  // the response helper below reads it, and set where the answers are resolved.
+  let answersSourceWord: "resolved" | "resolved-empty" | "cache" | "read" | "none" = "none";
   const answer = (body: any, status: number, reason: string, relaxedHeader: string = "none") => {
     timing.finish(status);
     const response = NextResponse.json(body, {
       status,
       headers: {
         "x-cm-degraded": reason,
+        // Four state words, nothing about the reader and nothing a caller could act on: where the answers this page was
+        // scored with came from, or that there were none.
+        "x-cm-answers-source": answersSourceWord,
         // Always present, and `none` only when this answer really did keep every filter the reader set. It used to be
         // hardcoded `none` under a comment saying a degraded page has relaxed nothing, while the read below ignored
         // location, country, level, job type, work model, salary floor, experience and date: the one answer that
@@ -242,8 +250,10 @@ export async function cheapDegradedResponse(
       : scoreAnswers
         ? "cache"
         : "none";
+    answersSourceWord = answersSource;
     if (!scoreAnswers && !answersResolved && resolved?.userId && hasServiceKey) {
       scoreAnswers = await withinBudget(loadDisplayScoreAnswers(admin, resolved.userId, cfEnv), Math.min(DEGRADED_ANSWERS_READ_MS, fallbackRoomMs()));
+      if (scoreAnswers) answersSourceWord = "read";
       // Write back what this answer had to fetch (20 Dec): a degraded read that pays for the answers leaves them for
       // the next one, so a slow minute cannot empty the cache and take every number with it.
       if (scoreAnswers && resolved.userId) {

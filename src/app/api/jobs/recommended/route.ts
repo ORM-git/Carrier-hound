@@ -201,6 +201,14 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 // meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
 const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
 /**
+ * What the answers cache write may spend when the handler lost the deadline race (20 Dec).
+ *
+ * A late handler's own block budget is already spent, so `retryRoom()` is 0 and the write would be skipped - which is
+ * the case the write exists for. A cache put is a single platform call, not a database round trip; 400ms is generous
+ * for it and it costs the reader nothing, because the response has already gone out.
+ */
+const ANSWERS_LATE_WRITE_MS = 400;
+/**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
  * time the sequential cascade cost.
@@ -575,12 +583,19 @@ async function getHandler(
           // and in a one-minute cache for the next request, whose own reads may be the thing that ran out of time. A
           // reader's answers change when they edit their profile, not between two page loads.
           resolved.answers = loadedDisplayAnswers;
-          if (loadedDisplayAnswers && !abandoned.value) {
-            // A cache write is not worth a reader's wait: bounded like the reads, and a miss just means the next
-            // request pays for its own answers.
+          if (loadedDisplayAnswers) {
+            // The answers cache is the ONE write a handler that lost the deadline race must still make (20 Dec). Every
+            // other cache on this route is gated on `!abandoned` because a late handler must not write a page a healthy
+            // reader will be served from - but this entry is not a page. It is the reader's own scoring input, nobody
+            // else is ever served it, and it is the only source the deadline fallback can score from: where the
+            // fallback runs, this handler's answers were cut off, so a write gated on `!abandoned` is exactly the case
+            // that never warms it. Measured live: 0 of 25 rows scored on a cold degraded read while the same reader
+            // scored 25 of 25 on a read whose entry was warm.
+            // `retryRoom()` is spent by the time a late handler arrives here, so a late write gets its own ceiling.
+            const writeBudgetMs = abandoned.value ? ANSWERS_LATE_WRITE_MS : retryRoom();
             await settleWithin(
               writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
-              retryRoom(),
+              writeBudgetMs,
               null
             );
           }
