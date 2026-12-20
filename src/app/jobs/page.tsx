@@ -4238,12 +4238,38 @@ function JobsPageInner() {
     if (patch.datePosted !== undefined) setSelectedDatePosted(patch.datePosted);
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
+    if (patch.salaryMin !== undefined) persistSalaryFloor(String(patch.salaryMin));
     if (patch.sourceType !== undefined) setSelectedSourceType(patch.sourceType);
     if (patch.company !== undefined) setSelectedCompany(patch.company);
     if (patch.hidden !== undefined) setViewHiddenJobs(patch.hidden);
     if (patch.sort !== undefined) setSortBy(patch.sort);
     setPage(1);
   };
+
+  /**
+   * The salary floor a reader sets on this screen is theirs, so it is saved (owner, 20 Dec 2026, via main: "save the
+   * salary floor from the jobs screen too", because a reload forgot it and the reader had to type it again).
+   *
+   * Only an explicit change on this screen writes. A restore from the saved row or from a URL param is not a change,
+   * and saving one would let a shared `?salaryMin=...` link overwrite the floor the reader set somewhere else - the
+   * opposite of what he asked for.
+   *
+   * The save SPREADS the loaded preferences on purpose: `saveUserPreferences` is a full-row upsert
+   * (src/lib/auth/session.ts:888 - `roles: prefs.roles || []`, `locations: prefs.locations || []`, and so on), so a
+   * save carrying only the floor would erase the reader's roles, locations, categories, experience level, job types
+   * and work auth. Every save site on this page spreads the loaded row for the same reason.
+   *
+   * Debounced because the floor control can fire per keystroke; the last value wins and a half-typed number is never
+   * written.
+   */
+  const persistSalaryFloor = useCallback((rawMin: string) => {
+    if (!user) return;
+    // Loaded on the interaction, never with the route: the save, its debounce and the patch builder all live in the
+    // module (CI, 20 Dec: chunk 7303 was 593 bytes over with that code in the first-load route chunk).
+    void import("@/lib/jobs/salaryFloorSave")
+      .then((m) => m.saveSalaryFloorLater({ preferences, rawMin, currency: salaryFloorCurrency, userId: user.id, onSaved: setPreferences }))
+      .catch(() => toast.error("Could not save your salary floor."));
+  }, [user, preferences, salaryFloorCurrency]);
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
@@ -4258,6 +4284,7 @@ function JobsPageInner() {
     setSelectedDatePosted(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
+    persistSalaryFloor(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     setSelectedSourceType(updated.sourceType || "");
     setSelectedCompany(updated.company || "");
     // Sheets without list controls (desktop drawers) leave these undefined: keep the current lists.
