@@ -705,6 +705,33 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     });
 
+    it("the pool mark carries the rows and bytes it brought back, and costs nothing without the header", async () => {
+      // 20 Dec (main): the strict pool phase costs 1,800ms while the same statement executes in 44-115ms, and nothing
+      // in the response said how many rows or bytes the read moved - so "transfer or JS" was an inference. The mark now
+      // carries both, and its own dur is the cost of measuring them, so the instrument can be subtracted rather than
+      // assumed cheap.
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      try {
+        const on = await recommendedRoute(
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+        );
+        const timing = on.headers.get("Server-Timing") || "";
+        const shape = timing.match(/poolshape;dur=\d+;desc="rows=(\d+),bytes=(\d+),kind=(\w+)"/);
+        expect(shape, `the pool mark must carry its shape: ${timing}`).not.toBeNull();
+        expect(Number(shape![1]), "a healthy read brings rows back").toBeGreaterThan(0);
+        expect(Number(shape![2]), "and the rows have bytes").toBeGreaterThan(0);
+
+        // The reader's path: no header, so no mark and no stringify at all.
+        const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const bare = off.headers.get("Server-Timing") || "";
+        expect(bare, `an anonymous read stays one number: ${bare}`).toMatch(/^total;dur=\d+$/);
+        expect(bare).not.toContain("poolshape");
+        expect(bare).not.toContain("bytes=");
+      } finally {
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
     it("a deadline response carries the stage marks, not a bare total", async () => {
       // THE PATH THIS INSTRUMENT WAS BUILT FOR AND NEVER REACHED. On the deadline-fallback shape - the six-and-a-half
       // to eight second read - a request with `x-cm-timing: full` and one without returned the identical bare
