@@ -11,8 +11,6 @@ import {
   DEMO_OPEN_CARD_COUNT,
   DEMO_TOUR_STARTED_KEY,
   DEMO_DUMMY_FINISHED_KEY,
-  demoTourStateFromMetadata,
-  isDemoTourLive,
 } from "@/lib/demo/demoWindow";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
@@ -387,12 +385,9 @@ export async function POST(request: Request) {
     } catch (err: any) {
       log.warn("demo session: tour start write threw", { error: String(err?.message || err) });
     }
-    // Read back through the one reader rather than assumed: a finished stamp already on the account (the 403 above
-    // covers it) or a clock that cannot be trusted falls back to the single open card every other reader sees.
-    const tourLive = isDemoTourLive(
-      demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt }),
-      scoreMode
-    );
+    /* The window no longer depends on whether the tour is live (owner, 20 Dec): a finished stamp or a clock we cannot
+       trust used to fall back to one open card, which is what left four cards on his screen with no number. The window
+       is the five the funnel promises either way. */
     const token = await mintDemoSession({
       ids: picked.ids,
       category: "",
@@ -400,7 +395,13 @@ export async function POST(request: Request) {
       scoreMode,
       // Never more open cards than the session has rows: a short pool still shows its own cards open rather than
       // failing the mint on a window wider than itself.
-      openCards: tourLive ? Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length) : 1,
+      //
+      /* Owner, 20 Dec: "baki ka b score dikhao baki 4 ka". A signed-in reader back from pricing saw one card with an
+         example number and four below it with none, because the return state minted a one-card window. The window is
+         the five the funnel already promises - OPEN_ROWS_PER_CATEGORY - in the return state as well, so the five cards
+         in front of him carry five numbers and the rows beyond the window stay masked and unscored exactly as before.
+         `tourLive` no longer changes the window's width; what it still changes is the account metadata the tour reads. */
+      openCards: Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length),
     });
     log.info("demo session: signed-in mint", {
       requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,

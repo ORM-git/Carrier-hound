@@ -10,7 +10,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-const ROWS = Array.from({ length: 5 }, (_, i) => ({
+const ROWS = Array.from({ length: 10 }, (_, i) => ({
   id: `job-${i + 1}`,
   title: `Role ${i + 1}`,
   company: `Company ${i + 1}`,
@@ -67,22 +67,32 @@ async function readDemo(openCards: number) {
   return { status: res.status, body: (await res.json()) as any };
 }
 
-describe("the demo scores every card it serves", () => {
-  it("carries a number on all five rows even when only one is open", async () => {
-    const { status, body } = await readDemo(1);
+describe("the demo scores every open card and none of the masked ones", () => {
+  it("carries a number on the five open rows", async () => {
+    const { status, body } = await readDemo(5);
     expect(status).toBe(200);
-    expect(body.jobs).toHaveLength(5);
-    for (const job of body.jobs) {
+    expect(body.jobs).toHaveLength(10);
+    for (const job of body.jobs.slice(0, 5)) {
       expect(typeof job.score, JSON.stringify(job)).toBe("number");
       expect(Number.isFinite(job.score)).toBe(true);
+      expect(job.comp_masked).toBeFalsy();
     }
   });
 
-  it("still keeps identity behind the window: one open row, four masked", async () => {
-    const { body } = await readDemo(1);
-    expect(body.jobs[0].comp_masked).toBeFalsy();
-    for (const job of body.jobs.slice(1)) {
+  it("leaves the rows beyond the window masked and unscored", async () => {
+    const { body } = await readDemo(5);
+    for (const job of body.jobs.slice(5)) {
       expect(job.comp_masked, JSON.stringify(job)).toBe(true);
+      expect(job.score, JSON.stringify(job)).toBeNull();
     }
+  });
+
+  /* The read still honours a narrower token: the widening is in the window the session mints, not in the score rule.
+     A one-card token keeps one scored row and nine blanks, which is the behaviour that cell in demoRoutes.test.ts
+     asserts and the reason this patch does not touch the read's gate. */
+  it("scores only the open rows of a one-card token", async () => {
+    const { body } = await readDemo(1);
+    expect(typeof body.jobs[0].score).toBe("number");
+    for (const job of body.jobs.slice(1)) expect(job.score).toBeNull();
   });
 });
