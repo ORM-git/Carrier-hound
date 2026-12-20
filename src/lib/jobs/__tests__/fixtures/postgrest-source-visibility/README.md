@@ -53,3 +53,20 @@ re-keyed and no recorded body changed; the id-list order in two hydration keys i
   50085604502 on head `6ccb91cd`: RECORD=1, then a LIVE run, then the REPLAY run CI uses. 9/9 tests passed in each
   mode. Production was not contacted.
 - The scenario reads one window, not five: the seed holds two rows for it, so the first window ends the loop.
+
+## Provenance of the current recording (unindexed filters ask for an estimated count, 20 Dec)
+
+Re-recorded because `searchCountMode` now honours `hasUnindexedFilter`: a filtered search with no keyword asks the
+server for `Prefer: count=estimated` instead of `count=exact`. Two recorded exchanges carried `count=exact` for shapes
+that are now estimated, so the harness reported them as never verified and dropped them from the exercised set (13
+recorded, 11 exercised). That is the harness working - a changed request must not pass on the old evidence.
+
+- Stack: PostgREST 16.6 (`postgrest-v16.6-linux-static-x86-64.tar.xz`, sha256
+  `335ea29f00145705fb569b1268b9c8e53d062f8f6f9188192e92ea3781d2dca1`) in front of PostgreSQL 17.12
+  (`@embedded-postgres/linux-x64@17.12.0-beta.19`), both on 127.0.0.1, `schema.sql` loaded into a fresh cluster.
+  Production was not contacted.
+- Sequence: RECORD=1, then a LIVE run against the local server, then the REPLAY run CI uses. 9/9 tests passed in each
+  mode.
+- What changed in the fixture: two keys, both now carrying `prefer=count=estimated` - `/api/jobs/search` service with
+  `category=data&location=remote`, and `/api/jobs/search` service with `workModel=remote,hybrid`. No recorded body
+  changed; the diff is those two key lines and their bodies.
