@@ -44,6 +44,15 @@ export interface JobFilterValues {
   countryCode?: string; // ISO 2-letter country code (US, GB, CA, DE, IN)
   location: string; // City or area text search
   category: string; // Job Category
+  /**
+   * Jobright job function (18 Dec structure: category, section, pill). Optional and defaulting to empty, so a URL
+   * written before this existed carries none of them and behaves exactly as it did. A URL carrying a pill that no
+   * longer exists degrades to its section: the API applies pill and section together, and the relaxation ladder's
+   * next rung drops the pill and keeps the section, so the reader never lands on an empty list.
+   */
+  jobFunctionCategory?: string;
+  jobFunctionSection?: string;
+  jobFunctionPill?: string;
   level: string; // Seniority Level heuristic (multi-select, comma-separated)
   jobType: string; // Job Type (multi-select, comma-separated)
   workModel: string; // Work Model heuristic (Remote, Hybrid, Onsite)
@@ -528,7 +537,15 @@ export default function JobFilterBar({
                     <span className="font-bold text-[13px] text-[#0F172A]">Job Category</span>
                     <button
                       type="button"
-                      onClick={() => handleReset("category", "")}
+                      onClick={() => {
+                        setDraftFilters((prev) => ({
+                          ...prev,
+                          category: "",
+                          jobFunctionCategory: "",
+                          jobFunctionSection: "",
+                          jobFunctionPill: "",
+                        }));
+                      }}
                       className="text-[11px] text-[#2563EB] hover:underline font-semibold"
                     >
                       Clear
@@ -540,6 +557,22 @@ export default function JobFilterBar({
                     onChange={(v) => setDraftFilters((prev) => ({ ...prev, category: v }))}
                     idPrefix="bar-job-function"
                     tier={categoryTier}
+                    selection={{
+                      category: draftFilters.jobFunctionCategory || "",
+                      section: draftFilters.jobFunctionSection || "",
+                      pill: draftFilters.jobFunctionPill || "",
+                    }}
+                    onSelect={(sel) =>
+                      setDraftFilters((prev) => ({
+                        ...prev,
+                        // The two taxonomies are alternatives, never both: a Jobright pick clears the old category,
+                        // because sending both would AND two different vocabularies and return nothing.
+                        category: "",
+                        jobFunctionCategory: sel?.category ?? "",
+                        jobFunctionSection: sel?.section ?? "",
+                        jobFunctionPill: sel?.pill ?? "",
+                      }))
+                    }
                   />
 
                   {/* Footer */}
@@ -553,7 +586,14 @@ export default function JobFilterBar({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleConfirm({ category: draftFilters.category })}
+                      onClick={() =>
+                        handleConfirm({
+                          category: draftFilters.category,
+                          jobFunctionCategory: draftFilters.jobFunctionCategory || "",
+                          jobFunctionSection: draftFilters.jobFunctionSection || "",
+                          jobFunctionPill: draftFilters.jobFunctionPill || "",
+                        })
+                      }
                       className="px-4 py-1.5 rounded-lg text-xs font-bold bg-[#2563EB] text-white hover:bg-[#1D4ED8] transition shadow-xs"
                     >
                       Confirm

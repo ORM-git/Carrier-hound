@@ -699,6 +699,20 @@ export default function AllFiltersDrawer({
                   onChange={(v) => setDraft((p) => ({ ...p, category: v }))}
                   idPrefix="af-job-category"
                   tier={categoryTier}
+                  selection={{
+                    category: draft.jobFunctionCategory || "",
+                    section: draft.jobFunctionSection || "",
+                    pill: draft.jobFunctionPill || "",
+                  }}
+                  onSelect={(sel) =>
+                    setDraft((p) => ({
+                      ...p,
+                      category: "",
+                      jobFunctionCategory: sel?.category ?? "",
+                      jobFunctionSection: sel?.section ?? "",
+                      jobFunctionPill: sel?.pill ?? "",
+                    }))
+                  }
                 />
               </div>
 

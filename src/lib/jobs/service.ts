@@ -180,6 +180,13 @@ export interface GetJobsOptions {
   page?: number;
   pageSize?: number;
   category?: string;
+  /**
+   * Jobright job function (18 Dec structure). Optional, so every caller that predates it is unchanged; the three
+   * travel together because the API applies pill and section as one filter and relaxes the pill before the section.
+   */
+  jobFunctionCategory?: string;
+  jobFunctionSection?: string;
+  jobFunctionPill?: string;
   /** The category values the reader's list represents, so "other" can be the remainder rather than one column value. */
   representedCategories?: string[];
   search?: string;
@@ -2031,6 +2038,10 @@ export function compMaskedFromRow(row: { comp_masked?: boolean | null } | null |
 export function openRowsRequestParams(input: {
   search?: string | null;
   category?: string | null;
+  /** Jobright job function, same three as GetJobsOptions: sent only when set. */
+  jobFunctionCategory?: string | null;
+  jobFunctionSection?: string | null;
+  jobFunctionPill?: string | null;
   remoteOnly?: boolean | null;
   location?: string | null;
   jobType?: string | null;
@@ -2046,6 +2057,10 @@ export function openRowsRequestParams(input: {
     pageSize: String(OPEN_ROWS_PER_CATEGORY * 2),
   });
   if (input.category && input.category !== "all") params.set("category", input.category);
+  // Jobright job function. Sent only when set, so a request without them is the request that shipped before.
+  if (input.jobFunctionCategory) params.set("jobFunctionCategory", input.jobFunctionCategory);
+  if (input.jobFunctionSection) params.set("jobFunctionSection", input.jobFunctionSection);
+  if (input.jobFunctionPill) params.set("jobFunctionPill", input.jobFunctionPill);
   if (input.remoteOnly) params.set("remoteOnly", "true");
   if (input.location && input.location !== "all") params.set("location", input.location);
   if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);

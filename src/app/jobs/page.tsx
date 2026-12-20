@@ -401,6 +401,16 @@ function JobsPageInner() {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
+  /**
+   * Job function for the phone sheet (18 Dec structure: category, section, pill). Empty strings mean unset, so every request built
+   * before this existed is unchanged. A pill is always sent with its section, so a pill that no longer exists
+   * degrades to its section through the API's relaxation ladder rather than to an empty list.
+   */
+  const [selectedJobFunction, setSelectedJobFunction] = useState<{ category: string; section: string; pill: string }>({
+    category: "",
+    section: "",
+    pill: "",
+  });
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("");
@@ -1277,6 +1287,9 @@ function JobsPageInner() {
     // deleted the param the load had just read, which is the same strip as the category one (#1856).
     syncParam("search", debouncedSearch || search);
     syncParam("category", selectedCategory);
+    syncParam("jobFunctionCategory", selectedJobFunction.category);
+    syncParam("jobFunctionSection", selectedJobFunction.section);
+    syncParam("jobFunctionPill", selectedJobFunction.pill);
     syncParam("location", selectedLocation);
     syncParam("level", selectedLevel);
     syncParam("type", selectedJobType);
@@ -2006,6 +2019,9 @@ function JobsPageInner() {
       retryNonce,
       tab: activeTab,
       category: selectedCategory,
+      jobFunctionCategory: selectedJobFunction.category,
+      jobFunctionSection: selectedJobFunction.section,
+      jobFunctionPill: selectedJobFunction.pill,
       search: debouncedSearch.trim(),
       remoteOnly,
       location: selectedLocation,
@@ -2156,6 +2172,9 @@ function JobsPageInner() {
       page: 1,
       pageSize: FEED_PAGE_SIZE,
       category: selectedCategory,
+      jobFunctionCategory: selectedJobFunction.category,
+      jobFunctionSection: selectedJobFunction.section,
+      jobFunctionPill: selectedJobFunction.pill,
       search: debouncedSearch,
       remoteOnly,
       location: selectedLocation,
@@ -2319,6 +2338,9 @@ function JobsPageInner() {
             page: 1,
             pageSize: FEED_PAGE_SIZE,
             category: selectedCategory,
+            jobFunctionCategory: selectedJobFunction.category,
+            jobFunctionSection: selectedJobFunction.section,
+            jobFunctionPill: selectedJobFunction.pill,
             search: debouncedSearch,
             remoteOnly,
             location: selectedLocation,
@@ -2460,6 +2482,9 @@ function JobsPageInner() {
             cursor: sentCursor ?? undefined,
             tailCursor: tailCursorRef.current ?? undefined,
             category: selectedCategory,
+            jobFunctionCategory: selectedJobFunction.category,
+            jobFunctionSection: selectedJobFunction.section,
+            jobFunctionPill: selectedJobFunction.pill,
             search: debouncedSearch,
             remoteOnly,
             location: selectedLocation,
@@ -3988,6 +4013,9 @@ function JobsPageInner() {
     countryCode: selectedCountryCode,
     location: selectedLocation,
     category: selectedCategory,
+    jobFunctionCategory: selectedJobFunction.category,
+    jobFunctionSection: selectedJobFunction.section,
+    jobFunctionPill: selectedJobFunction.pill,
     level: selectedLevel,
     jobType: selectedJobType,
     workModel: selectedWorkModel || (remoteOnly ? "remote" : ""),
@@ -4428,6 +4456,14 @@ function JobsPageInner() {
                     // only re-ranked. activeCategory feeds the row's checked state back after a pick.
                     onPickCategory={setSelectedCategory}
                     activeCategory={selectedCategory}
+                    // Sections and pills on the phone, beside the role search. A pick clears the old category for
+                    // the same reason the desktop does: the two vocabularies are alternatives, and sending both
+                    // ANDs them into nothing.
+                    onPickJobFunction={(sel) => {
+                      setSelectedJobFunction(sel ?? { category: "", section: "", pill: "" });
+                      if (sel) setSelectedCategory("");
+                    }}
+                    activeJobFunction={selectedJobFunction}
                     accountPlan={isPro ? "pro" : isProDefinitive ? "free" : "unknown"}
                     triggerRef={phoneSavedFilters ? filtersTriggerRef : preferencesTriggerRef}
                     onSave={async (next) => {

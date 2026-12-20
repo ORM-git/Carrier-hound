@@ -24,6 +24,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { parseWorkAuth, toggleWorkAuth, type WorkAuthId } from "@/lib/onboarding/workAuth";
 import { normalizeTextList, MAX_LIST_ITEMS, WORK_MODELS, savedFeedConstraintsEnforced, type DatePostedWindow, type WorkModel } from "@/lib/preferences/feedConstraints";
 import { SHEET_TITLELESS_CATEGORY_VALUES, jobFunctionLabel } from "@/lib/jobs/jobFunctions";
+import JobFunctionPicker from "@/components/jobs/JobFunctionPicker";
 import {
   activeCount,
   companyConflicts,
@@ -67,6 +68,14 @@ interface PreferencesSheetProps {
    * the saved-preference draft, which is the old behaviour.
    */
   onPickCategory?: (categoryId: string) => void;
+  /**
+   * Phone counterpart of the desktop sheet's job function tree (18 Dec structure). Present only where the sheet
+   * filters the feed rather than editing saved preferences, for the same reason onPickCategory is: a saved
+   * preference stores old category ids and free-text roles, and a Jobright pill has no meaning there.
+   */
+  onPickJobFunction?: (selection: { category: string; section: string; pill: string } | null) => void;
+  /** The job function currently applied to the feed, so the tree opens on it. */
+  activeJobFunction?: { category: string; section: string; pill: string };
   /** The page's current category filter, so a pick made here reopens showing the row it applied. */
   activeCategory?: string | null;
 }
@@ -364,6 +373,8 @@ export default function PreferencesSheet({
   capabilities,
   accountPlan = "unknown",
   onPickCategory,
+  onPickJobFunction,
+  activeJobFunction,
   activeCategory = "",
 }: PreferencesSheetProps) {
   const { present, exiting } = useSheetPresence(isOpen);
@@ -763,6 +774,23 @@ export default function PreferencesSheet({
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-[#F1F3F7] px-4 py-3">
+        {onPickJobFunction && (
+          <div className="mb-2 rounded-2xl bg-white px-4 pb-2 pt-2.5" data-testid="phone-job-function">
+            <p className="text-[14px] font-semibold text-[#0B1437]">Job function</p>
+            <p className="pb-1 text-[12px] text-[#8A94AE]">Sections and pills, the same list as the desktop sheet.</p>
+            <JobFunctionPicker
+              value=""
+              onChange={() => {}}
+              idPrefix="phone-job-function"
+              selection={activeJobFunction ?? null}
+              onSelect={(sel) =>
+                onPickJobFunction(
+                  sel ? { category: sel.category, section: sel.section ?? "", pill: sel.pill ?? "" } : null
+                )
+              }
+            />
+          </div>
+        )}
         {titlelessRows.length > 0 && (
           <div role="group" aria-label="Categories" className="mb-2 rounded-2xl bg-white px-4 pb-1 pt-2.5" data-testid="titleless-categories">
             <p className="text-[14px] font-semibold text-[#0B1437]">Categories</p>
