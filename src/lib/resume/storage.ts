@@ -398,7 +398,8 @@ async function saveCandidateProfileViaServer(
 }
 
 /**
- * Newest resume file already in the private bucket for this user, or null.
+ * Newest resume FILE already in the private bucket for this user, or null. A subfolder is not a file: see the
+ * filter below, which is what keeps an onboarding-only account from being read as "file saved, details unconfirmed".
  *
  * Upload writes the bytes before any profile row exists, so a user whose save failed has a file and no row.
  * The page uses this to tell those two states apart instead of painting the empty card over a stored resume.
@@ -415,9 +416,16 @@ export async function getLatestResumeFile(userId?: string): Promise<string | nul
     if (!resolvedUserId) return null;
     const { data, error } = await supabase.storage
       .from(RESUME_STORAGE_BUCKET)
-      .list(resolvedUserId, { limit: 1, sortBy: { column: "created_at", order: "desc" } });
+      .list(resolvedUserId, { limit: 10, sortBy: { column: "created_at", order: "desc" } });
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    const newest = data[0];
+    /* Only objects are files. list() also returns a subfolder as an entry, and an onboarding upload lives at
+       <uid>/onboarding/<file> (buildResumeStoragePath) while a Resume-page upload lives at <uid>/<ts>_<name>. So for
+       an account that has only ever uploaded at onboarding Step 2, the first entry is the folder "onboarding", and
+       taking it blindly returned "<uid>/onboarding" as though it were the file. /resume then believed a stored file
+       existed, skipped the onboarding read entirely (`if (!latest)`), and told a reader whose resume had been parsed
+       and was being ranked with that "its details were not confirmed... Upload it again". Folder entries carry no id;
+       objects do. */
+    const newest = data.find((entry: any) => Boolean(entry) && Boolean(entry.id) && Boolean(entry.name));
     return newest?.name ? `${resolvedUserId}/${newest.name}` : null;
   } catch {
     return null;
