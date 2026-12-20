@@ -82,7 +82,20 @@ jobs:
             echo "::error::Logo repair cap must be an integer 1..200 (got '$limit'); refusing an empty or unlimited run."
             exit 2
           fi
-          if [[ "$EVENT" == "schedule" ]]; then mode=write; verify=25; else mode="${INPUT_MODE:-dry-run}"; verify="${INPUT_VERIFY:-0}"; fi
+          # One number, read by both paths. A dispatched write run used to pass --verify 0, so hosted logos were
+          # never re-checked and "hosted_broken":0 from a dispatch run meant nothing had been looked at. The scheduled
+          # path is the only one that would have passed a non-zero count, and the scheduled path is the one the gate
+          # skips - so the check existed in exactly the path that does not run.
+          VERIFY_ON_WRITE=25
+          if [[ "$EVENT" == "schedule" ]]; then
+            mode=write; verify=$VERIFY_ON_WRITE
+          else
+            mode="${INPUT_MODE:-dry-run}"
+            # A write run verifies unless the caller asked for a specific non-zero count. A zero on a write is
+            # treated as "not set", because a write run that checks nothing is the defect this replaces.
+            verify="${INPUT_VERIFY:-0}"
+            if [[ "$mode" == "write" && "$verify" == "0" ]]; then verify=$VERIFY_ON_WRITE; fi
+          fi
           if ! [[ "$verify" =~ ^[0-9]+$ ]] || (( verify > 100 )); then
             echo "::error::verify must be an integer 0..100 (got '$verify')."
             exit 2

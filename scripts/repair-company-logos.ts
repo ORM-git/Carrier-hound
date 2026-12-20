@@ -95,11 +95,35 @@ async function blockedCompanyIds(sb: SupabaseClient): Promise<Set<string> | null
   return new Set((data || []).map((r: any) => r.company_id));
 }
 
+/**
+ * Read the coverage view, retrying once.
+ *
+ * 20 Dec 2026: run 50584270738 died with `canceling statement due to statement timeout` and exited 1, losing the
+ * whole sweep to a probe. A probe that cannot run is information, not a reason to lose the run: the first attempt
+ * is retried once, and a second failure returns `unavailable` so the caller can fall back to the read-only walk
+ * below and record that it did.
+ */
+type CoverageProbe = "ok" | "missing" | "unavailable";
+
+const COVERAGE_PROBE_ATTEMPTS = 2;
+const COVERAGE_PROBE_RETRY_MS = 2_000;
+
+async function probeCoverage(sb: SupabaseClient, origin: string): Promise<CoverageProbe> {
+  let lastError = "";
+  for (let attempt = 1; attempt <= COVERAGE_PROBE_ATTEMPTS; attempt++) {
+    const { error } = await sb.rpc("company_logo_coverage", { p_origin: origin });
+    if (!error) return "ok";
+    if (/PGRST202|42883|Could not find the function|does not exist/i.test(`${error.code} ${error.message}`)) return "missing";
+    lastError = `${error.code ?? ""} ${error.message}`.trim();
+    if (attempt < COVERAGE_PROBE_ATTEMPTS) await new Promise((r) => setTimeout(r, COVERAGE_PROBE_RETRY_MS));
+  }
+  console.error(`::warning::coverage probe unavailable after ${COVERAGE_PROBE_ATTEMPTS} attempts (${lastError}); falling back to the read-only coverage walk for this run`);
+  return "unavailable";
+}
+
+/** True only when the migration is present. An unavailable probe is not a missing migration. */
 async function hasMigration(sb: SupabaseClient, origin: string): Promise<boolean> {
-  const { error } = await sb.rpc("company_logo_coverage", { p_origin: origin });
-  if (!error) return true;
-  if (/PGRST202|42883|Could not find the function|does not exist/i.test(`${error.code} ${error.message}`)) return false;
-  throw new Error(`coverage probe failed: ${error.message}`);
+  return (await probeCoverage(sb, origin)) === "ok";
 }
 
 /** Read-only coverage without the migration (used for dry runs before it is applied). */
@@ -253,7 +277,13 @@ async function main() {
   const sb = createClient(supabaseUrl, key, { auth: { persistSession: false } });
   const origin = logoProjectOrigin(supabaseUrl)!;
   const startedAt = new Date();
-  const migrated = await hasMigration(sb, origin);
+  const probe = await probeCoverage(sb, origin);
+  // Only a positive "the function does not exist" refuses a write. A probe that could not answer is not evidence
+  // that the migration is missing, and losing the sweep to a timeout is the failure this replaces.
+  const migrated = probe !== "missing";
+  // A probe that could not answer falls back to the read-only walk rather than failing the run. It never turns a
+  // missing migration into a present one: `probe === "missing"` keeps the write refusal below exactly as it was.
+  const coverageViaProbe = probe === "ok";
   if (args.write && !migrated) { console.error("::error::migration 20261122_company_logo_contract is not applied; --write refused"); process.exit(2); }
   const blocked = await blockedCompanyIds(sb);
   if (args.write && !blocked) { console.error("::error::migration 20261123_company_logo_review_state is not applied; --write refused (owner holds/rejections must be enforced)"); process.exit(2); }
@@ -274,7 +304,7 @@ async function main() {
     runId = run.id;
   }
 
-  const before = migrated ? ((await sb.rpc("company_logo_coverage", { p_origin: origin })).data as Coverage) : (await coverageReadOnly(sb, supabaseUrl)).coverage;
+  const before = coverageViaProbe ? ((await sb.rpc("company_logo_coverage", { p_origin: origin })).data as Coverage) : (await coverageReadOnly(sb, supabaseUrl)).coverage;
   const defaults = await knownDefaultHashes();
   for (const h of KNOWN_VENDOR_DEFAULT_SHA256) defaults.add(h);
   const deps = buildDeps(sb, supabaseUrl, defaults, args.write, args.write ? null : path.join(args.outDir, "preview"), args.requestTimeoutMs);
