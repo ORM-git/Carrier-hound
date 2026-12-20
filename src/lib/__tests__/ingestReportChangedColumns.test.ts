@@ -137,6 +137,9 @@ describe("the ingest report artifact", () => {
       // Every row names the block state and the message now: a source that is neither blocked nor erroring says so
       // with 0 and null, so a reader never has to guess which shape it got. The totals above are unchanged.
       blocked: 0,
+      // Always present, null when there is no kind: a row that sometimes has a field and sometimes does not makes
+      // every reader guess which shape it got. The split is declared/inferred and nothing else.
+      block_kind: null,
       error: null,
     });
   });
