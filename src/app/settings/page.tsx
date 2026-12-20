@@ -58,6 +58,20 @@ function lastSignInProvider(user: User | null | undefined): string | null {
 const formatDate = (value: string | number | Date) =>
   new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
+/**
+ * When this account last signed in, or null when the session does not say.
+ *
+ * The line under the account read "Last sign-in:" and printed the method - "Email & password" - which is not a time.
+ * Live, 20 Dec 2026, on both a Free and a Pro account: a label promising a value with nothing after it, which reads as
+ * a page that failed to load something. A session without the stamp gets a label that matches what it does show.
+ */
+function lastSignInDate(user: User | null | undefined): string | null {
+  const at = user?.last_sign_in_at;
+  if (!at) return null;
+  const parsed = new Date(at);
+  return Number.isNaN(parsed.getTime()) ? null : formatDate(parsed);
+}
+
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
   const router = useRouter();
@@ -442,7 +456,9 @@ function SettingsPageInner() {
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-600">
-                <span className="text-slate-500">Last sign-in:</span>
+                <span className="text-slate-500">
+                  {lastSignInDate(user) ? `Last sign-in: ${lastSignInDate(user)}` : "Sign-in method:"}
+                </span>
                 {lastSignInProvider(user) === "google" ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
