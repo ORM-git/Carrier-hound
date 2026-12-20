@@ -649,6 +649,29 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(anonymousTiming, `anonymous header: ${anonymousTiming}`).toMatch(/^total;dur=\d+$/);
     });
 
+    it("a resolved reader that asks for the stage marks gets them, pool shape included", async () => {
+      // The marks were built to answer "what is the strict pool read waiting on" on the signed-in path, and the header
+      // that carries them was assembled from a different set for a resolved reader, so `poolshape` was unreachable
+      // there. This is the case that reddens if the two sets drift apart again.
+      const asked = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+          headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" },
+        })
+      );
+      const askedTiming = asked.headers.get("Server-Timing") || "";
+      expect(askedTiming, `a signed-in read must name its phases: ${askedTiming}`).toContain("prebuilder;dur=");
+      expect(askedTiming, `the pool shape must reach a signed-in read: ${askedTiming}`).toMatch(
+        /poolshape;dur=\d+;desc="rows=\d+,bytes=\d+,kind=/
+      );
+
+      // Still opt-in: a resolved reader that does not ask keeps the coarse set it had.
+      const plain = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
+      const plainTiming = plain.headers.get("Server-Timing") || "";
+      expect(plainTiming).not.toContain("poolshape");
+      expect(plainTiming).not.toContain("prebuilder");
+      expect(plainTiming).toContain("builder;dur=");
+    });
+
     it("stage marks are off by default and name the real waits when the flag is on", async () => {
       // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
       // find the rest is invisible from outside. These marks are that breakdown. The numbers are elapsed time measured
