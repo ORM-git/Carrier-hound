@@ -234,28 +234,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   };
 }
 
-function isPostedUnder24Hours(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const s = dateStr.trim().toLowerCase();
-  if (s === "today" || s === "just now" || s.includes("minute") || s.includes("sec")) {
-    return true;
-  }
-  const hourMatch = s.match(/^(\d+)\s*(?:h|hour|hours)(?:\s*ago)?$/);
-  if (hourMatch) {
-    const h = parseInt(hourMatch[1], 10);
-    return h >= 0 && h < 24;
-  }
-  const dayMatch = s.match(/^(\d+)\s*(?:d|day|days)(?:\s*ago)?$/);
-  if (dayMatch) {
-    const d = parseInt(dayMatch[1], 10);
-    return d < 1;
-  }
-  const timestamp = Date.parse(dateStr);
-  if (isNaN(timestamp)) return false;
-  const diffMs = Date.now() - timestamp;
-  return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
-}
-
 function getTagColorClass(text: string): string {
   let hash = 0;
   for (let i = 0; i < text.length; i++) {
