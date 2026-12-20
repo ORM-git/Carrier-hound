@@ -324,6 +324,16 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
 const AUTH_GATE_RETRY_MS = 800;
 
 /**
+ * How long the top bar stays unresolved while the browser holds a session the page cannot read yet.
+ *
+ * The read answers null on a cold load while the cookie restore is still in flight, and the retry above only buys 800ms;
+ * after that the page used to declare the session resolved with a null user and paint "Log in / Get started" over a live
+ * session until the auth event landed (CM item 3, 20 Dec 2026, seen at 1.6s on 6d14ee70). This bounds the wait so a
+ * stale cookie can never leave the bar with no way in: past it the bar settles as a guest.
+ */
+const AUTH_PENDING_GRACE_MS = 5000;
+
+/**
  * True when the browser still holds a Supabase session, even if the client could not read it this instant.
  *
  * The auth read can answer null for a signed-in reader: the cookie restore on a cold navigation, a token
@@ -561,6 +571,13 @@ function JobsPageInner() {
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
   const [sessionResolved, setSessionResolved] = useState(false);
+  // Whether the grace above has run out. A stored session keeps the bar's auth controls unresolved until either the
+  // session arrives or this says the wait is over.
+  const [authPendingGraceOver, setAuthPendingGraceOver] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setAuthPendingGraceOver(true), AUTH_PENDING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
@@ -4376,8 +4393,12 @@ function JobsPageInner() {
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
           // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
-          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
-          authResolved={sessionResolved}
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec). The same is true
+          // AFTER the first answer: the read can come back null while the browser still holds a session, and the page
+          // then declared itself resolved and painted the guest pair anyway (CM item 3, 20 Dec 2026 - on screen at
+          // 1.6s with the cookie present, then swapped to the account chip). While a stored session is unread the bar
+          // stays unresolved, bounded by AUTH_PENDING_GRACE_MS so a stale cookie cannot hide the way in.
+          authResolved={sessionResolved && !(hasStoredSession() && !user && !authPendingGraceOver)}
           // Undefined while the plan is unread: the bar's own tri-state then suppresses the "Upgrade to Pro" promo
           // and the plan pill, so a reader we cannot place is not told they are on Free. Live check 14 Dec showed
           // the promo rendering on /jobs while the entitlement read was stalled.
