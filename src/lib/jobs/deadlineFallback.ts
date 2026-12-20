@@ -223,9 +223,23 @@ export async function cheapDegradedResponse(
     // expensive column, which is why the row count below is cut when this path has answers to score with.
     const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
+    //
+    // `company` joins that list for the one reader whose page will open rows, because those rows print it. The open
+    // branch below reads `row.company`; until 20 Dec the query never fetched it, so all five open rows fell back to
+    // the same three words a masked row prints. Live that evening: a signed-in Free reader's deadline page carried
+    // five open rows and every one of its 25 cards read "Verified Employer", so the page looked entirely masked - the
+    // open rows differed only in their place and their empty pay slot. A guest's read stays exactly as narrow as it
+    // was, because a guest's page has no open row to name.
+    //
+    // This widens no response either way: the masked branch hardcodes "Verified Employer" whatever the row carries,
+    // so only a row this page has already decided to open can name an employer, and the picker opens five.
+    const opensRows = signedIn && deadlineIsPro === false;
+    const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
     const cols = proShape
       ? proCols
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
+      : opensRows
+        ? `${maskedCols}, company`
+        : maskedCols;
     // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
     // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
     // excluded and the deadline answer served rows with no relation to it. The exclusion is applied to the rows in hand,
@@ -382,7 +396,7 @@ export async function cheapDegradedResponse(
     // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
     // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
     const servedRows = rows.slice(0, rowLimit);
-    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
+    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedRows.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
       // The number AND the label that lets a card print it, computed once for both row shapes (20 Dec). This path built
