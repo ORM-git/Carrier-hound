@@ -78,6 +78,30 @@ describe("the empty-score card tells a reader with no resume what to do", () => 
     expect(line!.textContent?.trim()).toBe(PROMPT);
   });
 
+  /* Owner report, 20 Dec: a Free feed with the demo's example score on the first card read as broken, because the
+     cards below it said "Not scored yet" and "Upload your resume to get the score" beside a percentage. While the
+     example framing is on screen the empty slot names the true state instead of a failure. Fails against the copy
+     that printed the failure sentence on every unscored card. */
+  it("names the resume, not a failure, while the example score is on the page", () => {
+    renderCard({
+      resumeMissing: true,
+      scoreDescription: "Example score: what your match will look like once your resume is in.",
+    });
+    expect(screen.getAllByText("Score needs your resume").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Add your resume for your own score.").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Not scored yet")).toBeNull();
+    expect(screen.queryByText(PROMPT)).toBeNull();
+  });
+
+  /* The boundary: past the demo there is no example on the page, so the original sentence is the accurate one and
+     must not move. */
+  it("keeps the original failure-free sentence when no example score is on the page", () => {
+    renderCard({ resumeMissing: true });
+    expect(screen.getAllByText("Not scored yet").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(PROMPT).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Score needs your resume")).toBeNull();
+  });
+
   it("says nothing to a reader who has a resume", () => {
     renderCard({ resumeMissing: false });
     expect(screen.queryByText(PROMPT)).toBeNull();
