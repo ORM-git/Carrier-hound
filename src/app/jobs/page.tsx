@@ -1234,9 +1234,6 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
-  // The key the last feed request was built from, kept past the feed effect's own cleanup (which clears the ref above
-  // so a remount asks again): the save on the way out needs the question the reader was looking at.
-  const snapKeyRef = useRef<string>("");
   // The exact question the last successful page-1 request asked: the fields that go on the wire, without the two
   // version markers that only say "preferences/profile finished loading". A re-attempt that would ask the identical
   // question right after a successful answer is the same answer, so it is not sent again (measured live 15 Dec: a
@@ -2057,19 +2054,6 @@ function JobsPageInner() {
   // resume=1, which is what says the next arrival is a return (a Link is a push, so the tagged entry is gone).
   // Declared above the feed effect on purpose: cleanups run in declaration order, and the feed's own cleanup clears
   // the refs this one reads.
-  useEffect(
-    () => () => {
-      // Braces on purpose: a cleanup that returns a value is not a Destructor, and the build's type check says so.
-      saveFeedSnapshot({
-        q: snapKeyRef.current,
-        r: liveJobsRef.current,
-        p: loadedPageRef.current,
-        n: hasNextPageRef.current,
-        s: window.scrollY,
-      });
-    },
-    []
-  );
 
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
@@ -2196,7 +2180,6 @@ function JobsPageInner() {
       return;
     }
     lastQueryKeyRef.current = queryKey;
-    snapKeyRef.current = queryKey;
 
     // A preferences or profile read landing late re-keys the feed. When it lands with the values the page is already
     // showing, the request it would issue is byte-for-byte the one that just succeeded: keep the rows, skip the call.
@@ -2218,7 +2201,10 @@ function JobsPageInner() {
     // arrival, one restore - the marker is dropped from the address, so a reload is a reload.
     const returning = new URLSearchParams(location.search).has("resume");
     const restored = readFeedSnapshot(queryKey, returning);
-    if (returning)
+    // Only once a restore has actually happened: the first run of this effect can compute a different query key from the
+    // one the departure saved (identity and preferences have not resolved yet), and a marker spent there leaves the
+    // later run that would have matched with nothing to match on.
+    if (restored && returning)
       history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]resume=1/, ""));
     if (restored) {
       chainGenRef.current++;
@@ -3668,6 +3654,15 @@ function JobsPageInner() {
   // bare /jobs. Built from the live URL for the same reason the filter path is: the search is the state.
   const feedUrlWithId = useCallback((jobId: string) => {
     if (typeof window === "undefined") return `/jobs?id=${encodeURIComponent(jobId)}`;
+    // Save the list here, at the tap: it is the last moment the reader's offset is still theirs (by unmount the router
+    // has scrolled the window to the top) and the last moment the query key is the one the rows on screen answer.
+    saveFeedSnapshot({
+      q: lastQueryKeyRef.current,
+      r: liveJobsRef.current,
+      p: loadedPageRef.current,
+      n: hasNextPageRef.current,
+      s: window.scrollY,
+    });
     // Always a /jobs URL: the demo's cards are tapped on /demo, and the way back from a payment is the feed, never
     // the demo route. The reader's own search params are what travel.
     const params = new URLSearchParams(window.location.search);
