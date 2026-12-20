@@ -313,6 +313,15 @@ jobs:
 
           npx tsx scripts/ingest.ts $ARGS
 
+      - name: Ingest report to step summary
+        if: always()
+        run: |
+          # The per-board table rides the artifact, and an artifact needs a token to download - so "did the new boards
+          # actually write" could not be answered from outside the runner. The step summary is readable through the
+          # API without one. This prints the report the run already wrote (it never re-derives a number), capped to
+          # the totals, every failing board, and the biggest boards; the artifact stays the full list.
+          node scripts/ingest-summary.mjs reports/ingest-report.md >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Ingestion Report Artifact
         if: always()
         uses: actions/upload-artifact@v4
