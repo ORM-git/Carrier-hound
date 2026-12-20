@@ -76,7 +76,7 @@ export default function JobFunctionPicker({
   // 12 Dec: the drawer offered 18 categories and none was Data, while the feed's top card was tagged Data, and the
   // phone panel offered a different 18. The taxonomy-derived list is gone from this component on purpose: two
   // hand-kept lists had already drifted from the data and from each other.
-  const { options, loading, degraded } = useCategoryCatalog();
+  const { options, loading, degraded, retry } = useCategoryCatalog();
   // Sections and pills. `enabled` is false unless the server flag is on, and then this picker renders the Jobright
   // tree instead of the one-level category list: 18 Dec, "same sections, labels, order, pills" on both surfaces.
   const tree = useJobFunctionCatalog();
@@ -266,11 +266,26 @@ export default function JobFunctionPicker({
         <div className="flex-1 overflow-y-auto py-1.5" role="listbox" aria-label="Job function categories">
           {visible.length === 0 && (
             <p className="px-3 py-2 text-[12px] text-[#64748B]" data-testid={`${idPrefix}-empty`}>
-              {degraded || (loading && loadingSettled)
-                ? "Categories are unavailable right now."
-                : loading
-                  ? "Loading categories..."
-                  : "No matching job functions."}
+              {degraded || (loading && loadingSettled) ? (
+                <>
+                  Categories are unavailable right now.{" "}
+                  {/* Owner's screenshot, 20 Dec: this sentence on the funnel's first step with nothing to press. The
+                      read that produced it is a moment (a failed count), so the reader gets the one action that costs
+                      nothing - ask again - instead of a reload. */}
+                  <button
+                    type="button"
+                    data-testid={`${idPrefix}-categories-retry`}
+                    onClick={retry}
+                    className="font-semibold text-[#2563EB] underline underline-offset-2 hover:text-[#1D4ED8] cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : loading ? (
+                "Loading categories..."
+              ) : (
+                "No matching job functions."
+              )}
             </p>
           )}
           {visible.map((opt) => {
