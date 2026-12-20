@@ -248,6 +248,145 @@ describe("Provider Abstraction Layer (AiTextCompletionProviderAdapter)", () => {
     expect(harness.breaker.getState()).toBe("CLOSED");
   });
 
+  /* Money, 20 Dec. Nothing in this file reached the metered path: every cell ran job_fit or a non-metered operation
+     with a consumeSet stub that always succeeds, so the quota refusal, the refund of a consumed set and the
+     idempotent replay were all real code no test could fail. These four cells drive resume_tailor, the only kind of
+     request that spends a reader's set. */
+  const METERED_CANDIDATE = {
+    name: "Jane Doe",
+    email: "jane@example.com",
+    phone: "+10000000000",
+    headline: "Senior Backend Engineer",
+    summary: "Backend engineer working in TypeScript and PostgreSQL.",
+    skills: ["TypeScript", "PostgreSQL"],
+    experience: [
+      {
+        id: "exp1",
+        company: "Acme Cloud",
+        role: "Senior Backend Engineer",
+        startDate: "2021-01",
+        endDate: "Present",
+        bullets: ["Built the billing service in TypeScript."],
+      },
+    ],
+    education: [{ id: "edu1", degree: "BSc Computer Science", institution: "State University", year: "2018" }],
+    certifications: [],
+    updatedAt: "2026-12-20T00:00:00.000Z",
+  };
+
+  const METERED_JOB = {
+    title: "Staff Backend Engineer",
+    company: "Acme Cloud",
+    description: "Build resilient backend services in TypeScript and PostgreSQL.",
+  };
+
+  const meteredAdapter = (calls: { count: number }) => {
+    calls.count = 0;
+    return new FakeTextCompletionAdapter(async () => {
+      calls.count += 1;
+      return {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                tailoredSummary: "Backend engineer working in TypeScript and PostgreSQL.",
+                highlightedSkills: ["TypeScript", "PostgreSQL"],
+                tailoredBullets: { exp1: ["Built the billing service in TypeScript."] },
+              }),
+            },
+          },
+        ],
+        usage: { prompt_tokens: 200, completion_tokens: 60, total_tokens: 260 },
+      };
+    });
+  };
+
+  it("refuses a metered generation when the reader has no set left, and never calls the provider", async () => {
+    const calls = { count: 0 };
+    const harness = createHarness({
+      providerAdapter: meteredAdapter(calls),
+      consumeSet: async () => ({ success: false, alreadyConsumed: false, code: "QUOTA_EXHAUSTED", error: "No sets left" }),
+    });
+
+    const response = await executeAiCore(
+      "127.0.0.1",
+      "Bearer valid-jwt",
+      { operation: "resume_tailor", params: { candidate: METERED_CANDIDATE, job: METERED_JOB } },
+      harness.deps
+    );
+
+    expect(response.statusCode).toBe(403);
+    expect(response.body.code).toBe("QUOTA_EXHAUSTED");
+    expect(calls.count).toBe(0);
+  });
+
+  it("answers 429 rather than 403 when the refusal is the daily fair-use cap", async () => {
+    const calls = { count: 0 };
+    const harness = createHarness({
+      providerAdapter: meteredAdapter(calls),
+      consumeSet: async () => ({ success: false, alreadyConsumed: false, code: "DAILY_LIMIT_REACHED", error: "Daily cap" }),
+    });
+
+    const response = await executeAiCore(
+      "127.0.0.1",
+      "Bearer valid-jwt",
+      { operation: "resume_tailor", params: { candidate: METERED_CANDIDATE, job: METERED_JOB } },
+      harness.deps
+    );
+
+    expect(response.statusCode).toBe(429);
+    expect(calls.count).toBe(0);
+  });
+
+  it("replays a repeated idempotency key without calling the provider again", async () => {
+    const calls = { count: 0 };
+    const harness = createHarness({
+      providerAdapter: meteredAdapter(calls),
+      consumeSet: async () => ({
+        success: true,
+        alreadyConsumed: true,
+        cachedResult: {
+          tailoredSummary: "Backend engineer working in TypeScript and PostgreSQL.",
+          highlightedSkills: ["TypeScript"],
+          tailoredBullets: { exp1: ["Built the billing service in TypeScript."] },
+        },
+      }),
+    });
+
+    const response = await executeAiCore(
+      "127.0.0.1",
+      "Bearer valid-jwt",
+      { operation: "resume_tailor", params: { candidate: METERED_CANDIDATE, job: METERED_JOB } },
+      harness.deps
+    );
+
+    expect(calls.count).toBe(0);
+    expect(response.statusCode).toBe(200);
+  });
+
+  it("refunds the consumed set when the generation fails after the set was taken", async () => {
+    const calls = { count: 0 };
+    const adapter = meteredAdapter(calls);
+    const harness = createHarness({
+      providerAdapter: {
+        ...adapter,
+        complete: async () => {
+          throw new AiProviderUpstreamError("upstream down", 500);
+        },
+      } as unknown as AiTextCompletionProviderAdapter,
+    });
+
+    const response = await executeAiCore(
+      "127.0.0.1",
+      "Bearer valid-jwt",
+      { operation: "resume_tailor", params: { candidate: METERED_CANDIDATE, job: METERED_JOB } },
+      harness.deps
+    );
+
+    expect(response.statusCode).toBe(502);
+    expect(harness.getRefundedSets()).toBe(1);
+  });
+
   it("enforces timeout on a hanging providerAdapter, trips failure accounting, settles 0 tokens, and refunds quota", async () => {
     let signalAborted = false;
     const hangingAdapter = new FakeTextCompletionAdapter(
