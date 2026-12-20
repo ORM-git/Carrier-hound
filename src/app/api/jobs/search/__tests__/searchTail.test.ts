@@ -9,6 +9,7 @@
 // here fail on the row count (the page ends at the rung), not on a formatting detail.
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+import { MAX_RUNGS_PER_PAGE } from "@/lib/jobs/relaxationLadder";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -149,13 +150,14 @@ afterEach(() => { process.env.TIER_CONTINUATION_ENABLED = "false"; });
 describe("the list does not end at the last rung", () => {
   it("a narrow filter keeps getting rows past the strict pool and past every rung", async () => {
     const pages = await walk(QS);
-    // The same four rows a reader ends up with, in the order the batches gave them: the strict row, the job-type rung's
-    // row, then the two only a broader batch can produce. Nothing is lost by serving one rung per page.
+    // The same four rows a reader ends up with, in the order the walk gave them: the strict row, the job-type rung's
+    // row, then the two only a broader rung can produce.
     expect(dedup(pages.flatMap((b) => ids(b)))).toEqual([STRICT.id, PART_TIME.id, SALES.id, DESIGN.id]);
-    // And no page carries two rungs' rows: that is the whole point of the change.
+    // A page may now carry more than one rung's rows (main, 20 Dec 2026: fill the page), but never more than the cap
+    // the route allows per request, and never a row twice.
     for (const page of pages) {
       const rungs = new Set((page.jobs as any[]).map((j: any) => (j.tierProvenance?.relaxations ?? []).join("+")).filter(Boolean));
-      expect(rungs.size).toBeLessThanOrEqual(1);
+      expect(rungs.size).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
     }
   });
 
