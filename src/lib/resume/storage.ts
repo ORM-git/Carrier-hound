@@ -8,7 +8,7 @@ import {
   computeJobHash,
 } from "./tailor";
 
-import { placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { educationForStorage, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -320,15 +320,21 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
       summary: updatedProfile.summary,
       skills: updatedProfile.skills,
       experience_json: updatedProfile.experience,
-      education_json: updatedProfile.education,
+      // Cleaned the way the parse cleans it (divergence cell, 20 Dec): a placeholder degree, a free-text year and an
+      // over-long list were stored here exactly as given, while the onboarding parse stored the cleaned shape.
+      education_json: educationForStorage(updatedProfile.education),
       certifications: updatedProfile.certifications,
       raw_resume_text: updatedProfile.rawText,
       confirmed_at: updatedProfile.confirmedAt,
       updated_at: updatedProfile.updatedAt,
     };
 
-    if (updatedProfile.location) {
-      payload.location = updatedProfile.location;
+    // The write door (row 34, 20 Dec): whatever the client holds is stored here, and the profile page then shows it
+    // and the ranker scores it. A resume with no place in it had "Python, SQL" stored this way. Only a value that
+    // names a place is written; the parse path already checks, this closes the door a client object can carry past it.
+    const cleanedLocation = placeName(updatedProfile.location);
+    if (cleanedLocation) {
+      payload.location = cleanedLocation;
     }
 
     let { error } = await supabase.from("candidate_profiles").upsert(payload);
