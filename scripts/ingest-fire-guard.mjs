@@ -71,9 +71,12 @@ export function decideFireGuard(input) {
     const youngEnough = age !== null && age <= staleMinutes;
 
     if (heartbeatFresh || youngEnough) {
+      // Name both facts whenever the heartbeat is not the reason: a young run with a stale heartbeat is more likely
+      // a broken heartbeat writer than a dead run, so it blocks on age - but the reader of the log has to be able to
+      // tell those two apart, and a reason that says only "inside the bound" cannot.
       const why = heartbeatFresh
         ? `its own record heartbeat is ${Math.max(0, Math.round(heartbeatAge))} min old`
-        : `${Math.round(age)} min in, inside the ${staleMinutes}-minute bound`;
+        : `${Math.round(age)} min in, inside the ${staleMinutes}-minute bound, and its record heartbeat is ${heartbeatAt(heartbeatAge)} so it is not evidence either way`;
       return {
         skip: true,
         reason: `Run ${id} has ${run.ingest_jobs} ingest job(s) still working (${why}): skipping this fire.`,

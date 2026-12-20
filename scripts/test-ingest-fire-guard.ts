@@ -92,6 +92,26 @@ async function main() {
     check('a six-hour-old run whose heartbeat stopped does not block the fire', d.skip === false, d);
     check('and is reported as a stuck record, not silently dropped', d.warnings.some((w: string) => /stuck record/.test(w)), d.warnings);
   }
+  // Young and stale: inside the age bound, heartbeat not fresh. It blocks - a young run with a stale heartbeat is
+  // more likely a broken heartbeat writer than a dead run, and blocking is the safe side of that bet - but the log
+  // has to say both facts, or the next reader cannot tell a broken writer from a slow run.
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(60), ingest_jobs: 1, heartbeat_at: at(40) }],
+    });
+    check('a young run with a stale heartbeat blocks the fire', d.skip === true, d);
+    check('and names the age bound', /inside the 180-minute bound/.test(d.reason), d.reason);
+    check('and names the stale heartbeat beside it', /heartbeat is 40 min old/.test(d.reason), d.reason);
+  }
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(60), ingest_jobs: 1, heartbeat_at: null }],
+    });
+    check('a young run with no heartbeat at all blocks the fire', d.skip === true, d);
+    check('and says the heartbeat is absent', /heartbeat is absent/.test(d.reason), d.reason);
+  }
   {
     const d = decideFireGuard({
       ...workingSixHours,
