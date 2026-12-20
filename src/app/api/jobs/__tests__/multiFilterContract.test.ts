@@ -471,7 +471,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: explicit filters page in the database"
   });
 });
 
-describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 1000-row ranked pool", () => {
+describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 500-row ranked pool", () => {
   afterEach(() => { delete process.env.RECOMMENDED_FILTERED_DB_PAGING; });
   const TOTAL = 1130;
   const seed = () => {
@@ -485,10 +485,13 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     expect(res.status).toBe(200);
     return res.json();
   };
-  it("flag off: the list ends at the 1000-row pool (unchanged)", async () => {
+  // 20 Dec: the ranked pool is 500 rows, not 1,000 (owner, 19 Dec, on the performance lane's numbers: 636ms at
+  // 1,000 rows against 317ms at 500). The contract is unchanged - with the paging flag off the list ends at the
+  // pool - so only the boundary moves: the pool is pages 1-10 at 50 rows, and page 11 is the end.
+  it("flag off: the list ends at the 500-row pool (unchanged contract, new boundary)", async () => {
     seed();
-    expect((await getPage(20)).jobs).toHaveLength(50);
-    expect((await getPage(21)).jobs).toHaveLength(0);
+    expect((await getPage(10)).jobs).toHaveLength(50);
+    expect((await getPage(11)).jobs).toHaveLength(0);
   });
   it("flag on: pages continue to the end of inventory with no duplicates", async () => {
     seed();
@@ -513,7 +516,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
   // by stopping early, and by serving a row twice.
   it("a walk longer than the old 200-card tail budget reaches every row exactly once", async () => {
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-    const TOTAL = 1605; // 1,000 pool + 600 dated tail + 5 null-posted rows at the very end
+    const TOTAL = 1105; // 500 pool + 600 dated tail + 5 null-posted rows at the very end
     const rows = Array.from({ length: TOTAL }, (_, k) =>
       job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= TOTAL - 5 ? { posted_at: null, created_at: day(k) } : {}) } as any)
     );
@@ -539,7 +542,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
   // a pager repeats instead of advancing.
   it("the continuation walks by cursor to the same rows, in the same order, as by page number", async () => {
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
-    const N = 1090; // 1,000 pool + 30 dated tail + 60 null-posted
+    const N = 590; // 500 pool + 30 dated tail + 60 null-posted
     const rows = Array.from({ length: N }, (_, k) =>
       job(100 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, ...(k >= N - 60 ? { posted_at: null, created_at: day(k) } : {}) } as any)
     );
@@ -547,9 +550,9 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     state.tables.jobs_public = rows.map((r) => ({ ...r }));
 
     const byPage: string[] = [];
-    for (let p = 21; p <= 24; p++) byPage.push(...(await getPage(p)).jobs.map((j: any) => j.id));
+    for (let p = 11; p <= 14; p++) byPage.push(...(await getPage(p)).jobs.map((j: any) => j.id));
 
-    let body: any = await getPage(20);
+    let body: any = await getPage(10);
     let cursor: string | null = body.nextCursor ?? null;
     expect(cursor, "the last pool page hands back a cursor").toBeTruthy();
     const byCursor: string[] = [];
@@ -561,7 +564,7 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
       cursor = body.nextCursor ?? null;
     }
     expect(new Set(byCursor).size, "no row served twice").toBe(byCursor.length);
-    expect(byCursor).toHaveLength(N - 1000); // the 30 dated + 60 null-posted rows
+    expect(byCursor).toHaveLength(N - 500); // the 30 dated + 60 null-posted rows
     expect(byCursor).toEqual(byPage);
   });
 
@@ -573,9 +576,9 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
   // older rows follow it. Counted first, the 51 raw rows keep the list open; filtered first, the page sees 50 fresh
   // rows against take=50 and calls that the end.
   it("a tail probe row that duplicates a served row still proves there is more (count before filter)", async () => {
-    const rows = Array.from({ length: 1000 }, (_, k) => job(2000 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
-    // Same id as the pool's oldest row (2000 + 999), dated older: the tail query returns it, the page already has it.
-    rows.push(job(2999, { title: "Engineer 999", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1200), created_at: day(1200) } as any));
+    const rows = Array.from({ length: 500 }, (_, k) => job(2000 + k, { title: `Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null } as any));
+    // Same id as the pool's oldest row (2000 + 499), dated older: the tail query returns it, the page already has it.
+    rows.push(job(2499, { title: "Engineer 499", job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1200), created_at: day(1200) } as any));
     for (let k = 0; k < 50; k++) {
       rows.push(job(5000 + k, { title: `Older Engineer ${k}`, job_type: "full-time", remote: false, location: "Austin, TX", remote_scope: null, posted_at: day(1000 + k), created_at: day(1000 + k) } as any));
     }
@@ -584,10 +587,10 @@ describe("RECOMMENDED_FILTERED_DB_PAGING: unfiltered For You continues past the 
     process.env.RECOMMENDED_FILTERED_DB_PAGING = "1";
 
     const served = new Set<string>();
-    for (let p = 1; p <= 20; p++) for (const j of (await getPage(p)).jobs) served.add(j.id);
-    expect(served.size).toBe(1000); // the pool
+    for (let p = 1; p <= 10; p++) for (const j of (await getPage(p)).jobs) served.add(j.id);
+    expect(served.size).toBe(500); // the pool
 
-    const tail = await getPage(21);
+    const tail = await getPage(11);
     expect(tail.hasNextPage).toBe(true); // the probe was a row page 20 already served, and there is still one more
     expect(tail.jobs).toHaveLength(50);
     for (const j of tail.jobs) expect(served.has(j.id)).toBe(false); // the page serves fresh rows, never the duplicate
