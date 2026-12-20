@@ -514,17 +514,38 @@ export function rolesFromHeadline(headline: string | null | undefined): string[]
  * stored whatever they were given, so the same reader could hold two shapes of the same fact depending on which
  * surface saved them (divergence cell, 20 Dec). The onboarding behaviour is the reference here, not an invention.
  */
-export function educationForStorage(input: unknown): OnboardingResumeEducation[] {
+export function cleanEducationEntry<T extends Record<string, any>>(entry: T): T {
+  return {
+    ...entry,
+    degree: cleanField(entry.degree, PROFILE_LIMITS.eduChars),
+    institution: PLACEHOLDER.test(String(entry.institution || "")) ? "" : cleanField(entry.institution, PROFILE_LIMITS.eduChars),
+    year: (String(entry.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
+  } as T;
+}
+
+/**
+ * The same rule as a reader: every entry cleaned, placeholder degrees dropped, capped - and the fields this rule does
+ * not own (an entry's id, a field of study the reader typed) carried through untouched.
+ *
+ * Added 20 Dec for row 215's third pair. The ranker has always cleaned education through `finalize`, and since the
+ * writers clean too, the reader was the last path showing "University / College" to a person as their school. Reading
+ * is not a reason to keep a different rule; it is the reason to use this one, which is why the extra fields survive.
+ */
+export function educationForRead<T extends Record<string, any>>(input: unknown): T[] {
   const list = Array.isArray(input) ? input : [];
   return list
-    .filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
-    .map((e) => ({
-      degree: cleanField(e.degree, PROFILE_LIMITS.eduChars),
-      institution: PLACEHOLDER.test(String(e.institution || "")) ? "" : cleanField(e.institution, PROFILE_LIMITS.eduChars),
-      year: (String(e.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
-    }))
-    .filter((e) => e.degree && !PLACEHOLDER.test(e.degree))
+    .filter((e): e is T => Boolean(e) && typeof e === "object")
+    .map((e) => cleanEducationEntry(e))
+    .filter((e) => e.degree && !PLACEHOLDER.test(String(e.degree)))
     .slice(0, PROFILE_LIMITS.education);
+}
+
+export function educationForStorage(input: unknown): OnboardingResumeEducation[] {
+  return educationForRead<Record<string, any>>(input).map((e) => ({
+    degree: String(e.degree),
+    institution: String(e.institution || ""),
+    year: String(e.year || ""),
+  }));
 }
 
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
