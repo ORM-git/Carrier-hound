@@ -58,6 +58,93 @@ def _iso_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# Row 168: the named zones a board actually prints, and the offset each one names. The TS lane carries the same
+# table in src/lib/jobs/dateProvenance.ts, so the two ingest paths cannot disagree about the same string.
+# datetime.fromisoformat raises on any named zone, so without this a board that dated its rows "... IST" lost
+# posted_at on every row it sent while the same instant written "+05:30" was kept.
+#
+# An abbreviation that names more than one offset carries the reading this corpus takes, and the reason:
+#  - IST is India (+05:30), not Israel (+02:00) or Ireland (+01:00). India-first corpus, and the boards that
+#    print IST are Indian employers.
+#  - BST is British Summer Time (+01:00), not Bangladesh (+06:00); the string cannot tell them apart.
+#  - CST is US Central (-06:00), which is how the JS runtime reads CST, so the two lanes agree.
+#  - AST is deliberately absent: Atlantic (-04:00) and Arabia (+03:00) are seven hours apart, and a seven-hour
+#    guess is worse than a null.
+# An abbreviation that is not in this table is never resolved: the date stays null rather than guessed.
+NAMED_ZONE_OFFSETS = {
+    # UTC family and Europe
+    "UTC": "+00:00",
+    "GMT": "+00:00",
+    "WET": "+00:00",
+    "WEST": "+01:00",
+    "BST": "+01:00",
+    "CET": "+01:00",
+    "CEST": "+02:00",
+    "EET": "+02:00",
+    "EEST": "+03:00",
+    "MSK": "+03:00",
+    # South Asia
+    "IST": "+05:30",
+    "PKT": "+05:00",
+    "NPT": "+05:45",
+    "BDT": "+06:00",
+    # South-East and East Asia
+    "ICT": "+07:00",
+    "WIB": "+07:00",
+    "SGT": "+08:00",
+    "HKT": "+08:00",
+    "MYT": "+08:00",
+    "PHT": "+08:00",
+    "JST": "+09:00",
+    "KST": "+09:00",
+    # Oceania
+    "AWST": "+08:00",
+    "ACST": "+09:30",
+    "ACDT": "+10:30",
+    "AEST": "+10:00",
+    "AEDT": "+11:00",
+    "CHST": "+10:00",
+    "NZST": "+12:00",
+    "NZDT": "+13:00",
+    # Africa
+    "WAT": "+01:00",
+    "CAT": "+02:00",
+    "SAST": "+02:00",
+    "EAT": "+03:00",
+    # Americas
+    "NST": "-03:30",
+    "BRT": "-03:00",
+    "ART": "-03:00",
+    "CLT": "-04:00",
+    "COT": "-05:00",
+    "PET": "-05:00",
+    "EST": "-05:00",
+    "EDT": "-04:00",
+    "CST": "-06:00",
+    "CDT": "-05:00",
+    "MST": "-07:00",
+    "MDT": "-06:00",
+    "PST": "-08:00",
+    "PDT": "-07:00",
+    "AKST": "-09:00",
+    "AKDT": "-08:00",
+    "HST": "-10:00",
+}
+
+_NAMED_ZONE_SUFFIX = re.compile(r"(?:^|[\s,])([A-Za-z]{2,5})(,?\s*)$")
+
+
+def _resolve_named_zone(raw: str) -> str | None:
+    """Rewrite a trailing named zone to the offset it names; None when the zone is not one this table knows."""
+    match = _NAMED_ZONE_SUFFIX.search(raw)
+    if not match:
+        return None
+    offset = NAMED_ZONE_OFFSETS.get(match.group(1).upper())
+    if offset is None:
+        return None
+    return f"{raw[: match.start(1)].rstrip()}{offset}"
+
+
 def _normalize_iso_date(raw: Any, *, missing_as_now: bool = False) -> str | None:
     # A missing/invalid source date stays unknown (None): ingestion time is not a posting date (#38).
     if raw is None or raw == "" or isinstance(raw, bool):
@@ -80,7 +167,18 @@ def _normalize_iso_date(raw: Any, *, missing_as_now: bool = False) -> str | None
                 dt = dt.replace(tzinfo=timezone.utc)
             return dt.isoformat()
         except ValueError:
-            return _iso_now() if missing_as_now else None
+            # Row 168: a named zone ("2026-01-15T10:30:00 IST") is resolved to its offset and read again. An
+            # unknown abbreviation, and any format fromisoformat still cannot read, stays null: never guessed.
+            rewritten = _resolve_named_zone(s)
+            if rewritten is None:
+                return _iso_now() if missing_as_now else None
+            try:
+                dt = datetime.fromisoformat(rewritten)
+            except ValueError:
+                return _iso_now() if missing_as_now else None
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.isoformat()
     return _iso_now() if missing_as_now else None
 
 
