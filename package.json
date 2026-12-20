@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "node scripts/run-lint.cjs",
-    "type-check": "tsc --noEmit",
+    "type-check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit",
     "ingest": "tsx scripts/ingest.ts",
     "ingest:dry": "tsx scripts/ingest.ts --dry",
     "ingest:seed": "tsx scripts/ingest.ts --seed",
