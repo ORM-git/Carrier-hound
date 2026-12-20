@@ -121,7 +121,7 @@ describe("the ingest report artifact", () => {
     expect(report.totals.written).toBe(10);
   });
 
-  it("leaves a source with nothing to report exactly as it was", () => {
+  it("gives a source with nothing to report the block fields, empty rather than absent", () => {
     const report = writeAndRead(summaryWith([sourceRow()]));
 
     expect(report.sources[0]).toEqual({
@@ -134,6 +134,10 @@ describe("the ingest report artifact", () => {
       skipped: 0,
       warnings: 0,
       errors: 0,
+      // Every row names the block state and the message now: a source that is neither blocked nor erroring says so
+      // with 0 and null, so a reader never has to guess which shape it got. The totals above are unchanged.
+      blocked: 0,
+      error: null,
     });
   });
 });
