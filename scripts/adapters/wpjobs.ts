@@ -19,6 +19,11 @@ import {
 // "job-listings"/"job_listing", plus a fixed list of the employer-specific job post types seen in the wild). target = "host/<rest_base>", e.g. "example.com/awsm_job_openings". ONE GET per run:
 // /wp-json/wp/v2/<rest_base>?per_page=100&_embed=1. More than 100 posts throws (never a silent truncation), a non-array
 // body throws (never "0 jobs"). Nothing is invented: no salary, location only from WP Job Manager's _job_location meta.
+// Probing note (20 Dec, singhi.com): some WordPress hosts behind Mod_Security answer 406 "Not Acceptable!" to a plain
+// bot user agent on EVERY path, root included. A probe that reads that 406 as a dead board retires a live host. singhi.com
+// was 406 on root, /careers/ and /current_openings alike, and 200 on root and /careers/ with browser-shaped headers, with
+// only the configured target path (/current_openings, no slug) genuinely 404. Re-test a 406 with browser headers before
+// calling a target dead, and treat "404 with an empty body that matches a bogus-path control on the same host" as a real 404.
 export const WPJOBS_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+\/(awsm_job_openings|career|career-post|career_job|careers|cbt_job|current-openings|current_openings|fm_job-openings|folks_job|hs_job|job|job-listings|job-management|job-opening|job-openings|job-opning|job-posting|job_listing|job_opening|jobpost|jobs|metley_job|notus_job|open_position|position|qfc_job|quiety_job|royal_job|talentora_job|vacancies|vacancy)$/;
 
 function str(v: any): string {

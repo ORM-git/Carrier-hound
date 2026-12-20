@@ -10857,13 +10857,6 @@
     "enabled": true
   },
   {
-    "id": "wpjobs-singhi-com",
-    "name": "Singhi Advisors",
-    "type": "wpjobs",
-    "target": "singhi.com/current_openings",
-    "enabled": true
-  },
-  {
     "id": "wpjobs-solarsure-in",
     "name": "Solarsure",
     "type": "wpjobs",
