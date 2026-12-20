@@ -950,7 +950,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       activeLimit?: number,
       selectOverride?: string,
       titleOnlyOr?: string,
-      postedAfter?: string | null
+      postedAfter?: string | null,
+      // Rows to skip BELOW an anchor. Only a page-number request passes one (the ladder's continuation from the strict
+      // set's last row); every cursor read leaves it at 0 and keeps its plain limit, because its anchor has already
+      // advanced the position.
+      anchorOffset = 0
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
       let query = (industryActive
@@ -1232,7 +1236,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
       }
-      query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(winLimit);
+      query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false });
+      // The rows below an anchor are the list's continuation, and a page-number request asks for a position inside it.
+      query = anchorOffset > 0
+        ? query.range(anchorOffset, anchorOffset + winLimit - 1)
+        : query.limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
       queryShape = "offset-range";
       // Legacy offset pagination fallback for backward compatibility
@@ -2033,7 +2041,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // it would have come back again on every rung page after it. Dropping them here is what stops one rung per batch
     // from turning into repeats; nothing is lost, because a short strict page means there is no unserved strict row left.
     if (startRung > 0 && !rowsCache.hit && sessionServed === null) rows = [];
+    // A page-number request carries no anchor, so the rung read below would start at the relaxed set's own top on every
+    // page: page N then re-serves the window page N-1 already gave, and that window can hold strict rows the first pages
+    // already served - the same shape as row 271's seven repeats. Measured live on de09ba22df8a, country IN + category
+    // writing: pages 8, 9 and 10 identical id for id, while the relaxed set still had rows left. The cursor path's
+    // anchor is the row its walk stopped on; here it is the strict set's last row, and the rung read starts below it,
+    // offset by the rows the pages before this one already served. A cursor request needs none of this.
+    let pageNumberAnchor: { posted_at: string | null; id: string } | null = null;
+    let rungFrom = 0;
+    let pageNumberRefused = false;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+      && !isMultiWord && !cursor && from > 0 && !locationFilterActive() && !deadlineCutPage && !budgetCutPage) {
+      if (rows.length > 0) {
+        // The strict set ended inside this page, so its last row is the anchor and nothing has to be skipped.
+        const lastServed: any = rows[rows.length - 1];
+        pageNumberAnchor = { posted_at: cursorTs(lastServed.posted_at) ?? null, id: String(lastServed.id) };
+      } else {
+        // The page came back empty, so the strict set ended on an earlier page and this request has to find it: the
+        // set's size says how far into the relaxed rows the page starts, its last row is where the rung read starts.
+        // Both reads run under the rungs' budget. A read that cannot answer leaves the page at its honest end, because
+        // repeating the window the page before it served is the one answer that is certainly wrong.
+        const countOutcome = await boundedLadderQuery(buildSearchQuery("exact", null, 0, 1), "strictCount");
+        const counted = countOutcome.ok ? (countOutcome.value as any)?.count : null;
+        const strictTotal = typeof counted === "number" ? counted : null;
+        if (strictTotal === null) pageNumberRefused = true;
+        else if (strictTotal === 0) {
+          // No strict rows at all: the page is a position in the relaxed set, read from its own top.
+          rungFrom = from;
+        } else {
+          const anchorOutcome = await boundedLadderQuery(buildSearchQuery(null, null, strictTotal - 1, 1), "strictAnchor");
+          const anchorRow: any = anchorOutcome.ok ? ((anchorOutcome.value as any)?.data || [])[0] : null;
+          if (!anchorRow) pageNumberRefused = true;
+          else {
+            pageNumberAnchor = { posted_at: cursorTs(anchorRow.posted_at) ?? null, id: String(anchorRow.id) };
+            rungFrom = Math.max(0, from - strictTotal);
+          }
+        }
+      }
+    }
+    if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+      && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
       // nothing to widen and no time to widen it. Stepping a rung here is what lost the rows on the first honest run of
       // this path - the cut page was built, then one unbounded rung query hung and the outer race answered 503 with
@@ -2081,11 +2128,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           rungsWalked++;
           const rung = rungs[i];
           // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
-          const rungAnchor = i === firstRungIndex && cursor ? cursor : null;
+          // A page-number request's anchor is the strict set's last row, found above.
+          const rungAnchor = i === firstRungIndex ? (cursor ?? pageNumberAnchor) : null;
           filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
-            const rungQuery: any = buildSearchQuery(null, rungAnchor, 0, need + 1);
+            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, need + 1, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
+            // served, and every rung after this one starts at its own top.
+            rungFrom = 0;
             // The scan's budget, not a new one: a rung that cannot answer in the time left is dropped and the page keeps
             // what the strict scan found (18 Dec).
             const rungOutcome = await boundedLadderQuery(rungQuery, `rung${i + 1}`);
@@ -2606,6 +2657,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // the total above and the floor's affordance below are held back for it, because a page that stopped early cannot
       // say how many rows there are or that the floor is what shortened it (18 Dec).
       ...(cutReason ? { partial: true, partialReason: cutReason } : {}),
+      // A page-number request past the strict set whose size could not be established: the ladder stood down rather
+      // than serving the same window again, so the page ends here and says why it cannot continue by page number.
+      ...(pageNumberRefused ? { pagePastStrict: true } : {}),
       nextCursor,
       hasNextPage,
       hasMore: hasNextPage,

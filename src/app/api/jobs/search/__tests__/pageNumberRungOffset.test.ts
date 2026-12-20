@@ -1,0 +1,170 @@
+// A page-number request past the strict set used to serve the same window on every page (row 273).
+//
+// Measured live on de09ba22df8a, country_code=IN + category=writing, pageSize 25: pages 1-6 strict, page 7 = 16 strict
+// rows + the rung's top 9, and then pages 8, 9 and 10 came back identical id for id, while the relaxed set still had
+// rows left. The rung read started at the relaxed set's own top every time, because a page-number request carries no
+// anchor - so every page past the strict set re-served a window the earlier pages had already given, and that window
+// can hold strict rows as well (the same shape as row 271's seven repeats).
+//
+// The contract this file protects: a cursor-less page asks for a position, so the rung read is anchored at the strict
+// set's last row - the row the cursor path would have stopped on - and offset by the rows the pages before it already
+// served. When that anchor cannot be established the page ends instead of repeating a window it has already served.
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
+
+afterEach(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
+
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>,
+  users: {} as Record<string, any>,
+  countReads: 0,
+  countFails: false,
+}));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const preds: Array<(r: any) => boolean> = [];
+    const orders: Array<{ col: string; asc: boolean }> = [];
+    let range: [number, number] | null = null;
+    let limit: number | null = null;
+    let countMode: string | null = null;
+    const run = () => {
+      let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
+      data.sort((a, b) => {
+        for (const o of orders) {
+          if (a[o.col] === b[o.col]) continue;
+          if (a[o.col] == null) return 1;
+          if (b[o.col] == null) return -1;
+          return (a[o.col] > b[o.col] ? 1 : -1) * (o.asc ? 1 : -1);
+        }
+        return 0;
+      });
+      // The count is the set's size, not the window's: PostgREST counts the filtered rows and then applies the range.
+      const total = data.length;
+      if (range) data = data.slice(range[0], range[1] + 1);
+      else if (limit !== null) data = data.slice(0, limit);
+      if (countMode) {
+        state.countReads += 1;
+        if (state.countFails) return { data: null, count: null, error: { message: "count unavailable", code: "XX000" } };
+        return { data, count: total, error: null };
+      }
+      return { data, count: null, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (_cols: string, opts?: { count?: string }) => ((countMode = opts?.count ?? null), b);
+        if (prop === "eq") return (c: string, v: unknown) => (preds.push((r) => r[c] === v), b);
+        if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
+        if (prop === "ilike") return (c: string, p: string) => (preds.push((r) => String(r[c] ?? "").toLowerCase().includes(p.replace(/^%|%$/g, "").toLowerCase())), b);
+        if (prop === "gte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] >= v), b);
+        if (prop === "lte") return (c: string, v: string) => (preds.push((r) => r[c] != null && r[c] <= v), b);
+        if (prop === "not") return (c: string, op: string, v: string) => (preds.push((r) => !(op === "ilike" && String(r[c] ?? "").toLowerCase().includes(v.replace(/^%|%$/g, "").toLowerCase()))), b);
+        if (prop === "or") return (expr: string) => (preds.push((r) => matchesPostgrestOr(expr, r)), b);
+        if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
+        if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
+        if (prop === "limit") return (n: number) => ((limit = n), b);
+        if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: { getUser: async (t: string) => ({ data: { user: state.users[t] ?? null }, error: null }) },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+const NOW = Date.now();
+const mk = (id: string, o: Record<string, unknown>) => ({
+  id, title: "Backend Engineer", company: "Acme", location: "Bengaluru, India", category: "engineering",
+  remote: false, remote_scope: "onsite", remote_eligibility: null, country_code: "IN", job_type: "full-time",
+  verified: true, posted_at: new Date(NOW).toISOString(), created_at: new Date(NOW).toISOString(),
+  apply_url: "", description: "", skills: [], top_keywords: [], company_id: "co_1", status: "active", is_active: true,
+  salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null,
+  companies: { name: "Acme", logo_url: null }, ...o,
+});
+const sid = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+const rid = (i: number) => `10000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+// 30 rows carry the reader's own category and are the newest in the corpus: the strict set, newest first.
+const STRICT_ROWS = Array.from({ length: 30 }, (_, i) => mk(sid(i), { posted_at: new Date(NOW - i * 60_000).toISOString() }));
+// 40 rows carry another category and are older than every strict row, so they are the continuation the rungs serve
+// once the strict set ends: rid(0) is the newest row below the strict set's last row.
+const RUNG_ROWS = Array.from({ length: 40 }, (_, i) => mk(rid(i), {
+  category: "sales", title: "Account Executive", posted_at: new Date(NOW - (100 + i) * 60_000).toISOString(),
+}));
+const STRICT_IDS = STRICT_ROWS.map((r) => r.id);
+
+let search: (r: Request) => Promise<Response>;
+const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-in" } }));
+const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+  search = (await import("@/app/api/jobs/search/route")).GET;
+}, 60000);
+
+beforeEach(() => {
+  process.env.TIER_CONTINUATION_ENABLED = "true";
+  state.countReads = 0;
+  state.countFails = false;
+  state.users = { "tok-in": { id: "u_in", email: "in@example.com", user_metadata: {} } };
+  state.tables = {
+    user_preferences: [{ user_id: "u_in", locations: [], eligibility_filter: false, salary_currency: null }],
+    subscriptions: [],
+    jobs: [...STRICT_ROWS, ...RUNG_ROWS],
+    jobs_public: [...STRICT_ROWS, ...RUNG_ROWS],
+  };
+});
+
+const QS = "category=engineering&country_code=IN&pageSize=25";
+
+describe("a page-number request past the strict set (row 273)", () => {
+  it("page two's tail starts below the strict set's last row, not at the relaxed set's top", async () => {
+    const body: any = await (await get(`${QS}&page=2`)).json();
+    // 5 strict rows left (indices 25-29), then the rung read anchored at the row it just served: the rows below it are
+    // the continuation. Reading the relaxed set's top instead would hand back strict rows this walk already served.
+    expect(ids(body)).toEqual([...STRICT_IDS.slice(25, 30), ...RUNG_ROWS.slice(0, 20).map((r) => r.id)]);
+    expect(body.relaxed?.rungs).toEqual(["category"]);
+    expect(body.hasNextPage).toBe(true);
+  });
+
+  it("page three continues the rung where page two stopped, instead of serving page two's window again", async () => {
+    const page2: any = await (await get(`${QS}&page=2`)).json();
+    const page3: any = await (await get(`${QS}&page=3`)).json();
+    // Page three begins 50 rows into a list whose strict set holds 30, so it starts 20 rows below the strict set's last
+    // row and serves the 20 rows left there. Without the anchor and the offset it served the relaxed top, which is page
+    // one's own rows.
+    expect(ids(page3)).toEqual(RUNG_ROWS.slice(20, 40).map((r) => r.id));
+    const overlap = ids(page3).filter((id: string) => ids(page2).includes(id) || STRICT_IDS.includes(id));
+    expect(overlap).toEqual([]);
+    expect(page3.relaxed?.rungs).toEqual(["category"]);
+  });
+
+  it("a page past the relaxed set ends, and does not claim a refusal", async () => {
+    const page4: any = await (await get(`${QS}&page=4`)).json();
+    // 80 rows in, with 30 strict and 40 relaxed rows behind us: nothing is left to serve, and the page says so rather
+    // than handing back a window an earlier page already had.
+    expect(ids(page4)).toEqual([]);
+    expect(page4.hasNextPage).toBe(false);
+    expect(page4.pagePastStrict).toBeUndefined();
+  });
+
+  it("when the strict set cannot be located, the page ends rather than repeating a window", async () => {
+    state.countFails = true;
+    const page3: any = await (await get(`${QS}&page=3`)).json();
+    expect(ids(page3)).toEqual([]);
+    expect(page3.hasNextPage).toBe(false);
+    // Named: this is the end a page-number caller cannot get past, not the end of the list.
+    expect(page3.pagePastStrict).toBe(true);
+  });
+});
