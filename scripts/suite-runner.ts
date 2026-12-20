@@ -470,6 +470,20 @@ export const DEFAULT_SUITE_SECONDS = 1.6;
 export const MAX_PREDICTED_SPREAD = 1.25;
 export const WEIGHTS_STALE_AFTER_DAYS = 90;
 
+/**
+ * The suites that read the static export in `out/`, and so can only run in the shard that builds it.
+ *
+ * They used to land there by arithmetic: the deal put them in the last bucket for the current list, and the workflow
+ * says so in a comment. That is an assumption, not a rule - adding one suite to the list re-deals every suite after it,
+ * and the 20 Dec gate change did exactly that: `test-zoom-reflow.ts` and `test-url-state-assertions.ts` moved into a
+ * shard with no build and hard-failed on a missing `out/`, which reads as "the branch broke two suites" when nothing
+ * in the branch touched them. Pinned here so membership stops depending on how many suites exist.
+ */
+export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
+  "scripts/test-zoom-reflow.ts",
+  "scripts/test-url-state-assertions.ts",
+]);
+
 /** Seconds a suite is expected to take, from the declared weights. */
 export function suiteWeightSeconds(name: string): number {
   const declared = HEAVY_SUITES.find((heavy) => heavy.name === name);
@@ -500,7 +514,16 @@ export function selectShard<T extends { name: string }>(suites: T[], shard: Shar
   const buckets: T[][] = Array.from({ length: shard.total }, () => []);
   const load = new Array<number>(shard.total).fill(0);
 
+  // The export readers go to the last shard first, whatever the arithmetic would have done with them.
+  const lastShard = shard.total - 1;
   for (const suite of ordered) {
+    if (!EXPORT_READING_SUITES.has(suite.name)) continue;
+    buckets[lastShard].push(suite);
+    load[lastShard] += suiteWeightSeconds(suite.name);
+  }
+
+  for (const suite of ordered) {
+    if (EXPORT_READING_SUITES.has(suite.name)) continue;
     let target = 0;
     for (let index = 1; index < shard.total; index++) {
       if (load[index] < load[target]) target = index;
