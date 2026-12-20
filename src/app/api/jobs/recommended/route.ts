@@ -3232,6 +3232,11 @@ async function getHandler(
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
+        // One computation, three fields (20 Dec): `matchScore` and `scoreBasis` used to call sharedDisplayScore
+        // separately for the same row, so a row could ship a number with a basis that says it has none. Two calls for
+        // one value can disagree; one call cannot. `scoreRevision` keeps its own call because it hashes the inputs the
+        // score was computed from, not the score.
+        const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
@@ -3268,8 +3273,8 @@ async function getHandler(
           // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
-          matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
-          scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
+          matchScore: servedRowScore,
+          scoreBasis: scoreBasisOf(servedRowScore),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -3278,6 +3283,8 @@ async function getHandler(
       }
 
       // Guest / Free masked format — ZERO paid data leakage
+      // Same one-computation rule as the Pro shape above, and this is the shape a Free reader's cards read.
+      const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
@@ -3306,8 +3313,8 @@ async function getHandler(
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
-        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
+        matchScore: maskedRowScore,
+        scoreBasis: scoreBasisOf(maskedRowScore),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
