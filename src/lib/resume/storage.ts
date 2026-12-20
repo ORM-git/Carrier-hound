@@ -327,8 +327,12 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
       updated_at: updatedProfile.updatedAt,
     };
 
-    if (updatedProfile.location) {
-      payload.location = updatedProfile.location;
+    // The write door (row 34, 20 Dec): whatever the client holds is stored here, and the profile page then shows it
+    // and the ranker scores it. A resume with no place in it had "Python, SQL" stored this way. Only a value that
+    // names a place is written; the parse path already checks, this closes the door a client object can carry past it.
+    const cleanedLocation = placeName(updatedProfile.location);
+    if (cleanedLocation) {
+      payload.location = cleanedLocation;
     }
 
     let { error } = await supabase.from("candidate_profiles").upsert(payload);
