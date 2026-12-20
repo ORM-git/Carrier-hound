@@ -258,7 +258,13 @@ export async function cheapDegradedResponse(
     if (levelParam || experienceParam) droppedFilters.push("seniority");
     if (workModelParam || remoteOnly) droppedFilters.push("work_model");
     if (dateParam) droppedFilters.push("date");
-    if (countryParam || countryCodeParam) droppedFilters.push("other_countries");
+    // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
+    // The reader's country still bounds this read - it goes into eligibilityIndexedFilter below, exactly as it does on
+    // the pool - so a header saying "Country" gave way told the reader their country filter had been dropped when it had
+    // not, and the relaxed header is what the page and the cards are read from (main, 20 Dec 2026, from the live
+    // samples: a San Francisco full-time read reported relaxed ["job_type","other_countries"] while the country was
+    // still bounding it). Only what actually stopped applying is named. The order and the eligibility filter are
+    // untouched: this changes the report, not what the read does.
     const relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
     const relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
     const read = async (withCategory: boolean) => {

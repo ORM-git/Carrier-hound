@@ -86,6 +86,27 @@ afterEach(() => {
 const signedIn = (url = "http://localhost/api/jobs/recommended?page=1&pageSize=25") =>
   new Request(url, { headers: { Authorization: "Bearer test-token" } });
 
+describe("what the deadline fallback says it gave up", () => {
+  it("names the filters that stopped applying and never the country, which still bounds the read", async () => {
+    // Live on d1ff6df167c3 and again on d6afe22b731e: a San Francisco full-time read answered
+    // relaxed ["job_type","other_countries"] while the same read still applied the reader's country through its
+    // eligibility filter. The header is what the page and the cards are read from, so it may only name what actually
+    // stopped applying: job type, seniority, work model, date. The country is not one of them.
+    const url = "http://localhost/api/jobs/recommended?page=1&pageSize=25&country_code=US&country=US&jobType=full-time&level=senior&datePosted=7d";
+    const { res, body } = await fallback(signedIn(url), { isPro: false, userId: "u-1", answers: null });
+    expect(body.relaxed.rungs).toEqual(["job_type", "seniority", "date"]);
+    expect(body.relaxed.labels).toEqual(["Job type", "Level", "Date posted"]);
+    expect(res.headers.get("x-cm-relaxed")).toBe("job_type,seniority,date");
+    expect(body.relaxed.rungs).not.toContain("other_countries");
+  });
+
+  it("says none when the reader picked nothing that this read cannot carry", async () => {
+    const { res, body } = await fallback(signedIn(), { isPro: false, userId: "u-1", answers: null });
+    expect(body.relaxed).toBeUndefined();
+    expect(res.headers.get("x-cm-relaxed")).toBe("none");
+  });
+});
+
 describe("the deadline fallback opens exactly five rows for a signed-in Free reader", () => {
   it("opens the first five and masks the rest", async () => {
     const { body } = await fallback(signedIn(), { isPro: false, userId: "u-1", answers: null });
