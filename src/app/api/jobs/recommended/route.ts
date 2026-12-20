@@ -105,7 +105,25 @@ type PoolIntent = {
 
 export const runtime = "edge";
 
-const RECOMMENDED_POOL_SIZE = 1000;
+/**
+ * How many rows the ranked pool reads for one request.
+ *
+ * Owner, 19 Dec, via main, from the performance lane's numbers: 1000 -> 500. Warm, the same predicate measures 636ms
+ * at 1,000 rows and 317ms at 500, and the ratio of rows walked to rows served is slightly better at 500 because a
+ * 25-card page stops wasting the tail of the fetch.
+ *
+ * Two things this does NOT fix, written here so nobody reads it as a cure:
+ * - Cold is 14s at 1,000 and the pool size does not change that. The hedge against a cold reader is a separate patch,
+ *   not this constant.
+ * - Changing this constant changes the pool cache key (it is part of the key below), so every warm entry is invalidated
+ *   once when this deploys. The first requests after the deploy each pay a full pool read - a one-time cliff on a route
+ *   that is read constantly, which repopulates within minutes. It is stated here rather than smoothed over with a
+ *   dual-size window: two readable sizes forever is a worse debt than one afternoon of cold reads.
+ *
+ * The pool is a cap, not an ending: a page past it continues on the strict filters by keyset, so a smaller pool moves
+ * where that continuation starts, it does not remove rows from the feed.
+ */
+const RECOMMENDED_POOL_SIZE = 500;
 // How long a HEALTHY pool stays cached. 45s meant any quiet minute was a cold read: measured on 86bb87f92dd6, a read
 // wrote the entry and a read 50 seconds later missed it, while a read 1 second later hit it in 5-9ms. The ads shape
 // straddles the 1800ms strict cap, so most of its reads that miss the cap store nothing and the next reader pays the
