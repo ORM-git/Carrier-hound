@@ -146,6 +146,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // (a real 0 included) is an answer, and an unknown plan is a different state that a resume cannot change. The ring
   // keeps its short state; this line is the sentence, at a width that holds it without an ellipsis.
   const showResumePrompt = Boolean(signedIn && resumeMissing && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
+  /* Owner report, 20 Dec: on a Free account one card showed 86% under a PREVIEW band while the two below it said
+     "Not scored yet" and "Upload your resume to get the score", so the list read as a scorer that had failed on two
+     rows. The 86 is the demo's example number, printed only on the rows the demo window has opened; the rows below it
+     are unscored by construction. While that example framing is on screen, the empty slot says what is actually true -
+     this card's own number comes with the resume - instead of reporting a failure. A reader past the demo, with no
+     example on the page, keeps the original sentence, because for them it is accurate. */
+  const exampleScoreFraming = Boolean(scoreDescription);
+  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming ? "Score needs your resume" : "Not scored yet";
+  const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to get the score.";
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -462,7 +471,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       href="/resume"
                                       className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
                                     >
-                                      Upload your resume to get the score.
+                                      {resumePromptText}
                                     </Link>
                                   </p>
                                 )}
@@ -580,7 +589,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           longer explanation lives in the detail panel, which already says "Match details
                                           aren't available for this job yet" - no new copy is invented here. */}
                                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
-                                        {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                        {unscoredLabel}
                                       </span>
                                     </div>
                                   );
@@ -697,9 +706,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span
                                           data-testid="mobile-card-score-unavailable"
                                           className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"
-                                          title={scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                          title={unscoredLabel}
                                         >
-                                          {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                          {unscoredLabel}
                                         </span>
                                       );
                                     }
@@ -828,7 +837,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     href="/resume"
                                     className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
                                   >
-                                    Upload your resume to get the score.
+                                    {resumePromptText}
                                   </Link>
                                 </p>
                               )}
