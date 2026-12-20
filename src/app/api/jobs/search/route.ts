@@ -38,7 +38,7 @@ import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
-import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -761,10 +761,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
     });
     const jobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
+    // The args a reader may actually use: a guest gets null here, explicitly, because jobs_public has no
+    // job_function columns and a passed-through pill would answer an unfiltered feed that looks filtered.
+    const jobFunctionArgsForQuery = jobFunctionArgsForReader({ args: jobFunctionArgs, hasServiceKey });
     const jobFunctionFilter = jobFunctionFilterServable({
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
-      args: jobFunctionArgs,
+      args: jobFunctionArgsForQuery,
       industryActive,
     });
     if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionFilter.reason === "industry-conflict") {
@@ -773,7 +776,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         { status: 503 }
       );
     }
-    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgs ? jobFunctionArgs : null;
+    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
 
     const hasActiveFilter = Boolean(
       industryActive ||

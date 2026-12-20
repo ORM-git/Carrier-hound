@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  jobFunctionArgsForReader,
   jobFunctionFilterArgs,
   jobFunctionFilterServable,
   jobFunctionPillFilterEnabled,
@@ -56,6 +57,16 @@ describe("jobFunctionFilterArgs", () => {
       p_section: ["Backend Engineering"],
       p_pill: ["Backend Engineer"],
     });
+  });
+});
+
+describe("jobFunctionArgsForReader", () => {
+  const args = jobFunctionFilterArgs({ pill: "Backend Engineer" });
+  it("drops a shared-URL pill for a guest instead of passing it through", () => {
+    expect(jobFunctionArgsForReader({ args, hasServiceKey: false })).toBeNull();
+  });
+  it("keeps it for a reader the service key serves", () => {
+    expect(jobFunctionArgsForReader({ args, hasServiceKey: true })).toEqual(args);
   });
 });
 
