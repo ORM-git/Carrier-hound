@@ -6347,3 +6347,69 @@ describe("a throw inside the signed-in block is reported as what it is", () => {
     expect(timing, `the answers mark is missing from the header: ${timing}`).toContain("answers;dur=");
   }, 25000);
 });
+
+// The answers a lost deadline race still owes the next read (20 Dec).
+// ---------------------------------------------------------------------------------------------------
+// The deadline fallback can only score from answers that are already resolved or already cached. Where the fallback
+// runs, the handler's own answers were cut off - so a cache write gated on `!abandoned` is exactly the case that never
+// warms it, and a cold degraded read is unscored by construction. These cells pin the write a late handler must still
+// make, and the header that says which source answered.
+describe("the answers a handler resolves after its deadline still warm the cache", () => {
+  it("writes the answers entry even though the response has already gone out", async () => {
+    const store = new Map<string, Response>();
+    const puts: string[] = [];
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request) => store.get(req.url)?.clone(),
+        put: async (req: Request, res: Response) => {
+          puts.push(req.url);
+          store.set(req.url, res.clone());
+        },
+      },
+    };
+    // The reader's preferences answer AFTER the handler's own deadline, which is the shape of every slow minute: the
+    // fallback answers first, then this read lands and the handler finishes with the answers it could not wait for.
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    const delayed = (builder: any): any =>
+      new Proxy(builder, {
+        get(target, prop) {
+          if (prop === "maybeSingle" || prop === "single") {
+            return async () => {
+              // Past the handler's own deadline (500ms response ceiling, 300ms assembly margin, so 200ms), so the
+              // wrapper answers with the fallback first and this handler finishes afterwards.
+              await new Promise((resolve) => setTimeout(resolve, 900));
+              return (target as any)[prop as string]();
+            };
+          }
+          const value = (target as any)[prop];
+          if (typeof value !== "function") return value;
+          return (...args: any[]) => {
+            const out = value.apply(target, args);
+            return out && typeof out.then === "function" ? delayed(out) : out;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => (table === "user_preferences" ? delayed(db.from(table)) : db.from(table)),
+    };
+    process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=late-answers", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      // It really is the fallback answer, or this would be measuring the normal path's write.
+      expect((await res.clone().json()).degraded).toBe("deadline-fallback");
+      // Let the handler finish the work the deadline cut it off from.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const answersWrites = puts.filter((url) => url.includes("feedanswers"));
+      expect(answersWrites.length, `the late handler wrote no answers entry: ${puts.join(", ")}`).toBeGreaterThan(0);
+    } finally {
+      delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      delete (globalThis as any).__mockSupabaseClient;
+      delete (globalThis as any).caches;
+    }
+  }, 25000);
+});
