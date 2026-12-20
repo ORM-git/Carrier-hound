@@ -758,6 +758,16 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       {/* The location is the fact the reader came for, so it gets the width first: it never
                                           shrinks below a readable prefix, and the count takes what is left. */}
                                       <span className="truncate min-w-[7ch]">{cityCell}</span>
+                                      {/* The laptop card has carried "+N more" since 14 Dec; the phone card dropped it, so a
+                                          job that lists several places printed one of them and nothing else - a Bengaluru
+                                          row in the middle of a Kolkata feed, looking like a row that should not be there
+                                          (row 101, live 20 Dec). The marker is the laptop's, unchanged, and it fits: at
+                                          390px the chip is 143px, "Bengaluru" needs 63 and "+11 more" needs 58. Only the
+                                          city truncates further when a long place name shares the chip, which is what
+                                          every value in this grid already does. */}
+                                      {location.extra > 0 && (
+                                        <span data-testid="card-location-more-mobile" className="shrink-0 text-[#2563EB] font-semibold">+{location.extra} more</span>
+                                      )}
                                       {/* Measured on a 390px and a 430px phone: the chip is about 111-125px wide and the
                                           location needs 104px of it, so the word never fits beside a readable place. The
                                           phone prints the bare number with its tooltip and the location keeps its width;
