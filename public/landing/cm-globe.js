@@ -21,10 +21,7 @@ const pins=[...box.children],reduce=matchMedia('(prefers-reduced-motion:reduce)'
 const counts=new Map();
 function paintCounts(){pins.forEach((p,i)=>{const n=counts.get(M[i][0]);if(typeof n!=='number'||!(n>0))return;const b=p.querySelector('b');if(b)b.textContent=M[i][2]+' · '+n.toLocaleString('en-US')})}
 try{fetch('/api/radar',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.cities))return;for(const c of d.cities){if(c&&typeof c.totalCount==='number')counts.set(c.id,c.totalCount)}paintCounts()}).catch(()=>{})}catch(e){}
- /* The advance stays OUTSIDE the gate: gating it too would halve the globe's own speed, which looks a fix and is
-    worse. One .0025 per frame as before; the render below happens on every other frame. */
- if(!reduce&&!drag)phi+=.0025;
- if((frames=(frames+1)%2)===0){
+let ro=null,io=null,globe=null,phi=-.6,theta=.25,drag=null,dPhi=0,dTheta=0,anchors=null,live=false,raf=0,cs=null,frames=0,dragMoved=false;
 const clampT=v=>Math.max(-.6,Math.min(.8,v));
 function tick(){
  /* Main, 20 Dec 2026: the globe renders on every other frame. Its own motion is unchanged - the same .0025 per update,
