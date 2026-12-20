@@ -24,7 +24,14 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    // One signed-in token: the trace is a diagnostic for a signed-in reader, so the cells that read it have to be
+    // signed in (main, 20 Dec 2026 - an anonymous caller could otherwise ask for the timing with one request header).
+    auth: {
+      getUser: async (token: string) =>
+        token === "tok-debug"
+          ? { data: { user: { id: "u-debug", email: "debug@example.com", user_metadata: {} } }, error: null }
+          : { data: { user: null }, error: { message: "invalid" } },
+    },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -67,6 +74,17 @@ describe("the debug timing trace", () => {
     expect(res.headers.get("x-cm-timing")).toBeNull();
   }, 20000);
 
+  it("is not handed to an anonymous caller even when it asks", async () => {
+    // The header says what each stage of the read costs. A caller with no session asking for it is a probe, not a
+    // reader, so the trace stays on the server side for them.
+    state.rows = [row("j1", "Nashik, Maharashtra, India")];
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik", {
+      headers: { "x-cm-debug-timing": "1" },
+    }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-timing")).toBeNull();
+  }, 20000);
+
   it("records the client, each window in order, and the gap between them", async () => {
     state.rows = [
       row("j1", "Nashik, Maharashtra, India"),
@@ -75,7 +93,7 @@ describe("the debug timing trace", () => {
     ];
     state.delayMs = 50;
     const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik", {
-      headers: { "x-cm-debug-timing": "1" },
+      headers: { "x-cm-debug-timing": "1", Authorization: "Bearer tok-debug" },
     }));
     const trace = res.headers.get("x-cm-timing") || "";
     expect(res.status).toBe(200);
@@ -97,7 +115,7 @@ describe("the debug timing trace", () => {
     process.env[SEARCH_DEADLINE_ENV] = "300";
     try {
       const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik", {
-        headers: { "x-cm-debug-timing": "1" },
+        headers: { "x-cm-debug-timing": "1", Authorization: "Bearer tok-debug" },
       }));
       const trace = res.headers.get("x-cm-timing") || "";
       expect(res.status).toBe(503);

@@ -256,6 +256,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
         if (user) {
           userId = user.id;
+          if (opts.debug) opts.debug.signedIn = true;
 
           // Entitlement, the preferences row and the resume profile are three independent reads about the same reader,
           // and they used to run one after another: entitlement, then preferences, then the resume inside the answers
@@ -2659,7 +2660,16 @@ const SEARCH_WRAPPER_GRACE_MS = 500;
  */
 const DEBUG_TIMING_HEADER = "x-cm-debug-timing";
 type DebugMark = { name: string; at: number; durMs?: number };
-type DebugTrace = { t0: number; marks: DebugMark[] };
+type DebugTrace = {
+  t0: number;
+  marks: DebugMark[];
+  /**
+   * Set once the session answered. The trace is a diagnostic for a signed-in reader; an anonymous caller asking for it
+   * with `x-cm-debug-timing: 1` gets nothing back (main, 20 Dec 2026: a public timing header tells anyone probing the
+   * site how slow each stage is).
+   */
+  signedIn?: boolean;
+};
 
 function wantsDebugTiming(req: Request): boolean {
   const raw = req.headers.get(DEBUG_TIMING_HEADER);
@@ -2703,7 +2713,9 @@ function debugTimingHeaderValue(trace: DebugTrace): string {
 
 /** Attach the trace to whatever answer went out, including the ones the handler never produced itself. */
 function withDebugTiming(res: Response, trace: DebugTrace | null): Response {
-  if (!trace) return res;
+  // A signed-in reader only: the header is a diagnostic, and an anonymous caller could otherwise ask for it with one
+  // request header and learn what each stage of the read costs.
+  if (!trace || !trace.signedIn) return res;
   try {
     res.headers.set("x-cm-timing", debugTimingHeaderValue(trace));
   } catch {
