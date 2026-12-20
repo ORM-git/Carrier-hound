@@ -32,8 +32,21 @@ const ANSWERS = {
   preferredSkills: [],
 };
 
-const readEdgePayload = vi.fn(async () => ANSWERS as any);
-const writeEdgePayload = vi.fn(async () => true);
+/* A cache that behaves like the edge one: an entry written with a TTL is readable until that TTL has passed, and the
+   clock is the test's to move. That is what lets a cell ask the question that matters - does a degraded read ten
+   minutes after the answers were cached still find them - rather than asserting a number in the source. */
+const cacheStore = new Map<string, { payload: any; expiresAt: number }>();
+let cacheClock = Date.now();
+
+const readEdgePayload = vi.fn(async (key: any) => {
+  const entry = cacheStore.get(String(key?.url ?? key));
+  if (!entry) return null;
+  return entry.expiresAt > cacheClock ? entry.payload : null;
+});
+const writeEdgePayload = vi.fn(async (key: any, payload: any, ttlSeconds: number) => {
+  cacheStore.set(String(key?.url ?? key), { payload, expiresAt: cacheClock + ttlSeconds * 1000 });
+  return true;
+});
 
 vi.mock("@/lib/cache/edgePayloadCache", () => ({
   edgeCacheKey: (_url: string, key: string) => new Request(`https://cache.test/${encodeURIComponent(key)}`),
@@ -80,7 +93,21 @@ function fakeClient(rows: any[]) {
   builder.single = read;
   builder.then = (onFulfilled: any, onRejected: any) => read().then(onFulfilled, onRejected);
   builder.catch = () => builder;
-  return { from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
+  // The answers read asks user_preferences for the reader's row; everything else in this path asks for job rows.
+  const prefsBuilder: any = {};
+  const prefsRead = () => Promise.resolve({ data: { roles: ["engineering"], preferred_skills: [], locations: ["Bengaluru, India"], experience_level: "senior" }, error: null });
+  for (const method of ["select", "eq", "in", "or", "order", "range", "limit", "is", "not", "gte", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
+    prefsBuilder[method] = () => prefsBuilder;
+  }
+  prefsBuilder.maybeSingle = prefsRead;
+  prefsBuilder.single = prefsRead;
+  prefsBuilder.then = (ok: any, bad: any) => prefsRead().then(ok, bad);
+  prefsBuilder.catch = () => prefsBuilder;
+  return {
+    from: (table?: string) => (table === "user_preferences" ? prefsBuilder : builder),
+    rpc: () => builder,
+    auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) },
+  };
 }
 
 async function fallback(req: Request, resolved: any) {
@@ -106,6 +133,8 @@ beforeEach(() => {
   process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
   readEdgePayload.mockClear();
   writeEdgePayload.mockClear();
+  cacheStore.clear();
+  cacheClock = Date.now();
 });
 
 afterEach(() => {
@@ -116,6 +145,13 @@ afterEach(() => {
 
 describe("a degraded page carries the numbers when the answers are there", () => {
   it("scores every row it serves when the persisted answers are readable", async () => {
+    const { FEED_ANSWERS_CACHE_TTL_SECONDS } = await import("@/lib/jobs/deadlineFallback");
+    const { edgeCacheKey } = await import("@/lib/cache/edgePayloadCache");
+    await writeEdgePayload(
+      edgeCacheKey("http://localhost/api/jobs/recommended?page=1", "feedanswers:v1:u-1"),
+      ANSWERS,
+      FEED_ANSWERS_CACHE_TTL_SECONDS
+    );
     const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
       headers: { Authorization: "Bearer test-token" },
     });
@@ -127,5 +163,53 @@ describe("a degraded page carries the numbers when the answers are there", () =>
       expect(typeof job.matchScore, JSON.stringify({ id: job.id, basis: job.scoreBasis })).toBe("number");
       expect(job.scoreBasis).not.toBe("not-computed");
     }
+  });
+});
+
+describe("the answers survive a slow minute", () => {
+
+  async function seedAnswersAsTheHandlerWould() {
+    const { FEED_ANSWERS_CACHE_TTL_SECONDS } = await import("@/lib/jobs/deadlineFallback");
+    const { edgeCacheKey } = await import("@/lib/cache/edgePayloadCache");
+    const key = edgeCacheKey("http://localhost/api/jobs/recommended?page=1", "feedanswers:v1:u-1");
+    await writeEdgePayload(key, ANSWERS, FEED_ANSWERS_CACHE_TTL_SECONDS);
+  }
+
+  /* Owner, 20 Dec: the cache was one minute, and the page he photographed is what a slow minute produces - the handler
+     never wrote it, so the degraded read had nothing to score with. Ten minutes after the write is the property that
+     matters, and it fails the moment the TTL goes back to a minute. */
+  it("still scores a degraded read ten minutes after the answers were cached", async () => {
+    await seedAnswersAsTheHandlerWould();
+    cacheClock += 10 * 60 * 1000;
+
+    const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+      headers: { Authorization: "Bearer test-token" },
+    });
+    const { body } = await fallback(req, { isPro: false, userId: "u-1" });
+
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const job of body.jobs) {
+      expect(typeof job.matchScore, JSON.stringify({ id: job.id, basis: job.scoreBasis })).toBe("number");
+    }
+  });
+
+  /* A reader's very first degraded read has no cache to read from, so the fallback pays for the answers itself. If it
+     does not leave them behind, every later degraded read pays again and the slow minute still empties the page. */
+  it("writes back the answers it had to fetch, so the next degraded read finds them", async () => {
+    const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+      headers: { Authorization: "Bearer test-token" },
+    });
+    await fallback(req, { isPro: false, userId: "u-1" });
+
+    const { FEED_ANSWERS_CACHE_TTL_SECONDS } = await import("@/lib/jobs/deadlineFallback");
+    expect(writeEdgePayload).toHaveBeenCalled();
+    const [key, payload, ttl] = writeEdgePayload.mock.calls[0] as any[];
+    expect(payload).toBeTruthy();
+    expect(ttl).toBe(FEED_ANSWERS_CACHE_TTL_SECONDS);
+
+    // And it is readable ten minutes later, which is the whole point of writing it.
+    cacheClock += 10 * 60 * 1000;
+    const found = await readEdgePayload(key);
+    expect(found).toBeTruthy();
   });
 });
