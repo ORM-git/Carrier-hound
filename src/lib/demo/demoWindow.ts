@@ -79,6 +79,22 @@ export function demoTourStateFromMetadata(metadata: Record<string, unknown> | nu
 }
 
 /**
+ * The category the demo tours when the caller names none.
+ *
+ * Owner, 15 Dec: "the newest ten inside ONE category - Engineering & Software, the biggest bucket - not the whole
+ * catalog", because ten unrelated fields scored against one sample profile is what put a frontend resume at 99% on a
+ * Firmware Engineer.
+ *
+ * It lives here, and not in the session route, because the page needs the same value: the read hook keys its session
+ * on the category it is about to tour, so a guest who arrives with no category and a guest whose category settles to
+ * this default must key to the SAME session. Measured 20 Dec on a fresh guest load: the page minted once with no
+ * category, then the resolved default changed the key and it minted a second time - 1.33-1.70s of work whose result
+ * was discarded. The two mints are the same request (an absent category and this default return identical ids), so
+ * they must not both be made. A guest who picks a category still mints again, which is the point of the key.
+ */
+export const DEMO_DEFAULT_CATEGORY = "engineering";
+
+/**
  * Is the tour in progress right now?
  *
  * False for every state that cannot honestly be called "in progress", and each one is a case that happens:

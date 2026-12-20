@@ -7,6 +7,7 @@ import { DEMO_GUEST_MAX_IDS, DEMO_GUEST_OPEN_IDS, DEMO_SESSION_MAX_IDS, mintDemo
 import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
 import { pickFromSample, readDemoSample } from "@/lib/demo/demoSample";
 import {
+  DEMO_DEFAULT_CATEGORY,
   DEMO_OPEN_CARD_COUNT,
   DEMO_TOUR_STARTED_KEY,
   DEMO_DUMMY_FINISHED_KEY,
@@ -50,15 +51,6 @@ const NO_STORE_HEADERS = { "cache-control": "no-store" };
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE_HEADERS });
 }
-
-/**
- * The category the demo tours when the caller names none.
- *
- * Owner, 15 Dec: "the newest ten inside ONE category - Engineering & Software, the biggest bucket - not the whole
- * catalog", because ten unrelated fields scored against one sample profile is what put a frontend resume at 99% on a
- * Firmware Engineer. The chooser stays hidden; this is the bucket it would have opened first.
- */
-const DEMO_DEFAULT_CATEGORY = "engineering";
 
 /** The category the tour picked, as the catalog hands it back. Nothing else is accepted, and nothing is guessed. */
 function readCategory(value: unknown): string | null {
