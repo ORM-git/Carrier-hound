@@ -34,6 +34,7 @@ const BASELINE: Record<string, string> = {
   "src/lib/company-profile/canary.ts :: update(text)": "NOT a DB write: sha256 hash update for plan digests and source hashes",
   "src/lib/analytics/userEventsServer.ts :: insert(rows)": "rows are cleanBatch output (type allowlist, uuid-filtered ids, size caps) mapped with user_id taken only from the verified Bearer session; the body can never set user_id or any other column",
   "src/lib/company-profile/canary.ts :: insert(action)": "row is action.after from the owner-reviewed plan, only after digest, allowlist, schema, baseline and source checks pass",
+  "src/lib/auth/onboarding.ts :: upsert(row)": "columns chosen from a fixed set of three (skills, location, education_json), never from a request body: each is copied from the parsed resume row only when its type check passes; confirmed_at is set only when no candidate_profiles row exists, so an existing confirmation is never overwritten; the whole call is a no-op when the parse is not strictly newer than the confirmed row",
 };
 const EXPECTED_COUNTS: Record<string, number> = { "src/lib/resume/storage.ts :: upsert(payload)": 2 };
 

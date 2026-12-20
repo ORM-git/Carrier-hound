@@ -368,3 +368,76 @@ export async function markAccountOnboardingCompleted(
     log.warn("Warning syncing onboarding_completed to user_preferences", { error: prefsError });
   }
 }
+
+/**
+ * At the commit point, bring the confirmed resume facts up to date with the resume the reader finished onboarding with.
+ *
+ * Door two (20 Dec): a resume replaced through onboarding Step 2 is written to public.onboarding_resume_profiles and
+ * nowhere else, so /profile - which reads public.candidate_profiles - kept serving the PREVIOUS resume's skills after
+ * the reader had replaced the file. The earlier fix made the file honest; this closes the facts.
+ *
+ * Three limits, each deliberate:
+ * - Only the columns the parse actually carries are written (skills, location, education_json). A profile the reader
+ *   curated by hand keeps its headline, summary and experience, because a parse has none of those to offer and
+ *   replacing them with blanks is a worse bug than the one this closes.
+ * - Only when the parse is strictly NEWER than the confirmed row. A tie skips: equal timestamps mean the two stores
+ *   were written in the same second, there is no evidence which is the newer truth, and picking a side on a coin flip
+ *   is how a fix becomes intermittent.
+ * - Never at upload. A reader who replaces the file and never finishes has not committed the new facts, so their old
+ *   ones stand. Do not move this into the parse route.
+ *
+ * Both timestamps are read back from the rows, not from the client's clock: the parse's `updated_at` is written by the
+ * parse route and the confirmed row's `updated_at` is what the confirming write left (the touch trigger only replaces
+ * it when the writer did not set one), so this compares two stored values rather than two client guesses.
+ */
+export type ParsedFactsSyncResult =
+  | "updated"
+  | "skipped-newer-confirmed"
+  | "skipped-no-parse"
+  | "skipped-write-failed";
+
+export async function syncParsedResumeFactsAtCommit(
+  supabase: SupabaseClient | any,
+  userId: string
+): Promise<ParsedFactsSyncResult> {
+  if (!supabase || !userId || typeof userId !== "string") return "skipped-no-parse";
+
+  const { data: parseRow, error: parseError } = await supabase
+    .from("onboarding_resume_profiles")
+    .select("parse_status, profile, updated_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (parseError || !parseRow || parseRow.parse_status !== "parsed" || !parseRow.profile) return "skipped-no-parse";
+
+  const parsed: any = parseRow.profile;
+  const parseAt = Date.parse(String(parseRow.updated_at || ""));
+  if (!Number.isFinite(parseAt)) return "skipped-no-parse";
+
+  const { data: confirmed, error: confirmedError } = await supabase
+    .from("candidate_profiles")
+    .select("confirmed_at, updated_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (confirmedError) return "skipped-no-parse";
+
+  if (confirmed) {
+    const confirmedAt = Date.parse(String(confirmed.updated_at || confirmed.confirmed_at || ""));
+    if (Number.isFinite(confirmedAt) && parseAt <= confirmedAt) return "skipped-newer-confirmed";
+  }
+
+  const row: Record<string, unknown> = { user_id: userId, updated_at: new Date(parseAt).toISOString() };
+  if (Array.isArray(parsed.skills)) row.skills = parsed.skills;
+  if (typeof parsed.location === "string" && parsed.location.trim()) row.location = parsed.location.trim();
+  if (Array.isArray(parsed.education)) row.education_json = parsed.education;
+  // A first resume creates the row, so it needs the confirmation stamp the profile read requires. An existing row
+  // keeps its own - the reader confirmed it once and this is not a second confirmation.
+  if (!confirmed) row.confirmed_at = new Date(parseAt).toISOString();
+  if (Object.keys(row).length <= 2) return "skipped-no-parse";
+
+  const { error: writeError } = await supabase.from("candidate_profiles").upsert(row, { onConflict: "user_id" });
+  if (writeError) {
+    log.warn("Could not sync parsed resume facts at the onboarding commit point", { code: writeError.code });
+    return "skipped-write-failed";
+  }
+  return "updated";
+}
