@@ -1582,7 +1582,11 @@ export default function JobFilterBar({
 
                     {filters.salaryMin && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Min Salary: ${parseInt(String(filters.salaryMin), 10) / 1000}k+</span>
+              {/* Rows 196 and 179: this chip printed dollars for every floor - "$1200k+" for a request carrying
+                  salaryMin=1200000 with salaryMinCurrency=INR, and "$250k+" beside a Current filters panel reading
+                  "2.5L+/year" for the same request. It now names the floor in the currency the request sends, from
+                  the same formatter the control above uses, so one screen cannot describe one floor two ways. */}
+              <span>Min Salary: {salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "")}</span>
               <button
                 type="button"
                 onClick={() => onChange({ salaryMin: "" })}

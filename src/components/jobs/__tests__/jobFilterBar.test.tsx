@@ -16,9 +16,14 @@ describe("JobFilterBar - Chip Labels and Unclipped Popovers", () => {
     sort: "match",
   };
 
-  const renderFilterBar = (overrideFilters?: Partial<JobFilterValues>, onChange = vi.fn()) => {
+  const renderFilterBar = (
+    overrideFilters?: Partial<JobFilterValues>,
+    onChange = vi.fn(),
+    salaryCurrency?: string | null
+  ) => {
     return render(
       <JobFilterBar
+        salaryCurrency={salaryCurrency}
         filters={{ ...defaultFilters, ...overrideFilters }}
         onChange={onChange}
         onClearAll={vi.fn()}
@@ -275,5 +280,53 @@ describe("JobFilterBar - saved (onboarding) display", () => {
     fireEvent.click(screen.getByLabelText(/location filter/i));
     fireEvent.click(screen.getByText("Confirm"));
     expect(onChange.mock.calls[0][0]).toMatchObject({ countryCode: "", location: "Boston" });
+  });
+});
+
+// Rows 196 and 179: the Active filter chip printed dollars for every floor. The request sends the floor with its
+// currency (salaryMin=1200000, salaryMinCurrency=INR), so the chip has to name the same number in the same currency -
+// the cell reds if the chip goes back to a hardcoded "$<n>k+".
+describe("the Min Salary chip names the floor in the request's currency (rows 196, 179)", () => {
+  // The control's own button prints the same phrase, so read every node and require the chip among them.
+  const chipTexts = () => screen.getAllByText(/^Min Salary:/).map((n) => n.textContent);
+
+  it("prints a rupee floor in rupees", () => {
+    render(
+      <JobFilterBar
+        salaryCurrency="INR"
+        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match", salaryMin: "1200000" }}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+      />
+    );
+    const texts = chipTexts();
+    expect(texts).toContain("Min Salary: ₹12L+");
+    expect(texts.join(" | ")).not.toContain("$");
+  });
+
+  it("still prints a dollar floor in dollars", () => {
+    render(
+      <JobFilterBar
+        salaryCurrency="USD"
+        filters={{ location: "", category: "", level: "", jobType: "", workModel: "", datePosted: "all", hidden: false, sort: "match", salaryMin: "250000" }}
+        onChange={vi.fn()}
+        onClearAll={vi.fn()}
+        activeCount={1}
+        hiddenCount={0}
+        onOpenAllFilters={vi.fn()}
+        onOpenMobileFilters={vi.fn()}
+        isMobileFiltersOpen={false}
+        mobileFiltersTriggerRef={{ current: null }}
+        hasConfirmedResume={false}
+      />
+    );
+    expect(chipTexts()).toContain("Min Salary: $250k+");
   });
 });
