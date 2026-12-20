@@ -61,6 +61,28 @@ const DEMO_SESSION_RATE_LIMIT = { maxRequests: 60, windowSeconds: 3600 };
 const DEMO_RATE_LIMIT_BUDGET_MS = 2000;
 const DEMO_MINT_DEADLINE_MS = 3000;
 
+/**
+ * The mint's stage timings, for the route's `Server-Timing`.
+ *
+ * Added because the 25.5s hang on 20 Dec 2026 could not be attributed from outside: the route answered nothing for the
+ * whole call, so there was no header to read and no way to tell the rate-limit store from the auth lookup from the
+ * mint. One mark per stage, written whether the stage succeeds or throws, so the next occurrence names its own cause
+ * instead of costing another evening of measurements.
+ *
+ * Names are short on purpose: `rl` the shared rate limit (store plus the in-memory fallback when it times out), `auth`
+ * the reader's lookup, `mint` the token, `total` the whole request. The page reads none of it; it is for a live check.
+ */
+type MintTimings = { marks: string[] };
+
+async function timed<T>(timings: MintTimings, name: string, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    timings.marks.push(`${name};dur=${Date.now() - started}`);
+  }
+}
+
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };
 
@@ -306,7 +328,7 @@ async function pickTen(
  * 400 {error:"bad_category"} for input this route will not query with, 404 {error:"no_demo_jobs"} when the category
  * has nothing active behind it, 503 {error:"not_configured"} when the signing secret is missing.
  */
-async function mintSession(request: Request): Promise<Response> {
+async function mintSession(request: Request, timings: MintTimings): Promise<Response> {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -350,26 +372,28 @@ async function mintSession(request: Request): Promise<Response> {
   // A store that never answers is the one failure the route's own fallback cannot reach: `checkSharedRateLimit` waits
   // on the RPC, so its in-memory branch only runs once that RPC settles. The budget makes it settle, and the expiry
   // answer is the fallback's answer - the same limiter, applied locally - rather than an unconditional allow.
-  const sharedLimit = await withResponseDeadline<
-    Awaited<ReturnType<typeof checkSharedRateLimit>> | null
-  >(
-    () =>
-      checkSharedRateLimit(
-        `demo-session:ip:${clientIp}`,
-        DEMO_SESSION_RATE_LIMIT.maxRequests,
-        DEMO_SESSION_RATE_LIMIT.windowSeconds,
-        localLimit
-      ),
-    DEMO_RATE_LIMIT_BUDGET_MS,
-    (elapsedMs) => {
-      log.warn("demo session: rate-limit store did not answer in budget; using the in-memory limiter", {
-        budgetMs: DEMO_RATE_LIMIT_BUDGET_MS,
-        elapsedMs,
-      });
-      return null;
-    }
-  );
-  const limit = sharedLimit ?? (await localLimit());
+  const limit = await timed(timings, "rl", async () => {
+    const sharedLimit = await withResponseDeadline<
+      Awaited<ReturnType<typeof checkSharedRateLimit>> | null
+    >(
+      () =>
+        checkSharedRateLimit(
+          `demo-session:ip:${clientIp}`,
+          DEMO_SESSION_RATE_LIMIT.maxRequests,
+          DEMO_SESSION_RATE_LIMIT.windowSeconds,
+          localLimit
+        ),
+      DEMO_RATE_LIMIT_BUDGET_MS,
+      (elapsedMs) => {
+        log.warn("demo session: rate-limit store did not answer in budget; using the in-memory limiter", {
+          budgetMs: DEMO_RATE_LIMIT_BUDGET_MS,
+          elapsedMs,
+        });
+        return null;
+      }
+    );
+    return sharedLimit ?? (await localLimit());
+  });
   if (!limit.allowed) {
     log.info("demo session: mint rate limited", { retryAfter: limit.retryAfter });
     return NextResponse.json(
@@ -384,7 +408,7 @@ async function mintSession(request: Request): Promise<Response> {
   // demo is the signed-in reader's, and it is theirs once: the account records it when the tour finishes
   // (/api/demo/post-onboarding), and a recorded account gets no second window. The fifteen-minute token is the whole
   // window, so the paywall resumes on its own.
-  const reader = await signedInUser(request, supabaseAdmin);
+  const reader = await timed(timings, "auth", () => signedInUser(request, supabaseAdmin));
   if (reader) {
     // Owner, 16 Dec 2026: one account runs this tour twice - the dummy one before payment, the real one after the
     // resume - so "already demoed" has to ask about the tour being asked for, not about tours in general. Reading it
@@ -433,7 +457,7 @@ async function mintSession(request: Request): Promise<Response> {
       demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt }),
       scoreMode
     );
-    const token = await mintDemoSession({
+    const token = await timed(timings, "mint", () => mintDemoSession({
       ids: picked.ids,
       category: "",
       secret,
@@ -441,7 +465,7 @@ async function mintSession(request: Request): Promise<Response> {
       // Never more open cards than the session has rows: a short pool still shows its own cards open rather than
       // failing the mint on a window wider than itself.
       openCards: tourLive ? Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length) : 1,
-    });
+    }));
     log.info("demo session: signed-in mint", {
       requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,
       ignoredClientIds: Array.isArray(body?.ids) && body.ids.length > 0,
@@ -468,7 +492,7 @@ async function mintSession(request: Request): Promise<Response> {
   const ids = sampleRows.map((row) => row.id);
 
   // A guest has no resume of their own, so their tour is the placeholder one, always.
-  const token = await mintDemoSession({
+  const token = await timed(timings, "mint", () => mintDemoSession({
     ids,
     category: category ?? "",
     secret,
@@ -479,7 +503,7 @@ async function mintSession(request: Request): Promise<Response> {
     // A category whose sample holds fewer rows than the open-card count still mints: the boundary is capped at the
     // number of ids the session actually names, so a one-row category opens its one card instead of refusing.
     openCards: Math.min(DEMO_GUEST_OPEN_IDS, ids.length),
-  });
+  }));
   // 20 Dec, live on buildId befaeff2ba88: the constant moved to five and the committed sample carried three rows per
   // category, so every guest still saw three open cards while the suite stayed green - the cap above is silent by
   // design, and that silence is what let the fix land without an outcome. A sample short of the open-card count is a
@@ -506,8 +530,10 @@ async function mintSession(request: Request): Promise<Response> {
  * tour, and the losing branch is left to finish detached (the helper's contract), so a late write is never lost.
  */
 export async function POST(request: Request) {
-  return withResponseDeadline<Response>(
-    () => mintSession(request),
+  const started = Date.now();
+  const timings: MintTimings = { marks: [] };
+  const response = await withResponseDeadline<Response>(
+    () => mintSession(request, timings),
     DEMO_MINT_DEADLINE_MS,
     (elapsedMs) => {
       log.error("demo session: mint deadline exceeded", {
@@ -517,4 +543,9 @@ export async function POST(request: Request) {
       return json({ error: "demo_slow", retryable: true }, 503);
     }
   );
+  // Written last, and on every answer including the deadline's, so a hung request still says how long it took: `total`
+  // is the request's own duration, never a stage's.
+  const headers = new Headers(response.headers);
+  headers.set("server-timing", [...timings.marks, `total;dur=${Date.now() - started}`].join(", "));
+  return new Response(response.body, { status: response.status, headers });
 }
