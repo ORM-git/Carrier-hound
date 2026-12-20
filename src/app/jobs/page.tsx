@@ -3586,17 +3586,27 @@ function JobsPageInner() {
   // must land on the list at the row they tapped, not at the top. Every exit to the pricing page saves the feed here,
   // on the way out; the pricing page's Back to jobs control marks the arrival as a return, because a Link back is a
   // push and the push replaces the history entry the snapshot tag lives on (see feedBackRestore).
+  // The count and its scope are read through refs so this stays identity-stable: it is named in the dependency lists
+  // of the tap callback and the paywall effect below, and a new identity every time the count moved would re-bind them
+  // for no reason (react-hooks/exhaustive-deps, 20 Dec).
+  const totalCountRef = useRef(0);
+  const totalCountScopeRef = useRef<"matched" | "unfiltered_estimate">("matched");
+  useEffect(() => {
+    totalCountRef.current = totalCount ?? 0;
+    totalCountScopeRef.current = totalCountScope;
+  }, [totalCount, totalCountScope]);
+
   const rememberFeedForReturn = useCallback(() => {
     saveFeedSnapshot({
       queryKey: lastQueryKeyRef.current,
       rows: liveJobsRef.current,
       loadedPage: loadedPageRef.current,
       hasNextPage: hasNextPageRef.current,
-      totalCount: totalCount ?? 0,
-      totalCountScope,
+      totalCount: totalCountRef.current,
+      totalCountScope: totalCountScopeRef.current,
       scrollY: typeof window === "undefined" ? 0 : window.scrollY,
     });
-  }, [totalCount, totalCountScope]);
+  }, []);
 
   const feedUrlWithId = useCallback((jobId: string) => {
     if (typeof window === "undefined") return `/jobs?id=${encodeURIComponent(jobId)}`;
@@ -3617,7 +3627,7 @@ function JobsPageInner() {
   const openTapUpgrade = useCallback((job: LiveJob) => {
     rememberFeedForReturn();
     router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}`);
-  }, [router, feedUrlWithId]);
+  }, [router, feedUrlWithId, rememberFeedForReturn]);
 
   // The same rule enforced at the state, not only at the click: every path that can put a job on screen (the initial
   // ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) passes through selectedJob, so one effect
@@ -3637,7 +3647,7 @@ function JobsPageInner() {
     // job, and the filters, as the way back, rather than to an upgrade screen drawn in the feed's place.
     rememberFeedForReturn();
     router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(blockedId))}`);
-  }, [selectedJob, canOpenJobDetail, planUnknown, addressJobId, router, feedUrlWithId]);
+  }, [selectedJob, canOpenJobDetail, planUnknown, addressJobId, router, feedUrlWithId, rememberFeedForReturn]);
 
   // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
   // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's

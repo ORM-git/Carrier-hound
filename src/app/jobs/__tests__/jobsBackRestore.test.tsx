@@ -108,7 +108,7 @@ describe("guest Back from a card tap (row 69)", () => {
     expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
 
     cleanup();
-    const { markFeedReturn } = await import("@/lib/jobs/feedBackRestore");
+    const { markFeedReturn } = await import("@/lib/jobs/feedReturnMark");
     markFeedReturn(); // the pricing page's Back to jobs control
     window.history.replaceState(null, "", "/jobs"); // a push: no snapshot tag on this entry
     h.calls = [];
@@ -131,7 +131,7 @@ describe("guest Back from a card tap (row 69)", () => {
     await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
     await flush();
     cleanup();
-    const { markFeedReturn } = await import("@/lib/jobs/feedBackRestore");
+    const { markFeedReturn } = await import("@/lib/jobs/feedReturnMark");
     markFeedReturn(Date.now() - 6 * 60 * 1000); // left behind by a reader who came back long ago
     window.history.replaceState(null, "", "/jobs");
     h.calls = [];

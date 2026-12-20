@@ -23,7 +23,7 @@ import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotic
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
-import { markFeedReturn } from "@/lib/jobs/feedBackRestore";
+import { markFeedReturn } from "@/lib/jobs/feedReturnMark";
 import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
