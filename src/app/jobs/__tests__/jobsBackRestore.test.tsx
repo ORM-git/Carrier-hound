@@ -140,4 +140,25 @@ describe("guest Back from a card tap (row 69)", () => {
     expect(h.calls[0]?.page).toBe(1);
     expect(scrollTo).not.toHaveBeenCalledWith(0, 4000);
   }, 20000);
+  it("saves the offset the reader left at, not the one at mount and not the one after the router scrolls", async () => {
+    // Live, 20 Dec: the save ran at unmount, by which time the router had already put the window back at the top, so the
+    // snapshot carried 0 and the list came back at the top. A cell that never moves scrollY between mount and tap cannot
+    // see that, so this one moves it twice: the reader scrolls to 2600, then the router resets to 0 before unmount.
+    const setScroll = (v: number) => Object.defineProperty(window, "scrollY", { configurable: true, value: v });
+    await visit();
+    setScroll(2600);
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+
+    const saved = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "{}");
+    expect(saved.s).toBe(2600); // the reader's offset, not the 4000 the page mounted with
+
+    setScroll(0); // the router puts the window back at the top before the page unmounts
+    cleanup();
+    window.history.replaceState(null, "", "/jobs?resume=1");
+    h.calls = [];
+    await visit();
+    expect(scrollTo).toHaveBeenCalledWith(0, 2600);
+  }, 20000);
+
 });
