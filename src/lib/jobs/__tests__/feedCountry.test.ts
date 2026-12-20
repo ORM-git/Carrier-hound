@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
+import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 
 // Owner, 19 Dec 2026: "Kardoo india". A reader who picks no country sees India jobs. Before this the feed ran
 // worldwide, so Finance showed 7.1% India and foreign cards came first.
@@ -34,5 +35,22 @@ describe("the country a feed request runs under", () => {
 
   it("the default is one named constant, not a literal sprinkled through the page", () => {
     expect(resolveFeedCountry("", "")).toBe("IN");
+  });
+
+  it("the salary floor resolves the same country as the feed", () => {
+    // #1477 through the new default: with nothing picked the feed runs India, so the floor must be read in rupees.
+    // Before this the floor had its own rule, fell through to USD, and the number deciding which jobs pass was in a
+    // different currency from the country deciding which jobs exist.
+    expect(resolveFloorCurrency({ countryCode: resolveFeedCountry("", "") })).toBe("INR");
+  });
+
+  it("a reader whose saved country is the US keeps a USD floor", () => {
+    expect(resolveFloorCurrency({ countryCode: resolveFeedCountry("", "US") })).toBe("USD");
+  });
+
+  it("an explicit worldwide choice is not turned into a country by the floor either", () => {
+    // "all" passes through untouched, exactly as it does in the feed, and the floor falls to its own default for it -
+    // today's behaviour for a worldwide reader. Nothing changes here, and this cell is what stops it being forgotten.
+    expect(resolveFeedCountry("all", "")).toBe("all");
   });
 });

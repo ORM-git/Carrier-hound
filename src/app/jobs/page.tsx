@@ -571,12 +571,16 @@ function JobsPageInner() {
      then USD. One value feeds the slider's range, the chip and every search this page sends, so the number the reader
      picks and the number the server compares cannot disagree. Owner-reported, 18 Dec 2026: an INR profile got a USD
      slider, and the request carried minSalary=250000&country_code=IN with no currency at all - the server read it as
-     dollars. */
+     dollars.
+
+     The country is resolveFeedCountry's answer, not a second rule (main, 20 Dec 2026). With the feed defaulting to
+     India, a reader who picked nothing was on an INR feed with a dollar floor - #1477 back in through the new default,
+     on the surface where the number decides which jobs pass. "all" passes through as it does in the feed, and the floor
+     falls to its own default for it, which is today's behaviour for a worldwide reader. */
   const salaryFloorCurrency = resolveFloorCurrency({
     saved: preferences?.salaryCurrency,
     country: preferences?.country,
-    countryCode:
-      queryCountryCode && queryCountryCode !== "all" ? queryCountryCode : preferences?.countryCode,
+    countryCode: resolveFeedCountry(queryCountryCode, preferences?.countryCode),
   }) ?? null;
 
   /* Main, 19 Dec 2026: the control must display the value the request carries. The route applies the SAVED floor when
