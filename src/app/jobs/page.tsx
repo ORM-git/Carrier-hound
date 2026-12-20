@@ -324,6 +324,16 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
 const AUTH_GATE_RETRY_MS = 800;
 
 /**
+ * How long the top bar stays unresolved while the browser holds a session the page cannot read yet.
+ *
+ * The read answers null on a cold load while the cookie restore is still in flight, and the retry above only buys 800ms;
+ * after that the page used to declare the session resolved with a null user and paint "Log in / Get started" over a live
+ * session until the auth event landed (CM item 3, 20 Dec 2026, seen at 1.6s on 6d14ee70). This bounds the wait so a
+ * stale cookie can never leave the bar with no way in: past it the bar settles as a guest.
+ */
+const AUTH_PENDING_GRACE_MS = 5000;
+
+/**
  * True when the browser still holds a Supabase session, even if the client could not read it this instant.
  *
  * The auth read can answer null for a signed-in reader: the cookie restore on a cold navigation, a token
@@ -537,18 +547,11 @@ function JobsPageInner() {
   // the feed reports as entitlementUnknown - the Pro furniture is not rendered, and neither is a lock: a lock that
   // unlocks is the same wrong claim in the other direction. planUnknown marks that window and the plan-gated slots
   // stay empty until a real answer arrives.
-  // The reader's tier for the funnel, resolved here because the page owns both answers: the session and the plan.
-  // A guest is a guest whatever the plan read says; a signed-in reader whose plan read failed is "unknown", never
-  // "free" - the same rule planUnknown follows, so the funnel cannot count an unanswered read as a Free reader.
-  const categoryTier: CategoryTier = !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
-  const planUnknown = !isProDefinitive || entitlementUnknown;
-  const proFieldsVisible = isPro && !planUnknown;
   // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" and "ye wala page kisi bhi keemat me aur dikhna
   // nahi chahiye free walon ko, strictly". The job detail page is Pro's, at every entry point - a card tap, a search
   // result, the similar-jobs rail, a saved row, the post-pricing return card, and a deep link carrying ?id=. One
   // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
   // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
-  const canOpenJobDetail = isPro && !planUnknown;
   /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
   const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
 
@@ -556,11 +559,52 @@ function JobsPageInner() {
   // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
   // they opened /jobs?hidden=true directly or the chip set it. proFieldsVisible keeps a Pro reader's view while billing
   // is still unknown; the effect below closes it the moment billing says Free, and the existing sync then strips the param.
-  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
   const [sessionResolved, setSessionResolved] = useState(false);
+  // Whether the grace above has run out. A stored session keeps the bar's auth controls unresolved until either the
+  // session arrives or this says the wait is over.
+  const [authPendingGraceOver, setAuthPendingGraceOver] = useState(false);
+  // The bootstrap below runs inside a promise and cannot read this state safely, so the timer records it twice: once
+  // for the render, once for that closure.
+  const authGraceOverRef = useRef(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      authGraceOverRef.current = true;
+      setAuthPendingGraceOver(true);
+    }, AUTH_PENDING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  /**
+   * A stored session the page has not read yet is not a guest (Row A, main, 20 Dec 2026).
+   *
+   * A cold load can answer null while the browser still holds a session, and the retry only buys 800ms; after that the
+   * page used to open the feed with no Authorization header - so the route answered as a guest and the first page
+   * printed "Not scored yet" - and to let the billing read answer for a guest, which drew every Pro filter locked. The
+   * header was the first surface to pay for this (guestPaintWithStoredSession); this is the same state, applied to the
+   * tier, the plan claim and the feed gate, so all of them are driven by one answer instead of by `!user`.
+   *
+   * Bounded by the same grace as the header: past it the page settles as a guest, because a hung auth read must not
+   * leave the reader on a skeleton for ever.
+   */
+  const authUnresolved = sessionResolved && !user && hasStoredSession() && !authPendingGraceOver;
+  // The reader's tier for the funnel, resolved here because the page owns both answers: the session and the plan.
+  // A guest is a guest whatever the plan read says; a reader whose session or plan read has not answered is "unknown",
+  // never "free" - the same rule planUnknown follows, so the funnel cannot count an unanswered read as a Free reader.
+  const categoryTier: CategoryTier = authUnresolved ? "unknown" : !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
+  // Unknown is not Free, and an unread session is not Free either: the plan claim waits for the session that will
+  // carry it, so the Pro furniture and the locks both stay off until it lands or the grace runs out.
+  const planUnknown = !isProDefinitive || entitlementUnknown || authUnresolved;
+  const proFieldsVisible = isPro && !planUnknown;
+  // Both depend on the plan claim above, so they sit below it rather than above the session state it now needs.
+  const canOpenJobDetail = isPro && !planUnknown;
+  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
+  // The grace ending opens the feed for a session that never arrived: bounded, and the same bound the header uses.
+  useEffect(() => {
+    if (!authPendingGraceOver || user) return;
+    setAccessContextReady(true);
+  }, [authPendingGraceOver, user]);
   const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
@@ -1603,7 +1647,9 @@ function JobsPageInner() {
           // A reader whose session is still on disk is not a reader without a resume: leaving the state at
           // "loading" keeps the card from claiming they never uploaded one.
           if (!hasStoredSession()) setResumeState("none");
-          setAccessContextReady(true);
+          // A stored session keeps the feed waiting: a request sent now would carry no bearer, and the route would
+          // answer it as a guest. The grace effect above opens the gate if the session never arrives.
+          if (!hasStoredSession() || authGraceOverRef.current) setAccessContextReady(true);
           // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
           // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
           void getProAccessStatus(undefined)
@@ -4376,8 +4422,12 @@ function JobsPageInner() {
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
           // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
-          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
-          authResolved={sessionResolved}
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec). The same is true
+          // AFTER the first answer: the read can come back null while the browser still holds a session, and the page
+          // then declared itself resolved and painted the guest pair anyway (CM item 3, 20 Dec 2026 - on screen at
+          // 1.6s with the cookie present, then swapped to the account chip). While a stored session is unread the bar
+          // stays unresolved, bounded by AUTH_PENDING_GRACE_MS so a stale cookie cannot hide the way in.
+          authResolved={sessionResolved && !(hasStoredSession() && !user && !authPendingGraceOver)}
           // Undefined while the plan is unread: the bar's own tri-state then suppresses the "Upgrade to Pro" promo
           // and the plan pill, so a reader we cannot place is not told they are on Free. Live check 14 Dec showed
           // the promo rendering on /jobs while the entitlement read was stalled.
