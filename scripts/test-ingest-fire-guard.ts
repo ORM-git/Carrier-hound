@@ -1,0 +1,215 @@
+/**
+ * Row 47: the ingest fire guard must miss neither a working run nor a stuck one.
+ *
+ * The defect: the guard judged a run by its age, because a run wrote only a start row and an end row. A run
+ * created at 10:16Z and still writing rows at 21:44Z was invisible to it (the creation-window version) or
+ * ignored by it (the 180-minute version), so the next fire started on top of it and two runs wrote the same
+ * boards at once.
+ *
+ * The fix has two halves, and both are tested here:
+ *   - the run says it is working, from inside the run (heartbeatIngestRun writes coverage.heartbeat_at into its
+ *     own ingest_runs row, conditional on the row still saying running);
+ *   - the guard decides on that liveness, in a script a cell can run (scripts/ingest-fire-guard.mjs).
+ *
+ * The heartbeat cells below are the ones that bite: delete the liveness test from decideFireGuard and the
+ * six-hour-old working run stops blocking, which is exactly the overlap this row exists for.
+ *
+ * Run: npx tsx scripts/test-ingest-fire-guard.ts
+ */
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { decideFireGuard } from './ingest-fire-guard.mjs';
+import { heartbeatIngestRun } from './ingest';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: boolean, detail?: unknown) {
+  if (ok) { passed++; console.log(`PASS ${name}`); }
+  else { failed++; console.error(`FAIL ${name}${detail === undefined ? '' : ` -> ${JSON.stringify(detail)}`}`); }
+}
+
+const NOW = '2026-12-20T10:00:00.000Z';
+const at = (minutesAgo: number) => new Date(Date.parse(NOW) - minutesAgo * 60000).toISOString();
+
+/** A fake ingest_runs table for one row, recording the patch the writer sends. */
+function fakeIngestRuns(row: Record<string, unknown> | null, updateError: { message: string } | null = null) {
+  const calls = { selects: 0, updates: [] as Array<Record<string, unknown>>, filters: [] as Array<[string, string, unknown]> };
+  const client = {
+    from: (table: string) => {
+      if (table !== 'ingest_runs') throw new Error(`unexpected table ${table}`);
+      return {
+        select: (_cols: string) => {
+          calls.selects++;
+          return {
+            eq: (_col: string, val: unknown) => ({
+              maybeSingle: async () => ({ data: row, error: null }),
+            }),
+          };
+        },
+        update: (patch: Record<string, unknown>) => {
+          const chain: any = {
+            eq: (col: string, val: unknown) => {
+              calls.filters.push(['eq', col, val]);
+              return chain;
+            },
+            then: (resolve: (v: any) => any) => {
+              calls.updates.push(patch);
+              return resolve({ error: updateError });
+            },
+          };
+          return chain;
+        },
+      };
+    },
+  };
+  return { client: client as any, calls };
+}
+
+async function main() {
+  // ---- 1. The decision, on the row's own case ------------------------------------------------
+  const workingSixHours = {
+    run_id: '1234',
+    now: NOW,
+    recent_minutes: 50,
+    in_progress: [{ id: '999', started_at: at(360), ingest_jobs: 1, heartbeat_at: at(3) }],
+    completed: [],
+  };
+  {
+    const d = decideFireGuard(workingSixHours);
+    check('a six-hour-old run with a fresh heartbeat blocks the fire', d.skip === true, d);
+    check('and says why, naming the heartbeat', /heartbeat is 3 min old/.test(d.reason), d.reason);
+  }
+
+  // Delete the liveness test and this one goes with it: the same run is far past the age bound.
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(360), ingest_jobs: 1, heartbeat_at: at(120) }],
+    });
+    check('a six-hour-old run whose heartbeat stopped does not block the fire', d.skip === false, d);
+    check('and is reported as a stuck record, not silently dropped', d.warnings.some((w: string) => /stuck record/.test(w)), d.warnings);
+  }
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(360), ingest_jobs: 1, heartbeat_at: null }],
+    });
+    check('a run with no heartbeat at all does not block the fire', d.skip === false, d);
+    check('and its warning says the heartbeat is absent', d.warnings.some((w: string) => /heartbeat is absent/.test(w)), d.warnings);
+  }
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(20), ingest_jobs: 2, heartbeat_at: null }],
+    });
+    check('a young run with no heartbeat yet still blocks the fire', d.skip === true, d);
+  }
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(360), ingest_jobs: 0, heartbeat_at: at(1) }],
+    });
+    check('a run whose ingest job already completed is not working, whatever its run status', d.skip === false, d);
+  }
+  {
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '1234', started_at: at(5), ingest_jobs: 1, heartbeat_at: at(1) }],
+    });
+    check('a fire never blocks itself', d.skip === false, d);
+  }
+  {
+    // A clock that is a little ahead must not make a live run look stuck.
+    const d = decideFireGuard({
+      ...workingSixHours,
+      in_progress: [{ id: '999', started_at: at(360), ingest_jobs: 1, heartbeat_at: at(-2) }],
+    });
+    check('a heartbeat stamped in the future still counts as fresh', d.skip === true, d);
+  }
+
+  // ---- 2. The recency window, unchanged -------------------------------------------------------
+  {
+    const d = decideFireGuard({ run_id: '1234', now: NOW, recent_minutes: 50, in_progress: [], completed: [{ id: '888', started_at: at(20), ingest_jobs_succeeded: 1 }] });
+    check('a successful run inside the window blocks the fire', d.skip === true && /within 50 min/.test(d.reason), d);
+  }
+  {
+    const d = decideFireGuard({ run_id: '1234', now: NOW, recent_minutes: 50, in_progress: [], completed: [{ id: '888', started_at: at(20), ingest_jobs_succeeded: 0 }] });
+    check('a green run that did no work does not block the fire', d.skip === false, d);
+  }
+  {
+    const d = decideFireGuard({ run_id: '1234', now: NOW, recent_minutes: 50, in_progress: [], completed: [{ id: '888', started_at: at(400), ingest_jobs_succeeded: 3 }] });
+    check('a successful run outside the window does not block the fire', d.skip === false, d);
+  }
+  {
+    const d = decideFireGuard({ run_id: '1234', now: NOW, in_progress: [], completed: [] });
+    check('nothing in flight and nothing recent: the fire runs', d.skip === false && d.warnings.length === 0, d);
+  }
+
+  // ---- 3. The heartbeat writer ---------------------------------------------------------------
+  {
+    const { client, calls } = fakeIngestRuns({
+      status: 'running',
+      coverage: { cycle_id: '999-1', shard_id: 3 },
+      per_source_counts: { coverage: { cycle_id: '999-1', shard_id: 3 }, total: 7 },
+    });
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: true });
+    check('a working run writes its heartbeat', ok === true && calls.updates.length === 1, { ok, calls });
+    const patch: any = calls.updates[0];
+    check('the heartbeat keeps the coverage it found', patch.coverage.cycle_id === '999-1' && patch.coverage.shard_id === 3, patch.coverage);
+    check('the heartbeat is the instant it was given', patch.coverage.heartbeat_at === at(2), patch.coverage);
+    check('per_source_counts mirrors the same coverage and keeps its other keys',
+      patch.per_source_counts.total === 7 && patch.per_source_counts.coverage.heartbeat_at === at(2), patch.per_source_counts);
+    check('the write is conditional on the row still saying running',
+      calls.filters.some(([op, col, val]) => op === 'eq' && col === 'status' && val === 'running'), calls.filters);
+  }
+  {
+    const { client, calls } = fakeIngestRuns({ status: 'success', coverage: { cycle_id: '999-1' }, per_source_counts: {} });
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: true });
+    check('a run that already finished writes no heartbeat', ok === false && calls.updates.length === 0, { ok, calls });
+  }
+  {
+    const { client, calls } = fakeIngestRuns({ status: 'running', coverage: { cycle_id: '999-1' }, per_source_counts: {} }, { message: 'boom' });
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: true });
+    check('a failed heartbeat returns false and never throws', ok === false && calls.updates.length === 1, { ok, calls });
+  }
+  {
+    const { client, calls } = fakeIngestRuns({ status: 'running', coverage: {}, per_source_counts: {} });
+    const ok = await heartbeatIngestRun(client, null, at(2), { tableKnown: true, coverageColumn: true });
+    check('no run row means no write', ok === false && calls.selects === 0 && calls.updates.length === 0, { ok, calls });
+  }
+  {
+    const { client, calls } = fakeIngestRuns({ status: 'running', per_source_counts: { coverage: { cycle_id: '999-1' } } });
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: true, coverageColumn: false });
+    check('without the coverage column the heartbeat rides in per_source_counts only',
+      ok === true && !('coverage' in calls.updates[0]) && (calls.updates[0] as any).per_source_counts.coverage.heartbeat_at === at(2), calls.updates[0]);
+  }
+  {
+    const { client, calls } = fakeIngestRuns({ status: 'running', coverage: {}, per_source_counts: {} });
+    const ok = await heartbeatIngestRun(client, 'row-1', at(2), { tableKnown: false, coverageColumn: true });
+    check('no ingest_runs table means no heartbeat, and no noise', ok === false && calls.selects === 0, { ok, calls });
+  }
+
+  // ---- 4. The wiring, so neither half can be present and uncalled ------------------------------
+  {
+    const ingestSrc = fs.readFileSync(path.join(__dirname, 'ingest.ts'), 'utf8');
+    check('the run loop refreshes its own heartbeat',
+      /await heartbeatIngestRun\(supabase, runRowId\)/.test(ingestSrc));
+    check('the heartbeat is throttled to one write per interval, not one per job',
+      /Date\.now\(\) - lastRunHeartbeatAt >= RUN_HEARTBEAT_INTERVAL_MS/.test(ingestSrc));
+    const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'ingest.yml'), 'utf8');
+    check('the fire guard calls the testable decision script', /node scripts\/ingest-fire-guard\.mjs/.test(workflow));
+    check('the guard reads the run heartbeat from ingest_runs',
+      /ingest_runs\?status=eq\.running/.test(workflow));
+    check('the guard still reads in-progress runs from the Actions API', /status=in_progress/.test(workflow));
+    check('the guard only counts ingest jobs that have not completed',
+      /select\(\.status != "completed"\)/.test(workflow));
+  }
+
+  console.log(`\n${passed} passed, ${failed} failed`);
+  if (failed > 0) process.exit(1);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

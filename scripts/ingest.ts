@@ -1753,13 +1753,18 @@ export async function touchUnchangedLastSeen(
   stats: SourceStats,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
   chunkSize: number = UNCHANGED_TOUCH_CHUNK,
-  sourceName: string = 'source'
+  sourceName: string = 'source',
+  fetchInstant?: string
 ): Promise<string | null> {
   let firstError: string | null = null;
-  const touchedAt = new Date().toISOString();
+  // Row 46, the same rule as a content write: the heartbeat carries the instant this run fetched the source, and it
+  // only ever moves last_seen_at FORWARD. An old run resuming late must not mark a row fresher than a newer run
+  // already did, and it must never move the column backward either, because cleanup expires rows on how old it is.
+  const touchedAt = fetchInstant ?? new Date().toISOString();
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
-    const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
+    const doTouch = () =>
+      supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk).lt('last_seen_at', touchedAt);
     let { error } = await doTouch();
     // A slow statement and a row another writer held are both retried, inside the ladder and the run's budget:
     // a heartbeat that is slow is not a heartbeat that failed, and neither is one that lost a lock race.
@@ -1969,7 +1974,8 @@ export async function updateExistingJobs(
   stats: SourceStats,
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
-  chunkSize: number = 5
+  chunkSize: number = 5,
+  fetchInstant?: string
 ): Promise<string | null> {
   let firstError: string | null = null;
   let raceLost = 0;
@@ -1992,7 +1998,14 @@ export async function updateExistingJobs(
         // both read the same row as changed; without the condition the later write overwrites the earlier one's
         // fresher row with older content, and the row ends up holding fields from both fetches. Inserts are
         // protected by the unique constraint turning that race into a loud 23505; updates had no protection at all.
-        const seenAt = new Date().toISOString();
+        //
+        // Row 46: the stamp is the instant this run FETCHED the source, not the instant it got around to writing
+        // the row. Stamped at write time, "newer" meant "a later writer", and an old run that fetched at 21:05 and
+        // resumed at 22:30 stamped 22:30 - later than the 22:06 a fresh run had already written - so the guard waved
+        // the older content through and the row ended up holding the older fetch. Newer must mean newer data, not a
+        // later writer. With no fetch instant supplied the write-time stamp is kept, which is the behaviour every
+        // caller had before this.
+        const seenAt = fetchInstant ?? new Date().toISOString();
         const doUpdate = () =>
           supabase
             .from('jobs')
@@ -2222,6 +2235,62 @@ export async function insertRunStart(
   } catch (err: any) {
     console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${err?.message || err}`);
     return null;
+  }
+}
+
+/** How often a working run refreshes its own ingest_runs heartbeat. Two minutes: one row update, not one per job. */
+export const RUN_HEARTBEAT_INTERVAL_MS = 120_000;
+
+/**
+ * Row 47: say, from inside the run, that it is still working.
+ *
+ * The fire guard in .github/workflows/ingest.yml used to judge a run by its age, because the only thing a run
+ * wrote was a start row and an end row: an hours-old run that was still writing rows looked exactly like a stuck
+ * record, so the guard either started a second run on top of it or ignored it after a fixed bound. Neither is a
+ * liveness test. This writes the missing fact - "I was working at HH:MM" - into the run's own row.
+ *
+ * Cost is one small UPDATE per interval, merged into the coverage the start row already carries, and it is
+ * conditional on the row still saying running: a heartbeat that lands after the run wrote its final record
+ * matches nothing and cannot overwrite the result. Every failure here is logged and ignored, like every other
+ * record this pipeline keeps - a heartbeat that cannot be written must never fail the run it describes.
+ */
+export async function heartbeatIngestRun(
+  supabase: SupabaseClient | null,
+  runId: string | null,
+  at: string = new Date().toISOString(),
+  opts: { tableKnown?: boolean; coverageColumn?: boolean } = {}
+): Promise<boolean> {
+  const tableKnown = opts.tableKnown ?? hasIngestRunsTable;
+  const coverageColumn = opts.coverageColumn ?? hasCoverageColumn;
+  if (!tableKnown || !supabase || !runId) return false;
+  try {
+    const { data, error } = await supabase
+      .from('ingest_runs')
+      .select('status, coverage, per_source_counts')
+      .eq('id', runId)
+      .maybeSingle();
+    if (error || !data) return false;
+    // The run finished between the read and here: its own record is the truth, and it already says so.
+    if ((data as any).status !== 'running') return false;
+    const base = ((data as any).coverage ?? (data as any).per_source_counts?.coverage ?? {}) as Record<string, unknown>;
+    const coverage = { ...base, heartbeat_at: at };
+    const patch: Record<string, unknown> = {
+      per_source_counts: { ...(((data as any).per_source_counts ?? {}) as Record<string, unknown>), coverage },
+    };
+    if (coverageColumn) patch.coverage = coverage;
+    const { error: updateError } = await supabase
+      .from('ingest_runs')
+      .update(patch)
+      .eq('id', runId)
+      .eq('status', 'running');
+    if (updateError) {
+      console.warn(`   \u26a0\ufe0f ingest_runs heartbeat not written: ${updateError.message || updateError}`);
+      return false;
+    }
+    return true;
+  } catch (err: any) {
+    console.warn(`   \u26a0\ufe0f ingest_runs heartbeat not written: ${err?.message || err}`);
+    return false;
   }
 }
 
@@ -2540,6 +2609,7 @@ async function main() {
   }
 
   // Before any source is fetched: the row that says this run is happening. Fail-open, like every other record here.
+  let lastRunHeartbeatAt = 0;
   const runRowId = await insertRunStart(supabase, {
     startedAt: new Date(startTime).toISOString(),
     isDryRun,
@@ -2847,6 +2917,11 @@ async function main() {
 
       // Degradation is reported inside preloadKnownJobs, so the two cannot drift apart.
       const fetchCtx = await prepareFetchContext(adapter, supabase, source, stats);
+      // Row 46: the instant this run started reading the board. Every write this source makes is stamped with it,
+      // so two overlapping runs are ordered by when their DATA was read rather than by when each got around to
+      // writing. Captured once, before the fetch, and never re-read: a retry that re-fetches later is still this
+      // run's first read of the board, and the earlier stamp is the conservative one.
+      const sourceFetchedAt = new Date().toISOString();
       let rawJobs: NormalizedJob[];
       if (!SELF_HEAL_ON) {
         rawJobs = await fetchRawJobsRaced(adapter, source, fetchCtx);
@@ -3180,7 +3255,8 @@ async function main() {
                   stats,
                   UPDATE_RETRY_DELAY_MS,
                   UNCHANGED_TOUCH_CHUNK,
-                  source.name
+                  source.name,
+                  sourceFetchedAt
                 );
                 if (touchError) {
                   console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed: ${touchError}`);
@@ -3220,7 +3296,15 @@ async function main() {
 
               // 2. Parallel Update for existing items (retried once; real failures are counted and logged)
               if (toUpdate.length > 0) {
-                const firstUpdateError = await updateExistingJobs(supabase, toUpdate, stats, hasJobDescriptionsTable);
+                const firstUpdateError = await updateExistingJobs(
+                  supabase,
+                  toUpdate,
+                  stats,
+                  hasJobDescriptionsTable,
+                  UPDATE_RETRY_DELAY_MS,
+                  5,
+                  sourceFetchedAt
+                );
                 if (firstUpdateError) {
                   console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
                 }
@@ -3370,6 +3454,12 @@ async function main() {
       }
       const currentIdx = nextIdx++;
       await processSource(sources[currentIdx], currentIdx);
+      // Row 47: a run that is still working says so, so the fire guard can tell a working run from a stuck one
+      // by liveness instead of by age. Throttled to one row update per interval, and never awaited into failure.
+      if (runRowId && Date.now() - lastRunHeartbeatAt >= RUN_HEARTBEAT_INTERVAL_MS) {
+        lastRunHeartbeatAt = Date.now();
+        await heartbeatIngestRun(supabase, runRowId);
+      }
     }
   }
 
