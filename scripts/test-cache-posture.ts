@@ -106,6 +106,15 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: false,
     needsRemediation: true,
   },
+  "src/app/api/billing/orders/cancel/route.ts": {
+    filePath: "src/app/api/billing/orders/cancel/route.ts",
+    authRequirement: "User Auth (Bearer)",
+    classification: "private/no-store",
+    hasCacheControl: true,
+    directiveProvidesNoStore: true,
+    expectedHeaderSnippet: "no-store",
+    needsRemediation: false,
+  },
   "src/app/api/account/export/route.ts": {
     filePath: "src/app/api/account/export/route.ts",
     authRequirement: "User Auth (Bearer)",

@@ -39,6 +39,8 @@ const formatStamp = (value: string) =>
 export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
   const [orders, setOrders] = useState<UnconfirmedOrder[]>([]);
   const [checking, setChecking] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -72,6 +74,45 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
       active = false;
     };
   }, [userId, revision]);
+
+  /**
+   * Retire an order the reader started and walked away from (live, 20 Dec 2026: the notice told them not to pay again
+   * and gave them nothing to do about it). `expired` is what the route writes - the order was never charged, so it is
+   * retired, not failed. The list is re-read afterwards rather than spliced, so the notice always shows what the
+   * database holds.
+   */
+  async function cancelOrder(id: string) {
+    if (cancelling) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const supabase = createClient();
+      const {data: {session}} = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        setCancelError('Sign in again to cancel this order.');
+        return;
+      }
+      const res = await fetch('/api/billing/orders/cancel', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`},
+        body: JSON.stringify({orderId: id}),
+      });
+      if (!res.ok) {
+        const out = await res.json().catch(() => ({}));
+        setCancelError(
+          res.status === 404
+            ? 'That order is already closed.'
+            : out?.error || 'Could not cancel that order. Try again in a moment.'
+        );
+        return;
+      }
+      setRevision((x) => x + 1);
+    } catch {
+      setCancelError('Could not cancel that order. Try again in a moment.');
+    } finally {
+      setCancelling(false);
+    }
+  }
 
   if (orders.length === 0) return null;
   const newest = orders[0];
@@ -128,7 +169,20 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
           {checking ? 'Checking...' : 'Check again'}
         </button>
         <a className="underline" href="/settings?tab=billing">Payment history</a>
+        <button
+          type="button"
+          disabled={cancelling || checking}
+          onClick={() => cancelOrder(newest.id)}
+          className="underline disabled:opacity-50"
+        >
+          {cancelling ? 'Cancelling...' : 'Cancel this order'}
+        </button>
       </div>
+      {cancelError ? (
+        <p role="alert" className="text-xs font-semibold text-amber-800">
+          {cancelError}
+        </p>
+      ) : null}
     </section>
   );
 }
