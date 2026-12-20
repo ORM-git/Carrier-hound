@@ -11,6 +11,21 @@ Checked 2026-12-10 by direct request to the board endpoint, and again 2026-12-16
 failure, so retrying it every run only adds noise and failure counts. The ingest-side guard that fails the gate when a
 new target dies is `scripts/check-source-health.ts` (row 35).
 
+## Two things to know before you read any number below
+
+**`enabled=true` in the `companies` table is not the schedule.** The scheduled ingest reads
+`scripts/config/companies-scheduled.json` (`scripts/ingest.ts:1206`), and nothing else. The table holds roughly 32,000
+enabled company rows while the scheduled list holds roughly 20,700 entries, and that gap is expected: the table is
+the registry of every company we know, the list is the subset the cron actually fetches. A board with `enabled=true`
+and no entry in the list does not run, and an entry in the list runs whether or not the table agrees. If those two
+numbers are read as "a third of our boards stopped running", the read is wrong.
+
+**A source-health alert id can name a board that has no company row.** The dead-target guard builds its id as
+`<type>-<target>` from the scheduled entry, and the registry keys a company by its own `ats_type` and `slug`. Those
+drift: the alert `greenhouse-wongdoody` names a source, while the only row we held was `arbeitnow/wongdoody`. When an
+alert id matches no row, do not go hunting for the row. Check whether the id and the company identity ever agreed,
+and record the answer here.
+
 ## Removed 2026-12-16 (404 on every fetch)
 
 | Slug | Id it had | Config it was removed from | Type | Status seen | Board elsewhere |
@@ -26,6 +41,26 @@ new target dies is `scripts/check-source-health.ts` (row 35).
 `abnormalsecurity` was also the one dead board the scheduled ingest was still fetching, and it is removed from
 `companies-scheduled.json` too. The other six were only in `companies-phase2.json`, which the scheduled run does not
 read.
+
+## Removed 2026-12-16 and 2026-12-17 (the seven the gate had been naming)
+
+These were the reds behind every Source Health run in that week: the freshness verdict was healthy each time, and
+the gate failed on `[DEAD-TARGET-ALERT] newly dead enabled target` for these boards. `6802af595` removed three and
+`2a95b94e0` removed four. Re-checked on 2026-12-20 board by board, because a 404 on the old slug is not the same as a
+dead employer:
+
+| Id it had | Board | Verdict, checked 2026-12-20 | What we did |
+| --- | --- | --- | --- |
+| `ashby-context` | `ashby/context` | **Gone.** 404 for `context`, `Context`, `context-dev`, `contextdev`, `contextlabs`; aggregators still list 3 roles and one dates the board as untouched for 7 months. | Removed. Correct. |
+| `ashby-jinba-io` | `ashby/carnot-ai` | **Moved, off Ashby.** Roles are now pages on `jinba.io/careers/...`. No ATS API to point at. | Removed. Correct until a fetcher exists for their site. |
+| `greenhouse-wongdoody` | `greenhouse/wongdoody` | **Gone.** Board API 404 `{"status":404,"error":"Job not found"}`, public board 404, Workable account answers with `{"jobs":[]}`. The only wongdoody row we hold is `arbeitnow/wongdoody`. | Removed. Correct, and see the id-versus-row note above. |
+| `teamtailor-fit-health-clubs` | `teamtailor/fit-careers` | **Gone at that tenant.** `fit-careers.teamtailor.com/jobs` 404 while `aranya` and `engagedhr` tenants answer 200 on the same request, so it is not bot-blocking. `fitclubs.com/careers` carries no ATS link. | Removed. Correct. |
+| `ashby-inbolt` | `ashby/inbolt` | **Moved.** `inbolt.com` links to `welcometothejungle.com/companies/inbolt/jobs`. | Removed. Correct until a Welcome to the Jungle fetcher exists. |
+| `ashby-lotus-ai` | `ashby/lotushealth` | **Moved, board alive.** `api.ashbyhq.com/posting-api/job-board/lotus` answers 200 with 4 roles (Research Engineer SF, Member of Technical Staff SF, Clinical Growth Lead NY, Head of Talent & Community SF); `lotushealth` 404s. | **Retired by mistake, restored as `ashby-lotus`.** A slug change is a re-point, not a removal. |
+| `greenhouse-cloud-chamber` | `greenhouse/cloudchamberen` | **Moved, consolidated.** Studio token 404; the studio's careers page routes to `2k.com/careers`, and `greenhouse/2k` is enabled with 78 jobs. | Removed. Coverage retained through the parent board. |
+
+The lesson worth keeping: six of seven were dead at the address and one had only moved. Probing the old slug alone
+cannot tell those apart, so a retirement needs the employer's own careers page checked before the entry is deleted.
 
 ## Removed 2026-12-16 after Source Health Monitoring flagged them
 
