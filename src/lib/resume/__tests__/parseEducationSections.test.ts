@@ -293,3 +293,32 @@ describe("role words that also mention a degree stay positions (QA2 round 5)", (
     expect(profile.experience.some((e) => /tutor/i.test(e.role))).toBe(true);
   });
 });
+
+describe("a languages block is not education (row 167, 20 Dec)", () => {
+  // Live: a "Languages / English, Hindi, Marathi" block after the education section came back as education entries -
+  // the heading as one, the first language as another, both with no institution - and the review screen then refused
+  // to save the resume. Measured on the parser at e098a904: three entries, two of them institution-less.
+  const WITH_HEADINGS = [
+    "Priya Sharma",
+    "",
+    "Education",
+    "B.Tech, Computer Science, VIT Vellore, 2014 - 2018",
+    "",
+    "Languages",
+    "English, Hindi, Marathi",
+  ].join("\n");
+
+  it("returns the degree alone: one education entry, and no entry without an institution", () => {
+    const { profile } = parseResumeText(WITH_HEADINGS);
+    expect(profile.education).toHaveLength(1);
+    expect(profile.education[0].institution || "").toMatch(/VIT/i);
+    expect(profile.education.filter((e: any) => !String(e.institution || "").trim())).toHaveLength(0);
+  });
+
+  it("keeps the languages text in the resume rather than deleting it", () => {
+    // The fix moves the block out of education; it does not throw the reader's content away.
+    const { profile } = parseResumeText(WITH_HEADINGS);
+    const everything = JSON.stringify(profile);
+    expect(everything.toLowerCase()).toContain("hindi");
+  });
+});
