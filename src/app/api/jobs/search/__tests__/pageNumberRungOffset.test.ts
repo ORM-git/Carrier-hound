@@ -101,7 +101,11 @@ const STRICT_IDS = STRICT_ROWS.map((r) => r.id);
 // A second rung's worth of rows: the reader's own category, another country. They are served only once the country is
 // cleared, and they are what a page-number walk used to restart at their own top.
 const FOREIGN_ROWS = Array.from({ length: 30 }, (_, i) => mk(rid(500 + i), {
-  country_code: "US", location: "Austin, TX", posted_at: new Date(NOW - (200 + i) * 60_000).toISOString(),
+  // Worldwide-open, because that is what the country rung actually serves: it drops anything restricted or on-site
+  // (route.ts, the `other_countries` filter), so an on-site US row would leave that rung empty and this fixture would
+  // never exercise a second rung at all.
+  country_code: "US", location: "Remote (Worldwide)", remote: true, remote_scope: "worldwide", remote_eligibility: "worldwide",
+  posted_at: new Date(NOW - (200 + i) * 60_000).toISOString(),
 }));
 
 let search: (r: Request) => Promise<Response>;
