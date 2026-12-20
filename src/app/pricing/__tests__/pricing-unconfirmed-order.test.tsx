@@ -99,9 +99,14 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     expect(container!.textContent).toContain("order_unconfirmed_1");
     expect(container!.textContent).toContain("Do not pay again while we check this one");
     // Above the plans: the notice precedes the first plan card in the document.
-    const html = container!.innerHTML;
-    expect(html.indexOf("pricing-unconfirmed-order")).toBeGreaterThan(-1);
-    expect(html.indexOf("pricing-unconfirmed-order")).toBeLessThan(html.indexOf("data-plan-code"));
+    // Read the DOM order directly rather than scanning the rendered HTML string - the repo-wide
+    // XSS sink audit rejects any use of the raw HTML property outside the JSON-LD component,
+    // reads included, so this compares node positions instead.
+    const notice = container!.querySelector('[data-testid="pricing-unconfirmed-order"]');
+    const firstPlan = container!.querySelector("[data-plan-code]");
+    expect(notice).not.toBeNull();
+    expect(firstPlan).not.toBeNull();
+    expect(notice!.compareDocumentPosition(firstPlan!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // Not a lock: main's call, 20 Dec - an old unconfirmed order is often dead.
     const buys = Array.from(container!.querySelectorAll("button[data-plan-code]")) as HTMLButtonElement[];
     expect(buys.length).toBeGreaterThan(0);
