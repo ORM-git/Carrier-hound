@@ -385,7 +385,11 @@ export function useDemoFeed(input: {
     return () => {
       cancelled = true;
     };
-  }, [enabled, category, phase, attempt, idsKey]);
+    // `input.userId` belongs here: it is undefined on the first render and arrives when the session resolves, so an
+    // effect that reads it without depending on it never re-runs for a reader whose session lands a beat late - the
+    // mark would not be written and that reader would get the tour again on the next load. The write is a
+    // localStorage set, so re-running when it arrives is idempotent rather than a second mark.
+  }, [enabled, category, phase, attempt, idsKey, input.userId]);
 
   return { rows, topRow, status, retry, retryAfterSeconds, hasMore, loadingMore, refused, loadMore };
 }
