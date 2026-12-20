@@ -257,6 +257,9 @@ export function demoPricingHref(category: string): string {
  * Step 5 for a guest: sign up, then onboarding, then the resume it needs, then pricing, then the return state.
  *
  * Owner, 14 Dec, verbatim: "uske baad sign up and then onboarding then resume uploading then direct pricing page".
+ * SUPERSEDED on 19 Dec: "catagory choose then view demo me 5 then payment then onboarding" - category and the demo's
+ * five cards, then payment, then onboarding. Where this note and the step function below disagree with that order, the
+ * 19 Dec order wins; the composer in src/lib/navigation/nextChain.ts is the one that carries it.
  * So the chain is carried by `next` at each hop rather than by any screen hardcoding the next one: sign-up hands the
  * reader to the demo's own onboarding arrival (requireResume), that onboarding's Finish hands them to the demo's own
  * pricing visit (demo marker, return state in its own next), and pricing's "not now" path lands back on the masked
