@@ -1,0 +1,110 @@
+// Live, 20 Dec 2026: /pricing told a reader "Do not pay again while we check this one" above three enabled Buy
+// buttons and offered no way to retire the order. This route is that way, and the three properties it must have are
+// pinned here: it only touches the caller's own `created` row, it writes `expired` (the table's CHECK allows
+// created/paid/failed/expired; `cancelled` is rejected by the database), and it never reports whose order a miss was.
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+
+const state = vi.hoisted(() => ({
+  updates: [] as any[],
+  rows: [] as any[],
+  updateError: null as any,
+  user: { id: "u-reader" } as { id: string } | null,
+}));
+
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({
+    auth: {
+      getUser: async () => (state.user ? { data: { user: state.user }, error: null } : { data: { user: null }, error: { message: "bad token" } }),
+    },
+    from: (table: string) => ({
+      update: (values: any) => {
+        const filter: any = { table, values };
+        state.updates.push(filter);
+        const chain: any = {
+          eq: (col: string, val: any) => {
+            filter[col] = val;
+            return chain;
+          },
+          select: async () => {
+            if (state.updateError) return { data: null, error: state.updateError };
+            const match = state.rows.filter(
+              (r) =>
+                r.id === filter.id &&
+                r.user_id === filter.user_id &&
+                r.status === filter.status
+            );
+            return { data: match.map((r) => ({ id: r.id })), error: null };
+          },
+        };
+        return chain;
+      },
+    }),
+  }),
+}));
+
+let POST: (req: Request) => Promise<Response>;
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+  });
+  POST = (await import("@/app/api/billing/orders/cancel/route")).POST as any;
+}, 60000);
+
+beforeEach(() => {
+  state.updates.length = 0;
+  state.rows = [];
+  state.updateError = null;
+  state.user = { id: "u-reader" };
+});
+
+function request(body: any, bearer = "tok") {
+  const req = new Request("https://careermonke.com/api/billing/orders/cancel", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  (req as any).__testDeps = { cfEnv: {} };
+  return req;
+}
+
+describe("cancelling an unconfirmed order", () => {
+  it("retires the reader's own created order as expired", async () => {
+    state.rows = [{ id: "order-1", user_id: "u-reader", status: "created" }];
+    const res = await POST(request({ orderId: "order-1" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cancelled: true });
+    expect(state.updates[0].values.status).toBe("expired");
+    expect(state.updates[0].user_id).toBe("u-reader");
+    expect(state.updates[0].status).toBe("created");
+  });
+
+  it("does not move another reader's order, and does not say whose it is", async () => {
+    state.rows = [{ id: "order-2", user_id: "someone-else", status: "created" }];
+    const res = await POST(request({ orderId: "order-2" }));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.cancelled).toBe(false);
+    expect(JSON.stringify(body)).not.toContain("someone-else");
+  });
+
+  it("does not move a paid order", async () => {
+    state.rows = [{ id: "order-3", user_id: "u-reader", status: "paid" }];
+    const res = await POST(request({ orderId: "order-3" }));
+    expect(res.status).toBe(404);
+  });
+
+  it("asks for a session", async () => {
+    state.user = null;
+    const res = await POST(request({ orderId: "order-1" }));
+    expect(res.status).toBe(401);
+    expect(state.updates).toHaveLength(0);
+  });
+
+  it("asks which order", async () => {
+    const res = await POST(request({}));
+    expect(res.status).toBe(400);
+    expect(state.updates).toHaveLength(0);
+  });
+});
