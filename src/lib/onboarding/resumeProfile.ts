@@ -16,7 +16,7 @@
 import type { CandidateProfile } from "@/lib/resume/types";
 import { parseResumeText } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { resolveLocation } from "@/lib/geo/cities";
+import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
 
 export interface OnboardingResumeEducation {
   degree: string;
@@ -423,13 +423,9 @@ const LOCATION_SHAPE = /^[A-Z][A-Za-zÀ-ɏ .'-]{1,40}(?:,\s*[A-Z][A-Za-zÀ-ɏ .'
  * costs them jobs they never see. (CM bug checklist row 34, 11 Dec 2026.)
  */
 export function placeName(value: unknown): string | null {
-  const cleaned = cleanField(value, PROFILE_LIMITS.locationChars);
-  if (!cleaned) return null;
-  const segments = cleaned.split(",").map((s) => s.trim()).filter(Boolean);
-  if (segments.length === 0) return null;
-  if (resolveLocation(segments[0], null, null, null).type === "city") return cleaned;
-  if (segments.length === 1 && resolveLocation(segments[0], null, null, null).type === "country") return cleaned;
-  return null;
+  // The rule lives in one place now (row 34, 20 Dec): the Resume page's parser needs the same check, and it cannot
+  // import this module without a cycle. Re-exported here so every existing caller keeps working.
+  return sharedPlaceName(value);
 }
 
 /** Location ("City, Region[, Country]") near the top and the headline right above it. */
