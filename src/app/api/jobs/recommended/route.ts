@@ -1615,6 +1615,25 @@ async function getHandler(
     const markStage = (name: string, fromMs: number) => {
       if (stageMarksOn) stageMarks.push(`${name};dur=${Math.round(Date.now() - fromMs)}`);
     };
+    /**
+     * What a pool read brought back, on the mark for that read (20 Dec, main: "what is the strict pool read actually
+     * waiting on, if not the query?"). The SQL is 44-115ms and the phase costs 1,800ms; nothing in the response said how
+     * many rows or bytes the read moved, so transfer against JS was an inference wearing a number.
+     *
+     * Cost when the header is absent: nothing. The whole body is behind stageMarksOn, which is false unless the caller
+     * sent `x-cm-timing: full` AND the flag is on, so a reader's request does not even allocate the string. When it IS
+     * on, the stringify is timed and published as the mark's own dur, so the instrument's cost is visible in the same
+     * header it is measuring and can be subtracted rather than assumed small.
+     */
+    const markPoolShape = (name: string, outcome: { kind: string; result?: any }) => {
+      if (!stageMarksOn) return;
+      const data = Array.isArray(outcome?.result?.data) ? outcome.result.data : null;
+      const rows = data ? data.length : 0;
+      const shapeStart = Date.now();
+      let bytes = 0;
+      if (data) { try { bytes = JSON.stringify(data).length; } catch { bytes = -1; } }
+      stageMarks.push(`${name}shape;dur=${Date.now() - shapeStart};desc="rows=${rows},bytes=${bytes},kind=${outcome?.kind ?? "unknown"}"`);
+    };
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
@@ -1894,6 +1913,7 @@ async function getHandler(
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
     serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    markPoolShape("pool", poolOutcome);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
@@ -1986,6 +2006,7 @@ async function getHandler(
         poolOutcome = outcome;
         // A hedge overlaps strict wait; its duration must not be added to the strict read's duration.
         serverTiming.push(`plainPool;dur=${duration}${plainPoolHedge ? ';desc="hedged with strict"' : ""}`);
+        markPoolShape("plainPool", poolOutcome);
       } finally {
         plainPoolHedge?.cancel();
       }
