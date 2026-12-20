@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { profileFromCandidateRow, EMPTY_RESUME_PROFILE } from "@/lib/onboarding/resumeProfile";
+import { selectColumnsError } from "@/lib/__tests__/helpers/supabaseColumns";
 import { scoreJobRecommendation, type OnboardingAnswers } from "@/lib/jobs/recommendations";
 
 const UID = "11111111-2222-3333-4444-555555555555";
@@ -41,21 +42,30 @@ function fakeAdmin(opts: {
 }) {
   const fail = new Set(opts.failTables ?? []);
   return {
-    from: (table: string) => ({
-      select: () => ({
-        eq: () => ({
-          maybeSingle: async () => {
-            const wait = opts.delayMs?.[table];
-            if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-            if (fail.has(table)) return { data: null, error: { code: "42P01", message: `relation "${table}" does not exist` } };
-            if (table === "onboarding_resume_profiles") return { data: opts.onboardingProfile ?? null, error: null };
-            if (table === "onboarding_resume_uploads") return { data: opts.pointer ?? null, error: null };
-            if (table === "candidate_profiles") return { data: opts.candidate ?? null, error: null };
-            return { data: null, error: null };
-          },
-        }),
-      }),
-    }),
+    from: (table: string) => {
+      // Row 242: this fake used to answer any select with data, so a column the real schema does not have read exactly
+      // like one that does. Every select now goes through the shared column guard, so the next wrong column fails here.
+      let columns = "";
+      const builder: any = {
+        select: (list: string) => {
+          columns = list;
+          return builder;
+        },
+        eq: () => builder,
+        maybeSingle: async () => {
+          const unknown = selectColumnsError(table, columns);
+          if (unknown) return { data: null, error: unknown };
+          const wait = opts.delayMs?.[table];
+          if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+          if (fail.has(table)) return { data: null, error: { code: "42P01", message: `relation "${table}" does not exist` } };
+          if (table === "onboarding_resume_profiles") return { data: opts.onboardingProfile ?? null, error: null };
+          if (table === "onboarding_resume_uploads") return { data: opts.pointer ?? null, error: null };
+          if (table === "candidate_profiles") return { data: opts.candidate ?? null, error: null };
+          return { data: null, error: null };
+        },
+      };
+      return builder;
+    },
   } as any;
 }
 
