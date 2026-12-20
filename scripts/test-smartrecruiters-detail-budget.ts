@@ -113,9 +113,21 @@ async function main() {
   check('deadline: the board still returns every posting', deferred.length === 3);
   check('deadline: some detail fetches happen before the deadline', detailRequests >= 1);
   check('deadline: not every detail is fetched', detailRequests < POSTINGS.length);
+  // A row the deadline left without a detail carries NO body. It used to be written as
+  // "<title> at <company>", which passed every downstream "has a body" check and so was never fetched
+  // again: 30,279 active rows were in exactly that state on 20 Dec 2026. No body is the honest state,
+  // and the reuse check treats it as unfetched, so the next run picks the row up.
+  //
+  // Rows fetched BEFORE the deadline keep their real body - the two assertions above say at least one
+  // detail happened and not all of them did - so the invariant is "never a stub, null when there is no
+  // detail", not "null everywhere".
   check(
-    'deadline: rows without a detail still carry a usable description',
-    deferred.every((j) => typeof j.description === 'string' && j.description.length > 0)
+    'deadline: a row with no detail carries no description, and no row carries a stub',
+    deferred.every((j) => j.description === null || String(j.description).includes('Detailed description'))
+  );
+  check(
+    'deadline: at least one row was deferred, so at least one carries no description',
+    deferred.some((j) => j.description === null)
   );
 
   // 3. Without a context the adapter behaves exactly as before: one detail per posting.

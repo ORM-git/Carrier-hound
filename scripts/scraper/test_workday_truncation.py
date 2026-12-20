@@ -40,7 +40,13 @@ def fetch(responses: list[httpx.Response], max_pages: int = 2):
     metrics = fetchers.new_workday_metrics()
     queue = list(responses)
 
-    def handler(_request):
+    def handler(request):
+        # The fetcher now also asks for a posting's body (GET .../job/..., capped at 15 per board per run).
+        # A detail is not a page: answering it from the page queue would shorten the board, and the pagination
+        # assertions below would then be measuring the detail cap instead of the page-through they were
+        # written for. So details answer themselves and every queued response stays a page.
+        if "/job/" in str(request.url):
+            return httpx.Response(200, json={"jobPostingInfo": {"jobDescription": "<p>Body</p>"}})
         if not queue:
             # An exhausted mock used to answer page(0, 0), and a total of 0 completes a board through the total
             # branch: a test could then pass without ever reaching the branch it was written for. Ask for a page

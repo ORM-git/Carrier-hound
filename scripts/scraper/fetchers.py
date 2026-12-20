@@ -313,7 +313,7 @@ def build_normalized_job(
     country_unknown_as_location: bool = True,
     posted_at_missing_as_now: bool = False,
     description_limit: int | None = 4000,
-    description_fallback: bool = True,
+    description_fallback: bool = False,
     remote_eligibility: str | None = None,
     source_layer: str = "layer1",
     source_priority: int = 1,
@@ -649,6 +649,129 @@ async def fetch_ashby(
     return results
 
 
+
+# ---------------------------------------------------------------------------
+# Detail fetches: the body a list payload does not carry
+#
+# Both of these were writing something that was not a description - SmartRecruiters wrote the title,
+# Microsoft wrote the department name - and a stored title passes every downstream "has a body" check,
+# so the row looks described forever and is never revisited. Measured 20 Dec 2026: 30,289 active
+# SmartRecruiters rows carried a title-sized body. A row with no body is now stored with none, and the
+# detail fetch below fills it, bounded per board so a slow provider cannot starve the run.
+# ---------------------------------------------------------------------------
+
+AMAZON_DETAIL_CAP = 20            # per page of 100 per run; rotates, so a board drains over runs
+WORKDAY_DETAIL_CAP = 15           # per board per run; Workday rate-limits hard, so this is small
+SMARTRECRUITERS_DETAIL_CAP = 25   # per board per run; the list pass still writes every posting
+MICROSOFT_DETAIL_CAP = 40         # per run; Microsoft publishes ~500 active rows
+
+
+def detail_window_start(total: int, cap: int | None = None) -> int:
+    """Where this run's detail window starts. Rotates hourly so every posting is reached in turn."""
+    cap = cap or SMARTRECRUITERS_DETAIL_CAP
+    if total <= cap:
+        return 0
+    return (int(time.time()) // 3600) % total
+
+
+def in_detail_window(idx: int, start: int, total: int, cap: int) -> bool:
+    """True when posting `idx` falls inside this run's window (wrapping at the end of the board)."""
+    if total <= cap:
+        return True
+    return (idx - start) % total < cap
+
+
+async def _smartrecruiters_job_description(
+    client: httpx.AsyncClient,
+    limiter: PerHostRateLimiter,
+    token: str,
+    posting_id: str,
+) -> str | None:
+    """GET /v1/companies/{token}/postings/{id} -> jobAd.sections. None when the detail has no text."""
+    url = f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{posting_id}"
+    try:
+        resp = await request_with_backoff(client, limiter, "GET", url)
+        payload = resp.json()
+    except Exception:
+        return None
+    sections = ((payload or {}).get("jobAd") or {}).get("sections") or {}
+    parts = [
+        (sections.get(key) or {}).get("text") or ""
+        for key in ("companyDescription", "jobDescription", "qualifications", "additionalInformation")
+    ]
+    text = " ".join(p for p in parts if p).strip()
+    return text or None
+
+
+async def _amazon_job_description(
+    client: httpx.AsyncClient,
+    limiter: PerHostRateLimiter,
+    apply_url: str,
+) -> str | None:
+    """The posting page's own description block.
+
+    The search payload only carries description_short plus the two qualification lists (1-3k chars), and
+    `/en/jobs/{id}.json` answers HTTP 406 to a non-browser client (verified 20 Dec 2026), so the public
+    HTML page is the only route to the full body: it serves 200 and the body sits in the job-detail-body
+    div, which ends where the right-hand sidebar column begins.
+    """
+    try:
+        resp = await request_with_backoff(
+            client, limiter, "GET", apply_url, headers={"Accept-Encoding": "gzip, deflate, br"}
+        )
+        html = resp.text
+    except Exception:
+        return None
+    # A transport that answers with something other than text (a mock, a JSON error body) is a page we
+    # could not read, not a crash: the caller keeps the list text it already has.
+    if not isinstance(html, str) or not html:
+        return None
+    start = html.find("job-detail-body")
+    if start < 0:
+        return None
+    end = html.find("col-12 col-md-5 col-lg-4 col-xl-3", start)
+    segment = html[start:end] if end > start else html[start:start + 20000]
+    return segment if segment.strip() else None
+
+
+async def _workday_job_description(
+    client: httpx.AsyncClient,
+    limiter: PerHostRateLimiter,
+    detail_url: str,
+) -> str | None:
+    """GET the per-posting path -> jobPostingInfo.jobDescription.
+
+    Verified 20 Dec 2026 on broadridge: the detail is a GET on the same cxs prefix plus the posting's
+    externalPath. A POST to the same URL answers HTTP 400, which is what made this look unavailable.
+    Any failure returns None: one posting without a body must never fail its board.
+    """
+    try:
+        resp = await request_with_backoff(client, limiter, "GET", detail_url)
+        payload = resp.json()
+    except Exception:
+        return None
+    text = ((payload or {}).get("jobPostingInfo") or {}).get("jobDescription")
+    return text if isinstance(text, str) and text.strip() else None
+
+
+async def _microsoft_job_description(
+    client: httpx.AsyncClient,
+    limiter: PerHostRateLimiter,
+    position_id: Any,
+) -> str | None:
+    """GET /api/apply/v2/jobs/{id}?domain=microsoft.com -> job_description (HTML). Verified 20 Dec 2026."""
+    if not position_id:
+        return None
+    url = f"https://apply.careers.microsoft.com/api/apply/v2/jobs/{position_id}?domain=microsoft.com"
+    try:
+        resp = await request_with_backoff(client, limiter, "GET", url)
+        payload = resp.json()
+    except Exception:
+        return None
+    text = (payload or {}).get("job_description")
+    return text if isinstance(text, str) and text.strip() else None
+
+
 async def fetch_smartrecruiters(
     client: httpx.AsyncClient,
     limiter: PerHostRateLimiter,
@@ -662,7 +785,12 @@ async def fetch_smartrecruiters(
     content = payload.get("content") or []
     results: list[dict[str, Any]] = []
 
-    for item in content:
+    # Detail requests are capped per board and the window rotates with the clock, so a board with
+    # more postings than the cap still drains over successive runs instead of refetching the same
+    # first N forever. Postings outside the window still write every list field; only the body waits.
+    window = detail_window_start(len(content))
+
+    for idx, item in enumerate(content):
         job_id = item.get("id") or item.get("uuid")
         title = item.get("name")
         if not (job_id and title):
@@ -685,7 +813,12 @@ async def fetch_smartrecruiters(
                 title=title,
                 location=loc_str,
                 apply_url=apply_url,
-                description_raw=title,
+                description_raw=(
+                    await _smartrecruiters_job_description(client, limiter, token, job_id)
+                    if in_detail_window(idx, window, len(content), SMARTRECRUITERS_DETAIL_CAP)
+                    else None
+                ),
+                description_fallback=False,
                 department=dept,
                 employment_type=(item.get("typeOfEmployment") or {}).get("label") if isinstance(item.get("typeOfEmployment"), dict) else None,
                 posted_at=item.get("releasedDate"),
@@ -900,6 +1033,10 @@ async def fetch_workday_cxs(
         if metrics is not None:
             metrics["start_offset"] = offset
 
+        # One rotating window per BOARD, not per page: a board with 40 pages must not buy 40 windows.
+        # source_total is trusted only after the first page; the cap keeps the window small either way.
+        board_total = source_total or WORKDAY_TOTAL_CAP
+        detail_window = detail_window_start(board_total, WORKDAY_DETAIL_CAP)
         headers = {
             "Accept": "application/json",
             "Content-Type": "application/json",
@@ -929,7 +1066,7 @@ async def fetch_workday_cxs(
                 complete = True
                 break
 
-            for item in postings:
+            for idx, item in enumerate(postings):
                 title = item.get("title")
                 external_path = item.get("externalPath") or ""
                 bullet_fields = item.get("bulletFields") or []
@@ -939,6 +1076,13 @@ async def fetch_workday_cxs(
                 apply_url = f"{base_host}/en-US/{site}{external_path}" if external_path.startswith("/") else f"{base_host}/{site}"
                 loc = item.get("locationsText") or "Global"
                 desc = " ".join(str(b) for b in bullet_fields)
+                body = None
+                if external_path and in_detail_window(
+                    offset + idx, detail_window, board_total, WORKDAY_DETAIL_CAP
+                ):
+                    body = await _workday_job_description(
+                        client, limiter, f"{base_host}/wday/cxs/{tenant}/{site}{external_path}"
+                    )
 
                 results.append(
                     build_normalized_job(
@@ -950,7 +1094,11 @@ async def fetch_workday_cxs(
                         title=title,
                         location=loc,
                         apply_url=apply_url,
-                        description_raw=f"{title} {desc}",
+                        # No posting body here: Workday serves it only from the per-posting detail
+                        # endpoint, so a row this run writes has none. The title + requisition id this
+                        # used to store is not a description and passed every 60-character body gate.
+                        description_raw=body,
+                        description_fallback=False,
                         posted_at=None,
                         source_layer="layer2",
                         source_priority=1,
@@ -1011,7 +1159,9 @@ async def fetch_amazon_jobs(
         if not jobs_list:
             break
 
-        for item in jobs_list:
+        window = detail_window_start(len(jobs_list), AMAZON_DETAIL_CAP)
+
+        for idx, item in enumerate(jobs_list):
             job_id = item.get("id_icims") or item.get("id")
             title = item.get("title")
             job_path = item.get("job_path") or f"/en/jobs/{job_id}"
@@ -1021,6 +1171,10 @@ async def fetch_amazon_jobs(
             loc = item.get("normalized_location") or item.get("location") or item.get("city") or "Seattle, WA, USA"
             country_code = (item.get("country_code") or "").upper()
             desc = f"{item.get('description_short') or ''} {item.get('basic_qualifications') or ''} {item.get('preferred_qualifications') or ''}"
+            if in_detail_window(idx, window, len(jobs_list), AMAZON_DETAIL_CAP):
+                full_body = await _amazon_job_description(client, limiter, apply_url)
+                if full_body:
+                    desc = full_body
 
             results.append(
                 build_normalized_job(
@@ -1083,11 +1237,11 @@ async def fetch_microsoft_jobs(
                 loc = locs[0] if locs else (std_locs[0] if std_locs else "Redmond, WA, USA")
                 pos_url = item.get("positionUrl") or f"/careers/job/{job_id}"
                 apply_url = f"https://apply.careers.microsoft.com{pos_url}" if pos_url.startswith("/") else pos_url
-                desc = item.get("department") or title
                 work_opt = (item.get("workLocationOption") or "").lower()
                 explicit_remote = True if "remote" in work_opt else (False if "onsite" in work_opt else None)
                 posted_ts = item.get("postedTs")
                 posted_at = datetime.fromtimestamp(posted_ts, tz=timezone.utc).isoformat() if posted_ts else None
+                desc = await _microsoft_job_description(client, limiter, job_id)
 
                 results.append(
                     build_normalized_job(

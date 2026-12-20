@@ -53,7 +53,7 @@ const LIST_MODE = new Set(['workable', 'breezy']);
  * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
  */
 const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
-const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors', 'smartrecruiters']);
 const ALL_SOURCES = BACKFILL_SOURCE_ORDER;
 
 const requested = (valueOf('source') || 'all')
