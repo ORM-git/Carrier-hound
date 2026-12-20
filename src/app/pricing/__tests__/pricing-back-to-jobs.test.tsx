@@ -42,4 +42,27 @@ describe("the way back to the feed", () => {
     render(createElement(PricingPage));
     expect(screen.getByTestId("pricing-back-to-jobs").getAttribute("href")).toBe("/jobs?postDemo=open");
   });
+
+  it("goes back to the list, not to the job the reader tapped", () => {
+    // Owner, 20 Dec 2026: tapped a card, landed on pricing, tapped Back to jobs, and got that job's detail instead of
+    // the feed. ?next carries the job path because a payment returns to it; back must not honour the id.
+    window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3D8b1c2f0e-1111-4222-8333-944455556666");
+    render(createElement(PricingPage));
+    const back = screen.getByTestId("pricing-back-to-jobs");
+    expect(back.getAttribute("href")).toBe("/jobs");
+    expect(back.getAttribute("href")).not.toContain("id=");
+  });
+
+  it("keeps the reader's filters on the way back and still drops the job", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/pricing?next=%2Fjobs%3Fcategory%3Dfinance%26location%3DPune%26id%3D8b1c2f0e-1111-4222-8333-944455556666"
+    );
+    render(createElement(PricingPage));
+    const href = screen.getByTestId("pricing-back-to-jobs").getAttribute("href") || "";
+    expect(href).toContain("category=finance");
+    expect(href).toContain("location=Pune");
+    expect(href).not.toContain("id=");
+  });
 });
