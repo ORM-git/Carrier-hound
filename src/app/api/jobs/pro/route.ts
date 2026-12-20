@@ -5,7 +5,7 @@ import { leanProListFields } from "@/lib/jobs/leanList";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedRawScore } from "@/lib/jobs/displayScore";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { NextResponse } from "next/server";
-import { remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { remapResumeScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { prepoolReadBudgetMs } from "@/lib/jobs/readBudget";
@@ -244,7 +244,7 @@ async function loadCompanyProfiles(supabaseAdmin: any, jobs: any[], currentJobId
 // same word the recommended route sends and the card reads through scoreIsComputed.
 function proScoreFields(row: any, answers: Awaited<ReturnType<typeof loadDisplayScoreAnswers>>, scoredAt: number) {
   const raw = sharedRawScore(row, answers, true, scoredAt);
-  const matchScore = raw == null ? null : remapMatchScore(raw);
+  const matchScore = raw == null ? null : remapResumeScore(raw);
   return { matchScore, scoreBasis: scoreBasisOf(matchScore) };
 }
 

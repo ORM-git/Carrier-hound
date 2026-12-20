@@ -3,7 +3,9 @@ import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import type { OnboardingResumeProfile } from "@/lib/onboarding/resumeProfile";
-import { remapMatchScore } from "@/lib/matcher/scoring";
+import { boostBelow80, remapResumeScore } from "@/lib/matcher/scoring";
+
+export { boostBelow80 };
 import { normalizeSkillList } from "./skillKey";
 import { savedFeedConstraintsEnforcedFor } from "@/lib/preferences/feedConstraints";
 
@@ -100,12 +102,12 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, _inc
   // reader kept (experience, seniority, industry) saturated together for every title-matched row, and the wall moved from
   // 99 to the Free ceiling rather than going away. Measured on his feed: 6 distinct values before this, 0 rows at 99.
   // The parameter stays in the signature because every caller passes it positionally; it no longer changes the number.
-  return scoreJobRecommendation(row, answers, now).score;
+  return boostBelow80(scoreJobRecommendation(row, answers, now).score);
 }
 
 export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
   const raw = sharedRawScore(row, answers, includePaidInputs, now);
-  return raw === null ? null : remapMatchScore(raw);
+  return raw === null ? null : remapResumeScore(raw);
 }
 
 // Owner, 14 Dec (second shape): the panel's tiles are the four questions the score is made of - the resume against the

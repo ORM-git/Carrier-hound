@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, boostBelow80, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, remapMatchScore, remapResumeScore } from "@/lib/matcher/scoring";
 import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
 describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {
@@ -64,7 +64,9 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
   });
   it("a server score is only clamped (no second remap); the browser fit fallback is remapped", () => {
     expect(displayMatchScore({ matchScore: remapMatchScore(30) }, null)).toBe(50);
-    expect(displayMatchScore({}, { score: 78 })).toBe(84);
+    // Keeper, 20 Dec: the fit fallback now takes the same boost the feed applies before the resume map, so 78 reads
+    // 78 + 15*(1 - 78/80) = 78.375 on the resume scale -> 85, not the old band's 84.
+    expect(displayMatchScore({}, { score: 78 })).toBe(85);
     // The fallback is remapped, so a zero fallback goes through the zero rule like every other path.
     expect(displayMatchScore({}, { score: 0 })).toBe(ZERO_MATCH_DISPLAY);
   });
@@ -84,7 +86,9 @@ describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", ()
     expect(staffRaw).toBeLessThan(plainRaw);
     const staff = sharedDisplayScore(row, answers, false) ?? -1;
     const plain = sharedDisplayScore(onLevel, answers, false) ?? -1;
-    expect(staff).toBeGreaterThanOrEqual(50);
+    // Main, 19 Dec: the resume path prints on its own map, whose floor is the zero rule (35), not the preference
+    // band's 50. The assertion that matters here is the order: a staff title prints below an on-level one.
+    expect(staff).toBeGreaterThanOrEqual(ZERO_MATCH_DISPLAY);
     expect(staff).toBeLessThan(plain);
   });
 });
@@ -101,7 +105,7 @@ describe("service card path (ranker rows carry the RAW score) agrees with shared
     for (const r of ranked) {
       const row = rows.find((x) => x.id === r.id)!;
       expect(displayScoreFromRankedRow(r)).toBe(sharedDisplayScore(row, answers, false, now));
-      expect(displayScoreFromRankedRow(r)!).toBeGreaterThanOrEqual(50);
+      expect(displayScoreFromRankedRow(r)!).toBeGreaterThanOrEqual(ZERO_MATCH_DISPLAY);
     }
   });
   it("a row without a numeric score has no display score", () => {
@@ -131,13 +135,17 @@ describe("dashboard Top Ten shows the same number as feed and detail", () => {
   it("remap(raw) through withSharedScore rounds to the shared display score", () => {
     for (const row of rows) {
       const raw = scoreJobRecommendation(row as never, answers, now).score;
-      const diag = withSharedScore(computeFitDiagnostics(candidate, { id: row.id, title: row.title, location: "Remote", remote: true, category: "engineering", skills: [], description: "" } as never), remapMatchScore(raw));
+      // Main, 19 Dec: the resume score is boosted below 80 and then shown on its own map (remapResumeScore), not on the
+      // preference band. The cell keeps its point - the dashboard prints the card's number - through the new pipeline.
+      const diag = withSharedScore(computeFitDiagnostics(candidate, { id: row.id, title: row.title, location: "Remote", remote: true, category: "engineering", skills: [], description: "" } as never), remapResumeScore(boostBelow80(raw)));
       expect(diag.score).toBe(clampMatchScore(sharedDisplayScore(row, answers, true, now)!));
     }
   });
   it("top10 route passes the remapped score to withSharedScore and keeps the raw <= 0 gate", () => {
     const src = readFileSync(join(process.cwd(), "src/app/api/jobs/top10/route.ts"), "utf8");
-    expect(src).toMatch(/withSharedScore\(computeFitDiagnostics\(candidate, standardizedJob\), remapMatchScore\(shared\.score\)\)/);
+    // Keeper, 20 Dec: the top10 number has to be the feed's number for the same row, so it takes the same boost
+    // before the same map. Without the boost the same job printed 55.0 on the feed and 47.8 in top10 at raw 20.
+    expect(src).toMatch(/withSharedScore\(computeFitDiagnostics\(candidate, standardizedJob\), remapResumeScore\(boostBelow80\(shared\.score\)\)\)/);
     expect(src).toContain("if (shared.score <= 0) return [];");
   });
 });

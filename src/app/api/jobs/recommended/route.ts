@@ -1250,7 +1250,7 @@ async function getHandler(
     //
     // The shape:
     // - Tier 0 (the strict pool) sorts by the score it prints, so order and number agree, and a row the display
-    //   scorer puts at raw 0 is dropped: remapMatchScore(0) is 50, so keeping it prints a number that says nothing
+    //   scorer puts at raw 0 is dropped: a raw 0 prints the zero rule (35), so keeping it prints a number that says nothing
     //   and outranks a row that prints 81. A row admitted deliberately (a saved role the Level facet excludes) is
     //   never dropped: no display score overrules a designed admission.
     // - Relaxed tiers keep his ordering rule (they come after the strict rows) and sort by score within the tier, and

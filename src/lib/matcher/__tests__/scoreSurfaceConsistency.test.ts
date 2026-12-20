@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { clampMatchScore, displayMatchScore, remapMatchScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { boostBelow80, clampMatchScore, displayMatchScore, remapResumeScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
@@ -117,7 +117,9 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     // same value. Brittleness worth naming: this is a source-text check, so the next call-site move breaks it again;
     // the behavioural proof of the same property is jobDetailMatchScore and the pro route's own prefs-once suite.
     expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
-    expect(pro).toContain("const matchScore = raw == null ? null : remapMatchScore(raw);");
+    // Main, 19 Dec: the Pro detail prints the resume score on its own display map (remapResumeScore), not on the
+    // preference band remapMatchScore was built for. Same property: the detail still remaps the list's own raw value.
+    expect(pro).toContain("const matchScore = raw == null ? null : remapResumeScore(raw);");
     expect(pro).toContain("return { matchScore, scoreBasis: scoreBasisOf(matchScore) };");
   });
 });
@@ -197,12 +199,34 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     expect(detailLabel(null)).toBeNull();
   });
 
-  // Panel OFF reference (owner 9 Dec: fit fallback goes through the same 50..99 remap as every surface).
-  const legacyPanel = (d: { score: number } | null) => (d ? clampMatchScore(remapMatchScore(d.score)) : null);
+  // Panel OFF reference. Owner 13 Dec: the fit score is the resume scale, so every surface puts it through the resume
+  // map and the +15-below-80 decay, then clamps. This is the one number the card, the detail and the panel print.
+  const legacyPanel = (d: { score: number } | null) => (d ? clampMatchScore(remapResumeScore(boostBelow80(d.score))) : null);
   const grid: Array<[number | null | undefined, { score: number } | null]> = [
     [88, { score: 41 }], [64, { score: 30 }], [70.5, null], [3, { score: 120 }], [Number.NaN, { score: 77.2 }],
     [undefined, { score: 41 }], [null, null], [undefined, null], [140, { score: 69.5 }], [49.5, { score: 9 }],
   ];
+
+  // Keeper, 20 Dec: the previous version of this file only grepped the pro route's source for a function name, which
+  // cannot catch a surface that prints a different number. This takes one fit score and asks three surfaces for it -
+  // the card's fallback, the panel's OFF path, and the expression top10 uses on its own row - and requires one number.
+  it("one row, one number: card, panel and top10's expression agree across the whole fit range", () => {
+    for (const fit of [0, 1, 9, 20, 30, 41, 49.5, 64.35, 79, 79.9, 80, 90, 100]) {
+      // The card and the detail both read this fallback, so it stands for both.
+      const card = displayMatchScore({}, { score: fit });
+      const panel = panelOverallScore({}, { score: fit }, false);
+      // top10/route.ts computes its shown score with exactly this expression; both surfaces clamp it for display.
+      const top10 = clampMatchScore(remapResumeScore(boostBelow80(fit)));
+      expect(card, `card vs top10 at fit ${fit}`).toBe(top10);
+      expect(panel, `panel vs top10 at fit ${fit}`).toBe(top10);
+    }
+  });
+
+  it("top10 actually applies the boost before the resume map", () => {
+    const top10 = src("src/app/api/jobs/top10/route.ts");
+    // A secondary guard only: the cell above is the behavioural proof, this catches the call site being moved back.
+    expect(top10).toContain("remapResumeScore(boostBelow80(shared.score))");
+  });
 
   it("panel flag OFF: byte-identical to today's number (server score ignored) for every case", () => {
     for (const [matchScore, fit] of grid) expect(panelOverallScore({ matchScore }, fit, false)).toBe(legacyPanel(fit));

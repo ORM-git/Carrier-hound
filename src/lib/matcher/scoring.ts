@@ -872,7 +872,7 @@ export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
 export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
   if (isMatchScoreSuppressed(job)) return null;
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
-  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapMatchScore(fallback.score)) : null;
+  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapResumeScore(boostBelow80(fallback.score))) : null;
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
@@ -954,7 +954,51 @@ export function remapMatchScore(raw: number): number {
  */
 export function displayScoreFromRankedRow(r: { matchScore?: unknown; _matchScore?: unknown }): number | null {
   const raw = r.matchScore ?? r._matchScore;
-  return typeof raw === "number" && Number.isFinite(raw) ? remapMatchScore(raw) : null;
+  return typeof raw === "number" && Number.isFinite(raw) ? remapResumeScore(boostBelow80(raw)) : null;
+}
+
+/**
+ * Owner, 13 Dec, twice: "jitna hua usme +15 kardena if that's not above 80" - a raw score under 80 gets fifteen points.
+ *
+ * This is the decayed form of that rule, the alternative to the step at 80. The boost is fifteen points at the bottom
+ * and fades linearly to none at 80: +15 at raw 0, +7.5 at 40, +0.19 at 79, nothing at 80 and above. So the rule still
+ * lifts the low scores, which is what he asked for, without the cliff - the step made raw 79 print above raw 80, and a
+ * worse row outranking a better one contradicts the one ordering rule he has stated ("highest score uper ana chyiye").
+ *
+ * Applied ONCE, to the raw number, before anything sorts or prints. A decay is not idempotent the way the step was
+ * (the step was capped at 80, so a second application was a no-op; this one would fade a second time), so the single
+ * application is pinned at the call site in displayScore.ts rather than relied on here. A computed zero is left alone:
+ * the never-zero rule prints it as 35, and a boost on a zero would put a row that matches nothing above a row that
+ * matches a little.
+ */
+export function boostBelow80(raw: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return raw;
+  if (raw <= 0) return raw;
+  if (raw >= 80) return raw;
+  return raw + 15 * (1 - raw / 80);
+}
+
+/**
+ * The display map for the RESUME score, which is a different scale from the one remapMatchScore was built for.
+ *
+ * remapMatchScore anchors its band at raw 30 because the preference ranking gives every fresh, salaried, in-country
+ * row 30 points before any fit is counted (locationRemoteFit .12 + recency .10 + salaryListed .08). The resume score
+ * has no such floor: its four parts are skills 35, experience 30, seniority 20, industry 15, they sum to 100, and a
+ * row can legitimately earn none of them. Running that scale through a band anchored at 30 threw away its bottom
+ * third - every raw value from 1 to 30 printed exactly 50, so a card at 50 could be a near-miss or a third of the
+ * way up and the reader could not tell - and lifted every other score by up to twenty points (raw 64.35 printed
+ * 74.39). Measured on the map alone: 30 of the 100 raw points collapsed into one printed number.
+ *
+ * This map uses the whole scale instead: raw 0 prints the zero rule (35, owner 14 Dec: never 0), and the band runs
+ * linearly from there to 99 at raw 100, so the bottom of the scale is reachable and one raw point is worth one
+ * printed point. Order is preserved, which is what lets the card print the number the feed sorted by.
+ */
+export function remapResumeScore(raw: number): number {
+  if (typeof raw !== "number" || Number.isNaN(raw)) return ZERO_MATCH_DISPLAY;
+  const r = Math.max(0, Math.min(100, raw));
+  if (r <= 0) return ZERO_MATCH_DISPLAY;
+  const v = ZERO_MATCH_DISPLAY + (r * (MATCH_SCORE_CEIL - ZERO_MATCH_DISPLAY)) / 100;
+  return Math.round(Math.max(ZERO_MATCH_DISPLAY, Math.min(MATCH_SCORE_CEIL, v)) * 100) / 100;
 }
 
 /** The one job -> fit-input mapping for cards and detail, so a fallback fit score is identical on both. */
