@@ -97,4 +97,46 @@ describe("guest Back from a card tap (row 69)", () => {
     await visit();
     expect(h.calls[0]?.page).toBe(1);
   });
+
+  it("the Back to jobs return lands on the list at the row the reader tapped", async () => {
+    // Owner, 20 Dec 2026: tapped a card, went to pricing, tapped Back to jobs and got that job's detail, or the top of
+    // the feed. The feed saves itself on the way out and the back control marks the arrival as a return, because the
+    // push replaces the history entry the snapshot tag lives on.
+    await visit();
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
+
+    cleanup();
+    const { markFeedReturn } = await import("@/lib/jobs/feedBackRestore");
+    markFeedReturn(); // the pricing page's Back to jobs control
+    window.history.replaceState(null, "", "/jobs"); // a push: no snapshot tag on this entry
+    h.calls = [];
+    await visit();
+
+    expect(h.calls.length).toBe(0); // the rows came back from the snapshot, not from page 1
+    expect(cardTitles().length).toBeGreaterThanOrEqual(50);
+    expect(scrollTo).toHaveBeenCalledWith(0, 4000); // the row he tapped is on screen
+
+    // One arrival, one restore: the next visit to /jobs is a fresh feed again.
+    cleanup();
+    window.history.replaceState(null, "", "/jobs");
+    h.calls = [];
+    await visit();
+    expect(h.calls[0]?.page).toBe(1);
+  });
+
+  it("a stale return mark never scrolls a later visit", async () => {
+    await visit();
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+    cleanup();
+    const { markFeedReturn } = await import("@/lib/jobs/feedBackRestore");
+    markFeedReturn(Date.now() - 6 * 60 * 1000); // left behind by a reader who came back long ago
+    window.history.replaceState(null, "", "/jobs");
+    h.calls = [];
+    await visit();
+    expect(h.calls[0]?.page).toBe(1);
+    expect(scrollTo).not.toHaveBeenCalledWith(0, 4000);
+  });
 });

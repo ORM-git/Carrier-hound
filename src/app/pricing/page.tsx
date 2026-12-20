@@ -23,6 +23,7 @@ import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotic
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
+import { markFeedReturn } from "@/lib/jobs/feedBackRestore";
 import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
@@ -630,6 +631,9 @@ export default function PricingPage() {
             // because a confirmed payment returns to it, and honouring it here reopened the detail instead of the
             // feed (owner, 20 Dec 2026). listReturnPath drops the id and keeps the filters.
             href={listReturnPath(returnTo)}
+            // The feed it returns to restores the rows and the offset the reader left at, and it needs to be told this
+            // arrival is a return: the snapshot is tagged on the entry this push replaces (see feedBackRestore).
+            onClick={() => markFeedReturn()}
             data-testid="pricing-back-to-jobs"
             // The offer drawer's scrim is fixed inset-0 at z-9000 with pointer-events auto, so it swallowed this link:
             // a full-viewport overlay that does not look like it is doing anything, sitting on a navigation control.

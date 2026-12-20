@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("@/lib/billing/checkout", () => ({ handleProCheckout: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({
@@ -64,5 +64,15 @@ describe("the way back to the feed", () => {
     expect(href).toContain("category=finance");
     expect(href).toContain("location=Pune");
     expect(href).not.toContain("id=");
+  });
+
+  it("tells the feed this arrival is a return, so it can put the reader back where they were", () => {
+    // The feed saves its rows and offset on the way out, tagged on the history entry this navigation replaces. A Link
+    // is a push, so the control itself has to say the next arrival is a return (owner, 20 Dec 2026).
+    window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3D8b1c2f0e-1111-4222-8333-944455556666");
+    sessionStorage.clear();
+    render(createElement(PricingPage));
+    fireEvent.click(screen.getByTestId("pricing-back-to-jobs"));
+    expect(sessionStorage.getItem("cm_feed_return_v1")).toBeTruthy();
   });
 });
