@@ -64,24 +64,42 @@ describe("recommended path: degraded 200", () => {
     expect(r.degradedReason).toBe("pool-timeout");
   });
 
-  // Owner, 14 Dec: the two fallbacks need two different signals. A deadline fallback never ranked anything, so the
-  // page says so in its notice and offers the retry. A pool fallback that widened the list carries ranked, scored rows
-  // that mark themselves, so it must raise no notice at all - before this, every degraded answer with rows did.
-  it("a pool fallback that widened the list raises no notice; a deadline fallback does", async () => {
+  // Restated 20 Dec on a live read (build 2475223960ae). Owner, 14 Dec gave the notice to the deadline fallback and
+  // left a pool fallback to mark its own rows; owner, 15 Dec then removed every marking from the card ("nothing is
+  // written on a card to say a filter gave way - no pill, no label, no tooltip"). Since then a pool-timeout answer has
+  // carried no signal at all: the response said x-cm-degraded, the page rendered as a normal list. Measured live: a
+  // pool-timeout answer, 25 rows, five open, no notice. So the contract is now the one the reader can see: every
+  // fallback that serves rows raises the notice, and the sentence stays the fallback's own.
+  it("every fallback that serves rows raises the notice, the deadline one and the pool ones", async () => {
     const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
     const pool = await run({ jobs, totalCount: 400, degraded: "pool-timeout" });
-    // Main, 15 Dec: the reason is NAMED here now, not absent. A named reason is strictly more information, and the
-    // notice is gated separately by widerSet, which stays deadline-fallback only and is asserted on the line above.
-    // The absence was not neutral: a degraded answer with rows and no reason is what produced "degraded answer
-    // carried 25 rows: unnamed" on a real reader's page (Sentry CAREERMONKE-9, 20:37, build 8e69cf9f), because the
-    // page reports that answer through reportNonDeadlineDegradedAnswer, whose fallback name is "unnamed".
-    expect(pool.widerSet).toBeUndefined();
+    // Main, 15 Dec: the reason is NAMED here, not absent. The absence was not neutral: a degraded answer with rows
+    // and no reason is what produced "degraded answer carried 25 rows: unnamed" on a real reader's page (Sentry
+    // CAREERMONKE-9, 20:37, build 8e69cf9f), because the page reports that answer through
+    // reportNonDeadlineDegradedAnswer, whose fallback name is "unnamed".
+    expect(pool.widerSet, "a pool fallback with rows is silent on the page without this").toBe(true);
     expect(pool.degradedReason).toBe("pool-timeout");
     expect(pool.isDegraded).toBe(true);
+    const cheap = await run({ jobs, totalCount: 400, degraded: "pool-timeout-fallback" });
+    expect(cheap.widerSet).toBe(true);
+    expect(cheap.degradedReason).toBe("pool-timeout-fallback");
     const deadline = await run({ jobs, totalCount: 400, degraded: "deadline-fallback" });
     expect(deadline.widerSet).toBe(true);
     expect(deadline.degradedReason).toBe("deadline-fallback");
     expect(deadline.isDegraded).toBe(true);
+  });
+
+  it("raises the notice when the reason arrives only on the header, and never on a healthy answer", async () => {
+    const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
+    // The shape Sentry caught: degraded, but the body names no reason. The header carries it, and the gate has to read
+    // the same name the page reads, or the notice stays dark on exactly those answers.
+    const headerOnly = await run({ jobs, totalCount: 400, degraded: true }, { "x-cm-degraded": "pool-timeout" });
+    expect(headerOnly.degradedReason).toBe("pool-timeout");
+    expect(headerOnly.widerSet).toBe(true);
+
+    const healthy = await run({ jobs, totalCount: 400 }, { "x-cm-degraded": "pool-timeout" });
+    expect(healthy.isDegraded).toBe(false);
+    expect(healthy.widerSet).toBeUndefined();
   });
   it("healthy response is unchanged", async () => {
     const r = await run({ jobs: [{ id: "j1", title: "Marketing Manager", company: "Acme" }], totalCount: 1 });
