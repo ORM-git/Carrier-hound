@@ -104,6 +104,34 @@ describe("a degraded answer that carries rows", () => {
     expect(String(vi.mocked(reportClientError).mock.calls[0][0])).toContain("pool-timeout");
   });
 
+  /* Owner walk, 20 Dec: a deadline page came back with 48 of 73 cards scored and the line above it still said the
+     list could not be ranked. One number on the page makes that sentence false, and the true thing - the order is not
+     the reader's ranked order - is what the notice says instead. Fails when the page asks for every row to be scored. */
+  it("does not say the list could not be ranked when some of its cards carry a score", async () => {
+    h.user = USER;
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    const rows = range(1, 12).map((i) => fixtureJob(i, { matchScore: i <= 6 ? 70 + i : null } as any));
+    h.transport = async () => ({ ...page(rows, false), isDegraded: true, widerSet: true, degradedReason: "deadline-fallback" });
+    render(<JobsPage />);
+    await act(async () => { await flush(); });
+
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("feed-degraded-deadline")?.textContent ?? "").not.toMatch(/could not be ranked in time/i);
+    expect(screen.getByTestId("feed-degraded-deadline").textContent).toMatch(/newest jobs rather than your ranked matches/i);
+  });
+
+  it("does say it when no card on the page carries a score", async () => {
+    h.user = USER;
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    const rows = range(1, 12).map((i) => fixtureJob(i, { matchScore: null } as any));
+    h.transport = async () => ({ ...page(rows, false), isDegraded: true, widerSet: true, degradedReason: "deadline-fallback" });
+    render(<JobsPage />);
+    await act(async () => { await flush(); });
+
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("feed-degraded-deadline").textContent).toMatch(/could not be ranked in time/i);
+  });
+
   it("is not reported when the reason is the deadline fallback", async () => {
     h.user = USER;
     h.transport = async () => ({ ...page(range(1, 25).map((i) => fixtureJob(i)), false), isDegraded: true, widerSet: true, degradedReason: "deadline-fallback" });

@@ -3201,10 +3201,15 @@ function JobsPageInner() {
    * reader's own ranked order. The notice says that instead of claiming a failure that did not occur, and keeps the
    * retry, which is the one thing that can still produce the reader's order.
    */
+  /* Owner walk, 20 Dec: the sentence above the list must not claim the page could not be ranked while the page is
+     showing numbers. A deadline answer scores the rows it can and leaves the rest unscored when its answers arrive
+     part-way, so `every` printed "could not be ranked in time" over a page with 48 of 73 cards scored. One scored row
+     is enough to make the ranking-failure sentence false; what is true for the whole page is that the order is not the
+     reader's ranked order, which is what the notice says instead. */
   const deadlineAnswerScored =
     noticeReason === "deadline-fallback" &&
     displayedJobs.length > 0 &&
-    displayedJobs.every((job) => typeof job.matchScore === "number");
+    displayedJobs.some((job) => typeof job.matchScore === "number");
   /* A salary floor is a comparison, and a row with no salary has nothing to compare: the card prints "Unlisted" in
      the salary slot (src/lib/jobs/jobFacts.ts) and the floor keeps it rather than hiding it (owner decision recorded
      in src/lib/salary/minFilter.ts: unknown is not too low, and 82.5% of active rows carry no salary at all).

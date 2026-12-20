@@ -41,7 +41,7 @@ import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/obs
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
-import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
+import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -197,8 +197,9 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
-// their profile, not between two page loads.
-const ANSWERS_CACHE_TTL_SECONDS = 60;
+// their profile, not between two page loads - which is why this is hours and not the one minute it started as: a minute
+// meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
+const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
 /**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall

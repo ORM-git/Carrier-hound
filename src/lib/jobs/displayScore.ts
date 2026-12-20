@@ -56,16 +56,27 @@ export async function loadDisplayScoreAnswers(
 ): Promise<OnboardingAnswers | null> {
   if (!userId) return null;
   try {
-    let p: any;
-    if (preloaded) {
-      p = preloaded.row;
-    } else {
-      const { data, error } = await db.from("user_preferences")
+    /* All three reads start together (20 Dec). They used to run one after another - preferences, then the resume
+       doors, then the preferred skills - which cost about 244ms + 270ms + the skills read against the deadline
+       fallback's 400ms cap, so on a cold isolate the fallback missed by a hair and composed a page with no scores on
+       it. Started together they cost the slowest of the three, which fits inside the same cap with no change to the
+       deadline and no extra latency for anyone. The order of the VALUES is unchanged: the row is still what the
+       builder reads first, the resume still wins over nothing, and an unreadable preferences row still answers null. */
+    const prefsRead = preloaded
+      ? Promise.resolve({ data: preloaded.row, error: null as any })
+      : db.from("user_preferences")
         .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency")
         .eq("user_id", userId).maybeSingle();
-      if (error) return null;
-      p = data;
-    }
+    const resumeRead = preloaded && "resumeProfile" in preloaded
+      ? Promise.resolve(preloaded.resumeProfile ?? null)
+      : (isOnboardingStep2EnabledServer(env) ? loadResumeProfileForRanking(db, userId) : Promise.resolve(null));
+    const skillsRead = preloaded
+      ? Promise.resolve(preferredSkillsFromRow(preloaded.row, env))
+      : loadPreferredSkills(db, userId, env);
+
+    const [prefsResult, resumeProfile, preferredSkills] = await Promise.all([prefsRead, resumeRead, skillsRead]);
+    if (prefsResult?.error) return null;
+    const p: any = prefsResult?.data;
     const locations = Array.isArray(p?.locations) ? p.locations : [];
     const countries = normalizeUserCountries(locations);
     const answers: OnboardingAnswers = {
@@ -75,11 +86,8 @@ export async function loadDisplayScoreAnswers(
       categories: Array.isArray(p?.categories) ? p.categories : [],
       minSalary: p?.min_salary == null ? null : Number(p.min_salary), salaryCurrency: p?.salary_currency || null,
       country: countries.names[0] || null, countryCode: countries.codes[0] || null,
-      resumeProfile: preloaded && "resumeProfile" in preloaded
-        ? (preloaded.resumeProfile ?? null)
-        : (isOnboardingStep2EnabledServer(env) ? await loadResumeProfileForRanking(db, userId) : null),
+      resumeProfile: resumeProfile ?? null,
     };
-    const preferredSkills = preloaded ? preferredSkillsFromRow(p, env) : await loadPreferredSkills(db, userId, env);
     if (preferredSkills.length) answers.preferredSkills = preferredSkills;
     return hasOnboardingAnswers(answers) || hasResumeSignals(answers.resumeProfile) ? answers : null;
   } catch { return null; }
