@@ -166,3 +166,14 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   return relaxations.map((r) => byRelaxation.get(r) ?? r);
 }
 
+/**
+ * How many rungs one request may walk when the strict page comes up short.
+ *
+ * The ladder is six rungs (date, job type, seniority, place, category, country) and each rung is one bounded PostgREST
+ * round trip inside the search route's LADDER_BUDGET_MS. Three is where the measured short page fills: the rungBudget
+ * fixture sits at 17 of 25 rows after one rung, and the second, broader rung fills it. A request that needs a fourth
+ * has already walked past the reader's own filters twice, and the honest answer there is the relaxed labelling plus the
+ * tail. It lives here rather than in the route because a route.ts may only export its handlers and its config, and a
+ * stray export fails the Next route-type check ("does not match the required types of a Next.js Route").
+ */
+export const MAX_RUNGS_PER_PAGE = 3;

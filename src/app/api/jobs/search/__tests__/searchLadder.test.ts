@@ -7,6 +7,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
+import { MAX_RUNGS_PER_PAGE } from "@/lib/jobs/relaxationLadder";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -114,9 +115,8 @@ beforeEach(() => {
 
 const ids = (body: any) => (body.jobs || []).map((j: any) => j.id);
 
-// Owner, 14 Dec, wired 16 Dec: ONE rung per batch. The page after the strict rows carries the rows of a single rung,
-// and the next rung reaches the next page through the cursor. These walks are the reader's list seen whole: what used
-// to be one page of three mixed rungs is now three pages of one rung each, in ladder order.
+// The walk fills the page from the rungs in ladder order (main, 20 Dec 2026), up to MAX_RUNGS_PER_PAGE of them. These
+// walks are the reader's list seen whole: a page carries the strict rows and then the rows of the rungs it walked.
 const walk = async (qs: string, max = 8) => {
   const pages: any[] = [];
   let cursor: string | null = null;
@@ -128,32 +128,28 @@ const walk = async (qs: string, max = 8) => {
   }
   return pages;
 };
-// One rung per page: every row on a page stands on the same set of relaxations, or on none at all (a strict row).
+// How many distinct relaxation sets share one page. Since the walk fills a page across rungs (main, 20 Dec 2026) this
+// is bounded by MAX_RUNGS_PER_PAGE rather than by 1: a page may carry the strict rows and up to that many rungs' rows.
 const distinctRungsOnPage = (b: any) =>
   new Set((b.jobs as any[]).map((j: any) => (j.tierProvenance?.relaxations ?? []).join("+")).filter(Boolean)).size;
 const dedup = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) === i);
 
 describe("the category holds until everything softer has opened", () => {
-  it("category + job type + country: job type opens, then the category, then the country, one rung per page", async () => {
-    // Owner, 15 Dec wired the category rung on this route; owner, 14 Dec decided that no page may carry two rungs.
-    // So the same four rows arrive as three batches: the strict row with the job-type rung's row, then the category's,
-    // then the country's. The row that used to sit third on page one now has a page of its own, which is the only way a
-    // reader can see that it is a different kind of match - `tierProvenance` is data, and the reader never sees it.
+  it("category + job type + country: the walk fills one page in ladder order, not three batches", async () => {
+    // Owner, 15 Dec wired the category rung on this route. Main, 20 Dec 2026: a short page is an end-of-list, so the
+    // walk descends the rungs until the page is full or the rungs are exhausted - the four rows that used to arrive as
+    // three batches now arrive together, in the ladder's own order, and the response names every rung it used.
     const qs = "category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest";
     const first = await get(qs);
-    expect(first.headers.get("x-cm-relaxed")).toBe("job_type");
+    expect(first.headers.get("x-cm-relaxed")).toBe("job_type,category,other_countries");
     const firstBody = await first.json();
-    expect(ids(firstBody)).toEqual([STRICT.id, PART_TIME.id]);
-    expect(firstBody.hasNextPage).toBe(true);
-    const pages = [firstBody, ...(await walk(qs)).slice(1)];
-    // No page carries two rungs: every row on it stands on the same relaxation (or on none, for the strict row).
-    expect(pages.every((b) => distinctRungsOnPage(b) <= 1)).toBe(true);
-    // The batches arrive in ladder order, one rung at a time, and the last one is the tail - past every rung, naming
-    // every filter that gave way.
-    expect(pages.map((b) => b.relaxed.rungs)).toEqual([
-      ["job_type"], ["category"], ["other_countries"], ["job_type", "category", "other_countries"],
-    ]);
-    // Nothing is served twice in the reader's list: the second batch cannot repeat the strict row the first one showed.
+    expect(ids(firstBody)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
+    // One rung after another, each row standing on its own rung: the page is labelled with all three.
+    expect((firstBody.jobs as any[]).map((j: any) => j.tierProvenance?.tier ?? 0)).toEqual([0, 1, 2, 3]);
+    expect(firstBody.relaxed.rungs).toEqual(["job_type", "category", "other_countries"]);
+    expect(distinctRungsOnPage(firstBody)).toBe(3);
+    const pages = await walk(qs);
+    // Nothing is served twice in the reader's list.
     expect(dedup(pages.flatMap((b) => ids(b)))).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
     // This fixture saves no answers, so no row here carries a number - measured, not assumed: all four rows are
     // unscored, the strict ones included. The relaxed-row rule is pinned where answers exist: searchTail.test.ts.
@@ -170,16 +166,19 @@ describe("the category holds until everything softer has opened", () => {
 });
 
 describe("the category rung's position (owner, 15 Dec)", () => {
-  it("opens only after place, and before country, one rung per page", async () => {
-    // A page that needs all three: one strict row, then a place row, a category row and a country row. One rung per
-    // batch means three pages, in the order the rungs give way - which is the ladder's own order.
+  it("opens only after place, and before country, on the page the walk fills", async () => {
+    // A page that needs all three: one strict row, then a place row, a category row and a country row. The walk
+    // descends in the order the rungs give way, so the page carries them in the ladder's own order.
     const PUNE = mk("00000000-0000-4000-8000-000000000006", { location: "Pune, India", title: "Backend Engineer II" });
     state.tables.jobs = [STRICT, PUNE, SALES, WORLDWIDE];
     state.tables.jobs_public = state.tables.jobs;
     const pages = await walk("category=engineering&location=Bengaluru&country_code=IN&page=1&pageSize=10&sortBy=newest");
-    expect(pages.every((b) => distinctRungsOnPage(b) <= 1)).toBe(true);
-    expect(pages.slice(0, 3).map((b) => b.relaxed.rungs)).toEqual([["place"], ["category"], ["other_countries"]]);
-    // And no row is served twice: the batches partition the rows.
+    expect(ids(pages[0])).toEqual([STRICT.id, PUNE.id, SALES.id, WORLDWIDE.id]);
+    expect(pages[0].relaxed.rungs).toEqual(["place", "category", "other_countries"]);
+    // The page carries exactly the rungs it walked, and never more than the cap allows.
+    expect(distinctRungsOnPage(pages[0])).toBe(3);
+    expect(distinctRungsOnPage(pages[0])).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
+    // And no row is served twice: the walk partitions the rows.
     expect(dedup(pages.flatMap((b) => ids(b)))).toEqual([STRICT.id, PUNE.id, SALES.id, WORLDWIDE.id]);
   });
 
@@ -187,11 +186,11 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     // Job type and category both set: the job-type rung must give way first, and the category row may only follow it -
     // now on the page after, not on the same one.
     const pages = await walk("category=engineering&jobType=full-time&page=1&pageSize=10&sortBy=newest");
-    expect(pages.every((b) => distinctRungsOnPage(b) <= 1)).toBe(true);
-    // The job-type batch comes before the category one, and never on the same page.
+    // The job-type rung gives way first, and the category rung follows it on the same page - in that order, which is
+    // the order the ladder declares.
     const rungOrder = pages.map((b) => b.relaxed?.rungs?.join("+") ?? "").filter(Boolean);
-    expect(rungOrder[0]).toBe("job_type");
-    expect(rungOrder[1]).toBe("category");
+    expect(rungOrder[0]).toBe("job_type+category");
+    expect(distinctRungsOnPage(pages[0])).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
     // And the work model is still not a rung: nothing here names it.
     expect(pages.every((b) => !b.relaxed.rungs.includes("work_model"))).toBe(true);
   });
@@ -351,17 +350,17 @@ describe("the list continues instead of ending", () => {
     expect(decodeCursor(body.nextCursor)?.rung).toBe(1);
   });
 
-  it("a page that stopped on a rung with a few rows left is SHORT and still promises the next", async () => {
-    // Owner, 16 Dec, via main: stopping at the first rung that serves a row means a page can come back shorter than
-    // pageSize. That is the shape of one rung per batch, not the end of the list, so the promise is made anyway and the
-    // client reads the flag and the cursor rather than the page's length (page.tsx:2278 proves the end from
-    // `!nextCursor && !hasNextPage`; service.ts:949 only falls back to `rows.length >= pageSize` when the field is
-    // absent). A short page read as "no more jobs" is the same failure as the 106-card stop.
+  it("a page short because the rungs ran out still promises the next", async () => {
+    // The walk fills what it can. When it runs out of rungs the page can still come back shorter than pageSize, and
+    // that is not the end of the list: the client reads the flag and the cursor rather than the page's length
+    // (page.tsx:2278 proves the end from `!nextCursor && !hasNextPage`; service.ts:949 only falls back to
+    // `rows.length >= pageSize` when the field is absent). A short page read as "no more jobs" is the 106-card stop.
     const body = await (await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest")).json();
-    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id]);
+    expect(ids(body)).toEqual([STRICT.id, PART_TIME.id, SALES.id, WORLDWIDE.id]);
     expect(body.jobs.length).toBeLessThan(10);
     expect(body.hasNextPage).toBe(true);
-    expect(decodeCursor(body.nextCursor)?.rung).toBe(1);
+    // The cursor continues in the last row's rung, so the walk is not restarted from the top.
+    expect(decodeCursor(body.nextCursor)?.rung).toBe(3);
   });
 
   it("a rung page never re-serves a row the strict page already showed", async () => {
@@ -386,13 +385,13 @@ describe("the list continues instead of ending", () => {
     expect(seen.size).toBe(3);
   });
 
-  it("a page a rung served from is never topped up from the tail", async () => {
-    // SALES and DESIGN are only reachable through a broader batch. On the page that served the job-type rung they must
-    // not appear, and the cursor must stay in that rung: a tail row would both mix a second batch onto the page and
-    // overwrite the cursor with the tail's tier, which skips every rung still ahead.
+  it("a page the walk served from is never topped up from the tail", async () => {
+    // The tail fills a page only when no rung served a row on it. A page the walk served from keeps its rows and its
+    // cursor: a tail row would both mix a wider batch onto the page and overwrite the cursor with the tail's tier,
+    // which skips every rung still ahead.
     const body = await (await get("category=engineering&jobType=full-time&country_code=IN&page=1&pageSize=10&sortBy=newest")).json();
-    expect(ids(body)).not.toContain(SALES.id);
-    expect(body.jobs.every((j: any) => (j.tierProvenance?.tier ?? 0) <= 1)).toBe(true);
+    expect(body.jobs.every((j: any) => (j.tierProvenance?.tier ?? 0) <= MAX_RUNGS_PER_PAGE)).toBe(true);
+    expect(body.relaxed.rungs).toEqual(["job_type", "category", "other_countries"]);
   });
 
   it("a cursor written before the ladder existed decodes as rung 0 and the page still answers", async () => {
@@ -406,5 +405,27 @@ describe("the list continues instead of ending", () => {
     const body = await res.json();
     expect(Array.isArray(body.jobs)).toBe(true);
     expect(body.degraded).toBeUndefined();
+  });
+});
+
+describe("the walk is bounded (main, 20 Dec 2026)", () => {
+  it("stops at MAX_RUNGS_PER_PAGE, and the short page carries the relaxed labelling", async () => {
+    // Four rungs are planned here (job type, place, category, country) and each answers one row. The walk may take
+    // three, so the page comes back short - and short with its labelling, never as a plain list: the response names
+    // the three rungs that put rows on it, and the country row the fourth rung would have served is not on it.
+    const OLD = mk("00000000-0000-4000-8000-000000000007", {
+      posted_at: new Date(NOW - 4 * 86_400_000).toISOString(), title: "Backend Engineer (four days old)",
+    });
+    const PUNE = mk("00000000-0000-4000-8000-000000000006", { location: "Pune, India", title: "Backend Engineer II" });
+    state.tables.jobs = [STRICT, OLD, PART_TIME, PUNE, SALES, WORLDWIDE];
+    state.tables.jobs_public = state.tables.jobs;
+    const body = await (await get("category=engineering&jobType=full-time&location=Bengaluru&country_code=IN&datePosted=1d&page=1&pageSize=10&sortBy=newest")).json();
+    // Three rungs walked, one row each, in ladder order; the country rung is still ahead and its row is not served.
+    expect(ids(body)).toEqual([STRICT.id, OLD.id, PART_TIME.id, PUNE.id, SALES.id]);
+    expect(ids(body)).not.toContain(WORLDWIDE.id);
+    expect(body.jobs.length).toBeLessThan(10);
+    expect(body.relaxed.rungs).toEqual(["job_type", "place", "category"]);
+    expect(distinctRungsOnPage(body)).toBe(MAX_RUNGS_PER_PAGE);
+    expect(body.hasNextPage).toBe(true);
   });
 });

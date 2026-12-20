@@ -49,7 +49,7 @@ import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
-import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -2020,12 +2020,24 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         };
         const firstRungIndex = Math.max(0, startRung - 1);
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
-        // Owner, 14 Dec, wired here 16 Dec: ONE rung per batch. The walk steps past a rung that served nothing - stepping
-        // on from an empty rung mixes nothing - and STOPS at the first rung that served a row. The next rung reaches the
-        // next page through the cursor. Filling the page from a second rung is what put two relaxations on one page with
-        // nothing a reader could see to tell them apart: `tierProvenance` is data, and the reader never sees the payload.
+        // The page is filled by walking the rungs in order (main, 20 Dec 2026: "Fill the page. A short page is an
+        // end-of-list, and end-of-list is the thing he rejected outright"). This replaces the one-rung-per-batch rule
+        // of 14-16 Dec, and it is worth naming what that rule was protecting: a page can now carry two relaxations,
+        // and `tierProvenance` is data the reader does not see per row. What the reader does see is the response-level
+        // relaxed labelling (`relaxed`, x-cm-relaxed), which names every rung this page used, so a mixed page is still
+        // labelled rather than passing as a plain match list.
+        // The per-rung ask stays at need + 1: a rung answering 7 of 16 is narrow, not stingy, and the next rung is
+        // broader. The walk is bounded by MAX_RUNGS_PER_PAGE so latency stays bounded, and by LADDER_BUDGET_MS below.
+        let rungsWalked = 0;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) break;
+          if (rungsWalked >= MAX_RUNGS_PER_PAGE) {
+            // Stopped at the cap with the page still short. The cursor below carries the walk on, and the rows already
+            // added carry the relaxed labelling, so the page never passes as a plain full-looking list.
+            log.warn("search rung walk capped", { rungsWalked, rows: rows.length, pageSize });
+            break;
+          }
+          rungsWalked++;
           const rung = rungs[i];
           // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
           const rungAnchor = i === firstRungIndex && cursor ? cursor : null;
@@ -2056,8 +2068,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               tierProvenance.set(String(r.id), { tier: i + 1, relaxations: [RUNG_RELAXATION[rung]] });
               ladderAdded++;
             }
-            // This page's rung, and no other: the loop ends here whether or not the page is full.
-            break;
+            // On to the next rung: one that answered short is narrow, not stingy, and the next one is broader. The
+            // loop's own conditions end the walk when the page is full, the rungs run out, or the cap is reached.
+            continue;
           } finally {
             filterBar = strictFilterBar;
           }
