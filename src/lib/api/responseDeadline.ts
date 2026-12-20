@@ -90,10 +90,20 @@ export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
  * they did when each carried its own expression: the body spread `partialReason` twice (the later, deadline, spread won)
  * while the header's ternary put budget first, so a read that both cut and timed out said "deadline" in the body and
  * "budget" in the header. Deadline wins here because it is the outer bound and because it is what the body already did.
+ *
+ * `ladder` is the third reason (20 Dec): the scan finished inside its budget with a short page, and the widening that
+ * fills a short page - a rung, or the tail - was dropped because there was no time left to run it. The page is the same
+ * shape as the other two cuts (real rows, more behind them, no claim to be the end of the list) and it was the one cut
+ * that said nothing at all: measured live on 7ee39c80, a page-3 read answered 200 in 4.3s with 22 rows,
+ * `hasNextPage: false` and `nextCursor: null`, with no `partial` in the body and no `x-cm-partial` header, and the next
+ * identical read returned 25 rows with `x-cm-relaxed: place`. It ranks below both time bounds because it is what is
+ * left once the scan itself finished: where the budget cut and the ladder drop are both set, the scan ran out of budget,
+ * and that is the fact worth naming.
  */
-export function cutReasonFor(budgetCut: boolean, deadlineCut: boolean): "budget" | "deadline" | null {
+export function cutReasonFor(budgetCut: boolean, deadlineCut: boolean, ladderCut = false): "budget" | "deadline" | "ladder" | null {
   if (deadlineCut) return "deadline";
   if (budgetCut) return "budget";
+  if (ladderCut) return "ladder";
   return null;
 }
 
