@@ -437,3 +437,19 @@ describe("All Filters drawer (desktop, four sections)", () => {
     expect(onClose.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe("the drawer's salary chip prints the request's currency (row 196, surface four)", () => {
+  // The drawer formats the floor itself, so it can drift from the chip and the Active row without either test noticing.
+  // A render with an INR floor and the drawer's own currency prop is the only thing that would catch that.
+  it("prints a rupee floor as the helper reads it, not as a dollar", () => {
+    open({ salaryMin: "1200000" }, vi.fn(), vi.fn(), { salaryCurrency: "INR" });
+    expect(screen.getAllByText(/Min Salary|₹12L\+/).some((n) => (n.textContent || "").includes("₹12L+"))).toBe(true);
+  });
+
+  it("does not format the floor itself anywhere in the drawer", async () => {
+    const fs = await import("node:fs");
+    const src = fs.readFileSync("src/components/jobs/AllFiltersDrawer.tsx", "utf8");
+    expect(src).not.toMatch(/\$\$\{Number\(/);
+    expect(src).toMatch(/salaryFloorLabel\(/);
+  });
+});
