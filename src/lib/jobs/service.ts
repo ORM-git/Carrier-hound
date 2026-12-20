@@ -2046,6 +2046,11 @@ export function openRowsRequestParams(input: {
     pageSize: String(OPEN_ROWS_PER_CATEGORY * 2),
   });
   if (input.category && input.category !== "all") params.set("category", input.category);
+  // Jobright job function. Sent only when set, so a request without them is the request that shipped before.
+  const jf = input as unknown as { jobFunctionCategory?: string; jobFunctionSection?: string; jobFunctionPill?: string };
+  if (jf.jobFunctionCategory) params.set("jobFunctionCategory", jf.jobFunctionCategory);
+  if (jf.jobFunctionSection) params.set("jobFunctionSection", jf.jobFunctionSection);
+  if (jf.jobFunctionPill) params.set("jobFunctionPill", jf.jobFunctionPill);
   if (input.remoteOnly) params.set("remoteOnly", "true");
   if (input.location && input.location !== "all") params.set("location", input.location);
   if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);
