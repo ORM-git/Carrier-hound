@@ -906,21 +906,27 @@ function JobsPageInner() {
   const lastSearchEventRef = useRef<string | null>(null);
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (!query || totalCount === null) return;
+    // Wait for the answer: `totalCount` used to be the gate, but it starts at 0 and stays 0 when the server's total is
+    // an estimate, so every event fired before (or without) a response and reported zero results for searches that
+    // plainly had rows (measured in PostHog, 18-20 Dec: 15 events, all result_count 0).
+    if (!query || loadingJobs) return;
     const surface = (demoPathname ?? "").startsWith("/demo") ? "demo" : "jobs";
     const fired = `${query}\u0000${sortBy}\u0000${surface}`;
     if (lastSearchEventRef.current === fired) return;
     lastSearchEventRef.current = fired;
+    // The rows this search actually got. A degraded answer with no rows is a failed read, not an empty result: the
+    // count is unknown there, and an unknown count is left out rather than sent as zero, which a funnel would average.
+    const rowsReturned = liveJobs.length;
+    const countKnown = !(isDegraded && rowsReturned === 0);
     phCapture("search_performed", {
       query,
       query_length: query.length,
-      result_count: totalCount,
-      has_results: totalCount > 0,
+      ...(countKnown ? { result_count: rowsReturned, has_results: rowsReturned > 0 } : {}),
       surface,
       sort: sortBy,
-      $insert_id: `search:${user?.id ?? "anon"}:${query}:${totalCount}`,
+      $insert_id: `search:${user?.id ?? "anon"}:${query}:${countKnown ? rowsReturned : "unknown"}`,
     });
-  }, [debouncedSearch, totalCount, sortBy, demoPathname, user?.id]);
+  }, [debouncedSearch, loadingJobs, liveJobs, sortBy, demoPathname, user?.id]);
   const demoFirstCommitRef = useRef(true);
   useEffect(() => {
     const { demo: onDemoRoute, entry } = resolveDemoArrival({
