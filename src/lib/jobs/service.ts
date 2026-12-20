@@ -394,6 +394,13 @@ export function getJobAgeInHours(dateStr?: string): number | null {
  * - When no applicant-count data exists: posted under 6 hours old.
  */
 export function isEarlyApplicant(job: {
+  /**
+   * CM arrival (jobs.first_seen_at), the same clock the card's own age label reads. Row 10: the pill was measuring the
+   * employer's posting date, which the greenhouse adapter re-writes on every re-crawl (scripts/adapters/greenhouse.ts),
+   * so a card could read "Posted 15 days ago" and "Early applicant" at once - measured live as 43 of 75 cards, some on
+   * postings the same card called 15 and 23 days old. Arrival is the clock that cannot be re-dated.
+   */
+  firstSeenAt?: string | null;
   postedAt?: string;
   date?: string;
   applicantCount?: number | null;
@@ -404,7 +411,10 @@ export function isEarlyApplicant(job: {
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  const dateStr = job.postedAt || job.date;
+  // Arrival first, the card's own clock; posted_at only for a caller that has no arrival time (a fixture, a preview
+  // row). Owner decision 9 Dec, the same rule the age label already follows: the card never dates a job by the
+  // employer's posting time.
+  const dateStr = job.firstSeenAt || job.postedAt || job.date;
   const ageHours = getJobAgeInHours(dateStr);
   if (ageHours === null || ageHours < 0) return false;
 

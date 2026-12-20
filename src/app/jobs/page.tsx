@@ -5004,7 +5004,10 @@ function JobsPageInner() {
                         const postDemoScore = postDemo === "tour" && typeof job.matchScore === "number" ? job.matchScore : null;
                         const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
                         const matchScore = demoScore ?? postDemoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
+                        // The pill reads the same clock as the label beside it (first_seen_at). It used to gate on
+                        // posted_at as well, so a re-dated row carried the label's arrival age and a posting-time badge
+                        // at once (row 10). isEarlyApplicant bounds the age itself.
+                        const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
                         const formattedJobType = formatJobType(job.type);
