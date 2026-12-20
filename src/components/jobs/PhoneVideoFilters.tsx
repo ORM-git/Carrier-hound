@@ -587,15 +587,22 @@ export default function PhoneVideoFilters({
                                 ? "Matches company names containing this text."
                                 : "Matches the city or area text on the job listing."}
                             </p>
+                            {/* Row 90: choosing a city wrote the draft at once, and then the only forward-labelled
+                                control went disabled (it read the query, which choosing clears) while the way back
+                                was the header X labelled "Back to filters" - a cancel that was really the confirm.
+                                The button now confirms what is actually chosen (the typed text, else the value
+                                already on the field) and returns to the filters with it applied; the X stays a
+                                back and cancels nothing, because the draft is only read by UPDATE. */}
                             <button
                               type="button"
-                              disabled={!query.trim()}
+                              disabled={!query.trim() && !(draft[picker] || "").trim()}
                               onClick={() => {
-                                set(picker, query.trim());
+                                if (query.trim()) set(picker, query.trim());
                                 setQuery("");
+                                closePicker();
                               }}
                             >
-                              Use {query.trim() || "selection"}
+                              Use {query.trim() || (draft[picker] || "").trim() || "selection"}
                             </button>
                           </div>
                         )}
