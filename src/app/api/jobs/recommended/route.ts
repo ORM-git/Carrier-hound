@@ -2994,7 +2994,7 @@ async function getHandler(
         // Rows the reader asked for, appended after the page like the tail's rows: re-sorting them into tier 0 would
         // let a score move a row across a page boundary, and a row served twice is worse than a row served in recency
         // order. Nothing on these rows is marked, because nothing about them relaxed.
-        paginatedJobs = [...paginatedJobs, ...strictContinuationRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, strictContinuationRows)];
         totalCount = Math.max(totalCount, from + paginatedJobs.length + (strictContinuationHasNext ? 1 : 0));
       }
       if (tailActive) {
@@ -3004,7 +3004,7 @@ async function getHandler(
         tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
           roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
         });
-        paginatedJobs = [...paginatedJobs, ...tailPageRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)];
       }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
@@ -3269,6 +3269,31 @@ async function getHandler(
           : null,
       };
     };
+
+    /**
+     * Rows appended after the page, minus the ones the page already holds.
+     *
+     * Live, 20 Dec 2026, degraded read: cards 1 and 2 were the same posting on every visible field - title, employer,
+     * place, score, age, salary, seniority. The continuation and tail appends below were written knowing "a row served
+     * twice is worse than a row served in recency order", but nothing checked: a row that the page's own read already
+     * held came back in the continuation set and was appended a second time. On the ranked path the two copies usually
+     * differ (one open, one masked, different scores) or fold into one card; on a degraded page every row is masked and
+     * identical, so the pair renders as two identical cards at the top.
+     *
+     * Identity is the id, and nothing else: two genuinely different postings that happen to share a title are not this
+     * function's business - the client fold decides those, and it deliberately keeps masked rows apart.
+     */
+    function notAlreadyOnPage(page: any[], appended: any[]): any[] {
+      const seen = new Set(page.map((row) => String(row?.id ?? "")));
+      const out: any[] = [];
+      for (const row of appended) {
+        const id = String(row?.id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push(row);
+      }
+      return out;
+    }
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
