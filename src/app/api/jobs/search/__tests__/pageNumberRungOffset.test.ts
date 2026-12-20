@@ -98,6 +98,11 @@ const RUNG_ROWS = Array.from({ length: 40 }, (_, i) => mk(rid(i), {
   category: "sales", title: "Account Executive", posted_at: new Date(NOW - (100 + i) * 60_000).toISOString(),
 }));
 const STRICT_IDS = STRICT_ROWS.map((r) => r.id);
+// A second rung's worth of rows: the reader's own category, another country. They are served only once the country is
+// cleared, and they are what a page-number walk used to restart at their own top.
+const FOREIGN_ROWS = Array.from({ length: 30 }, (_, i) => mk(rid(500 + i), {
+  country_code: "US", location: "Austin, TX", posted_at: new Date(NOW - (200 + i) * 60_000).toISOString(),
+}));
 
 let search: (r: Request) => Promise<Response>;
 const get = (qs: string) => search(new Request(`http://localhost/api/jobs/search?${qs}`, { headers: { Authorization: "Bearer tok-in" } }));
@@ -150,13 +155,47 @@ describe("a page-number request past the strict set (row 273)", () => {
     expect(page3.relaxed?.rungs).toEqual(["category"]);
   });
 
-  it("a page past the relaxed set ends, and does not claim a refusal", async () => {
+  it("a page past the relaxed set ends, and says a page number cannot continue past it", async () => {
     const page4: any = await (await get(`${QS}&page=4`)).json();
-    // 80 rows in, with 30 strict and 40 relaxed rows behind us: nothing is left to serve, and the page says so rather
-    // than handing back a window an earlier page already had.
+    // Nothing is left to serve on this page. A rung is still planned below the one it could locate (clearing the
+    // country returns rows again), so the page number cannot say where page 4 starts - and the page ends and says so
+    // rather than handing back a window an earlier page already had. The empty body and hasNextPage false are the part
+    // a reader feels; pagePastStrict is the name of the boundary.
     expect(ids(page4)).toEqual([]);
     expect(page4.hasNextPage).toBe(false);
-    expect(page4.pagePastStrict).toBeUndefined();
+    expect(page4.pagePastStrict).toBe(true);
+  });
+
+  it("a page-number walk across two rungs never repeats a row", async () => {
+    // 30 strict rows, 40 on the category rung, 30 on the country rung, pageSize 25: page 3 cannot be filled from the
+    // rung it can locate, and a single offset into that rung cannot say where page 4 starts. Before this was refused,
+    // page 4 restarted the country rung at its own top and served rows page 3 had already given.
+    state.tables.jobs = [...STRICT_ROWS, ...RUNG_ROWS, ...FOREIGN_ROWS];
+    state.tables.jobs_public = state.tables.jobs;
+    const pages: any[] = [];
+    for (const n of [1, 2, 3, 4]) pages.push(await (await get(`${QS}&page=${n}`)).json());
+    const seen = new Set<string>();
+    for (const body of pages) {
+      for (const id of ids(body)) {
+        expect(seen.has(id), `row ${id} served twice`).toBe(false);
+        seen.add(id);
+      }
+    }
+    // And the walk says where it stopped instead of promising a page it cannot locate.
+    const page3 = pages[2];
+    expect(page3.hasNextPage).toBe(false);
+    expect(page3.pagePastStrict).toBe(true);
+  });
+
+  it("a page-number page whose anchor failed serves nothing, and the newest-sort tail does not fill it", async () => {
+    // The tail is the escape hatch: it reads newest-first from an anchor of its own, so on a page-number request whose
+    // position could not be located it would serve rows from the top of the feed - the repeat this path exists to stop.
+    state.countFails = true;
+    const page3: any = await (await get(`${QS}&page=3&sortBy=newest`)).json();
+    expect(ids(page3)).toEqual([]);
+    expect(page3.pagePastStrict).toBe(true);
+    expect(page3.hasNextPage).toBe(false);
+    expect(page3.nextCursor ?? null).toBe(null);
   });
 
   it("when the strict set cannot be located, the page ends rather than repeating a window", async () => {

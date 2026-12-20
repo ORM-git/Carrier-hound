@@ -2107,15 +2107,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           other_countries: { countryCode: "", location: "" },
         };
         const firstRungIndex = Math.max(0, startRung - 1);
+        // A page-number request locates its position from the strict set's last row and an offset into the FIRST rung
+        // below it. A second rung's position cannot be located that way - its offset would be relative to its own top,
+        // and the pages before this one may have consumed a different number of rows from every rung in between - so
+        // this walk serves one rung and, if the page is still short, ends and says so instead of restarting a rung at
+        // its top and repeating rows an earlier page already served.
+        const pageNumberWalk = pageNumberAnchor !== null || rungFrom > 0;
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
-        // The page is filled by walking the rungs in order (main, 20 Dec 2026: "Fill the page. A short page is an
-        // end-of-list, and end-of-list is the thing he rejected outright"). This replaces the one-rung-per-batch rule
-        // of 14-16 Dec, and it is worth naming what that rule was protecting: a page can now carry two relaxations,
-        // and `tierProvenance` is data the reader does not see per row. What the reader does see is the response-level
-        // relaxed labelling (`relaxed`, x-cm-relaxed), which names every rung this page used, so a mixed page is still
-        // labelled rather than passing as a plain match list.
-        // The per-rung ask stays at need + 1: a rung answering 7 of 16 is narrow, not stingy, and the next rung is
-        // broader. The walk is bounded by MAX_RUNGS_PER_PAGE so latency stays bounded, and by LADDER_BUDGET_MS below.
         let rungsWalked = 0;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) break;
@@ -2153,7 +2151,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
               : fresh;
             // Dry below this anchor: nothing was served, so stepping on does not mix two rungs on the page.
-            if (usable.length === 0) continue;
+            if (usable.length === 0) {
+              if (pageNumberWalk && i < rungs.length - 1) {
+                // A rung below this one is still planned, and a page number cannot say where inside it this page
+                // starts; end the page rather than restart that rung at its top and repeat rows an earlier page
+                // already served.
+                pageNumberRefused = true;
+                break;
+              }
+              continue;
+            }
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
@@ -2162,6 +2169,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             }
             // On to the next rung: one that answered short is narrow, not stingy, and the next one is broader. The
             // loop's own conditions end the walk when the page is full, the rungs run out, or the cap is reached.
+            // A page-number walk stops here: the rung it just read is the only one it can locate a position in.
+            if (pageNumberWalk && rows.length < pageSize && i < rungs.length - 1) {
+              pageNumberRefused = true;
+              break;
+            }
             continue;
           } finally {
             filterBar = strictFilterBar;
@@ -2206,7 +2218,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A page a rung served from is never topped up from the tail: that would put a second, broader batch on the same
     // page, and it would overwrite the cursor with the tail's tier, so the rungs still ahead would be skipped entirely.
     // The tail fills a page only when no rung served a row on it - the state where the ladder has nothing left to say.
-    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize && ladderAdded === 0) {
+    if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize && ladderAdded === 0
+      // A page-number request whose position could not be located is finished: the tail would read from the top of the
+      // feed with no anchor, which is the repeat this whole path exists to stop.
+      && !pageNumberRefused) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
       const tailNeed = pageSize - rows.length;
       // The date window is NOT cleared here (main, 20 Dec 2026). It stopped being a rung for the same reason: a row
@@ -2660,8 +2675,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // A page-number request past the strict set whose size could not be established: the ladder stood down rather
       // than serving the same window again, so the page ends here and says why it cannot continue by page number.
       ...(pageNumberRefused ? { pagePastStrict: true } : {}),
-      nextCursor,
-      hasNextPage,
+      // The refusal is the end of this walk, not a note beside a page that carries on: no cursor and no next page,
+      // because the next position cannot be located from a page number.
+      ...(pageNumberRefused ? { nextCursor: null, hasNextPage: false } : { nextCursor, hasNextPage }),
       hasMore: hasNextPage,
       page,
       pageSize,
