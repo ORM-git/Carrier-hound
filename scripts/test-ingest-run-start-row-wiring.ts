@@ -19,6 +19,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isInFlightRun, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
 import { runCoverageRecord, runRecordSummary } from "./ingest";
+import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
@@ -27,6 +28,7 @@ const ingest = read("ingest.ts");
 const workflow = read("../.github/workflows/ingest.yml");
 const health = read("../src/lib/observability/sourceHealth.ts");
 const sourceHealthGate = read("check-source-health.ts");
+const runsWindow = read("../src/lib/observability/sourceHealthRuns.ts");
 const radar = read("../src/lib/jobs/radarAggregate.ts");
 const adminOps = read("../src/lib/admin/adminOps.ts");
 
@@ -56,9 +58,17 @@ check(
 );
 
 // Every reader that judges whether a run happened keys on completion, not on the row existing.
+// The gate's window read moved to sourceHealthRuns.ts (21 Dec), so this asserts the wiring where it lives now: the
+// caller imports and uses the helper, and the cutoff is checked against the helper itself rather than by grepping a
+// file the query has left. A wiring guard that stops asserting the wiring would be worse than one that breaks loudly.
 check(
-  "the source-health gate filters on finished_at",
-  /\.gte\("finished_at", since\)/.test(sourceHealthGate)
+  "the source-health gate reads its runs through the window helper",
+  /import \{ fetchIngestRunsInWindow \} from "\.\.\/src\/lib\/observability\/sourceHealthRuns";/.test(sourceHealthGate) &&
+    /const data = await fetchIngestRunsInWindow\(client, since\);/.test(sourceHealthGate)
+);
+check(
+  "and the helper cuts the window on finished_at, not on the row existing",
+  /\.gte\("finished_at", sinceIso\)/.test(runsWindow)
 );
 check("the radar takes the newest completed row", /nullsFirst: false/.test(radar));
 check(
@@ -194,4 +204,44 @@ check(
   !/selfHealOn|boardRecordsOut/.test(ingest.slice(ingest.indexOf("export function runCoverageRecord"), ingest.indexOf("export function runRecordSummary")))
 );
 
-console.log(`\n${checks} checks passed.`);
+// Behaviour, not text: the helper asks the database for the window it was handed, and returns what it read.
+async function windowHelperChecks() {
+
+  const asked: { column: string | null; value: string | null } = { column: null, value: null };
+  const page = [
+    { finished_at: "2026-12-20T10:00:00.000Z", status: "success", per_source_counts: {} },
+    { finished_at: "2026-12-20T09:00:00.000Z", status: "success", per_source_counts: {} },
+  ];
+  const fake = {
+    from: () => {
+      const q: any = {
+        select: () => q,
+        gte: (column: string, value: string) => {
+          asked.column = column;
+          asked.value = value;
+          return q;
+        },
+        lt: () => q,
+        order: () => q,
+        limit: () => q,
+        then: (resolve: any, reject: any) => Promise.resolve({ data: page, error: null }).then(resolve, reject),
+      };
+      return q;
+    },
+  };
+  const fetched = await fetchIngestRunsInWindow(fake as any, "2026-12-19T00:00:00.000Z");
+  check(
+    "the window helper asks for finished_at at or after the window start",
+    asked.column === "finished_at" && asked.value === "2026-12-19T00:00:00.000Z"
+  );
+  check("and returns the rows it read", fetched.length === 2);
+
+}
+
+windowHelperChecks().then(
+  () => console.log(`\n${checks} checks passed.`),
+  (err) => {
+    console.error(err);
+    process.exit(1);
+  }
+);
