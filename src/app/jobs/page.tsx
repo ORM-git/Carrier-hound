@@ -4912,7 +4912,13 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
-                      {(noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
+                      {/* The notice describes the feed's answer, so it belongs where that answer is what the reader
+                          is looking at. Live, 20 Dec 2026: with the Saved tab open it read "This list shows the newest
+                          jobs rather than your ranked matches" over the reader's own saved jobs - a false sentence
+                          about a list that is neither ranked nor the newest rows - and its Try again refetched the
+                          feed rather than the saved list. The saved, liked and applied tabs are built from the
+                          reader's tracker records, not from this response. */}
+                      {activeTab === "recommended" && (noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
                            substitution; the error block above is for a degraded answer that carried no rows.
