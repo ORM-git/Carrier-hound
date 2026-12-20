@@ -152,21 +152,21 @@ describe("source-health reads the whole window", () => {
   });
 
   it("throws when a full page brings no new rows, rather than paging forever or stopping short", async () => {
-    const page = [
+    const page: (IngestRunSnapshot & { id: string })[] = [
       { id: "a", finished_at: hoursBefore(1), status: "success", per_source_counts: {} },
       { id: "b", finished_at: hoursBefore(2), status: "success", per_source_counts: {} },
-    ] as IngestRunSnapshot[];
+    ];
     await expect(fetchIngestRunsInWindow(stuckClient(page), SINCE, { pageSize: 2 })).rejects.toThrow(/no progress/);
   });
 
   it("keeps both rows when two runs share a finished_at across a page boundary", async () => {
     const shared = hoursBefore(30);
-    const runs = [
+    const runs: (IngestRunSnapshot & { id: string })[] = [
       { id: "a", finished_at: hoursBefore(1), status: "success", per_source_counts: {} },
       { id: "b", finished_at: shared, status: "success", per_source_counts: {} },
       { id: "c", finished_at: shared, status: "success", per_source_counts: {} },
       { id: "d", finished_at: hoursBefore(40), status: "success", per_source_counts: {} },
-    ] as IngestRunSnapshot[];
+    ];
 
     const fetched = await fetchIngestRunsInWindow(fakeClient(runs), SINCE, { pageSize: 2 });
     expect(fetched.map((r: any) => r.id).sort()).toEqual(["a", "b", "c", "d"]); // a strict `<` cursor loses b or c
