@@ -36,7 +36,6 @@ import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
-import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -232,28 +231,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
     remoteScope: undefined,
     remoteEligibility: undefined,
   };
-}
-
-function isPostedUnder24Hours(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const s = dateStr.trim().toLowerCase();
-  if (s === "today" || s === "just now" || s.includes("minute") || s.includes("sec")) {
-    return true;
-  }
-  const hourMatch = s.match(/^(\d+)\s*(?:h|hour|hours)(?:\s*ago)?$/);
-  if (hourMatch) {
-    const h = parseInt(hourMatch[1], 10);
-    return h >= 0 && h < 24;
-  }
-  const dayMatch = s.match(/^(\d+)\s*(?:d|day|days)(?:\s*ago)?$/);
-  if (dayMatch) {
-    const d = parseInt(dayMatch[1], 10);
-    return d < 1;
-  }
-  const timestamp = Date.parse(dateStr);
-  if (isNaN(timestamp)) return false;
-  const diffMs = Date.now() - timestamp;
-  return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
 }
 
 function getTagColorClass(text: string): string {
@@ -5004,10 +4981,12 @@ function JobsPageInner() {
                         const postDemoScore = postDemo === "tour" && typeof job.matchScore === "number" ? job.matchScore : null;
                         const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
                         const matchScore = demoScore ?? postDemoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
+                        // The pill reads the same clock as the label beside it (first_seen_at). It used to gate on
+                        // posted_at as well, so a re-dated row carried the label's arrival age and a posting-time badge
+                        // at once (row 10). isEarlyApplicant bounds the age itself.
+                        const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const formattedJobType = formatJobType(job.type);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
