@@ -89,11 +89,19 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
       data-testid="pricing-unconfirmed-order"
       className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800 space-y-3 break-words"
     >
-      <h2 className="font-bold">A payment from an earlier checkout is not confirmed</h2>
-      <p>Do not pay again while we check this one. Access is added only after a payment is confirmed.</p>
+      <h2 className="font-bold">A payment from an earlier checkout is still being checked</h2>
+      {/* Live, 20 Dec 2026: the line here was "Do not pay again while we check this one", printed directly above
+          three enabled Buy buttons. A page that tells a reader not to pay and then lets them pay is warning about
+          something it does not prevent, and the reader is left to guess which half is true. The 20 Dec call stands -
+          an old order is often dead and stranding a reader who wants to pay is worse than a refundable duplicate -
+          so the notice states the facts and leaves the choice, instead of issuing a command the page contradicts. */}
+      <p>
+        A checkout you started {formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a
+        payment is confirmed. Paying again now would charge you a second time - a duplicate is refundable, so the
+        choice is yours.
+      </p>
       <p className="text-xs break-all">
-        Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)} ·
-        started {formatStamp(newest.created_at)}
+        Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)}
       </p>
       {stale ? (
         <p>
