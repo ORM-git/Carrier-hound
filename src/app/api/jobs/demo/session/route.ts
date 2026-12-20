@@ -16,6 +16,7 @@ import {
 } from "@/lib/demo/demoWindow";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
+import { withResponseDeadline } from "@/lib/api/responseDeadline";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -38,6 +39,27 @@ const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
  * should ever meet the mint guard.
  */
 const DEMO_SESSION_RATE_LIMIT = { maxRequests: 60, windowSeconds: 3600 };
+
+/**
+ * How long the mint may wait on the rate-limit store, and how long the whole mint may take.
+ *
+ * Measured live on 20 Dec 2026: a guest load's `/api/jobs/demo/session` call hung for 25,555ms, the page showed "The
+ * demo could not load just now" with nothing on it, and pressing Try again answered in 747ms. Thirteen mints measured
+ * afterwards ran 0.80-1.41s. The call that hung is the shared rate-limit RPC, and nothing in front of it had a
+ * timeout - not this route, not the demo page, and supabase-js sets none of its own - so a stuck connection could run
+ * past every budget the app does set (the 15s statement timeout, the 20s radar fetch) and hold the funnel's first
+ * screen open until the platform killed it.
+ *
+ * 2000ms is the store's budget: the healthy mint is 0.85s, so a store that has not answered in two seconds is stuck
+ * rather than slow, and the mint carries on with the in-memory limiter `checkSharedRateLimit` already falls back to
+ * when the store fails fast. 3000ms is the whole request: above the store's budget and the healthy path, and short
+ * enough that the guest sees the page's own retry state ("The demo could not load just now. Try again in a moment.")
+ * rather than a spinner. Both decisions fail toward the demo, because the demo is the funnel's first screen and a
+ * rate-limit store outage is not a reason to withhold it - the guard this route carries is a cost guard, and the
+ * in-memory limiter still applies it.
+ */
+const DEMO_RATE_LIMIT_BUDGET_MS = 2000;
+const DEMO_MINT_DEADLINE_MS = 3000;
 
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };
@@ -284,7 +306,7 @@ async function pickTen(
  * 400 {error:"bad_category"} for input this route will not query with, 404 {error:"no_demo_jobs"} when the category
  * has nothing active behind it, 503 {error:"not_configured"} when the signing secret is missing.
  */
-export async function POST(request: Request) {
+async function mintSession(request: Request): Promise<Response> {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -318,18 +340,36 @@ export async function POST(request: Request) {
   }
 
   const clientIp = getClientIpFromRequest(request);
-  const limit = await checkSharedRateLimit(
-    `demo-session:ip:${clientIp}`,
-    DEMO_SESSION_RATE_LIMIT.maxRequests,
-    DEMO_SESSION_RATE_LIMIT.windowSeconds,
+  const localLimit = () =>
+    checkRateLimit(
+      clientIp,
+      searchRateLimitStore,
+      DEMO_SESSION_RATE_LIMIT.maxRequests,
+      DEMO_SESSION_RATE_LIMIT.windowSeconds * 1000
+    );
+  // A store that never answers is the one failure the route's own fallback cannot reach: `checkSharedRateLimit` waits
+  // on the RPC, so its in-memory branch only runs once that RPC settles. The budget makes it settle, and the expiry
+  // answer is the fallback's answer - the same limiter, applied locally - rather than an unconditional allow.
+  const sharedLimit = await withResponseDeadline<
+    Awaited<ReturnType<typeof checkSharedRateLimit>> | null
+  >(
     () =>
-      checkRateLimit(
-        clientIp,
-        searchRateLimitStore,
+      checkSharedRateLimit(
+        `demo-session:ip:${clientIp}`,
         DEMO_SESSION_RATE_LIMIT.maxRequests,
-        DEMO_SESSION_RATE_LIMIT.windowSeconds * 1000
-      )
+        DEMO_SESSION_RATE_LIMIT.windowSeconds,
+        localLimit
+      ),
+    DEMO_RATE_LIMIT_BUDGET_MS,
+    (elapsedMs) => {
+      log.warn("demo session: rate-limit store did not answer in budget; using the in-memory limiter", {
+        budgetMs: DEMO_RATE_LIMIT_BUDGET_MS,
+        elapsedMs,
+      });
+      return null;
+    }
   );
+  const limit = sharedLimit ?? (await localLimit());
   if (!limit.allowed) {
     log.info("demo session: mint rate limited", { retryAfter: limit.retryAfter });
     return NextResponse.json(
@@ -452,4 +492,29 @@ export async function POST(request: Request) {
     });
   }
   return json({ token, ids });
+}
+
+/**
+ * The mint, bounded.
+ *
+ * Everything in `mintSession` is an await on a network this route does not control: the shared rate limit, the
+ * reader's auth lookup, and the signed-in pool read. Any one of them can hang, and a hang is not a slow answer - the
+ * caller gets nothing at all. That is the state a guest saw on 20 Dec 2026: no error, no demo, 25.5 seconds of
+ * nothing. `withResponseDeadline` answers when the budget runs out instead of leaving the request unsettled.
+ *
+ * Expiry answers 503 with `retryable`, which the demo page already renders as its retry line rather than an empty
+ * tour, and the losing branch is left to finish detached (the helper's contract), so a late write is never lost.
+ */
+export async function POST(request: Request) {
+  return withResponseDeadline<Response>(
+    () => mintSession(request),
+    DEMO_MINT_DEADLINE_MS,
+    (elapsedMs) => {
+      log.error("demo session: mint deadline exceeded", {
+        budgetMs: DEMO_MINT_DEADLINE_MS,
+        elapsedMs,
+      });
+      return json({ error: "demo_slow", retryable: true }, 503);
+    }
+  );
 }
