@@ -4,6 +4,7 @@ import path from "path";
 import {
   EMPTY_RESUME_PROFILE,
   PROFILE_LIMITS,
+  cleanSkillItem,
   extractTimeline,
   hasProfileSignal,
   mergeAiProfile,
@@ -17,6 +18,7 @@ import {
   loadResumeProfileForRanking,
   parseOnboardingResume,
   saveResumeProfile,
+  storedFailureReason,
   summarizeOutcome,
   type ResumeParseOutcome,
 } from "../onboarding/resumeParse";
@@ -200,7 +202,7 @@ describe("parseOnboardingResume (extract + rules + existing AI operation)", () =
     expect(executeAi).not.toHaveBeenCalled();
   });
 
-  it("marks readable text with nothing usable as parse_error", async () => {
+  it("marks readable text with nothing usable as not_a_resume", async () => {
     const pdfText = "BT /F1 12 Tf (" + "lorem ipsum dolor sit amet ".repeat(4) + ") Tj ET";
     const pdf = new TextEncoder().encode(
       `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n` +
@@ -208,7 +210,48 @@ describe("parseOnboardingResume (extract + rules + existing AI operation)", () =
         `4 0 obj\n<< /Length ${pdfText.length} >>\nstream\n${pdfText}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`
     );
     const out = await parseOnboardingResume(pdf, "pdf", null, { now: NOW });
-    expect(out).toMatchObject({ status: "failed", failureReason: "parse_error" });
+    // Read perfectly and full of nothing: an application form or a cover letter. It is not a parse error, and telling
+    // the reader it was one gave them nothing to do (measured 19 Dec 2026).
+    expect(out).toMatchObject({ status: "failed", failureReason: "not_a_resume" });
+  });
+
+  /**
+   * A PDF whose text came out one glyph per line, which is the shape a font or encoding problem leaves behind. Each
+   * character is its own Tj followed by a Td with a y move, so the extractor starts a new line per glyph; a space is
+   * emitted as its own glyph, which is the only trace a word break leaves in that stream.
+   */
+  const glyphPerLinePdf = (text: string): Uint8Array => {
+    const ops: string[] = ["BT", "/F1 12 Tf", "72 760 Td"];
+    for (const ch of text) {
+      const escaped = ch.replace(/[()\\]/g, (m) => `\\${m}`);
+      ops.push(`(${escaped}) Tj`, "0 -12 Td");
+    }
+    ops.push("ET");
+    const pdfText = ops.join("\n");
+    // Latin-1, one byte per character: the stream length in the dictionary is bytes, and a UTF-8 encode of non-ASCII
+    // glyphs would make it disagree and the page fail to parse at all.
+    const latin1 = (v: string) => Uint8Array.from(v, (c) => c.charCodeAt(0) & 0xff);
+    return latin1(
+      `%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] >>\nendobj\n` +
+        `3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>\nendobj\n` +
+        `4 0 obj\n<< /Length ${pdfText.length} >>\nstream\n${pdfText}\nendstream\nendobj\n5 0 obj\n<< /Type /Font /Subtype /Type1 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF`
+    );
+  };
+
+  it("classifies a glyph-per-line text that no join can turn into words as garbled_text", async () => {
+    // Latin-1-range mojibake, the shape a UTF-8 stream read as single bytes leaves: glyphs, not words.
+    const mojibake = "Ã©Ã¨Ã Ã¬Ã²Ã¹Ã±Ã¼Ã§Ã¦Ã¸Ã¥Ã¦".repeat(80).slice(0, 1200);
+    const out = await parseOnboardingResume(glyphPerLinePdf(mojibake), "pdf", null, { now: NOW });
+    expect(out).toMatchObject({ status: "failed", failureReason: "garbled_text" });
+  });
+
+  it("repairs a glyph-per-line document whose words survived, instead of failing it", async () => {
+    const cv =
+      "Frontend Engineer Jan 2020 - Present. Skills: React TypeScript Node.js CSS HTML Git Jest Figma " +
+      "Senior Developer Mar 2018 - Dec 2019. Skills: JavaScript Redux Sass Webpack Docker SQL ".repeat(3);
+    const out = await parseOnboardingResume(glyphPerLinePdf(cv), "pdf", null, { now: NOW });
+    expect(out.status).toBe("parsed");
+    expect(typeof out.profile.yearsOfExperience).toBe("number");
   });
 });
 
@@ -418,6 +461,18 @@ describe("summarizeOutcome (response to Step 2)", () => {
       reason: "no_text",
     });
   });
+
+  it("tells the reader the real reason while storing one the column allows", () => {
+    // The column's CHECK still holds only no_text/scanned_pdf/parse_error (widening it is owed), so the stored copy is
+    // folded back while the response keeps the honest reason. If these two ever silently agree on parse_error the
+    // reader is back to being told the parse failed at a file we read perfectly.
+    for (const reason of ["not_a_resume", "garbled_text"] as const) {
+      const outcome = { status: "failed" as const, source: null, failureReason: reason, profile: EMPTY_RESUME_PROFILE };
+      expect(summarizeOutcome(outcome, true)).toEqual({ status: "failed", reason });
+      expect(storedFailureReason(reason)).toBe("parse_error");
+    }
+    expect(storedFailureReason("scanned_pdf")).toBe("scanned_pdf");
+  });
 });
 
 describe("extractTimeline rejects responsibility lines as titles (TCS layout)", () => {
@@ -526,5 +581,130 @@ describe("location is a place, not a title-cased comma pair (checklist row 34)",
       preferredRoles: [],
     });
     expect(stored?.location).toBeNull();
+  });
+});
+
+describe("a place line is not a headline (measured profile, 19 Dec 2026)", () => {
+  // A stored profile came back with preferredRoles ["Bhubaneswar"], jobTitles [], seniority null, from a resume that
+  // parsed. The header block was a bare city line above the country line. The city is not in the registry, so the
+  // location scan fell through to the country and took the line above it - the city - as the headline, which
+  // rolesFromHeadline then split into a preferred role. A place in someone's roles steers the whole feed.
+  const addressBlock = (place: string) =>
+    ["MARK ALLEN CARDOS", "CONTACT NO: 0917 123 4567", place, "India", "Skills", "Communication"].join("\n");
+
+  it("does not turn the city above the country line into a preferred role", () => {
+    expect(parseResumeProfileRules(addressBlock("Bhubaneswar"), NOW).preferredRoles).toEqual([]);
+  });
+
+  it("does not turn a known city above the country line into a preferred role either", () => {
+    // The registry hit is not what makes it a place: any city line in that position is part of the address block.
+    const p = parseResumeProfileRules(addressBlock("Bangalore"), NOW);
+    expect(p.preferredRoles).toEqual([]);
+  });
+
+  it("keeps a one-word role as a headline", () => {
+    const text = ["Priya Sharma", "Manager", "Bangalore, India", "Skills", "SQL"].join("\n");
+    expect(parseResumeProfileRules(text, NOW).preferredRoles).toContain("Manager");
+  });
+
+  it("keeps a multi-word headline", () => {
+    const text = ["Priya Sharma", "Senior Data Analyst", "Bangalore, India", "Skills", "SQL"].join("\n");
+    expect(parseResumeProfileRules(text, NOW).preferredRoles).toContain("Senior Data Analyst");
+  });
+});
+
+/**
+ * The bio-data CV shape (measured file, 19 Dec 2026), built synthetically: the words are not what defeats the parser,
+ * the structure is. A "RESUME" title, a name, a two-line address, labelled personal data, an objective, an education
+ * table with percentages and year ranges, strengths, hobbies and a declaration. No employer, no job title, no
+ * employment dates anywhere in the document.
+ */
+const BIODATA_CV = [
+  "RESUME",
+  "",
+  "CANDIDATE NAME HERE",
+  "Flat 1, Example CHS",
+  "Nallasopara [ E ] , Mumbai 401203.",
+  "CONTACT NO",
+  "EMAIL ID",
+  "",
+  "Personal Data:",
+  "DATE OF BIRTH",
+  "15",
+  "th",
+  "March 1995",
+  "NATIONALITY",
+  "Indian",
+  "GENDER",
+  "Female",
+  "MARITAL STATUS",
+  "Single",
+  "LANGUAGES KNOWN",
+  "English, Hindi, Marathi",
+  "",
+  "Objective:",
+  "To work in a role where I can use my education and keep learning.",
+  "Looking for a first opportunity in a growing organisation.",
+  "",
+  "Educational Background:",
+  "Examination    Board    Year    Percentage",
+  "BACHELOR OF COMMERCE    University of Mumbai    2019 - 2021    72%",
+  "HSC    Maharashtra Board    2016 - 2018    68%",
+  "",
+  "Personal Strength:",
+  "- P roducing clear written reports",
+  "- Hard working",
+  "- Quick learner",
+  "",
+  "Hobbies / Interest:",
+  "Reading, m usic",
+  "",
+  "DECLARATION:",
+  "I hereby declare that the above information is true.",
+  "Date:    Sign:",
+].join("\n");
+
+describe("a bio-data CV is a resume, not 'not a resume' (measured 19 Dec 2026)", () => {
+  it("reads the education block under the heading this document uses", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    // "Educational Background:" was not a heading the education reader knew, so the whole block was invisible.
+    expect(p.education.length).toBe(2);
+    expect(p.education[0].degree).toContain("BACHELOR OF COMMERCE");
+    expect(p.education[0].year).toBe("2021");
+    expect(p.education[1].year).toBe("2018");
+  });
+
+  it("carries signal, so the file parses instead of being called not a resume", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    // No employer and no dates: the only CV signal this document has is its education.
+    expect(p.jobTitles).toEqual([]);
+    expect(p.yearsOfExperience).toBeNull();
+    expect(p.education.length).toBeGreaterThan(0);
+    expect(hasProfileSignal(p)).toBe(true);
+  });
+
+  it("does not read the address block or the personal data as roles", () => {
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    expect(p.preferredRoles).toEqual([]);
+    expect(p.jobTitles).toEqual([]);
+  });
+
+  it("does not turn the three-line date of birth into a role or a date range", () => {
+    // The extractor split the date: the day alone, the ordinal suffix alone, then the month and year. Each fragment is
+    // rejected on its own - "15" is all digits and "th" starts lowercase, so neither can be a title, and neither is a
+    // date range - which is why no repair is needed here and none is added. What must not happen is a role or a year
+    // appearing out of them, and the parse of the whole document proves it does not.
+    const p = parseResumeProfileRules(BIODATA_CV, NOW);
+    expect(p.yearsOfExperience).toBeNull();
+    expect(p.jobTitles).toEqual([]);
+    expect(p.preferredRoles).toEqual([]);
+  });
+
+  it("repairs a stray space inside a skill word", () => {
+    // "P roducing" is one word the extractor split; "a lot" is two words, which is why only a single leading capital
+    // is joined. A one-letter lowercase prefix is left alone on purpose.
+    expect(cleanSkillItem("P roducing")).toBe("Producing");
+    expect(cleanSkillItem("Hard working")).toBe("Hard working");
+    expect(cleanSkillItem("a lot")).toBe("a lot");
   });
 });
