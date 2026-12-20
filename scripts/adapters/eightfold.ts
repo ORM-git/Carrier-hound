@@ -117,11 +117,17 @@ export class EightfoldAdapter implements SourceAdapter {
           all.length <= DETAIL_CAP ||
           ((out.length - window + all.length) % all.length) < DETAIL_CAP;
         if (inWindow) {
-          const detail = await politeFetchJson<{ data?: { jobDescription?: string } }>(
-            `https://${host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}`
-          );
-          const body = detail?.data?.jobDescription;
-          if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+          // One posting without a body must never fail its board: a detail that errors, times out or
+          // answers something unexpected is a miss, and the row is written with no description.
+          try {
+            const detail = await politeFetchJson<{ data?: { jobDescription?: string } }>(
+              `https://${host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}`
+            );
+            const body = detail?.data?.jobDescription;
+            if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+          } catch {
+            description = null;
+          }
         }
       }
       out.push({

@@ -113,9 +113,13 @@ async function main() {
   check('deadline: the board still returns every posting', deferred.length === 3);
   check('deadline: some detail fetches happen before the deadline', detailRequests >= 1);
   check('deadline: not every detail is fetched', detailRequests < POSTINGS.length);
+  // A row deferred by the deadline carries NO body. It used to be written as "<title> at <company>",
+  // which passed every downstream "has a body" check and so was never fetched again: 30,279 active rows
+  // were in exactly that state on 20 Dec 2026. No body is the honest state, and the reuse check treats it
+  // as unfetched, so the next run picks the row up.
   check(
-    'deadline: rows without a detail still carry a usable description',
-    deferred.every((j) => typeof j.description === 'string' && j.description.length > 0)
+    'deadline: rows without a detail carry no description rather than a stub',
+    deferred.every((j) => j.description === null)
   );
 
   // 3. Without a context the adapter behaves exactly as before: one detail per posting.
