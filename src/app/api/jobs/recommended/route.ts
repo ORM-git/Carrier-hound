@@ -3147,8 +3147,17 @@ async function getHandler(
     // the first five rows of the reader's own page are open, the rest masked, and the five belong to the category they
     // asked for. This replaces the single open card of 16 Dec; the gate above it is unchanged (signed in, not Pro,
     // page 1), so no query parameter, header or client flag can widen it, and a Pro reader still gets everything.
+    // Live, 20 Dec 2026: a degraded page served 25 cards and not one of them was open. The picker was handed
+    // `paginatedJobs.filter(row => row.comp_masked !== true)`, and on this path every row arrives already masked, so the
+    // candidate list was empty and the window had nothing to open. The deadline fallback had already been fixed for the
+    // same reason (it calls the picker itself); this branch is the pool-degraded one, which is the page a reader sees
+    // when the ranked read times out, and it is the one they see most often.
+    //
+    // The rows here are the raw page: the mask is applied below, per row, in formattedJobs. So the picker can decide the
+    // window from them, and the open branch reads the row's own company, place and pay. A row with nothing to show still
+    // prints nothing rather than inventing a value.
     const openRowIds: string[] = openRowIdsForPage(
-      [...paginatedJobs].filter((row: any) => row.comp_masked !== true),
+      [...paginatedJobs],
       {
         enabled: openCardForFreeReader,
         page,
