@@ -408,6 +408,14 @@ async function getHandler(
     let prepoolDoorAMs: number | null = null;
     let prepoolDoorBMs: number | null = null;
     const handlerStart = Date.now();
+    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
+    // deadline fired. Nothing else about these arrays changes.
+    //
+    // Declared HERE, not next to the pool deadlines where it used to live (20 Dec): the signed-in block below pushes a
+    // mark, and a `const` declared further down the same function is in its temporal dead zone at that point. A push
+    // there threw a ReferenceError that the block's own catch swallowed, so the request answered 200 with a silently
+    // degraded page and the mark never appeared - the failure mode this declaration position removes.
+    const serverTiming: string[] = marks.server;
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
     // account - and anyone else gets one coarse total. Owner, 16 Dec.
@@ -417,6 +425,10 @@ async function getHandler(
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
+      // Which part of this block was running when something threw. A missed budget and a thrown exception are
+      // different events: the reads above already answer a miss with their fallback, so anything that reaches the
+      // catch is a bug, and the log line has to say where it happened (20 Dec).
+      let signedInStage = "auth";
       try {
         const authStart = Date.now();
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
@@ -446,6 +458,7 @@ async function getHandler(
           // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
+          signedInStage = "prepool";
           const readsStart = Date.now();
           // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
           // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
@@ -493,6 +506,7 @@ async function getHandler(
           // lose the answers that give their cards a number.
           // The block's clock starts here, not at the request's start: the group above has already spent its own
           // budget, and this is what the retries and the answers read may spend on top of it.
+          signedInStage = "answers";
           const retryBlockStart = Date.now();
           const retryBlockDeadline = retryBlockStart + RETRY_BLOCK_BUDGET_MS;
           const retryRoom = () => Math.max(0, Math.min(RETRY_READ_BUDGET_MS, retryBlockDeadline - Date.now()));
@@ -570,6 +584,10 @@ async function getHandler(
               null
             );
           }
+          // What the answers cost: from the block's start to the last read that builds them. `prepoolreads` covers the
+          // group above; nothing covered the retries and the display answers, which is the span the 20 Dec budget work
+          // is about. It starts at `retryBlockStart`, the same instant the block's own ceiling is measured from.
+          serverTiming.push(`answers;dur=${Date.now() - retryBlockStart}`);
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
@@ -601,8 +619,20 @@ async function getHandler(
           // no boost (and nothing derived from hidden skills reorders the feed).
           dbAnswers.preferredSkills = isPro ? (displayAnswers?.preferredSkills ?? []) : [];
         }
-      } catch (authErr) {
-        log.warn("Auth check failed in /api/jobs/recommended", { error: authErr });
+      } catch (signedInErr) {
+        // This catch used to say "Auth check failed" whatever had failed, and log the error as `{ error: err }` -
+        // which the logger's context walk serialises to `{}` for an Error, because `message` and `stack` are not
+        // enumerable (row 245). A thrown bug therefore produced a 200, a differently ordered page, and a log line
+        // naming a stage that had not failed. Name the stage that was running and the error's own fields, so the next
+        // silent degradation leaves a trace that can be read.
+        const thrown = signedInErr instanceof Error
+          ? {
+              name: signedInErr.name,
+              message: signedInErr.message,
+              stack: (signedInErr.stack || "").split("\n").slice(1).map((line) => line.trim()).filter(Boolean).slice(0, 3).join(" | "),
+            }
+          : { name: typeof signedInErr, message: String(signedInErr) };
+        log.warn("Signed-in block threw in /api/jobs/recommended", { stage: signedInStage, error: thrown });
       }
     }
 
@@ -1532,9 +1562,6 @@ async function getHandler(
     const queryDeadline = cappedBy(Date.now() + TOTAL_QUERY_BUDGET_MS, CHEAP_FALLBACK_BUDGET_MS);
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
-    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
-    // deadline fired. Nothing else about these arrays changes.
-    const serverTiming: string[] = marks.server;
     /**
      * The header value: the full split for a resolved reader, one coarse number for anyone else.
      *

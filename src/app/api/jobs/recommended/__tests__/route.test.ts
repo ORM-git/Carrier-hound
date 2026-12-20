@@ -6291,3 +6291,59 @@ describe("the answers retries are bounded, and a miss proceeds with what it has"
     expect(elapsed, `the missed resume retry held the read: ${elapsed}ms`).toBeLessThan(1200);
   }, 25000);
 });
+
+// A throw inside the signed-in block (20 Dec, row 244).
+// ---------------------------------------------------------------------------------------------------
+// The block's catch used to say "Auth check failed" whatever had failed and log the error as `{ error: err }`, which
+// the logger's context walk serialises to `{}` for an Error. A thrown bug therefore answered 200 with a differently
+// ordered page and left a line naming a stage that had not failed. Two cells: the throw is logged as itself, with the
+// stage that was running, and the mark the block pushes now lands in the header instead of throwing a TDZ error.
+describe("a throw inside the signed-in block is reported as what it is", () => {
+  it("logs the stage that was running and the error's own fields, and still answers", async () => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        // A read that throws rather than answering: the shape of a programming error inside the block, not a budget
+        // that missed (those answer with a fallback and never reach the catch).
+        if (table === "user_preferences") throw new TypeError("column roles does not exist");
+        return db.from(table);
+      },
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=throw-in-block", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const records = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line));
+      const hit = records.find((r) => r.msg === "Signed-in block threw in /api/jobs/recommended");
+      expect(hit, "the throw left no trace in the log").toBeTruthy();
+      expect(hit.stage, "the log line must name the stage that threw").toBe("prepool");
+      expect(hit.error.name).toBe("TypeError");
+      expect(hit.error.message).toBe("column roles does not exist");
+      expect(typeof hit.error.stack).toBe("string");
+      expect(hit.error.stack).toContain("route.test.ts");
+    } finally {
+      warn.mockRestore();
+      delete (globalThis as any).__mockSupabaseClient;
+    }
+  }, 25000);
+
+  it("publishes the answers span to a resolved reader instead of throwing a dead-zone error", async () => {
+    // `serverTiming` is declared above the block, so the mark lands. While it was declared below, this push threw a
+    // ReferenceError into the catch above: the header lost the mark and the page silently degraded.
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=answers-mark", "tok-free-with-answers")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing, `the answers mark is missing from the header: ${timing}`).toContain("answers;dur=");
+  }, 25000);
+});
