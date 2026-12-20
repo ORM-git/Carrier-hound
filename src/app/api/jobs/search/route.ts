@@ -198,7 +198,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
-    const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
+    // `countryCode` is a name this route used to ignore. The recommended route reads it first
+    // (recommended/route.ts:689), so a caller that talks to both feed routes spells it that way here too - and on this
+    // route that spelling meant no country filter at all. Measured live on d382e31b: search?countryCode=US returned
+    // rows from EG, IL, IN and US, identical to the no-parameter answer, while search?country_code=US returned US only
+    // and the recommended route answered US-only for either spelling. Every sibling parameter on this line already
+    // takes both spellings (salaryMin/salary_min, sourceType/source_type, exp/experience); country was the one that did
+    // not. The order is unchanged for the two names that already worked, so nothing that parses today parses
+    // differently - `countryCode` is appended where it previously matched nothing.
+    const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || searchParams.get("countryCode") || "";
     const levelParam = searchParams.get("level") || "";
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
