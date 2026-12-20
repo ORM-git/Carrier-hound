@@ -24,6 +24,7 @@ import type { LiveJob } from "@/lib/jobs/service";
 import type { DemoPhase } from "@/lib/demo/demoFunnel";
 import { DEMO_DEFAULT_CATEGORY } from "@/lib/demo/demoWindow";
 import { createClient } from "@/lib/supabase/client";
+import { markPostOnboardingDemoSeen } from "@/lib/demo/postOnboardingDemo";
 
 /**
  * `unavailable` is the funnel being dark (the flag off: 404 not_found) - the one failure that sends a guest to the
@@ -169,6 +170,8 @@ export function useDemoFeed(input: {
    * it never trusts the list itself, so a forged id still has to be an active, visible job.
    */
   ids?: string[];
+  /** The reader's own id, when the demo is theirs: the tour records itself as seen the moment its rows exist. */
+  userId?: string | null;
 }): DemoFeed {
   const { category, phase, enabled } = input;
   const idsKey = (input.ids ?? []).join(",");
@@ -340,6 +343,13 @@ export function useDemoFeed(input: {
         if (cancelled) return;
         setRows(list);
         setTopRow(null);
+        // Owner, 20 Dec (via main): the post-onboarding tour records itself as seen the moment its rows are produced,
+        // not only when the reader completes or dismisses it. Before this the mark was written in two client events
+        // only, so a reader who loaded /jobs and left left no record - and because this tour's rows outrank the feed
+        // they never saw their own jobs either: load, demo session, demo rows, no mark, reload, demo again. `ids` is
+        // what makes this the post-onboarding tour and not the guest one, and the rows are already in hand here, so a
+        // failed read above marks nobody.
+        if (idsKey && input.userId) markPostOnboardingDemoSeen(input.userId);
         // The sample's page says the list continues; the cursor is the first corpus page, which carries none.
         cursorRef.current = null;
         setHasMore(asRecord(payload)?.corpus === true);

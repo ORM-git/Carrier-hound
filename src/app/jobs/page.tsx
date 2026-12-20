@@ -1127,6 +1127,7 @@ function JobsPageInner() {
     phase: postDemo === "tour" ? "tour" : null,
     enabled: postDemo === "tour" && postDemoIds.length > 0,
     ids: postDemoIds,
+    userId: user?.id,
   });
 
   // If the demo's own read cannot answer - the account already had it, the flag is off, the token expired - the reader
@@ -1134,9 +1135,11 @@ function JobsPageInner() {
   // the only other first-visit surface there is.
   useEffect(() => {
     if (postDemo !== "tour") return;
-    if (postDemoFeed.status !== "unavailable" && postDemoFeed.status !== "error") return;
-    setPostDemo(null);
-    resolvePostDemoDecision("none");
+    if (postDemoFeed.status === "unavailable" || postDemoFeed.status === "error") {
+      setPostDemo(null);
+      resolvePostDemoDecision("none");
+      return;
+    }
   }, [postDemo, postDemoFeed.status, resolvePostDemoDecision]);
   const postDemoCheckedRef = useRef(false);
 
