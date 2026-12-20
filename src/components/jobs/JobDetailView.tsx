@@ -577,6 +577,11 @@ export default function JobDetailView({
   };
   const companyFact = (key: CompanyFactKey) => companyFacts[key];
   const hasCompanyDetails = Object.keys(companyFacts).length > 0 || Boolean(companyProfile?.leadership.length || companyProfile?.news.length);
+  // Row 190: a posting whose row carries no company_id has no profile to load, so the tab used to open with a
+  // heading and nothing under it - indistinguishable from a load that failed. `hasCompanyRecord` is the row's own
+  // link (jobs.company_id, carried as companyId), so the message names the real reason: this posting has no company,
+  // not "we could not fetch it". A row that has a company keeps the existing states.
+  const hasCompanyRecord = Boolean(job.companyId || job.company_id || companyProfile);
 
   const similarList = similarJobs ? similarJobs.slice(0, 5) : [];
   return (
@@ -1472,7 +1477,7 @@ export default function JobDetailView({
             className="scroll-mt-44 md:scroll-mt-36 bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"
           >
             <h2 className="text-[18px] font-bold text-[#0F172A]">Company</h2>
-            {companyProfile && !hasCompanyDetails ? <p role="status" className="text-[11px] text-[#64748B]">Company details are not available yet.</p> : companyProfile?.freshness && companyProfile.freshness !== "fresh" && <p role="status" className="text-[11px] text-[#64748B]">{companyProfile.freshness === "conflict" ? "Some company details have conflicting sources; the previously verified value is shown." : "Company details may be out of date."}</p>}
+            {!hasCompanyRecord ? <p role="status" data-testid="company-details-no-company" className="text-[11px] text-[#64748B]">Company details are not available for this posting.</p> : companyProfile && !hasCompanyDetails ? <p role="status" className="text-[11px] text-[#64748B]">Company details are not available yet.</p> : companyProfile?.freshness && companyProfile.freshness !== "fresh" && <p role="status" className="text-[11px] text-[#64748B]">{companyProfile.freshness === "conflict" ? "Some company details have conflicting sources; the previously verified value is shown." : "Company details may be out of date."}</p>}
 
             <div className="flex items-start gap-3.5">
               <CompanyLogo
