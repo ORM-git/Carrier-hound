@@ -217,3 +217,57 @@ describe("a phone category pick applies the page's category filter", () => {
     await waitFor(() => expect(h.calls.at(-1)?.category ?? "").toBe(""));
   });
 });
+
+// Row 90. The city picker wrote the draft the moment a value was chosen, and then its only forward-labelled control
+// went disabled - it read the query, and choosing clears the query - while the way back was the header X labelled
+// "Back to filters". A reader was asked to confirm with a dead button and to go back with something that read like a
+// cancel. The confirm now uses what is actually chosen and returns to the filters with it applied.
+describe("the phone city picker confirms with an enabled control (row 90)", () => {
+  const cityField = () => {
+    const dialog = within(screen.getByRole("dialog", { name: "Filter positions" }));
+    const section = dialog.getByRole("button", { name: /^Basic Job Criteria/ }).closest("section");
+    if (!section) throw new Error("the sheet's Basic Job Criteria group is not on screen");
+    const label = within(section).getByText("City or specific area");
+    const field = label.parentElement;
+    if (!field) throw new Error("the city field is not on screen");
+    return within(field);
+  };
+
+  const openCityPicker = async () => {
+    fireEvent.click(cityField().getByRole("button", { name: /^(Add|Change)$/ }));
+    await flush(2);
+    return within(screen.getByRole("dialog", { name: "City or specific area" }));
+  };
+
+  it("returns to the filters with the typed city applied, and never leaves the forward control disabled", async () => {
+    render(<JobsPage />);
+    await flush();
+    await openFilterSheet();
+
+    const picker = await openCityPicker();
+    // Nothing typed and nothing chosen: there is nothing to confirm yet.
+    expect((picker.getByRole("button", { name: "Use selection" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.change(picker.getByRole("searchbox", { name: "Search City or specific area" }), { target: { value: "Mumbai" } });
+    await flush();
+    const use = picker.getByRole("button", { name: "Use Mumbai" }) as HTMLButtonElement;
+    expect(use.disabled).toBe(false);
+    fireEvent.click(use);
+    await flush();
+
+    // Back on the panel with the value on the field, without the reader having to find a control labelled "Back".
+    expect(screen.getByRole("dialog", { name: "Filter positions" })).toBeTruthy();
+    expect(cityField().getByText("Mumbai")).toBeTruthy();
+    expect(cityField().getByRole("button", { name: "Change" })).toBeTruthy();
+
+    // Reopening: the value is chosen, so the confirm is enabled and names it. This is the cell that reds if the
+    // button goes back to reading only the query.
+    const reopened = await openCityPicker();
+    const confirm = reopened.getByRole("button", { name: "Use Mumbai" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    fireEvent.click(confirm);
+    await flush();
+    expect(screen.getByRole("dialog", { name: "Filter positions" })).toBeTruthy();
+    expect(cityField().getByText("Mumbai")).toBeTruthy();
+  });
+});
