@@ -8,7 +8,7 @@ import {
   computeJobHash,
 } from "./tailor";
 
-import { skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -173,7 +173,11 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
           name: data.name || "",
           email: data.email || userEmail || "",
           phone: data.phone || "",
-          location: data.location || "",
+          // The profile page and the resume review panel read the row through here, not through the onboarding
+          // parse, so a stored non-place has to be dropped at this door too (row 34, 20 Dec): a row carrying
+          // "Python, SQL" was shown on /profile as the reader's location and fed location scoring. Same check the
+          // write side uses; a null costs the reader the location fit, a wrong one costs them jobs they never see.
+          location: placeName(data.location) || "",
           headline: data.headline || "",
           summary: data.summary || "",
           skills: data.skills || [],
