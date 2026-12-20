@@ -139,6 +139,12 @@ export function isForbiddenDomain(url: string): boolean {
 // different property (rippling.com marketing site disallows /api, ats.rippling.com does not; customer career sites;
 // iCIMS tenants such as careers-gale disallow everything).
 export const ROBOTS_OWN_HOSTS = new Set([
+  'www.contravault.com',
+  'bhive.careers',
+  'counton.ai',
+  'cloutflow.com',
+  'www.clayworks.space',
+  'www.atulsia.com',
   'analyttica.com',
   'careers.kalyanjewellers.company',
   'cc.bobabhai.com',

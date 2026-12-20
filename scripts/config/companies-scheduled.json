@@ -145115,5 +145115,54 @@
     "type": "ashby",
     "target": "lotus",
     "enabled": true
+  },
+  {
+    "id": "htmllist-www-contravault-com-careers",
+    "name": "ContraVault AI",
+    "type": "htmllist",
+    "target": "www.contravault.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bhive-careers",
+    "name": "BHIVE WORKSPACE",
+    "type": "htmllist",
+    "target": "bhive.careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-counton-ai-careers",
+    "name": "CountAI",
+    "type": "htmllist",
+    "target": "counton.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cloutflow-com-careers",
+    "name": "Cloutflow",
+    "type": "htmllist",
+    "target": "cloutflow.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-clayworks-space-careers",
+    "name": "ClayWorks",
+    "type": "htmllist",
+    "target": "www.clayworks.space/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-www-atulsia-com-jobs",
+    "name": "Atulsia",
+    "type": "htmllist",
+    "target": "www.atulsia.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-dashamlabs-com-careers",
+    "name": "Dashamlabs",
+    "type": "htmllist",
+    "target": "dashamlabs.com/careers",
+    "enabled": true
   }
 ]
