@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
+import { mayStartAutoRenewCheckout, needsAutoRenewConsent } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
@@ -465,13 +466,22 @@ export default function PricingPage() {
       return;
     }
 
-    if (planCode === "monthly" && isAutoRenewEnabled && !offer) {
-      if (!autoRenewConsent) {
-        resetLock();
-        toast.error("Please authorize auto-renewal before subscribing.");
-        return;
-      }
+    /* Consent decision (20 Dec): the disabled prop on the plan button and this early return read the same function, so
+       a change to the rule cannot leave one of the two doors open. */
+    const consentInput = {
+      planCode,
+      isAutoRenewEnabled,
+      hasOffer: Boolean(offer),
+      consent: autoRenewConsent,
+    };
 
+    if (!mayStartAutoRenewCheckout(consentInput)) {
+      resetLock();
+      toast.error("Please authorize auto-renewal before subscribing.");
+      return;
+    }
+
+    if (needsAutoRenewConsent(consentInput)) {
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
@@ -918,7 +928,16 @@ export default function PricingPage() {
                   <button
                     type="button"
                     data-plan-code={plan.id}
-                    disabled={isCheckoutLocked || planLocked || (isPopular && isAutoRenewEnabled && !offer && !autoRenewConsent)}
+                    disabled={
+                      isCheckoutLocked ||
+                      planLocked ||
+                      !mayStartAutoRenewCheckout({
+                        planCode: plan.id,
+                        isAutoRenewEnabled,
+                        hasOffer: Boolean(offer),
+                        consent: autoRenewConsent,
+                      })
+                    }
                     onClick={() => handleBuyPlan(plan.id)}
                     className={cnTokens(
                       "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed min-[0px]:bg-[#2563EB] min-[0px]:text-white min-[0px]:hover:bg-[#1D4ED8] min-[0px]:dark:bg-[#2563EB] min-[0px]:dark:text-white",
