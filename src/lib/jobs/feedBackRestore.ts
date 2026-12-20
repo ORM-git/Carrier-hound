@@ -33,15 +33,24 @@ export function saveFeedSnapshot(input: Omit<FeedSnapshot, "id" | "savedAt">, no
   }
 }
 
-export function readFeedSnapshot(queryKey: string, now: number = Date.now()): FeedSnapshot | null {
+export function readFeedSnapshot(
+  queryKey: string,
+  opts: { allowUntagged?: boolean } = {},
+  now: number = Date.now()
+): FeedSnapshot | null {
   try {
     if (typeof window === "undefined") return null;
+    // Two ways in, both meaning "this reader is coming back to this list": the entry the snapshot was tagged on came
+    // back (a history pop), or the arrival carries the return marker the Back to jobs control puts in its link. A
+    // marker in the link rather than in storage because a Link is a push, which replaces the tagged entry - and it
+    // costs the pricing route nothing to add, where a shared storage helper pulled this whole reader into its chunk.
     const tag = (window.history.state ?? {})[TAG];
-    if (!tag) return null;
+    if (!tag && !opts.allowUntagged) return null;
     const raw = window.sessionStorage.getItem(KEY);
     if (!raw) return null;
     const snap = JSON.parse(raw) as FeedSnapshot;
-    if (snap.id !== tag || snap.queryKey !== queryKey) return null;
+    if (snap.id !== tag && !opts.allowUntagged) return null;
+    if (snap.queryKey !== queryKey) return null;
     if (!Array.isArray(snap.rows) || snap.rows.length === 0) return null;
     if (now - snap.savedAt > MAX_AGE_MS) return null;
     return snap;

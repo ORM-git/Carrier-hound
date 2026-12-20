@@ -30,13 +30,16 @@ export function safeInternalPath(raw: unknown): string | null {
  * the reader had, and the feed's own snapshot restores the rows and the scroll offset they left (jobsBackRestore).
  */
 export function listReturnPath(raw: unknown): string {
+  // The feed restores the rows and the offset the reader left at, and needs to be told this arrival is a return: a Link
+  // is a push, which replaces the history entry its snapshot is tagged on, so the marker rides in the link rather than
+  // in a storage helper the pricing route would have to import (see feedBackRestore). Every way back is a return,
+  // including the one that carries no next at all.
   const path = safeInternalPath(raw);
-  if (!path) return "/jobs";
-  const [base, query = ""] = path.split("?");
-  if (base !== "/jobs") return "/jobs";
+  const [base, query = ""] = (path || "").split("?");
+  if (!path || base !== "/jobs") return "/jobs?resume=1";
   const params = new URLSearchParams(query);
   params.delete("id");
   params.delete("jobId");
   const rest = params.toString();
-  return rest ? `${base}?${rest}` : base;
+  return `/jobs?${rest ? `${rest}&` : ""}resume=1`;
 }

@@ -3,7 +3,7 @@
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
-import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
@@ -2185,7 +2185,16 @@ function JobsPageInner() {
     }
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
-    const restored = readFeedSnapshot(queryKey);
+    // The Back to jobs control links here with ?resume=1: this arrival is the reader coming back to this list, not
+    // arriving at it, and the marker is what says so now that the tag lives on the entry a push replaces.
+    const returning = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("resume");
+    const restored = readFeedSnapshot(queryKey, { allowUntagged: returning });
+    if (restored && returning && typeof window !== "undefined") {
+      // One arrival, one restore: the marker is dropped from the address so a reload is a reload.
+      const here = new URL(window.location.href);
+      here.searchParams.delete("resume");
+      window.history.replaceState(window.history.state, "", here.pathname + here.search + here.hash);
+    }
     if (restored) {
       chainGenRef.current++;
       feedAttemptRef.current += 1; // a restored snapshot supersedes any attempt still in flight
@@ -2397,6 +2406,7 @@ function JobsPageInner() {
               // an upgrade screen over the feed. The feed they were reading is the way back after payment.
               const here =
                 typeof window !== "undefined" ? window.location.pathname + window.location.search : "/jobs";
+              rememberFeedForReturn();
               router.push(`/pricing?next=${encodeURIComponent(here)}`);
             }
           }
@@ -3627,6 +3637,32 @@ function JobsPageInner() {
   // The feed the reader is reading, pointing at one job. The filters they had set travel with it, so a reader who
   // taps a job out of a filtered feed and pays comes back to the same filtered feed with the job open, not to a
   // bare /jobs. Built from the live URL for the same reason the filter path is: the search is the state.
+  // Owner, 20 Dec 2026: "back to jobs me tap hoga to /jobs me jahan tap kiya tha wahan aana chahiye" - the reader
+  // must land on the list at the row they tapped, not at the top. Every exit to the pricing page saves the feed here,
+  // on the way out; the pricing page's Back to jobs control marks the arrival as a return, because a Link back is a
+  // push and the push replaces the history entry the snapshot tag lives on (see feedBackRestore).
+  // The count and its scope are read through refs so this stays identity-stable: it is named in the dependency lists
+  // of the tap callback and the paywall effect below, and a new identity every time the count moved would re-bind them
+  // for no reason (react-hooks/exhaustive-deps, 20 Dec).
+  const totalCountRef = useRef(0);
+  const totalCountScopeRef = useRef<"matched" | "unfiltered_estimate">("matched");
+  useEffect(() => {
+    totalCountRef.current = totalCount ?? 0;
+    totalCountScopeRef.current = totalCountScope;
+  }, [totalCount, totalCountScope]);
+
+  const rememberFeedForReturn = useCallback(() => {
+    saveFeedSnapshot({
+      queryKey: lastQueryKeyRef.current,
+      rows: liveJobsRef.current,
+      loadedPage: loadedPageRef.current,
+      hasNextPage: hasNextPageRef.current,
+      totalCount: totalCountRef.current,
+      totalCountScope: totalCountScopeRef.current,
+      scrollY: typeof window === "undefined" ? 0 : window.scrollY,
+    });
+  }, []);
+
   const feedUrlWithId = useCallback((jobId: string) => {
     if (typeof window === "undefined") return `/jobs?id=${encodeURIComponent(jobId)}`;
     // Always a /jobs URL: the demo's cards are tapped on /demo, and the way back from a payment is the feed, never
@@ -3644,8 +3680,9 @@ function JobsPageInner() {
   // uses (handleLockedAction), instead of drawing an upgrade screen over the feed. The job, and the filters the
   // reader was using, are the way back.
   const openTapUpgrade = useCallback((job: LiveJob) => {
+    rememberFeedForReturn();
     router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}`);
-  }, [router, feedUrlWithId]);
+  }, [router, feedUrlWithId, rememberFeedForReturn]);
 
   // The same rule enforced at the state, not only at the click: every path that can put a job on screen (the initial
   // ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) passes through selectedJob, so one effect
@@ -3663,8 +3700,9 @@ function JobsPageInner() {
     // Same rule at the state, not only at the click: every path that puts a job on screen without entitlement (the
     // initial ?id= restore, Back/Forward, a stale refresh, the similar-jobs rail) goes to the pricing page with that
     // job, and the filters, as the way back, rather than to an upgrade screen drawn in the feed's place.
+    rememberFeedForReturn();
     router.push(`/pricing?next=${encodeURIComponent(feedUrlWithId(blockedId))}`);
-  }, [selectedJob, canOpenJobDetail, planUnknown, addressJobId, router, feedUrlWithId]);
+  }, [selectedJob, canOpenJobDetail, planUnknown, addressJobId, router, feedUrlWithId, rememberFeedForReturn]);
 
   // Owner, 15 Dec: Exit closes the tour and leaves the reader where they are. It used to call endDemoTour, which
   // rewrote the URL to the post-pricing state - a control labelled Exit that navigates is not an exit. The funnel's
@@ -3701,6 +3739,7 @@ function JobsPageInner() {
       // tapped as the destination behind onboarding - paying for a card still opens that card, once the resume is in.
       if (demo && demoPhase === "tour") {
         endDemoTour();
+        rememberFeedForReturn();
         router.push(
           `/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
         );
@@ -3825,6 +3864,7 @@ function JobsPageInner() {
     // Owner, 17 Dec 2026: a locked filter no longer draws an upgrade screen over the feed. The reader goes to the
     // pricing page - the one screen where a plan is bought - with this feed as the way back once it is confirmed.
     const here = typeof window !== "undefined" ? window.location.pathname + window.location.search : "/jobs";
+    rememberFeedForReturn();
     router.push(`/pricing?next=${encodeURIComponent(here)}`);
   };
 
@@ -3850,6 +3890,7 @@ function JobsPageInner() {
     } else {
       // Owner, 14 Dec: applying to a job opens the payment screen. /pricing is the one place a plan is paid for
       // (offer, promo code, Razorpay), and it takes the job as ?next so a confirmed payment comes back here.
+      rememberFeedForReturn();
       router.push(`/pricing?next=${encodeURIComponent(target)}`);
     }
   };
