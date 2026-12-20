@@ -506,13 +506,10 @@ export async function GET(request: Request) {
       card.companyLogoUrl = null;
       card.companyDomain = null;
     }
-    /* Owner, 20 Dec: "baki ka b score dikhao baki 4 ka". A signed-in demo showed one example number and four blanks,
-       because the score was gated on the open window. The score is not an identity field - the guest branch above has
-       carried it on closed rows since 19 Dec for exactly that reason - so every row the demo serves carries its
-       example number, open or masked. What stays gated on the window is identity: company, logo, place, pay. */
     return {
       ...card,
-      score: scoreForRow(byId.get(id), index),
+      // Same rule as the guest branch: a row past the window carries no score.
+      score: open ? scoreForRow(byId.get(id), index) : null,
     };
   });
   if (jobs.length === 0) {
