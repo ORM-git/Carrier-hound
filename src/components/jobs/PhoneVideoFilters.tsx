@@ -80,6 +80,7 @@ export default function PhoneVideoFilters({
   planUnknown = false,
   onLockedFilterTap,
   signInHref = `/signup?next=${encodeURIComponent("/jobs")}`,
+  signedIn = false,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -101,6 +102,13 @@ export default function PhoneVideoFilters({
    * in. Anywhere else this stays the feed, which is where a guest who signs in from a filter expects to land.
    */
   signInHref?: string;
+  /**
+   * Whether the reader has an account. These two groups are saved preferences, and the sentence told everyone to sign
+   * in - including a reader who was already signed in (main, 20 Dec 2026: "he will see that on his own phone"). A
+   * signed-in reader is told where the settings live instead; the guest sentence keeps the destination `signInHref`
+   * carries, which the demo funnel sets.
+   */
+  signedIn?: boolean;
 }) {
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // One locked row shape for every field the reader cannot use: same label it would have had, the same lock note the
@@ -308,10 +316,17 @@ export default function PhoneVideoFilters({
   const signInLine = (what: string) => (
     <p className="cm-vf-field">
       <span className="cm-vf-label">Saved filters</span>
-      <span>
-        {`Sign in to set ${what} on your profile. `}
-        <a href={signInHref} className="underline">Sign in</a>
-      </span>
+      {signedIn ? (
+        <span>
+          {`Set ${what} on your profile. `}
+          <a href="/profile" className="underline">Profile</a>
+        </span>
+      ) : (
+        <span>
+          {`Sign in to set ${what} on your profile. `}
+          <a href={signInHref} className="underline">Sign in</a>
+        </span>
+      )}
     </p>
   );
   const unavailable = (text: string) => (

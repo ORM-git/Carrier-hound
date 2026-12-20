@@ -4568,6 +4568,10 @@ function JobsPageInner() {
                   // A guest on the demo signs up into the funnel, not onto the feed (row 157): the same destination the
                   // tour's last step and the line under the cards carry.
                   signInHref={demo ? demoGuestSignupHref() : undefined}
+                  // A signed-in reader is not told to sign in: these two groups are profile settings, and the sentence
+                  // is where they are set. `user` alone is not evidence of a guest (see hasStoredSession): a cold
+                  // navigation can answer null for a signed-in reader, and the line must not flip while it does.
+                  signedIn={Boolean(user) || hasStoredSession()}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
