@@ -1,5 +1,5 @@
 import { detectJobType, slugify } from './utils/sanitizer';
-import { isBotChallenge } from './utils/polite-fetch';
+import { isBotChallenge, blockKindOf } from './utils/polite-fetch';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { NormalizedJob } from './types';
@@ -17,6 +17,7 @@ import {
   recordSourceOutcome,
   shouldCountBoardFailure,
   partitionReportRows,
+  classifyBlocked,
   reportSourceRow,
   recordInsertFailure,
   isFullRunForExpiry,
@@ -426,6 +427,60 @@ async function runRegressionTests() {
   assert(blockedRow.errors === 0, 'a blocked row is not an error row');
   const cleanRow = reportSourceRow({ ...freshStats() } as any);
   assert(cleanRow.error === null, 'a source with nothing to say reports null, not an empty string');
+
+  // ---- block kind and the cross-visit memory (blocked_since, B: no schema change) ----
+  // Every row below is built the way a run builds one: recordSourceBlocked on real stats, then reportSourceRow. No
+  // hand-assembled row that no code path produces.
+  const hdrK = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });
+  assert(blockKindOf({ status: 403, headers: hdrK({ 'cf-mitigated': 'challenge' }) }) === 'declared', 'a declared challenge is declared');
+  assert(blockKindOf({ status: 403, headers: hdrK({ server: 'cloudflare' }) }) === 'inferred', 'a bare cloudflare 403 is inferred');
+  assert(blockKindOf({ status: 404, headers: hdrK({ server: 'cloudflare' }) }) === null, 'a 404 is not a block of either kind');
+  assert(blockKindOf({ status: 403, headers: hdrK({ server: 'nginx' }) }) === null, 'another server 403 is not a block');
+
+  const declaredStats = freshStats();
+  const declaredErr: any = new Error('HTTP error 403 (Forbidden)');
+  declaredErr.challenge = true;
+  declaredErr.blockKind = 'declared';
+  recordSourceOutcome(declaredStats, declaredErr);
+  assert(declaredStats.blockKind === 'declared', 'the block kind is carried from the error onto the stats');
+  const inferredStats = freshStats();
+  const inferredErr: any = new Error('HTTP error 403 (Forbidden)');
+  inferredErr.challenge = true;
+  recordSourceOutcome(inferredStats, inferredErr);
+  assert(inferredStats.blockKind === 'inferred', 'a challenge with no declared kind is inferred, never left blank');
+
+  const declaredRow: any = { ...reportSourceRow(declaredStats), name: 'Iconic' };
+  const inferredRow: any = { ...reportSourceRow(inferredStats), name: 'Vouch' };
+
+  // No previous visit: the block is listed, and nothing is claimed about how long it has been going.
+  const firstVisit = classifyBlocked([declaredRow], null, new Date('2026-12-20T10:00:00Z'));
+  assert(firstVisit.noMemory === true, 'a first visit says it had nothing to compare against');
+  assert(firstVisit.current.length === 1 && firstVisit.long.length === 0 && firstVisit.inferredPersisting.length === 0,
+    'a first visit lists the block and claims neither long nor persisting');
+
+  // Declared, seen two days ago and blocked again: long, but not the inferred-and-persisting case.
+  const twoDaysAgo = '2026-12-18T10:00:00Z';
+  const declaredLong = classifyBlocked([declaredRow], [{ name: 'Iconic', type: 'rippling', kind: 'declared', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(declaredLong.noMemory === false, 'a previous visit is memory, not silence');
+  assert(declaredLong.long.length === 1 && declaredLong.long[0].name === 'Iconic', 'a declared block seen two days ago is long-blocked');
+  assert(declaredLong.inferredPersisting.length === 0, 'a declared block is not the inferred-and-persisting case');
+  assert(declaredLong.long[0].firstSeen === twoDaysAgo, 'first seen is carried forward, not reset to now');
+
+  // Inferred, persisting: both sections, because a guess that survives a visit is the one worth a look.
+  const inferredLong = classifyBlocked([inferredRow], [{ name: 'Vouch', type: 'rippling', kind: 'inferred', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(inferredLong.long.length === 1, 'an inferred block that persists is also long-blocked');
+  assert(inferredLong.inferredPersisting.length === 1 && inferredLong.inferredPersisting[0].name === 'Vouch',
+    'an inferred block that persists is named separately as the case where the guess may be wrong');
+
+  // Blocked for the first time this visit, with memory present: listed, not long, not persisting.
+  const freshBlock = classifyBlocked([declaredRow], [], new Date('2026-12-20T10:00:00Z'));
+  assert(freshBlock.noMemory === false && freshBlock.current.length === 1 && freshBlock.long.length === 0 && freshBlock.inferredPersisting.length === 0,
+    'a newly blocked board is listed and claimed as neither long nor persisting');
+
+  // Recovered: nothing blocked this visit, so nothing is reported even though the previous visit had one.
+  const recovered = classifyBlocked([], [{ name: 'Iconic', type: 'rippling', kind: 'declared', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(recovered.current.length === 0 && recovered.long.length === 0 && recovered.inferredPersisting.length === 0,
+    'a board that recovered drops out of every blocked section');
 
   // isBotChallenge is what polite-fetch uses to tag the error: reverting that file must red these.
   const hdr = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });

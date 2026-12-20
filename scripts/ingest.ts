@@ -1398,6 +1398,7 @@ export function reportSourceRow(row: SourceStats) {
     errors: row.failed,
     // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
     blocked: row.blocked || 0,
+    block_kind: row.blockKind ?? null,
     error: row.error ?? null,
     ...changedColumnReport(row.changedColumns),
   };
@@ -1415,6 +1416,9 @@ export function isBlockedError(err: unknown): boolean {
  */
 export function recordSourceBlocked(stats: SourceStats, err: unknown): void {
   stats.blocked = 1;
+  // The kind is how the block was recognised: declared by the site, or inferred from a cloudflare-fronted 403/503.
+  const kind = (err as { blockKind?: 'declared' | 'inferred' } | null)?.blockKind;
+  stats.blockKind = kind === 'declared' ? 'declared' : 'inferred';
   stats.error = err instanceof Error ? err.message : String(err);
 }
 
@@ -1451,6 +1455,49 @@ export function shouldCountBoardFailure(stats: Pick<SourceStats, 'blocked'>): bo
  * no rows. A row must land in exactly one of them - a blocked board appearing under Failed as well is the bug this
  * exists to prevent.
  */
+/** One board's block, as the next visit will read it back out of the run row. */
+export interface BlockedMemoryEntry {
+  name: string;
+  type: string;
+  kind: 'declared' | 'inferred';
+  message: string;
+  /** ISO instant the block was first seen, carried forward across visits while the block persists. */
+  firstSeen: string;
+}
+
+const LONG_BLOCK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Which blocked boards are long-blocked, which are inferred and persisting, and whether we had anything to compare to.
+ *
+ * `previous` is the block list from the last visit to this shard, or null when there is none - a first visit after a
+ * prune, or a shard that has not run since this landed. Null is not the same as empty: with no history the report says
+ * it had nothing to compare and claims nothing, rather than implying a board is newly blocked or not long-blocked.
+ *
+ * `inferredPersisting` is separate on purpose. A `declared` block is the site saying so; an `inferred` one is us
+ * guessing from a cloudflare-fronted 403, and a guess that survives several visits is the case worth a person's look.
+ */
+export function classifyBlocked(
+  rows: Array<{ name: string; type: string; blocked?: number; block_kind?: string | null; error?: string | null }>,
+  previous: BlockedMemoryEntry[] | null,
+  now: Date = new Date()
+): { current: BlockedMemoryEntry[]; long: BlockedMemoryEntry[]; inferredPersisting: BlockedMemoryEntry[]; noMemory: boolean } {
+  const priorByName = new Map((previous ?? []).map((entry) => [entry.name, entry]));
+  const current: BlockedMemoryEntry[] = rows
+    .filter((row) => (row.blocked || 0) > 0)
+    .map((row) => {
+      const kind = row.block_kind === 'declared' ? 'declared' : 'inferred';
+      const prior = priorByName.get(row.name);
+      return { name: row.name, type: row.type, kind, message: row.error || '', firstSeen: prior?.firstSeen ?? now.toISOString() };
+    });
+  const hasMemory = previous !== null;
+  const long = hasMemory ? current.filter((entry) => now.getTime() - Date.parse(entry.firstSeen) > LONG_BLOCK_MS) : [];
+  const inferredPersisting = hasMemory
+    ? current.filter((entry) => entry.kind === 'inferred' && priorByName.has(entry.name))
+    : [];
+  return { current, long, inferredPersisting, noMemory: !hasMemory };
+}
+
 export function partitionReportRows<T extends { fetched: number; blocked?: number; errors: number }>(
   rows: T[]
 ): { blocked: T[]; failed: T[]; silent: T[] } {
@@ -2210,6 +2257,14 @@ export interface ShardProgress {
   complete: boolean;
   /** How the next visit chooses its order: the fixed config order, or never-attempted-first then longest-wait-first. */
   order?: 'config' | 'visit_age';
+  /**
+   * Boards this visit found blocked, with how the block was recognised and when it was first seen.
+   *
+   * This is the memory the next visit for this shard compares against: a block is "long" when the board was blocked at
+   * the previous visit too and first_seen is more than a day old. It rides in the run row rather than a new column, so
+   * nothing about the schema changes.
+   */
+  blocked?: BlockedMemoryEntry[];
   /** Never-visited sources this visit promoted to the front, and the ones it deferred to a later rotation. */
   unvisited_promoted?: number;
   unvisited_deferred?: number;
@@ -2462,7 +2517,7 @@ export function changedColumnReport(
  * The workflow uploads reports/ingest-report.* as an artifact; until this existed the upload step found no files on
  * two consecutive fires and every coverage claim had to be read out of a job log that expires in 90 days.
  */
-export function writeIngestReport(summary: IngestionRunSummary, shardProgress: ShardProgress, dir = process.cwd()): string | null {
+export function writeIngestReport(summary: IngestionRunSummary, shardProgress: ShardProgress, dir = process.cwd(), previousBlocked: BlockedMemoryEntry[] | null = null): string | null {
   try {
     const reportsDir = path.join(dir, 'reports');
     fs.mkdirSync(reportsDir, { recursive: true });
@@ -2492,6 +2547,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
     // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
     // a block as a failure is how thirteen working Rippling boards would have looked dead for a day.
     const { blocked: blockedRows, failed: failedRows, silent: zeroRows } = partitionReportRows(report.sources);
+    const blockedNow = classifyBlocked(report.sources, previousBlocked);
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
     const md = [
@@ -2510,8 +2566,20 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
       ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} | ${row.blocked} |`),
       ...(blockedRows.length
-        ? ['', '## Blocked (bot challenge - kept in rotation, not a failure)', '', '| source | type | message |', '| --- | --- | --- |',
-           ...blockedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        ? ['', '## Blocked (bot challenge - kept in rotation, not a failure)', '',
+           blockedNow.noMemory
+             ? 'No previous visit to this shard to compare against: nothing is claimed here about how long these have been blocked.'
+             : '`declared` is the site saying so (`cf-mitigated: challenge`); `inferred` is a 403/503 behind a cloudflare server header, which is a guess.',
+           '', '| source | type | kind | message |', '| --- | --- | --- | --- |',
+           ...blockedNow.current.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.kind} | ${(entry.message || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(blockedNow.long.length
+        ? ['', '## Blocked long (more than a day, seen at the previous visit too)', '', '| source | type | kind | first seen |', '| --- | --- | --- | --- |',
+           ...blockedNow.long.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.kind} | ${entry.firstSeen} |`)]
+        : []),
+      ...(blockedNow.inferredPersisting.length
+        ? ['', '## Blocked, inferred and persisting (the guess may be wrong - worth a look)', '', '| source | type | first seen |', '| --- | --- | --- |',
+           ...blockedNow.inferredPersisting.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.firstSeen} |`)]
         : []),
       ...(failedRows.length
         ? ['', '## Failed (an error, not a block)', '', '| source | type | message |', '| --- | --- | --- |',
@@ -3520,6 +3588,29 @@ async function main() {
   // With the visit order on, the next visit does not resume at an index: it takes the never-attempted sources first and
   // then the longest wait, so recording a position here would describe a resume that will not happen.
   const nextIndex = orderedByVisitAge ? 0 : sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
+  // The previous visit to this shard is the only memory a block has. Read it from the run rows rather than a new
+  // column: null means there is nothing to compare against, which is different from "nothing was blocked".
+  let previousBlocked: BlockedMemoryEntry[] | null = null;
+  if (supabase && SHARD_INDEX !== null) {
+    try {
+      const { data: priorRuns } = await supabase
+        .from('ingest_runs')
+        .select('started_at, per_source_counts')
+        .order('started_at', { ascending: false })
+        .limit(30);
+      const prior = (priorRuns || []).find((row: any) => {
+        const cov = row?.per_source_counts?.coverage;
+        return cov && cov.shard_id === SHARD_INDEX && Date.parse(row.started_at) < startTime;
+      });
+      if (prior) {
+        const list = (prior as any)?.per_source_counts?.coverage?.blocked;
+        previousBlocked = Array.isArray(list) ? (list as BlockedMemoryEntry[]) : [];
+      }
+    } catch {
+      previousBlocked = null;
+    }
+  }
+
   const shardProgress: ShardProgress = {
     shard_id: SHARD_INDEX,
     slice_size: sliceIds.length,
@@ -3535,6 +3626,9 @@ async function main() {
     jobs_written: summary.totalInserted + summary.totalUpdated,
     stopped_by: sourcesLeft > 0 ? stoppedBy : null,
     complete: sourcesLeft === 0,
+    // What the next visit for this shard will compare against: the boards blocked now, with their kind and the instant
+    // the block was first seen, carried forward from the previous visit when the block persists.
+    blocked: classifyBlocked(summary.sources.map(reportSourceRow), previousBlocked).current,
   };
 
   await recordIngestRun(supabase, summary, {
@@ -3639,7 +3733,7 @@ async function main() {
   console.log(`======================================================\n`);
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
-  writeIngestReport(summary, shardProgress);
+  writeIngestReport(summary, shardProgress, process.cwd(), previousBlocked);
 
   // The same rule on the main path: cleanup runs here too, and a stage that failed means the run did not do its job.
   const cleanupFailures = (summary.cleanup as any)?.failures ?? [];

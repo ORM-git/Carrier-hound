@@ -156,6 +156,8 @@ export interface SourceStats {
    * failures rule, and stays in rotation. `error` carries the message for a block as well as for a failure.
    */
   blocked?: number;
+  /** How the block was recognised: `declared` by the site, or `inferred` from a cloudflare-fronted 403/503. */
+  blockKind?: 'declared' | 'inferred';
 }
 
 export interface IngestionRunSummary {
