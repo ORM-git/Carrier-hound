@@ -4,6 +4,7 @@ import {
   POST_ONBOARDING_DEMO_SINCE,
   postDemoOwnsFirstTour,
   resolvePostDemoGate,
+  resolvePostDemoGateFromPage,
   resolvePostDemoOwner,
   isPostOnboardingDemoDismissed,
   keepDemoPool,
@@ -80,6 +81,14 @@ describe("what the page does while it waits for the feed", () => {
     // business, not the demo's.
     expect(resolvePostDemoGate({ loading: false, rows: 25 })).toBe("ready");
     expect(resolvePostDemoGate({ loading: false, rows: 3 })).toBe("ready");
+
+    // The page's own gate: a settled paint with no rows BEFORE the feed has been asked is a wait, not a final no.
+    // Live on 81668d3a, an account that had just finished preferences and resume never got the tour because one
+    // bootstrap paint read "not loading, zero rows" and resolved the decision to "none" for good.
+    expect(resolvePostDemoGateFromPage({ loading: false, rows: 0, requestStartedAt: null })).toBe("wait");
+    expect(resolvePostDemoGateFromPage({ loading: false, rows: 0, requestStartedAt: 1 })).toBe("none");
+    expect(resolvePostDemoGateFromPage({ loading: true, rows: 0, requestStartedAt: 1 })).toBe("wait");
+    expect(resolvePostDemoGateFromPage({ loading: false, rows: 25, requestStartedAt: 1 })).toBe("ready");
     expect(resolvePostDemoGate({ loading: false, rows: 0 })).toBe("none");
     expect(resolvePostDemoGate({ loading: false, rows: null })).toBe("none");
   });

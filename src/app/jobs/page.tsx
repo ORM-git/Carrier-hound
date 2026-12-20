@@ -125,7 +125,7 @@ import {
   keepDemoPool,
   markPostOnboardingDemoSeen,
   postDemoOwnsFirstTour,
-  resolvePostDemoGate,
+  resolvePostDemoGateFromPage,
   resolvePostDemoOwner,
   shouldRunPostOnboardingDemo,
 } from "@/lib/demo/postOnboardingDemo";
@@ -150,7 +150,8 @@ import {
   demoGuestSignupHref,
   demoFlagsFor,
   demoReturnHref,
-  hasDemoTourDismissed,
+  hasDemoTourBeenSeenThisSession,
+  markDemoTourSeenThisSession,
   isDemoRoute,
   markDemoSeen,
   markDemoTourDismissed,
@@ -1062,6 +1063,7 @@ function JobsPageInner() {
   // Dismissing the tour ends the demo: the guest lands in the one-open state rather than keeping a full free feed.
   const endDemoTour = useCallback(() => {
     setDemoPhase("post_pricing");
+    markDemoTourSeenThisSession();
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
@@ -1088,6 +1090,7 @@ function JobsPageInner() {
   }, []);
 
   const exitDemoToPricing = useCallback(() => {
+    markDemoTourSeenThisSession();
     // The demo has run: mark it before the reader leaves for pricing, so coming back opens the one-open state even
     // if the pricing page never returns them here.
     if (typeof window !== "undefined") {
@@ -1776,7 +1779,14 @@ function JobsPageInner() {
   const hasConfirmedResume = Boolean(candidate && candidate.confirmedAt);
 
   // The feed's own answer about whether the demo can be judged yet, in one tested place.
-  const postDemoGate = resolvePostDemoGate({ loading: loadingJobs, rows: liveJobs.length });
+  // A page that has not asked the feed yet is not a page that answered "no": a transient zero-row paint during
+  // bootstrap used to resolve the decision to "none" for good, which is why the tour never started for a reader who had
+  // just finished onboarding (main, 19 Dec, from the live walk).
+  const postDemoGate = resolvePostDemoGateFromPage({
+    loading: loadingJobs,
+    rows: liveJobs.length,
+    requestStartedAt: feedRequestStartedAt,
+  });
 
   // The ceiling on the bounded wait. It starts only once the feed has settled with a scored row - the moment the demo's
   // answer is one status read away - so it never cuts short a slow feed, and a reader whose demo cannot be decided still
@@ -3582,9 +3592,11 @@ function JobsPageInner() {
   // close it. hasDismissedTour() is false during SSR, which is also the state the server renders.
   // A guest who has already taken the tour closes it by taking it: the OK button writes the done marker rather than the
   // dismissal one, and the phase now stays "tour" for them, so the marker is what keeps the overlay from reopening.
-  const [demoTourClosed, setDemoTourClosed] = useState(
-    () => hasDemoTourDismissed() || (typeof window !== "undefined" && window.localStorage.getItem(GUEST_DEMO_DONE_KEY) === "1")
-  );
+  // The suppression is the SESSION's, not the browser's: a tour that can never be replayed is dead the day it is
+  // dismissed, and the only way back would be clearing storage (main, 19 Dec, from the walker - his own browser had
+  // dismissed it once and could not see it again). The local `tourDone` stamp still decides the funnel's one-open
+  // return state; it no longer decides whether the tour may open in a new session.
+  const [demoTourClosed, setDemoTourClosed] = useState(() => hasDemoTourBeenSeenThisSession());
   // A tap that arrives while the billing read is still in the air is never answered with a guess: it waits for the
   // plan, shows the detail skeleton meanwhile, and then takes the branch the answer earns. Owner, 15 Dec: the detail
   // is Pro's alone, so "unknown" may not fall through to the listing (that was the leak), and it may not fall through

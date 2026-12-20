@@ -72,6 +72,35 @@ export function hasSeenDemo(): boolean {
  */
 export const DEMO_TOUR_DISMISSED_KEY = "cm.demo.tourDismissed.v1";
 
+/**
+ * The session's own record that the tour has been shown.
+ *
+ * Main, 19 Dec, from the walker: the tour was one-shot per browser, forever - a dismissal wrote a localStorage flag and
+ * nothing ever cleared it, so a reader who dismissed it once (or finished it once) could never see it again without
+ * clearing storage, which no reader does. A first-run tour that cannot be replayed is a dead feature the day it is
+ * dismissed. So the SUPPRESSION is session-scoped while the local stamps stay as the record they always were: the
+ * funnel's one-open return state is keyed to those, and re-arming the tour must not re-open the whole feed.
+ */
+export const DEMO_TOUR_SESSION_KEY = "cm.demo.tourSession.v1";
+
+export function markDemoTourSeenThisSession(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(DEMO_TOUR_SESSION_KEY, "1");
+  } catch {
+    // Storage refused: the tour simply opens again on the next load; it never blocks the demo.
+  }
+}
+
+export function hasDemoTourBeenSeenThisSession(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.sessionStorage.getItem(DEMO_TOUR_SESSION_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function markDemoTourDismissed(): void {
   if (typeof window === "undefined") return;
   try {
@@ -79,15 +108,13 @@ export function markDemoTourDismissed(): void {
   } catch {
     // Storage refused: the tour simply opens again next time; it never blocks the demo.
   }
+  // The suppression itself is this session's: a new session is a new chance to see the tour.
+  markDemoTourSeenThisSession();
 }
 
+/** Has the tour been dismissed (or finished) in THIS session? The local record alone no longer suppresses it. */
 export function hasDemoTourDismissed(): boolean {
-  if (typeof window === "undefined") return false;
-  try {
-    return window.localStorage.getItem(DEMO_TOUR_DISMISSED_KEY) === "1";
-  } catch {
-    return false;
-  }
+  return hasDemoTourBeenSeenThisSession();
 }
 
 /** The five follow-up steps the tour lane owns: AI score, filters, company and designation, details, card click. */
