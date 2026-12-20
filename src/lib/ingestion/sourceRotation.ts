@@ -79,3 +79,29 @@ export function buildRunOrder<T>(
     opts.ratio
   );
 }
+
+/**
+ * Which shard a source belongs to: a function of the source's own id, never of its position.
+ *
+ * The cut used to be `sources.filter((_, idx) => idx % TOTAL_SHARDS === SHARD_INDEX)`, applied to the list AFTER
+ * `buildRunOrder`. That made a source's shard depend on two things that change for reasons unrelated to the source:
+ * the rotation phase, which is a function of the run number and so differs every fire, and every config edit above
+ * the source, which shifts its index. Measured on 20 Dec: twelve full shard runs wrote 14,716 source keys, but only
+ * **10,931 distinct** sources - about 3,800 writes in one cycle were the same source visited twice, while others were
+ * visited by nobody, because the catalogue had been re-dealt between fires.
+ *
+ * Hashing the id makes the partition stable: the same source is in the same shard next cycle, whatever the rotation
+ * phase and whatever rows were added or removed above it. FNV-1a, 32-bit, over the id's UTF-16 code units - small,
+ * dependency-free, and the same number in every runtime this script runs in.
+ */
+export function shardForSourceId(id: string, shards: number): number {
+  const total = Math.floor(Number(shards));
+  if (!Number.isFinite(total) || total < 1) return 0;
+  let hash = 0x811c9dc5;
+  const key = String(id ?? "");
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % total;
+}
