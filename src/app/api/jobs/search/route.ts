@@ -38,6 +38,7 @@ import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
+import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
@@ -741,6 +742,30 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       );
     }
 
+    // Job function section/pill filter (Jobright taxonomy). Parsed here so the degraded answer is decided before any
+    // query is built: the relation function replaces the query source, and it cannot share that slot with the industry
+    // function. Answering degraded is the same shape the industry filter already uses when it cannot compose, and it
+    // is better than dropping one of the two filters silently.
+    const jobFunctionArgs = jobFunctionFilterArgs({
+      category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+      section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+      pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+    });
+    const jobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
+    const jobFunctionFilter = jobFunctionFilterServable({
+      flagOn: jobFunctionFlagOn,
+      hasServiceKey,
+      args: jobFunctionArgs,
+      industryActive,
+    });
+    if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionFilter.reason === "industry-conflict") {
+      return NextResponse.json(
+        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
+        { status: 503 }
+      );
+    }
+    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgs ? jobFunctionArgs : null;
+
     const hasActiveFilter = Boolean(
       industryActive ||
       hasFeedConstraints(feedConstraints) ||
@@ -902,14 +927,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       titleOnlyOr?: string,
       postedAfter?: string | null
     ) => {
-      const relationRpc = industryActive;
+      const relationRpc = industryActive || Boolean(jobFunctionRelation);
       let query = (industryActive
         ? (supabaseAdmin as any).rpc(
             INDUSTRY_FILTER_RPC,
             { p_include: industryInclude, p_exclude: industryExclude, p_type_include: companyTypesInclude, p_type_exclude: companyTypesExclude },
             countMode ? { count: countMode } : undefined
           )
-        : supabaseAdmin.from(targetTable))
+        : jobFunctionRelation
+          ? (supabaseAdmin as any).rpc(
+              JOB_FUNCTION_FILTER_RPC,
+              jobFunctionRelation,
+              countMode ? { count: countMode } : undefined
+            )
+          : supabaseAdmin.from(targetTable))
         .select(selectOverride ?? selectColumnsWithSkills(), countMode && !relationRpc ? { count: countMode } : undefined).or(VISIBLE_SOURCE_FILTER)
         .eq("is_active", true)
         .eq("status", "active");
