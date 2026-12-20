@@ -371,7 +371,7 @@ describe("Provider Abstraction Layer (AiTextCompletionProviderAdapter)", () => {
       providerAdapter: {
         ...adapter,
         complete: async () => {
-          throw new AiProviderUpstreamError("upstream down", 500);
+          throw new AiProviderUpstreamError("http_status", "upstream down", { status: 500 });
         },
       } as unknown as AiTextCompletionProviderAdapter,
     });
