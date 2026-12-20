@@ -118,6 +118,19 @@ describe("the fold carries an opened row through (owner, 19 Dec, via main)", () 
     expect(jobs[0].salary).toBe("EUR 60k");
   });
 
+  it("draws one card when the same row is handed in twice", () => {
+    // Live, 20 Dec 2026, degraded read: two cards at the top of the page were the same posting on every visible field,
+    // because the route appended a row the page already held. Masked rows never fold (a masked company identifies
+    // nobody), so the same id twice was two identical cards. The id is the identity: one row, one card.
+    const rows: FoldRow[] = [
+      { ...base, id: "dup", postedAt: "2026-12-19T09:48:08Z" },
+      { ...base, id: "dup", postedAt: "2026-12-19T09:48:08Z" },
+      { ...base, id: "other", title: "Something Else", postedAt: "2026-12-19T09:00:00Z" },
+    ];
+    const { jobs } = listedCardRows(rows);
+    expect(jobs.map((j) => j.id)).toEqual(["dup", "other"]);
+  });
+
   it("keeps the group's position and its newest posted date, not the open row's", () => {
     const rows: FoldRow[] = [
       { ...base, id: "first-in-feed", postedAt: "2026-12-19T09:48:08Z", date: "1h ago" },
