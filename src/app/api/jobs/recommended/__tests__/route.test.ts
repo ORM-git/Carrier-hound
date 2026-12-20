@@ -6168,3 +6168,126 @@ describe("the ranked pool reads 500 rows, not 1000", () => {
     expect(largest, "the pool must read 500 rows, not 1000").toBeLessThanOrEqual(500);
   });
 });
+
+// The answers retries' ceilings (owner, 20 Dec, via main: "put a budget on them... bound them instead").
+// --------------------------------------------------------------------------------------------------------
+// The retries exist because a missed budget is common and a reader without preferences gets a worse feed. What they
+// may not do is run unbounded: they are four sequential reads in front of the pool query, on the signed-in path only,
+// which is the shape that turns a 750ms guest read into a 6.8s signed-in one. These cases pin the three things main
+// named: a retry over its budget cannot push the request past the block's ceiling, the read still completes with the
+// answers it has, and a retry that answers inside its budget is still used.
+describe("the answers retries are bounded, and a miss proceeds with what it has", () => {
+  // A stalled read, per table and per attempt: the group's read and the retry are two reads of the same table, and
+  // several of these cases need one to hang and the other to answer.
+  const stall = (shouldStall: (table: string, seen: number) => boolean) => {
+    const seen = new Map<string, number>();
+    state.hangWhen = (table: string) => {
+      const n = (seen.get(table) ?? 0) + 1;
+      seen.set(table, n);
+      return shouldStall(table, n);
+    };
+  };
+  const resumeTables = (table: string) => table === "onboarding_resume_uploads" || table === "candidate_profiles";
+
+  afterEach(() => {
+    delete process.env.RECOMMENDED_PREPOOL_BUDGET_MS;
+    delete process.env.RECOMMENDED_RETRY_BUDGET_MS;
+    delete process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS;
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    delete (state.tables as any).candidate_profiles;
+  });
+
+  it("a retry that overruns its budget cannot hold the request past the block's ceiling", async () => {
+    // The group's budget is 200ms (its floor), each retry 600ms, the block 300ms. Every read the block can issue is
+    // stalled, so with only the per-retry ceilings the request would spend 200 + 600 + 600 = 1400ms before the pool
+    // even starts; the block's own ceiling is what stops it at 300ms past its own start.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    process.env.RECOMMENDED_RETRY_BUDGET_MS = "600";
+    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "300";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    stall((table) => table === "user_preferences" || resumeTables(table));
+
+    const started = Date.now();
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-ceiling", "tok-free-with-answers")
+    );
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // The group's 200ms and the block's 300ms both really were spent, or this would be measuring a fast path.
+    expect(elapsed, `the stalled reads did not run: ${elapsed}ms`).toBeGreaterThan(300);
+    // 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture; the per-retry-ceilings-only shape
+    // is 1400+ on the same fixture, which is the arm the mutation check runs.
+    expect(elapsed, `the retry block ran past its ceiling: ${elapsed}ms`).toBeLessThan(1100);
+  }, 25000);
+
+  it("a retry that answers inside its budget is still used", async () => {
+    // The group's preferences read stalls, the retry answers. The row is what makes the feed personalized - the flag
+    // the route reports and the relevance pre-filter it applies - so both are the retry's work arriving: the served
+    // page must be the one a healthy read serves. The third arm is the control that keeps this from being a tautology:
+    // with the row absent the page is the unpersonalized one, so the comparison above can fail.
+    // No resume here on purpose: with one, `personalized` is true from the resume alone and could not tell the two
+    // arms apart.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    const page = async (cb: string) => {
+      const res = await recommendedRoute(
+        // No countryCode on the URL: a request-named country counts as an answer, and the control arm below could
+        // not then tell "the row arrived" from "the query string named a country".
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=${cb}`, "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      return { personalized: body.personalized, ids: body.jobs.map((j: any) => j.id) };
+    };
+
+    stall(() => false);
+    const healthy = await page("retry-baseline");
+    expect(healthy.personalized).toBe(true);
+
+    stall((table, seen) => table === "user_preferences" && seen === 1);
+    const retried = await page("retry-used");
+    expect(retried, "the retry's answers did not reach the ranking").toEqual(healthy);
+
+    // Control: the same reader with no preferences at all.
+    stall((table) => table === "user_preferences");
+    const unanswered = await page("retry-control");
+    expect(unanswered.personalized, "the control arm matches the healthy page, so this comparison proves nothing").toBe(false);
+  }, 25000);
+
+  it("a retry that misses leaves the read with what it has rather than waiting", async () => {
+    // The preferences arrive; the resume never does. The page must still be served, from the answers that did arrive,
+    // and it must be served inside the block's ceiling - the miss costs the scores, not the page.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    process.env.RECOMMENDED_RETRY_BUDGET_MS = "400";
+    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "500";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    (state.tables as any).candidate_profiles = [
+      {
+        user_id: "u_free_answers",
+        confirmed_at: "2026-11-20T00:00:00Z",
+        headline: "Frontend Developer",
+        location: "Bengaluru",
+        skills: ["React", "TypeScript"],
+        experience_json: [{ role: "Frontend Developer", startDate: "2020-01", endDate: "2024-01" }],
+        education_json: [],
+      },
+    ];
+    stall((table) => resumeTables(table));
+
+    const started = Date.now();
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-partial", "tok-free-with-answers")
+    );
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // The resume never arrived, so there is no number to compute - and the page says that instead of failing.
+    for (const job of body.jobs) {
+      expect(job.matchScore).toBeNull();
+    }
+    expect(elapsed, `the missed resume retry held the read: ${elapsed}ms`).toBeLessThan(1200);
+  }, 25000);
+});
