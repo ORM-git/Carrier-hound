@@ -250,10 +250,18 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     let userEligibilityPref = true;
 
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
-      const token = authHeader.replace("Bearer ", "").trim();
+    const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
+    // The reader is the bearer's user OR the user of the session cookie the browser is holding. This route used to know
+    // only the bearer, so a request that carried the cookie alone was answered as a guest: isPro false, userId null,
+    // "Verified Employer" and an empty salary on every row. Main, 20 Dec 2026, found it on a Pro account reading masked
+    // rows from this endpoint while the page in the same session rendered real company names. The cookie is the
+    // reader's own session, so reading it can only make this route see the person the page already sees - it does not
+    // widen who may see what.
+    if (hasServiceKey && (bearerToken || hasSessionCookie(req))) {
       try {
-        const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        const { data: { user } } = bearerToken
+          ? await supabaseAdmin.auth.getUser(bearerToken)
+          : { data: { user: await readCookieSessionUser() } };
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;
@@ -2611,11 +2619,44 @@ const isStatementTimeout = (e: any) =>
  */
 export async function GET(req: Request) {
   const response = await withSearchDeadline(req, (deadlineAt, debug) => handleSearch(req, deadlineAt, debug));
-  if (carriesReaderSession(req) && !response.headers.has("Cache-Control")) {
+  // A cookie-identified answer is about one reader exactly as a bearer-identified one is: if a shared cache kept it, a
+  // guest could be handed a Pro payload, which is worse than the bug this path fixes. The session cookie earns the
+  // same directive the bearer does, and Vary names it so a stored guest copy is not a hit for a cookie request.
+  const cookieSession = hasSessionCookie(req);
+  if ((carriesReaderSession(req) || cookieSession) && !response.headers.has("Cache-Control")) {
     response.headers.set("Cache-Control", "private, no-store");
   }
   appendVaryAuthorization(response);
+  if (cookieSession) appendVaryToken(response, "Cookie");
   return response;
+}
+
+/**
+ * True when the request carries a Supabase session cookie. The cookie is named `sb-<ref>-auth-token` and chunked as
+ * `.0`, `.1` when it is large, so the match allows the chunk suffix. It says a session may be present, not that it is
+ * valid - the session read decides that, and answers null when it is not.
+ */
+function hasSessionCookie(req: Request): boolean {
+  const cookie = req.headers.get("cookie") || "";
+  return /(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(cookie);
+}
+
+/**
+ * The reader behind the session cookie, or null.
+ *
+ * Deliberately narrow: it reads the session the browser already holds, through the same server client the rest of the
+ * app uses, and every failure - no cookie, an expired or rotated one, a missing env var - answers null and leaves the
+ * request a guest exactly as it was before. It never writes cookies: this route does not rotate a session.
+ */
+async function readCookieSessionUser(): Promise<{ id: string } | null> {
+  try {
+    const { createClient } = await import("@/lib/supabase/server");
+    const supabase = await createClient();
+    const { data } = await supabase.auth.getUser();
+    return data?.user ? { id: data.user.id } : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -2629,6 +2670,16 @@ export async function GET(req: Request) {
  * `Vary: Authorization` makes a stored guest copy an invalid hit for a bearer request, and the bearer answer is already
  * unstorable, so neither shape can be served as the other. Nothing else about the guest answer's cacheability moves.
  */
+function appendVaryToken(response: Response, token: string) {
+  const existing = response.headers.get("Vary");
+  if (!existing) {
+    response.headers.set("Vary", token);
+    return;
+  }
+  const already = existing.split(",").some((v) => v.trim().toLowerCase() === token.toLowerCase());
+  if (!already) response.headers.set("Vary", `${existing}, ${token}`);
+}
+
 function appendVaryAuthorization(response: Response) {
   const existing = response.headers.get("Vary");
   if (!existing) {
