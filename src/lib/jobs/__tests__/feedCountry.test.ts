@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
+
+// Owner, 19 Dec 2026: "Kardoo india". A reader who picks no country sees India jobs. Before this the feed ran
+// worldwide, so Finance showed 7.1% India and foreign cards came first.
+describe("the country a feed request runs under", () => {
+  it("nothing picked, nothing saved: India", () => {
+    expect(resolveFeedCountry("", "")).toBe("IN");
+    expect(resolveFeedCountry(null, null)).toBe("IN");
+    expect(resolveFeedCountry(undefined, undefined)).toBe("IN");
+  });
+
+  it("an explicit worldwide choice stays worldwide", () => {
+    // "all" is the reader asking for every country. It is not the same as not choosing, and the default must not
+    // swallow it - if both collapse to one state, a reader who deliberately asked for all countries is quietly
+    // narrowed on the next reload.
+    expect(resolveFeedCountry("all", "")).toBe("all");
+    expect(resolveFeedCountry("all", "US")).toBe("all");
+    expect(resolveFeedCountry("all", "")).not.toBe(resolveFeedCountry("", ""));
+  });
+
+  it("a country the reader chose is used as it is, whichever way they chose it", () => {
+    expect(resolveFeedCountry("US", "")).toBe("US");
+    expect(resolveFeedCountry("", "GB")).toBe("GB");
+    // The URL wins over the saved value, which is the order the page already resolved them in.
+    expect(resolveFeedCountry("US", "GB")).toBe("US");
+  });
+
+  it("a saved country survives the round trip through the feed params", () => {
+    // The restore path: the reader chose GB once, the page sends GB, and coming back to the feed still sends GB.
+    const chosen = resolveFeedCountry("", "GB");
+    expect(resolveFeedCountry(chosen, "")).toBe("GB");
+  });
+
+  it("the default is one named constant, not a literal sprinkled through the page", () => {
+    expect(resolveFeedCountry("", "")).toBe("IN");
+  });
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
 import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
@@ -2037,7 +2038,7 @@ function JobsPageInner() {
       location: selectedLocation,
       level: selectedLevel,
       jobType: queryJobType || requestIdentity.jobTypes,
-      countryCode: queryCountryCode || requestIdentity.country,
+      countryCode: resolveFeedCountry(queryCountryCode, requestIdentity.country),
       countryChosen: Boolean(queryCountryCode && queryCountryCode !== "all"),
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
@@ -2190,7 +2191,7 @@ function JobsPageInner() {
       location: selectedLocation,
       level: selectedLevel,
       jobType: queryJobType || requestIdentity.jobTypes,
-      countryCode: queryCountryCode || requestIdentity.country,
+      countryCode: resolveFeedCountry(queryCountryCode, requestIdentity.country),
       countryChosen: Boolean(queryCountryCode && queryCountryCode !== "all"),
       workModel: queryWorkModel,
       datePosted: selectedDatePosted,
@@ -2356,7 +2357,7 @@ function JobsPageInner() {
             location: selectedLocation,
             level: selectedLevel,
             jobType: queryJobType || retryIdentity.jobTypes,
-            countryCode: queryCountryCode || retryIdentity.country,
+            countryCode: resolveFeedCountry(queryCountryCode, retryIdentity.country),
             countryChosen: Boolean(queryCountryCode && queryCountryCode !== "all"),
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
@@ -2500,7 +2501,7 @@ function JobsPageInner() {
             location: selectedLocation,
             level: selectedLevel,
             jobType: queryJobType || continuationIdentity.jobTypes,
-            countryCode: queryCountryCode || continuationIdentity.country,
+            countryCode: resolveFeedCountry(queryCountryCode, continuationIdentity.country),
             countryChosen: Boolean(queryCountryCode && queryCountryCode !== "all"),
             workModel: queryWorkModel,
             datePosted: selectedDatePosted,
@@ -4075,7 +4076,7 @@ function JobsPageInner() {
   // call activeFilterGroupCount with the same values.
   const badgeFilterValues: JobFilterValues = {
     ...filterValues,
-    countryCode: filterValues.countryCode || (queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "")),
+    countryCode: filterValues.countryCode || resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode),
   };
 
   /* The city the reader typed, so the empty-state advice can name the filter that emptied the list instead of
@@ -4531,7 +4532,7 @@ function JobsPageInner() {
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
                   triggerRef={allFiltersTriggerRef}
-                  savedFallback={{ countryCode: queryCountryCode === "all" ? "" : (savedDisplay?.countryCode || "") }}
+                  savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
                   yearsControl={{
                     ready: yearsFilterReady === true,
