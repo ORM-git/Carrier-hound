@@ -2452,6 +2452,80 @@ export async function insertRunStart(
 }
 
 /**
+/**
+ * The coverage a run writes, with the boards it lost at the top of it (20 Dec).
+ *
+ * The blocked boards used to ride only inside `shard_progress`, and `board_health` only when the self-heal AND
+ * board-record paths were both on. A run that lost 27 boards and a run that lost none therefore wrote the same
+ * coverage, and the difference had to be reconstructed from a shard list. This writes them whenever there are any,
+ * from the shard's own memory when it has one and from the run's source rows when it does not - no flag, no path,
+ * nothing to be off.
+ */
+export function runCoverageRecord(input: {
+  coverage: Record<string, any>;
+  shardProgress?: ShardProgress | null;
+  sources: readonly SourceStats[];
+}): Record<string, any> {
+  const fromShard = input.shardProgress?.blocked ?? [];
+  const blockedEntries = fromShard.length > 0
+    ? fromShard
+    : classifyBlocked(input.sources.map(reportSourceRow), null).current;
+  return {
+    ...input.coverage,
+    ...(input.shardProgress ? { shard_progress: input.shardProgress } : {}),
+    ...(blockedEntries.length > 0 ? { blocked: blockedEntries } : {}),
+  };
+}
+
+/**
+ * The run's own account of why its status is what it is (20 Dec).
+ *
+ * `status` alone could not answer that. It says `warning` when ANY of four conditions held - failed sources, source
+ * warnings, a schema-detection error, a degraded feature - and none of the four were stored on the row, so eleven of
+ * twelve runs on 20 Dec read `warning` and the word could not tell a clean run from one that had lost 27 boards. This
+ * is the two counts and the reasons, carried in the row's JSONB so no column and no migration is needed.
+ */
+export interface RunRecordSummary {
+  /** Sources that recorded a failure this run (`summary.totalFailed`). */
+  failed: number;
+  /** Source-level warnings (`summary.totalWarnings`). */
+  warnings: number;
+  /** Boards turned away by a bot challenge or a declared block, counted from the rows rather than guessed. */
+  blocked: number;
+  /** Which conditions made the status `warning`; empty on a clean run. */
+  warning_reasons: string[];
+  schema_detection_error: string | null;
+  degraded_features: Record<string, string>;
+  write_error_budget_exceeded: boolean;
+}
+
+export function runRecordSummary(
+  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded'>,
+  degraded: { schemaDetectionError?: string | null; degradedFeatures?: Map<string, string> | null } = {}
+): RunRecordSummary {
+  const failed = Number(summary.totalFailed) || 0;
+  const warnings = Number(summary.totalWarnings) || 0;
+  const blocked = summary.sources.reduce((acc, row) => acc + (row.blocked || 0), 0);
+  const schemaError = degraded.schemaDetectionError ?? null;
+  const features: Record<string, string> = {};
+  for (const [feature, reason] of degraded.degradedFeatures ?? []) features[feature] = reason;
+  const warningReasons: string[] = [];
+  if (failed > 0) warningReasons.push(`${failed} source(s) failed`);
+  if (warnings > 0) warningReasons.push(`${warnings} source warning(s)`);
+  if (schemaError) warningReasons.push(`schema detection failed: ${schemaError}`);
+  for (const feature of Object.keys(features)) warningReasons.push(`${feature}: ${features[feature]}`);
+  return {
+    failed,
+    warnings,
+    blocked,
+    warning_reasons: warningReasons,
+    schema_detection_error: schemaError,
+    degraded_features: features,
+    write_error_budget_exceeded: Boolean(summary.writeErrorBudgetExceeded),
+  };
+}
+
+/**
  * Write this run's row into ingest_runs.
  *
  * Called on the normal path, and from the process-level catch through the failure recorder that main()
@@ -2481,7 +2555,7 @@ export async function recordIngestRun(
         cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
       ),
     });
-    const coverageWithProgress = opts.shardProgress ? { ...coverageData, shard_progress: opts.shardProgress } : coverageData;
+    const coverageWithProgress = runCoverageRecord({ coverage: coverageData, shardProgress: opts.shardProgress, sources: summary.sources });
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -2502,6 +2576,9 @@ export async function recordIngestRun(
         // Coverage of the AI pass, beside the source coverage it qualifies: rows the model covered and rows
         // that stayed on rules. Present only when the pass was built.
         ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
+        // Why this row's status is what it is. `status` alone cannot distinguish a clean warning from one that lost
+        // boards; this is the two counts and the reasons, in the same JSONB so no column is needed.
+        summary: runRecordSummary(summary, { schemaDetectionError, degradedFeatures }),
       },
       status: opts.forcedStatus
         ? 'failed'
