@@ -1378,6 +1378,21 @@ export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.error = err instanceof Error ? err.message : String(err);
 }
 
+/** True when the source was turned away by a bot challenge rather than failing on its own account. */
+export function isBlockedError(err: unknown): boolean {
+  return Boolean((err as { challenge?: boolean } | null)?.challenge);
+}
+
+/**
+ * A block is not a failure. The board stays in rotation, nothing is counted against it, and the message is kept so
+ * the report can say which board was blocked and why. Counting a challenge as a failure is how thirteen working
+ * boards would eventually be disabled because Cloudflare had a bad week.
+ */
+export function recordSourceBlocked(stats: SourceStats, err: unknown): void {
+  stats.blocked = 1;
+  stats.error = err instanceof Error ? err.message : String(err);
+}
+
 /**
  * True only when Postgres itself names the violated constraint as jobs_apply_url_unique:
  * the driver-provided constraint field when present, otherwise the quoted constraint name
@@ -2413,9 +2428,18 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         skipped: row.skipped,
         warnings: row.warnings || 0,
         errors: row.failed,
+        // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
+        blocked: row.blocked || 0,
+        error: row.error ?? null,
         ...changedColumnReport(row.changedColumns),
       })),
     };
+    // Three ways a board can produce nothing, kept apart on purpose. A block is the outside world refusing us; a
+    // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
+    // a block as a failure is how thirteen working Rippling boards would have looked dead for a day.
+    const blockedRows = report.sources.filter((row) => (row.blocked || 0) > 0);
+    const failedRows = report.sources.filter((row) => (row.errors || 0) > 0);
+    const zeroRows = report.sources.filter((row) => row.fetched === 0 && !(row.blocked || 0) && !(row.errors || 0));
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
     const md = [
@@ -2427,9 +2451,24 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- next visit starts at source index: ${shardProgress.next_index}`,
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
-      '| source | type | fetched | written | unchanged | skipped | warnings | errors |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- |',
-      ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} |`),
+      `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
+      `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
+      '',
+      '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} | ${row.blocked} |`),
+      ...(blockedRows.length
+        ? ['', '## Blocked (bot challenge - kept in rotation, not a failure)', '', '| source | type | message |', '| --- | --- | --- |',
+           ...blockedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(failedRows.length
+        ? ['', '## Failed (an error, not a block)', '', '| source | type | message |', '| --- | --- | --- |',
+           ...failedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(zeroRows.length
+        ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
+           ...zeroRows.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} |`)]
+        : []),
       '',
     ];
     fs.writeFileSync(path.join(reportsDir, 'ingest-report.md'), md.join('\n'));
@@ -3274,7 +3313,13 @@ async function main() {
         }
       }
     } catch (err: any) {
-      recordSourceFailure(stats, err);
+      // A challenge is a block, not a failure: the board stays in rotation and is reported as blocked.
+      if (isBlockedError(err)) {
+        recordSourceBlocked(stats, err);
+        console.warn(`   [Source Blocked] ${source.name} (${source.type}): the site answered a bot challenge, not a failure. The board stays in rotation and is not counted against. ${err.message}`);
+      } else {
+        recordSourceFailure(stats, err);
+      }
       // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
       if (supabase && !isDryRun) {
         await recordSourceEvidence(supabase, {
@@ -3287,7 +3332,8 @@ async function main() {
 
 
       // Track consecutive board failures
-      if (isAtsSource(source.type) && supabase && !isDryRun) {
+      // A blocked board is not a failing board: it must not creep toward the disable-after-three-failures rule.
+      if (!stats.blocked && isAtsSource(source.type) && supabase && !isDryRun) {
         try {
           const { data: boardRow } = await supabase
             .from('company_boards')
@@ -3353,6 +3399,7 @@ async function main() {
       );
     }
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);
+    summary.totalBlocked = (summary.totalBlocked || 0) + (stats.blocked || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
   }
 

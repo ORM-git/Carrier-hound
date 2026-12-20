@@ -11,6 +11,8 @@ import {
   parseTimeoutMs,
   fetchWithTimeout,
   recordSourceFailure,
+  recordSourceBlocked,
+  isBlockedError,
   recordInsertFailure,
   isFullRunForExpiry,
   shouldFailShard,
@@ -369,6 +371,20 @@ async function runRegressionTests() {
     adapterErrStats.warnings === 1 && adapterErrStats.failed === 0 && adapterErrStats.error === 'ATS 503',
     'Adapter error records 1 warning and 0 failed jobs'
   );
+
+  // A bot challenge is a BLOCK, not a failure: the board stays in rotation and nothing is counted against it.
+  const blockedStats = freshStats();
+  const challengeErr: any = new Error('HTTP error 403 (Forbidden) for https://ats.rippling.com/api/v2/board/x/jobs');
+  challengeErr.httpStatus = 403;
+  challengeErr.challenge = true;
+  assert(isBlockedError(challengeErr), 'a challenge-tagged error is recognised as a block');
+  assert(!isBlockedError(new Error('ATS 503')), 'an ordinary error is not a block');
+  recordSourceBlocked(blockedStats, challengeErr);
+  assert(
+    blockedStats.blocked === 1 && blockedStats.warnings === undefined && blockedStats.failed === 0,
+    'a block records 1 blocked, no warning and no failed job - so it cannot creep toward the disable-after-3 rule'
+  );
+  assert(/403/.test(blockedStats.error || ''), 'a block keeps its message, because a message nothing reads is how 13 boards looked dead');
 
   // Real write path: updateExistingJobs against a fake Supabase client with permanent and transient update failures
   const attempts: Record<string, number> = {};
