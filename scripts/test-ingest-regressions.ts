@@ -477,6 +477,15 @@ async function runRegressionTests() {
   assert(freshBlock.noMemory === false && freshBlock.current.length === 1 && freshBlock.long.length === 0 && freshBlock.inferredPersisting.length === 0,
     'a newly blocked board is listed and claimed as neither long nor persisting');
 
+  // Inferred for the first time this visit, with memory present: the state inferredPersisting exists for, and the one
+  // the cell above cannot reach because it builds a declared block. The board was not in the previous visit, so there
+  // is nothing to persist: listing it here would call a first sighting a guess that survived several of them.
+  const freshInferred = classifyBlocked([inferredRow], [], new Date('2026-12-20T10:00:00Z'));
+  assert(freshInferred.noMemory === false && freshInferred.current.length === 1 && freshInferred.long.length === 0,
+    'an inferred block seen for the first time is listed, and is not long-blocked on its first sighting');
+  assert(freshInferred.inferredPersisting.length === 0,
+    'an inferred block the previous visit never saw is new, not inferred-and-persisting');
+
   // Recovered: nothing blocked this visit, so nothing is reported even though the previous visit had one.
   const recovered = classifyBlocked([], [{ name: 'Iconic', type: 'rippling', kind: 'declared', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
   assert(recovered.current.length === 0 && recovered.long.length === 0 && recovered.inferredPersisting.length === 0,
