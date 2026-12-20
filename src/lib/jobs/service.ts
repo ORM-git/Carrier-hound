@@ -2038,6 +2038,10 @@ export function compMaskedFromRow(row: { comp_masked?: boolean | null } | null |
 export function openRowsRequestParams(input: {
   search?: string | null;
   category?: string | null;
+  /** Jobright job function, same three as GetJobsOptions: sent only when set. */
+  jobFunctionCategory?: string | null;
+  jobFunctionSection?: string | null;
+  jobFunctionPill?: string | null;
   remoteOnly?: boolean | null;
   location?: string | null;
   jobType?: string | null;
