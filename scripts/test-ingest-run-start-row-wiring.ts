@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isInFlightRun, evaluateSourceHealth } from "../src/lib/observability/sourceHealth";
+import { runCoverageRecord, runRecordSummary } from "./ingest";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
@@ -118,6 +119,79 @@ const stuck = evaluateSourceHealth(
 check(
   "a run that never finishes still surfaces once the cycle is overdue",
   stuck.status === "degraded" && /incomplete/i.test(String(stuck.reason || ""))
+);
+
+// ---------------------------------------------------------------------------------------------
+// The row must say WHY it is a warning (20 Dec). Eleven of twelve runs on 20 Dec read "warning" and the word could
+// not distinguish a clean run from one that had lost 27 boards, because the two counts and the reasons were never
+// stored. These assert the record now carries them, and that a run which lost boards cannot write a silent row.
+// ---------------------------------------------------------------------------------------------
+const sourceRow = (over: Partial<Record<string, any>> = {}) => ({
+  sourceId: "ashby-x",
+  sourceName: "X",
+  type: "ashby",
+  fetched: 0,
+  inserted: 0,
+  updated: 0,
+  skipped: 0,
+  failed: 0,
+  blocked: 0,
+  ...over,
+}) as any;
+
+const clean = runRecordSummary({ sources: [sourceRow({ fetched: 10, inserted: 3 })], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any);
+check("a clean run states no warning reason", clean.warning_reasons.length === 0);
+check("a clean run still states its counts", clean.failed === 0 && clean.warnings === 0 && clean.blocked === 0);
+
+const warned = runRecordSummary({ sources: [sourceRow({ failed: 2, warnings: 5 })], totalFailed: 2, totalWarnings: 5, writeErrorBudgetExceeded: false } as any);
+check("the two counts are stored, not just the status", warned.failed === 2 && warned.warnings === 5);
+check("and each count names itself as the reason", warned.warning_reasons.some((r) => r.includes("2 source(s) failed")) && warned.warning_reasons.some((r) => r.includes("5 source warning(s)")));
+
+const degraded = runRecordSummary(
+  { sources: [sourceRow()], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any,
+  { schemaDetectionError: "no jobs table", degradedFeatures: new Map([["aiEnrichment", "quota exhausted"]]) }
+);
+check("a schema-detection failure is a named reason", degraded.warning_reasons.some((r) => r.includes("schema detection failed: no jobs table")));
+check("a degraded feature is a named reason", degraded.warning_reasons.some((r) => r.includes("aiEnrichment: quota exhausted")));
+check("degraded features survive as a map on the row", degraded.degraded_features.aiEnrichment === "quota exhausted");
+
+const blockedRun = runRecordSummary({ sources: [sourceRow({ blocked: 1 }), sourceRow({ blocked: 1 })], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any);
+check("blocked boards are counted on the row", blockedRun.blocked === 2);
+
+// The blocked array is written whether or not the self-heal and board-record paths were on: runCoverageRecord takes
+// no such flag, and the record path is the only thing that builds coverage.
+const coverageWithBlocks = runCoverageRecord({
+  coverage: { cycle_id: "c1" },
+  shardProgress: { blocked: [{ name: "Royal Brass and Hose", type: "rippling", kind: "declared", message: "HTTP error 403", firstSeen: "2026-12-20T16:19:46.461Z" }] } as any,
+  sources: [],
+});
+check("a shard's blocked memory is written at the top of coverage", Array.isArray(coverageWithBlocks.blocked) && coverageWithBlocks.blocked.length === 1);
+check("and it still rides inside shard_progress", Array.isArray(coverageWithBlocks.shard_progress?.blocked));
+
+const coverageWithoutShardProgress = runCoverageRecord({
+  coverage: { cycle_id: "c2" },
+  shardProgress: null,
+  sources: [sourceRow({ blocked: 1, sourceName: "TrustLayer", type: "rippling", error: "HTTP error 403 (Forbidden)" })],
+});
+check(
+  "an unsharded run derives its blocked boards from its own source rows",
+  Array.isArray(coverageWithoutShardProgress.blocked) && coverageWithoutShardProgress.blocked[0]?.name === "TrustLayer"
+);
+
+const coverageClean = runCoverageRecord({ coverage: { cycle_id: "c3" }, shardProgress: null, sources: [sourceRow({ fetched: 4 })] });
+check("a run that lost nothing writes no blocked key at all", !("blocked" in coverageClean));
+
+check(
+  "the record path builds coverage through runCoverageRecord, so no flag can switch the blocked array off",
+  /const coverageWithProgress = runCoverageRecord\(/.test(ingest)
+);
+check(
+  "and the row carries the summary block beside the counts",
+  /summary: runRecordSummary\(summary, \{ schemaDetectionError, degradedFeatures \}\)/.test(ingest)
+);
+check(
+  "runCoverageRecord takes no self-heal or board-record flag",
+  !/selfHealOn|boardRecordsOut/.test(ingest.slice(ingest.indexOf("export function runCoverageRecord"), ingest.indexOf("export function runRecordSummary")))
 );
 
 console.log(`\n${checks} checks passed.`);
