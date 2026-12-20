@@ -15,7 +15,7 @@ import {
   resolveWindowedBudgetMs,
 } from "@/lib/api/responseDeadline";
 
-const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0 }));
+const state = vi.hoisted(() => ({ rows: [] as any[], delayMs: 0, grow: false, reads: 0 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@supabase/supabase-js", () => {
@@ -23,7 +23,13 @@ vi.mock("@supabase/supabase-js", () => {
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any) => {
-          const rows = table.startsWith("jobs") ? state.rows.map((r) => ({ ...r })) : [];
+          // Each read answers NEW ids while state.grow is set. The scan now stops when a window adds nothing new (a
+          // no-progress handover, 20 Dec), so a fixture that answered the same ids every window would end the scan
+          // before its budget could expire - which is the state these cells are about.
+          const rows = table.startsWith("jobs")
+            ? state.rows.map((r, i) => ({ ...r, ...(state.grow ? { id: `${r.id}-${state.reads}-${i}` } : {}) }))
+            : [];
+          state.reads += 1;
           const settle = () => Promise.resolve({ data: rows, count: null, error: null }).then(res);
           return state.delayMs > 0 ? new Promise((r) => setTimeout(r, state.delayMs)).then(settle) : settle();
         };
@@ -81,6 +87,8 @@ beforeAll(async () => {
 beforeEach(() => {
   state.rows = [];
   state.delayMs = 0;
+  state.grow = false;
+  state.reads = 0;
 });
 
 describe("a windowed search cut short by its budget", () => {
@@ -93,6 +101,7 @@ describe("a windowed search cut short by its budget", () => {
       ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
     ];
     state.delayMs = 300;
+    state.grow = true;
     const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
     const body = await res.json();
     expect(res.status).toBe(200);
@@ -136,6 +145,7 @@ describe("a windowed search cut short by its budget", () => {
         ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
       ];
       state.delayMs = 300;
+    state.grow = true;
       const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
       const body = await res.json();
       expect(res.status).toBe(200);
@@ -152,6 +162,7 @@ describe("a windowed search cut short by its budget", () => {
     // and the budget runs out with an empty hand.
     state.rows = Array.from({ length: 101 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts"));
     state.delayMs = 300;
+    state.grow = true;
     const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
@@ -180,6 +191,7 @@ describe("a windowed search cut short by its budget", () => {
         ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
       ];
       state.delayMs = 300;
+    state.grow = true;
       const started = Date.now();
       const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
       const elapsed = Date.now() - started;

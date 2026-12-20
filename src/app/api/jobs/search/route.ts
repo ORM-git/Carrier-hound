@@ -1296,6 +1296,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     } else if ((isEligibilityFilterActive || needsSkillsForExclusion || locationFilterActive()) && !isMultiWord) {
       // (1) Search windowed fetching: keep fetching windows until pageSize eligible rows or a 5-window cap
       let accumulatedEligible: any[] = [];
+      // One id, one card. The scan below appends whatever a window returns, so a window that hands back rows already on
+      // the page puts the same job on it twice: measured on the rungBudget fixture, ten cards made of two ids. The live
+      // shape of the same thing is an anchor that does not advance (ties on posted_at, a stale cursor, a cached read),
+      // which is the duplicate-rows family already seen in production. This dedupes the PAGE, not the pool: the pool
+      // read is a candidate set and scoring may legitimately see one job twice from two sources.
+      const scannedIds = new Set<string>();
       let totalFilteredOut = 0;
       let curCursor = cursor;
       let curFrom = from;
@@ -1587,6 +1593,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
         // Filter candidate rows for eligibility and for the saved skill exclusions
         let batchFiltered = 0;
+        let batchDuplicates = 0;
+        const beforeWindow = accumulatedEligible.length;
         for (const item of candidateRows) {
           if (needsSkillsForExclusion && excludesSkill(item)) {
             batchFiltered++;
@@ -1602,6 +1610,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             batchFiltered++;
             continue;
           }
+          if (scannedIds.has(String(item.id))) { batchDuplicates += 1; continue; }
+          scannedIds.add(String(item.id));
           accumulatedEligible.push(item);
         }
         totalFilteredOut += batchFiltered;
@@ -1618,6 +1628,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
         if (!hasMoreInBatch) {
           rawHasMore = false;
+          break;
+        }
+        // No progress: this window returned rows and every one of them was already on the page. The anchor did not
+        // advance past them, so reading again would return them again. Stopping is a HANDOVER, not an end-of-list: the
+        // page is short, so the relaxation ladder below runs and fills it from the rungs. A window that filtered rows
+        // out is different and keeps its turn - that is a scan reading past ineligible rows, which is what the five-
+        // window cap and the wider scanSize exist for.
+        if (batchDuplicates > 0 && accumulatedEligible.length === beforeWindow) {
           break;
         }
       }
