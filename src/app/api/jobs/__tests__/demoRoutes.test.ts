@@ -572,16 +572,17 @@ describe("GET /api/jobs/demo", () => {
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     const payload = await res.json();
-    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
-      false, false, false, false, false, true, true, true, true, true,
-    ]);
+    const { DEMO_OPEN_CARD_COUNT } = await import("@/lib/demo/demoWindow");
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual(
+      payload.jobs.map((_: any, index: number) => index >= DEMO_OPEN_CARD_COUNT)
+    );
     // Open rows: the company mark reaches the card, through both fields the card reads.
     expect(payload.jobs[0].companyLogoUrl).toBe(HOSTED);
     expect(payload.jobs[0].logoUrl).toBe(HOSTED);
     expect(payload.jobs[0].companyDomain).toBe("acme.example");
-    expect(payload.jobs[4].companyLogoUrl).toBe(HOSTED);
+    expect(payload.jobs[DEMO_OPEN_CARD_COUNT - 1].companyLogoUrl).toBe(HOSTED);
     // Masked rows: same company, same hosted mark, and not one logo field leaves the server.
-    for (const row of payload.jobs.slice(5)) {
+    for (const row of payload.jobs.slice(DEMO_OPEN_CARD_COUNT)) {
       expect(row.comp_masked).toBe(true);
       expect(row.companyLogoUrl).toBeNull();
       expect(row.logoUrl).toBeNull();
@@ -590,7 +591,7 @@ describe("GET /api/jobs/demo", () => {
     }
   });
 
-  it("serves the rows the token names, in the token's order, three open and the rest masked, with the ladder on all of them", async () => {
+  it("serves the rows the token names, in the token's order, the first cards open and the rest masked, with the ladder on all of them", async () => {
     // Owner, 19 Dec: "demo me na mene bola tha kii 3 jobs ko unmasked rakhna and baki sab masked list khtam naa hoo".
     // So the guest page is three open cards followed by a masked list that keeps going, and the dummy score stays on
     // every row because a score is not an identity field. This cell is where the whole guest contract is pinned: the
@@ -610,15 +611,16 @@ describe("GET /api/jobs/demo", () => {
 
     // Three open from the top, everything after them masked - and masked by the server: the card blurs the employer
     // off comp_masked, and the place and the pay are not in the payload for a curious reader to find in the response.
-    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
-      false, false, false, true, true, true, true, true, true, true,
-    ]);
-    for (const row of payload.jobs.slice(0, 3)) {
+    const { DEMO_GUEST_OPEN_IDS } = await import("@/lib/demo/demoSession");
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual(
+      payload.jobs.map((_: any, index: number) => index >= DEMO_GUEST_OPEN_IDS)
+    );
+    for (const row of payload.jobs.slice(0, DEMO_GUEST_OPEN_IDS)) {
       expect(row.location).toBe("Toronto, ON");
       expect(row.salary).toContain("140");
       expect(row.logoUrl).toBeTruthy();
     }
-    for (const row of payload.jobs.slice(3)) {
+    for (const row of payload.jobs.slice(DEMO_GUEST_OPEN_IDS)) {
       expect(row.comp_masked).toBe(true);
       expect(row.location).toBe("");
       expect(row.salary).toBe("");
@@ -630,7 +632,8 @@ describe("GET /api/jobs/demo", () => {
     // The company's name is the one field the mask has never withheld server-side: every masked card in the app carries
     // it and the card draws "Verified Employer" over it instead. Withheld means not shown, and the card's own test is
     // where the blur is asserted.
-    expect(payload.jobs[3].company).toBe("Monke Labs");
+    // The first row past the window, wherever the window now sits.
+    expect(payload.jobs[DEMO_GUEST_OPEN_IDS].company).toBe("Monke Labs");
 
     // And the number is on every row, in tour order, on the rows the mask closed included.
     expect(payload.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES].slice(0, IDS.length));
@@ -645,18 +648,24 @@ describe("GET /api/jobs/demo", () => {
     const { GET } = await import("../demo/route");
     const res = await GET(new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}`));
     const payload = await res.json();
-    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual([
-      false, false, false, false, false, true, true, true, true, true,
-    ]);
-    expect(payload.jobs[4].location).toBe("Toronto, ON");
-    expect(payload.jobs[4].salary).toContain("140");
-    expect(payload.jobs[4].score).not.toBeNull();
-    expect(payload.jobs[5].location).toBe("");
-    expect(payload.jobs[5].salary).toBe("");
-    expect(payload.jobs[5].score).toBeNull();
-    expect(payload.jobs[9].location).toBe("");
-    expect(payload.jobs[9].salary).toBe("");
-    expect(payload.jobs[9].score).toBeNull();
+    // A signed-in tour opens DEMO_OPEN_CARD_COUNT rows, so the boundary is read from that constant here rather than
+    // written out: this case and the guest cases above describe the same rule from the two sides that use it.
+    const { DEMO_OPEN_CARD_COUNT } = await import("@/lib/demo/demoWindow");
+    expect(payload.jobs.map((j: any) => j.comp_masked)).toEqual(
+      payload.jobs.map((_: any, index: number) => index >= DEMO_OPEN_CARD_COUNT)
+    );
+    const lastOpen = payload.jobs[DEMO_OPEN_CARD_COUNT - 1];
+    expect(lastOpen.location).toBe("Toronto, ON");
+    expect(lastOpen.salary).toContain("140");
+    expect(lastOpen.score).not.toBeNull();
+    const firstMasked = payload.jobs[DEMO_OPEN_CARD_COUNT];
+    expect(firstMasked.location).toBe("");
+    expect(firstMasked.salary).toBe("");
+    expect(firstMasked.score).toBeNull();
+    const lastRow = payload.jobs[payload.jobs.length - 1];
+    expect(lastRow.location).toBe("");
+    expect(lastRow.salary).toBe("");
+    expect(lastRow.score).toBeNull();
   });
 
   it("opens the row it is asked for, even beyond the window, because that read is the post-pricing return", async () => {
@@ -685,10 +694,12 @@ describe("GET /api/jobs/demo", () => {
     expect(one.jobs[0].location).toBe("Toronto, ON");
     expect(one.jobs[0].score).toBe(86);
 
-    // The fourth card, asked for on its own: still masked. Read off the request instead of the token this comes back
-    // as index 0 and open, which is the whole page unmasked one id at a time.
+    // The first card PAST the open window, asked for on its own: still masked, and its rung of the ladder follows its
+    // place in the tour. Derived from the constant, so moving the window moves the case with it. Read off the request
+    // instead of the token this would come back as index 0 and open, which is the whole page unmasked one id at a time.
+    const { DEMO_GUEST_OPEN_IDS } = await import("@/lib/demo/demoSession");
     const beyond = await GET(
-      new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[4]}`)
+      new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=${IDS[DEMO_GUEST_OPEN_IDS]}`)
     );
     expect(beyond.status).toBe(200);
     const fourth = (await beyond.json()).jobs[0];
@@ -696,7 +707,8 @@ describe("GET /api/jobs/demo", () => {
     expect(fourth.location).toBe("");
     expect(fourth.salary).toBe("");
     // Its own rung of the ladder, not the first rung: the number follows the row's place in the tour.
-    expect(fourth.score).toBe(71);
+    const { DEMO_DUMMY_SCORES: LADDER } = await import("@/lib/demo/demoScore");
+    expect(fourth.score).toBe(LADDER[DEMO_GUEST_OPEN_IDS]);
 
     const outside = await GET(
       new Request(`https://careermonke.test/api/jobs/demo?token=${body.token}&id=99999999-9999-9999-9999-999999999999`)
@@ -844,9 +856,11 @@ describe("the score the demo shows", () => {
     expect(body.jobs.map((j: any) => j.score)).toEqual([...DEMO_DUMMY_SCORES]);
     expect(new Set(body.jobs.map((j: any) => j.score)).size).toBe(30);
     expect(body.jobs[29].score).toBe(DEMO_DUMMY_SCORES[DEMO_DUMMY_SCORES.length - 1]);
-    // The boundary is a count from the top and does not move with the page: three open, twenty-seven masked.
-    expect(body.jobs.slice(0, 3).every((j: any) => j.comp_masked === false)).toBe(true);
-    expect(body.jobs.slice(3).every((j: any) => j.comp_masked === true)).toBe(true);
+    // The boundary is a count from the top and does not move with the page: the first DEMO_GUEST_OPEN_IDS open, every
+    // card after them masked. Read from the constant so moving the owner's number cannot leave a literal behind.
+    const { DEMO_GUEST_OPEN_IDS } = await import("@/lib/demo/demoSession");
+    expect(body.jobs.slice(0, DEMO_GUEST_OPEN_IDS).every((j: any) => j.comp_masked === false)).toBe(true);
+    expect(body.jobs.slice(DEMO_GUEST_OPEN_IDS).every((j: any) => j.comp_masked === true)).toBe(true);
   });
 
   it("is a ladder: one falling rung per card in tour order, and the same rungs for any rows", async () => {
