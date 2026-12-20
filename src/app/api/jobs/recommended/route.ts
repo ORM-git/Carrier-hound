@@ -376,6 +376,14 @@ async function getHandler(
     // Long enough for a warm read, short enough that a stalled one cannot hold the feed. Decoration reads (display
     // answers, preferences, resume profile) simply arrive empty; entitlement fails closed.
     const PREPOOL_READ_BUDGET_MS = prepoolReadBudgetMs(cfEnv);
+    // The retry block's ceilings (20 Dec). The retries below exist because a missed budget is common, and a reader
+    // without preferences gets a worse feed - so they stay. What they may not do is run unbounded: they are four
+    // sequential reads in front of the pool query, on the signed-in path only, and that is the shape that turns a
+    // 750ms guest read into a 6.8s signed-in one. Each retry gets RETRY_READ_BUDGET_MS, the block as a whole gets
+    // RETRY_BLOCK_BUDGET_MS, and a miss proceeds with what it has - the same discipline the group above already uses.
+    // Both are env-overridable for a measurement, with floors so a misconfigured value cannot make every retry miss.
+    const RETRY_READ_BUDGET_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BUDGET_MS", cfEnv) || "600", 10) || 600);
+    const RETRY_BLOCK_BUDGET_MS = Math.max(300, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BLOCK_BUDGET_MS", cfEnv) || "1200", 10) || 1200);
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
@@ -483,22 +491,40 @@ async function getHandler(
           // minute had personalized:true and 10 of 10 scored at the same value - the only difference was this read
           // missing its budget, and nothing retried it. A reader who is already waiting on a slow pool must not also
           // lose the answers that give their cards a number.
+          // The block's clock starts here, not at the request's start: the group above has already spent its own
+          // budget, and this is what the retries and the answers read may spend on top of it.
+          const retryBlockStart = Date.now();
+          const retryBlockDeadline = retryBlockStart + RETRY_BLOCK_BUDGET_MS;
+          const retryRoom = () => Math.max(0, Math.min(RETRY_READ_BUDGET_MS, retryBlockDeadline - Date.now()));
           if (!prefsResult.data) {
-            const retriedPrefs = await supabaseAdmin
-              .from("user_preferences")
-              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
-              .eq("user_id", user.id)
-              .maybeSingle();
+            const retriedPrefs = await settleWithin<{ data: any; error: any }>(
+              supabaseAdmin
+                .from("user_preferences")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              retryRoom(),
+              { data: null, error: null }
+            );
             if (retriedPrefs?.data) prefsResult = retriedPrefs;
           }
           if (!resumeProfile && isOnboardingStep2EnabledServer(cfEnv)) {
-            resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
+            resumeProfile = await settleWithin(
+              loadResumeProfileForRanking(supabaseAdmin, user.id),
+              retryRoom(),
+              null
+            );
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
           const loadedDisplayAnswers = prefsResult.data
-            ? await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile })
+            ? await settleWithin(
+                loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile }),
+                retryRoom(),
+                null
+              )
             : null;
+
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
           entitlementUnknown = entitlement === null;
@@ -536,7 +562,13 @@ async function getHandler(
           // reader's answers change when they edit their profile, not between two page loads.
           resolved.answers = loadedDisplayAnswers;
           if (loadedDisplayAnswers && !abandoned.value) {
-            await writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS);
+            // A cache write is not worth a reader's wait: bounded like the reads, and a miss just means the next
+            // request pays for its own answers.
+            await settleWithin(
+              writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
+              retryRoom(),
+              null
+            );
           }
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
