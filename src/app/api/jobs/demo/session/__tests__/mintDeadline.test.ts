@@ -111,7 +111,7 @@ describe("the guest mint's request deadline", () => {
     // Source contract: the wrapper is what makes the two cells above reachable, and a later edit that moves the
     // handler out from under it would leave them green while the route hung again.
     expect(SOURCE).toMatch(
-      /withResponseDeadline<Response>\(\s*\(\)\s*=>\s*mintSession\(request\),\s*DEMO_MINT_DEADLINE_MS,/
+      /withResponseDeadline<Response>\(\s*\(\)\s*=>\s*mintSession\(request, timings\),\s*DEMO_MINT_DEADLINE_MS,/
     );
     expect(SOURCE).toMatch(/error: "demo_slow", retryable: true/);
   });
