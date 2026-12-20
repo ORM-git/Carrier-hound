@@ -13,6 +13,7 @@ import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, 
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
+import { clearedDateWindowPatch } from "@/lib/jobs/dateWindowSave";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
@@ -4235,7 +4236,19 @@ function JobsPageInner() {
       setSelectedWorkModel(patch.workModel);
       setRemoteOnly(isRemoteOnlyWorkModel(patch.workModel));
     }
-    if (patch.datePosted !== undefined) setSelectedDatePosted(patch.datePosted);
+    if (patch.datePosted !== undefined) {
+      setSelectedDatePosted(patch.datePosted);
+      // Owner, 20 Dec 2026 (via main): the bar wins. "Any time" clears the window stored in the reader's preferences,
+      // because the feed applies that stored window server-side - clearing only the bar would leave the list filtered.
+      if (user && preferences) {
+        const next = clearedDateWindowPatch(preferences, patch.datePosted);
+        if (next) {
+          saveUserPreferences(next, user.id)
+            .then(() => setPreferences(next))
+            .catch(() => toast.error("Could not clear your saved date filter."));
+        }
+      }
+    }
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
     if (patch.sourceType !== undefined) setSelectedSourceType(patch.sourceType);
