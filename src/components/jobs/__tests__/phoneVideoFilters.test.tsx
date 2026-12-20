@@ -159,6 +159,21 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) expect(link.getAttribute("href")).toBe("/signup?next=%2Fdemo%3Fdemo%3D1");
   });
+  it("a signed-in reader is sent to their profile, never told to sign in", () => {
+    // Main, live on his own phone (20 Dec 2026): the sheet said "Sign in to set ..." to a reader who was already signed
+    // in. These groups are saved preferences, so the signed-in sentence says where they are set - and it keeps the same
+    // shape as the guest one, so the two never both appear.
+    render(
+      <PhoneVideoFilters isOpen filters={base} onApply={vi.fn()} onClose={vi.fn()} signedIn />
+    );
+    expect(screen.queryByText(/Sign in to set/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(screen.getByText(/Set industry, skills and role type on your profile/)).toBeTruthy();
+    expect(screen.getByText(/Set company stage and staffing agencies on your profile/)).toBeTruthy();
+    const links = screen.getAllByRole("link", { name: "Profile" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link.getAttribute("href")).toBe("/profile");
+  });
 
   it("keeps the feed destination when the surface hands it none", () => {
     setup();
