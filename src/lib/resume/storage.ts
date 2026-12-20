@@ -8,7 +8,7 @@ import {
   computeJobHash,
 } from "./tailor";
 
-import { educationForStorage, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { educationForRead, educationForStorage, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -182,7 +182,11 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
           summary: data.summary || "",
           skills: data.skills || [],
           experience: data.experience_json || [],
-          education: data.education_json || [],
+          // The reader is the last path that applied this rule (row 215, 20 Dec): the ranker has always cleaned
+          // education through finalize and the writers clean since educationForStorage landed, so a legacy row showed
+          // a person "University / College" as their school in the one place they are most likely to check. Same rule
+          // here; the entry's own id and any field of study the reader typed survive it.
+          education: educationForRead(data.education_json),
           certifications: data.certifications || [],
           rawText: data.raw_resume_text || "",
           confirmedAt: data.confirmed_at,
