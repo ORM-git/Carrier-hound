@@ -247,7 +247,7 @@ async function extractTextFromPdf(file: File): Promise<string> {
  * NEVER invents facts: ambiguities are marked as "needs_review".
  */
 /** A resume section as the splitter sees it. "other" covers text before the first heading. */
-type ResumeSection = "experience" | "education" | "skills" | "certifications" | "projects" | "summary" | "other";
+type ResumeSection = "experience" | "education" | "skills" | "certifications" | "projects" | "summary" | "languages" | "other";
 
 const SECTION_HEADINGS: Array<{ section: ResumeSection; re: RegExp }> = [
   { section: "experience", re: /^(?:work\s+|professional\s+|relevant\s+)?experience|^employment(?:\s+history)?|^work\s+history|^career\s+history/i },
@@ -256,6 +256,11 @@ const SECTION_HEADINGS: Array<{ section: ResumeSection; re: RegExp }> = [
   { section: "certifications", re: /^certifications?|^licenses?|^courses|^credentials/i },
   { section: "projects", re: /^projects?|^publications?/i },
   { section: "summary", re: /^summary|^profile|^objective|^about(?:\s+me)?/i },
+  // Languages is its own section (row 167, 20 Dec). Without an entry here a "Languages / English, Hindi, Marathi"
+  // block inherited the section above it - usually Education - so the heading itself became an education entry and the
+  // first language became another, both with no institution. The review screen then refused to save the whole resume.
+  // The languages content is kept in the text; it simply is not education.
+  { section: "languages", re: /^languages?|^language\s+skills|^interests?|^hobbies|^references?/i },
 ];
 
 /** A line that is only a section heading (short, no data), or null. */
@@ -811,7 +816,9 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
       inEducationSection = true;
       continue;
     }
-    if (inEducationSection && /^(experience|work\s+history|skills|projects|certifications|awards)\b/i.test(line)) {
+    // The same boundary for a resume with no recognised headings (row 167): a languages block ends the education
+    // section instead of feeding it.
+    if (inEducationSection && /^(experience|work\s+history|skills|projects|certifications|awards|languages?|interests?|hobbies|references?)\b/i.test(line)) {
       inEducationSection = false;
       continue;
     }
