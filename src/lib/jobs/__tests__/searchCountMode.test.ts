@@ -4,11 +4,24 @@ import { searchCountMode, searchEstimatedCountEnabled } from "../searchCountMode
 
 const base = { hasActiveFilter: true, eligibilityActive: false, hasQuery: false, hasUnindexedFilter: false };
 describe("search count mode", () => {
-  it("flag OFF reproduces the old rule exactly, for every input", () => {
-    for (const hasActiveFilter of [true, false]) for (const eligibilityActive of [true, false]) for (const hasQuery of [true, false]) for (const hasUnindexedFilter of [true, false]) {
+  it("flag OFF reproduces the old rule for filters that can afford an exact count", () => {
+    for (const hasActiveFilter of [true, false]) for (const eligibilityActive of [true, false]) for (const hasQuery of [true, false]) {
       const old = hasActiveFilter && !eligibilityActive && !hasQuery ? "exact" : "estimated";
-      expect(searchCountMode({ hasActiveFilter, eligibilityActive, hasQuery, hasUnindexedFilter }, false)).toBe(old);
+      // hasUnindexedFilter false: these are the shapes an exact count can actually serve, and they keep it.
+      expect(searchCountMode({ hasActiveFilter, eligibilityActive, hasQuery, hasUnindexedFilter: false }, false)).toBe(old);
     }
+  });
+
+  // The cell that was missing, and the reason the 25.7s path existed: this input is documented, computed by the route
+  // and passed in, and the function used to ignore it. An exact count over a negated title ILIKE re-runs the filter
+  // plan across every active row, so it must not be attempted whatever the flag says.
+  it("flag OFF still takes the estimate when the filter has no index to serve it", () => {
+    expect(searchCountMode({ hasActiveFilter: true, eligibilityActive: false, hasQuery: false, hasUnindexedFilter: true }, false)).toBe("estimated");
+  });
+
+  // The guard against the change quietly widening to everything: a cheap filtered shape keeps its exact count.
+  it("flag OFF keeps the exact count for a cheap filtered shape", () => {
+    expect(searchCountMode({ hasActiveFilter: true, eligibilityActive: false, hasQuery: false, hasUnindexedFilter: false }, false)).toBe("exact");
   });
   it("flag ON: every filtered request takes the estimated count, indexed or not", () => {
     expect(searchCountMode(base, true)).toBe("estimated");
