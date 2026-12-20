@@ -73,9 +73,12 @@ export function resetJobsWriteGate(): void {
  * That is the property the second cell pins: an exception must not wedge every write after it.
  */
 export async function jobsWrite<T>(
-  work: () => Promise<T>,
+  // The work is whatever the caller returns: usually a supabase-js PostgrestFilterBuilder, which is thenable and not a
+  // Promise, and typed `any` at these call sites. `Awaited<T>` keeps that shape - typing this as Promise<T> inferred
+  // `unknown` at every site whose client is `any`, and the results then had no `.data`/`.error` to read.
+  work: () => T,
   opts: { rows?: number; maxWaitMs?: number } = {}
-): Promise<JobsWriteOutcome<T>> {
+): Promise<JobsWriteOutcome<Awaited<T>>> {
   const rows = opts.rows ?? 0;
   const maxWaitMs = opts.maxWaitMs ?? jobsWriteGatePolicy.maxWaitMs;
   const previous = tail;

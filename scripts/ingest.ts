@@ -2057,13 +2057,16 @@ export async function insertNewJobs(
                 stats.inserted++;
                 if (hasJobDescriptionsTable) {
                   const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
-                  if (original?.description) {
+                  // Held in a local: the narrowing has to survive into the gated closure, where a property read off
+                  // `original` is no longer narrowed to a string.
+                  const singleBody = original?.description;
+                  if (original && singleBody) {
                     const singleDesc = await jobsWrite(
                       () => supabase.from('job_descriptions').upsert({
                         job_id: singleRow.id,
-                        description_text: original.description,
+                        description_text: singleBody,
                         updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id),
                       }),
                       { rows: 1 }
                     );
