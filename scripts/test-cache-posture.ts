@@ -600,6 +600,17 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: true,
     needsRemediation: false,
   },
+  "src/app/api/jobs/job-functions/route.ts": {
+    filePath: "src/app/api/jobs/job-functions/route.ts",
+    authRequirement: "Public (service key on the server; flag JOB_FUNCTION_PILL_FILTER_ENABLED gates it)",
+    classification: "public cacheable",
+    hasCacheControl: true,
+    expectedHeaderSnippet: "public, s-maxage=600, stale-while-revalidate=300",
+    // 20 Dec: the section and pill counts are the same list for every reader - the taxonomy and the number of live
+    // jobs behind each option - so a shared cache may keep them for ten minutes. The flag-off answer is a 404 and
+    // carries no directive of its own, which the catalog treats the same way it treats the other flag-gated routes.
+    needsRemediation: false,
+  },
   "src/app/api/jobs/search/route.ts": {
     filePath: "src/app/api/jobs/search/route.ts",
     authRequirement: "Dual-Mode: Public (masked) / User Auth (Bearer: Pro & prefs)",
