@@ -50,6 +50,9 @@ function parseArgs(argv: string[]) {
   const limit = limitRaw === undefined ? DEFAULT_LIMIT : Number(limitRaw);
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIMIT) notRun(`--limit must be 1..${MAX_LIMIT}, got ${limitRaw}`);
   const sources = (get("--sources") ?? DEFAULT_SOURCES.join(",")).split(",").map((s) => s.trim()).filter(Boolean);
+  const concRaw = get("--concurrency");
+  const concurrency = concRaw === undefined ? 5 : Number(concRaw);
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 20) notRun(`--concurrency must be 1..20, got ${concRaw}`);
   return {
     fixture: get("--fixture"),
     db: argv.includes("--db"),
@@ -57,6 +60,7 @@ function parseArgs(argv: string[]) {
     allowOver: argv.includes("--allow-over-5pct"),
     limit,
     sources,
+    concurrency,
   };
 }
 
@@ -174,8 +178,18 @@ async function main() {
   const base = args.fixture
     ? (fixtureDeps(args.fixture) as Pick<CheckerDeps, "fetch" | "lookup">)
     : { fetch: (await import("undici")).fetch as unknown as FetchFn };
+  // Count the requests actually issued, beside the classifications. A pass that classifies 2,000 rows while issuing
+  // 100 requests is not reading what it thinks it is reading, and the counts are the only way to see that from the
+  // report alone.
+  let requestsIssued = 0;
+  const countedFetch: FetchFn = (url, init) => {
+    requestsIssued += 1;
+    return base.fetch(url, init);
+  };
   const deps: CheckerDeps = {
     ...base,
+    fetch: countedFetch,
+    concurrency: args.concurrency,
     now: () => Date.now(),
     sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
   };
@@ -185,6 +199,7 @@ async function main() {
   );
 
   printPlan(plan, rows.length, args.apply);
+  console.log(`Requests issued:  ${requestsIssued}  (one per row checked, plus any retry the checker made)`);
 
   // The sample the report needs: the two columns that tell a dead link from an old one.
   if (plan.expire.length > 0) {
