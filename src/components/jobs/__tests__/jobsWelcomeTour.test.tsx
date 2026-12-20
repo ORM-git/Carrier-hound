@@ -675,15 +675,9 @@ describe("/jobs hands the tour its guest-only ending", () => {
     expect(page).toMatch(/completeLabel=\{demo && !user \? "OK" : undefined\}/);
   });
 
-  it("puts the sign-in line on the same guest-only condition, and it leads into the funnel's entry", () => {
-    // Owner, 19 Dec 2026: the guest who finishes the tour signs up into the funnel, not into /jobs - the old
-    // destination skipped the category chooser and the demo entirely. The copy is unchanged; the destination is now
-    // the funnel's own entry (demoEntryHref), so the assertion follows the destination rather than the old literal.
-    const start = page.indexOf("completeNote={");
-    const note = page.slice(start, start + 1200);
-    expect(note).toMatch(/demo && !user \? \(/);
-    expect(note).toContain("Sign in for more jobs and your score.");
-    expect(note).toMatch(/router\.push\(`\/signup\?next=\$\{encodeURIComponent\(demoEntryHref\(\)\)\}`\)/);
-    expect(note).toContain('data-testid="demo-tour-signin-note"');
-  });
+  // The destination of that line is not asserted here any more. This cell used to grep the page's source for the
+  // onClick expression, which cannot tell a control that carries the funnel's entry from one that carries /jobs - and
+  // it went on passing while the line under the guest's cards still landed on /jobs (row 157). The destination is
+  // pinned and both controls are driven in src/app/jobs/__tests__/guestDemoFunnel.test.tsx, where the tour and the
+  // line are rendered together and a click is what is measured.
 });

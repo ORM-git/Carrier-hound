@@ -148,6 +148,7 @@ import {
   demoCategoryHref,
   demoEntryHref,
   demoExitHref,
+  demoGuestSignupHref,
   demoFlagsFor,
   demoReturnHref,
   hasDemoTourDismissed,
@@ -3415,7 +3416,9 @@ function JobsPageInner() {
   const handleSaveJob = async (job: LiveJob) => {
     if (!user) {
       toast.info("Please create a free account or sign in to like and track jobs.");
-      router.push(`/signup?next=${encodeURIComponent("/jobs")}`);
+      // Same destination as every other guest control on the demo (row 157): a guest who taps Save on a demo card
+      // used to be dropped on /jobs after signing up, with no category and no demo behind them.
+      router.push(demo ? demoGuestSignupHref() : `/signup?next=${encodeURIComponent("/jobs")}`);
       return;
     }
 
@@ -4527,6 +4530,9 @@ function JobsPageInner() {
                   isPro={isPro}
                   planUnknown={planUnknown}
                   onLockedFilterTap={handleLockedFilterTap}
+                  // A guest on the demo signs up into the funnel, not onto the feed (row 157): the same destination the
+                  // tour's last step and the line under the cards carry.
+                  signInHref={demo ? demoGuestSignupHref() : undefined}
                 />
                 <MobileFilterSheet
                   isOpen={mobileFiltersOpen && !isPhone}
@@ -4945,7 +4951,10 @@ function JobsPageInner() {
                         <div className="pt-2 pb-1 text-center" data-testid="demo-guest-signin-line">
                           <button
                             type="button"
-                            onClick={() => router.push(`/signup?next=${encodeURIComponent("/jobs")}`)}
+                            // The way on from the cap is the funnel's own entry, not /jobs: a guest who signs up
+                            // from here must land on the category chooser with the demo behind it (row 157, read
+                            // live on d1ff6df167c3 at 07:31 IST - this control was the last one still on /jobs).
+                            onClick={() => router.push(demoGuestSignupHref())}
                             className="text-sm font-semibold text-blue-600 hover:text-blue-700 underline underline-offset-2 cursor-pointer"
                           >
                             Sign in for more jobs and your score.
@@ -5202,7 +5211,7 @@ function JobsPageInner() {
                 // payment then onboarding". A guest who opens the demo anyway signs up first and is handed back to the
                 // funnel's own entry - the category chooser - instead of to /jobs, which skipped both the category and
                 // the demo and dropped them straight on the feed.
-                onClick={() => router.push(`/signup?next=${encodeURIComponent(demoEntryHref())}`)}
+                onClick={() => router.push(demoGuestSignupHref())}
                 // The visible copy is the accessible name; the static audit's tag scanner cannot see through the
                 // template literal in onClick, so the name is stated here as well (audit-static-a11y, BUTTON-NO-NAME).
                 aria-label="Sign in for more jobs and your score"
