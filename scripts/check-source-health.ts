@@ -22,6 +22,7 @@ import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
 import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
@@ -226,13 +227,10 @@ async function main() {
 
   const client = createClient(url, key);
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await client
-    .from("ingest_runs")
-    .select("started_at,finished_at,status,per_source_counts")
-    .gte("finished_at", since)
-    .order("finished_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(`ingest_runs query failed: ${error.message}`);
+  // The whole window, not the newest page of it. `.limit(50)` here was a sample: on 20 Dec the window held 153 and 159
+  // runs and the newest 50 reached back only ~2.3 days, so a family whose last write sat at rank 62 was reported as
+  // never seen while its own 48-hour rule said it was inside the window. See sourceHealthRuns.ts for the read.
+  const data = await fetchIngestRunsInWindow(client, since);
 
   // A run that is in flight has finished_at null, so the window above (which filters on finished_at) cannot see it: an
   // empty window during a run would read as "no data" when the truth is "the run is happening". Ask for in-flight rows
