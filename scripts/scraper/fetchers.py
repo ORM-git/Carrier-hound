@@ -722,6 +722,10 @@ async def _amazon_job_description(
         html = resp.text
     except Exception:
         return None
+    # A transport that answers with something other than text (a mock, a JSON error body) is a page we
+    # could not read, not a crash: the caller keeps the list text it already has.
+    if not isinstance(html, str) or not html:
+        return None
     start = html.find("job-detail-body")
     if start < 0:
         return None
