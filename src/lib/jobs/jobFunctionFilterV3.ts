@@ -77,6 +77,19 @@ export function jobFunctionFilterArgs(input: {
  * own - the same reason the route already answers a degraded page for industry plus excluded skills rather than
  * silently dropping one of them.
  */
+/**
+ * The args a given reader may actually use. A guest reads jobs_public, which carries none of the job_function
+ * columns, so a pill arriving from a shared URL is dropped here by name rather than passed through to a query that
+ * cannot honour it: an unfiltered feed that looks filtered is the failure this exists to prevent. The sheet never
+ * offers a pill to a guest, so this only ever fires on a shared link.
+ */
+export function jobFunctionArgsForReader(input: {
+  args: JobFunctionFilterArgs | null;
+  hasServiceKey: boolean;
+}): JobFunctionFilterArgs | null {
+  return input.hasServiceKey ? input.args : null;
+}
+
 export function jobFunctionFilterServable(input: {
   flagOn: boolean;
   hasServiceKey: boolean;
