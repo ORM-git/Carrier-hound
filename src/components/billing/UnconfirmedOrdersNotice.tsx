@@ -1,0 +1,126 @@
+'use client';
+import React, {useEffect, useState} from 'react';
+import {createClient} from '@/lib/supabase/client';
+import {getRazorpayKeyMode} from '@/lib/billing/mode';
+
+/**
+ * Row 9: a reader whose earlier checkout was never confirmed landed on the ordinary sales page, because the
+ * pricing page only ever knew about a pending payment held in this browser's sessionStorage. An unconfirmed order
+ * lives on the account, not in the tab, so this reads the account's own `created` orders in the current Razorpay
+ * mode and says so above the plans.
+ *
+ * Read-only: it never creates an order, never retries a charge and never blocks buying (main's call, 20 Dec: an
+ * old unconfirmed order is often dead, and stopping a reader who wants to pay is worse than a rare duplicate,
+ * which is refundable). A failed read renders nothing: the sales page must not depend on this.
+ */
+interface UnconfirmedOrder {
+  id: string;
+  provider_order_id: string | null;
+  plan_code: string | null;
+  addon_code: string | null;
+  amount_paise: number;
+  currency: string;
+  created_at: string;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const money = (paise: number, currency: string) =>
+  new Intl.NumberFormat('en-IN', {style: 'currency', currency}).format(paise / 100);
+const formatStamp = (value: string) =>
+  new Date(value).toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'Asia/Kolkata',
+  });
+
+export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
+  const [orders, setOrders] = useState<UnconfirmedOrder[]>([]);
+  const [checking, setChecking] = useState(false);
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const mode = getRazorpayKeyMode(process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID);
+        if (mode === 'unknown') {
+          if (active) setOrders([]);
+          return;
+        }
+        const {data, error} = await createClient()
+          .from('payment_orders')
+          .select('id,provider_order_id,plan_code,addon_code,amount_paise,currency,created_at')
+          .eq('user_id', userId)
+          .eq('mode', mode)
+          .eq('status', 'created')
+          .order('created_at', {ascending: false})
+          .limit(5);
+        if (!active) return;
+        // A row a failed full-grant redeem left at `created` has amount 0: that is a code grant, not a payment, and
+        // its own screen already told the reader the grant failed. It is not a payment this notice can speak for.
+        setOrders(error ? [] : ((data as UnconfirmedOrder[] | null) || []).filter((o) => o.amount_paise > 0));
+      } catch {
+        if (active) setOrders([]);
+      } finally {
+        if (active) setChecking(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [userId, revision]);
+
+  if (orders.length === 0) return null;
+  const newest = orders[0];
+  const item = newest.plan_code
+    ? `${newest.plan_code} plan`
+    : newest.addon_code
+      ? `${newest.addon_code} add-on`
+      : 'payment order';
+  const stale = Date.now() - new Date(newest.created_at).getTime() > DAY_MS;
+
+  return (
+    <section
+      role="status"
+      aria-label="Unconfirmed payment"
+      data-testid="pricing-unconfirmed-order"
+      className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800 space-y-3 break-words"
+    >
+      <h2 className="font-bold">A payment from an earlier checkout is not confirmed</h2>
+      <p>Do not pay again while we check this one. Access is added only after a payment is confirmed.</p>
+      <p className="text-xs break-all">
+        Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)} ·
+        started {formatStamp(newest.created_at)}
+      </p>
+      {stale ? (
+        <p>
+          This order is more than a day old, so it is unlikely to still be settling. If you were debited, contact{' '}
+          <a className="underline" href="mailto:support@careermonke.com">support@careermonke.com</a> with the
+          reference before you pay again.
+        </p>
+      ) : (
+        <p>If you were debited, keep the reference. We check the same payment again without making another charge.</p>
+      )}
+      {orders.length > 1 && (
+        <p className="text-xs">{orders.length} earlier orders are unconfirmed; the newest is shown here.</p>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={checking}
+          onClick={() => {
+            setChecking(true);
+            setRevision((x) => x + 1);
+          }}
+          className="rounded-lg bg-blue-600 px-4 py-3 text-white font-semibold disabled:opacity-50"
+        >
+          {checking ? 'Checking...' : 'Check again'}
+        </button>
+        <a className="underline" href="/settings?tab=billing">Payment history</a>
+      </div>
+    </section>
+  );
+}

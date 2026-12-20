@@ -2,10 +2,26 @@
 import React, {useEffect,useState} from 'react';
 import {createClient} from '@/lib/supabase/client';
 import {getRazorpayKeyMode} from '@/lib/billing/mode';
+import {PLAN_PRICING, ADD_ON_PACKS} from '@/config/plans';
 interface Order { id:string;provider_order_id:string|null;plan_code:string|null;addon_code:string|null;amount_paise:number;currency:string;status:string;created_at:string;paid_at:string|null;mode:string }
 interface Receipt { order_reference:string;provider_payment_id:string;item:{type:string;code:string};amount_paise:number;currency:string;paid_at:string|null;mode:string;status:string }
 type ReceiptState = 'loading'|'error'|Receipt;
 const money=(paise:number,currency:string)=>new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(paise/100);
+/**
+ * Row 8: an order keeps the amount it was charged at. When that amount is not today's catalog price for the same
+ * item (the weekly plan used to be sold cheaper, and a promo or an intro price is not the list price either), the
+ * amount needs one sentence of context or it reads as today's price. Only INR orders can be compared with the
+ * INR catalog; anything else gets no note rather than a guess. No current price is printed here.
+ */
+function catalogPaise(order:Order):number|null{
+  if(order.currency!=='INR')return null;
+  if(order.plan_code&&Object.prototype.hasOwnProperty.call(PLAN_PRICING,order.plan_code)){
+    return PLAN_PRICING[order.plan_code as keyof typeof PLAN_PRICING].price_paise;
+  }
+  if(order.addon_code){const pack=ADD_ON_PACKS.find(p=>p.code===order.addon_code);return pack?pack.price*100:null;}
+  return null;
+}
+const PRICE_AT_TIME_NOTE="Amount charged at the time of this order; it is not today's price.";
 // Explicit locale and timezone: an unqualified toLocaleString renders in whatever zone the browser or
 // the build machine happens to use, so the same payment read two different ways.
 const formatStamp = (value: string | number | Date) =>
@@ -48,6 +64,7 @@ export default function PaymentHistory({userId}:{userId:string}) {
     <p className="text-xs text-slate-500">Latest 50 orders, including incomplete checkouts. An order is not proof of a charge or a tax invoice.</p>
     {loading?<p role="status" className="text-sm text-slate-500">Loading payment history...</p>:error?<p role="alert" className="text-sm text-red-700">{error}</p>:orders.length===0?<p className="text-sm text-slate-500">No payment orders found for this account.</p>:<ul className="space-y-3">{orders.map(order=><li key={order.id} className="rounded-xl border border-slate-200 p-4 text-sm space-y-2 break-words">
       <div className="flex flex-wrap justify-between gap-2"><span className="font-semibold">{order.plan_code?`${order.plan_code} plan`:order.addon_code?`${order.addon_code} add-on`:'Payment order'}</span><span>{money(order.amount_paise,order.currency)}</span></div>
+      {(()=>{const today=catalogPaise(order);return today!==null&&today!==order.amount_paise?<p className="text-xs text-slate-600">{PRICE_AT_TIME_NOTE}</p>:null;})()}
       <p className="font-medium">{order.mode==='test'?'Test order · ':''}{({created:'Not confirmed',paid:'Paid',failed:'Failed order',expired:'Expired order'} as Record<string,string>)[order.status]||'Status unavailable'}</p>
       <p className="text-xs text-slate-500">Created: {formatStamp(order.created_at)}{order.paid_at&&<> · Paid: {formatStamp(order.paid_at)}</>}</p>
       <p className="text-xs break-all">Order reference: {order.provider_order_id||order.id}</p>

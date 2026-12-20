@@ -19,6 +19,7 @@ import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/check
 import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
+import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
 import { safeInternalPath } from "@/lib/billing/returnTo";
@@ -675,6 +676,11 @@ export default function PricingPage() {
       )}
 
       {pendingPayment && <PaymentProcessingNotice payment={pendingPayment} />}
+
+      {/* Row 9: an unconfirmed order belongs to the account, not to this tab's sessionStorage. Above the plans,
+          so a reader does not scroll past it and pay twice; the same-session notice above already covers the one
+          this browser just started. */}
+      {!pendingPayment && user?.id && <UnconfirmedOrdersNotice userId={user.id} />}
 
       {isBillingEnabled && promoCode && (
         <p className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400">

@@ -211,6 +211,37 @@ describe("POST /api/billing/razorpay/order typed promo code", () => {
     expect(state.fetchFn).not.toHaveBeenCalled();
   });
 
+  it("a 100%-off code is refused with a 422 the reader can act on, before the gateway and before any order row (row 117)", async () => {
+    // Razorpay cannot take a zero-amount order, so forwarding one came back as the gateway's generic checkout
+    // error. The guard refuses it here with a sentence instead. Deleting the guard makes this red: the mocked
+    // gateway answers 200 and an order row is written.
+    state.promoRows = [promo({ percent: 100 })];
+    const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.code).toBe("ZERO_AMOUNT_ORDER");
+    expect(body.error).toMatch(/nothing to pay/i);
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+  });
+
+  it("a zero-amount row left open by a failed redeem is refused, never handed back as an order id Razorpay never issued", async () => {
+    state.promoRows = [promo({ percent: 100 })];
+    state.orders = [{ ...ORDER_BASE, amount_paise: 0, provider_order_id: "promo_leftover" }];
+    const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
+    expect(res.status).toBe(422);
+    expect((await res.json()).code).toBe("ZERO_AMOUNT_ORDER");
+    expect(state.fetchFn).not.toHaveBeenCalled();
+    expect(state.admin.calls.paymentOrdersInsert).toBe(0);
+  });
+
+  it("a normal discount on the same plan still reaches the gateway with a real amount", async () => {
+    state.promoRows = [promo({ percent: 50 })];
+    const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE" }));
+    expect(res.status).toBe(200);
+    expect(rzpBody().amount).toBe(40000);
+  });
+
   it("a code and the spin offer together: refused with DISCOUNT_CHOICE_REQUIRED, nothing created", async () => {
     const res = await POST(makeRequest({ planId: "monthly", promoCode: "CM-TESTCODE", offerId: "11111111-1111-4111-8111-111111111111" }));
     expect(res.status).toBe(409);
