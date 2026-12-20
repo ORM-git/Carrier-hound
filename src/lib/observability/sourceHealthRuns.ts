@@ -6,10 +6,13 @@
  * A source whose last write sat at rank 62 or 71 (rss-weworkremotely, 12-17 23:42) was outside that sample, so the
  * gate called it "never seen" while its own threshold was 48 hours. The check was measuring the sample, not the rule.
  *
- * So: no cap on the window, only on a single request. The read pages by `finished_at` keyset (stable while rows are
- * being inserted, unlike an offset) until a page comes back short, and the page cap below is a runaway guard on a
- * pathological window rather than a limit on how far back the verdict may look - twenty pages of a thousand is ~26
- * days of runs at the busiest rate this table has ever recorded.
+ * So the read pages the window instead of sampling it, and it FAILS CLOSED. A partial window is not a verdict: if the
+ * page cap is reached, or a page brings nothing new so the cursor cannot advance, this throws and the gate reports
+ * unavailable. Returning what it happened to read would be the original bug with a larger number in it.
+ *
+ * Pages are ordered by `finished_at` then `id`, and the cursor is that pair (`finished_at < ts` OR `finished_at = ts AND
+ * id < cursor id`). `finished_at` alone is not unique - no tracked migration constrains it - so a cursor on it alone
+ * would skip every row that ties the boundary timestamp, and those are exactly the rows a busy window has.
  */
 import type { IngestRunSnapshot } from "./sourceHealth";
 
@@ -26,7 +29,12 @@ export interface FetchIngestRunsOptions {
   maxPages?: number;
 }
 
-/** Every run in the window, newest first. Throws on a read error so the gate reports unavailable, not healthy. */
+const rowKey = (row: IngestRunSnapshot, index: number): string => {
+  const id = (row as { id?: unknown }).id;
+  return typeof id === "string" && id ? `id:${id}` : `row:${row.finished_at ?? "null"}:${index}`;
+};
+
+/** Every run in the window, newest first. Throws when the window cannot be read in full. */
 export async function fetchIngestRunsInWindow(
   client: IngestRunsReadClient,
   sinceIso: string,
@@ -35,27 +43,57 @@ export async function fetchIngestRunsInWindow(
   const pageSize = Math.max(1, Math.floor(options.pageSize ?? SOURCE_HEALTH_RUNS_PAGE));
   const maxPages = Math.max(1, Math.floor(options.maxPages ?? SOURCE_HEALTH_RUNS_MAX_PAGES));
   const rows: IngestRunSnapshot[] = [];
-  let cursor: string | null = null;
+  const seen = new Set<string>();
+  let cursor: { finishedAt: string; id: string } | null = null;
 
   for (let page = 0; page < maxPages; page++) {
     let query = client
       .from("ingest_runs")
-      .select("started_at,finished_at,status,per_source_counts")
+      .select("id,started_at,finished_at,status,per_source_counts")
       .gte("finished_at", sinceIso)
       .order("finished_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(pageSize);
-    if (cursor) query = query.lt("finished_at", cursor);
+    // Keyset on the pair, not on finished_at alone: no tracked migration makes finished_at unique, so a strict `<`
+    // would skip every row that ties the boundary timestamp - and a busy window is exactly where ties are.
+    if (cursor) {
+      const ts = `"${cursor.finishedAt}"`;
+      query = query.or(`finished_at.lt.${ts},and(finished_at.eq.${ts},id.lt."${cursor.id}")`);
+    }
 
     const { data, error } = await query;
     if (error) throw new Error(`ingest_runs query failed: ${error.message}`);
     const batch: IngestRunSnapshot[] = Array.isArray(data) ? data : [];
-    rows.push(...batch);
-    if (batch.length < pageSize) return rows;
 
-    const next = batch[batch.length - 1]?.finished_at ?? null;
-    if (!next || next === cursor) return rows; // no progress: stop rather than read the same page forever
-    cursor = next;
+    let added = 0;
+    batch.forEach((row, index) => {
+      const key = rowKey(row, index);
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push(row);
+      added += 1;
+    });
+
+    if (batch.length < pageSize) return rows; // short page: the window is exhausted
+    if (added === 0) {
+      throw new Error(
+        `ingest_runs window read made no progress after ${cursor?.finishedAt ?? "the first page"}: a full page brought no ` +
+          `row the cursor had not already passed. Refusing to judge a partial window.`
+      );
+    }
+    const last = batch[batch.length - 1] as { finished_at?: string | null; id?: string | null };
+    const finishedAt = typeof last?.finished_at === "string" ? last.finished_at : null;
+    const id = typeof last?.id === "string" ? last.id : null;
+    if (!finishedAt || !id) {
+      throw new Error(
+        "ingest_runs window read reached a full page with no (finished_at, id) to page from; refusing a partial window."
+      );
+    }
+    cursor = { finishedAt, id };
   }
 
-  return rows;
+  throw new Error(
+    `ingest_runs window read hit its page cap (${maxPages} pages of ${pageSize}) before the window was exhausted. ` +
+      `Refusing to judge a partial window.`
+  );
 }

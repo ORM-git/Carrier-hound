@@ -222,6 +222,7 @@ async function windowHelperChecks() {
           return q;
         },
         lt: () => q,
+        or: () => q,
         order: () => q,
         limit: () => q,
         then: (resolve: any, reject: any) => Promise.resolve({ data: page, error: null }).then(resolve, reject),
