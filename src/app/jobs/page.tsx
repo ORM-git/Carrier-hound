@@ -146,7 +146,6 @@ import {
   DEMO_MARKER_VALUE,
   DEMO_ROUTE,
   demoCategoryHref,
-  demoEntryHref,
   demoExitHref,
   demoGuestSignupHref,
   demoFlagsFor,
