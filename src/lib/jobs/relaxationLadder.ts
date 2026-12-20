@@ -31,8 +31,11 @@
  * a relaxed row is, so nothing widens silently.
  *
  * Why this order:
- * - Date is a refinement of the same intent, and dropping it still answers the question the reader asked ("these
- *   jobs, around now").
+ * - DATE IS NOT A RUNG (main, 20 Dec 2026, and told to the owner). It was the first rung and it was the one relaxation a
+ *   card cannot reveal: a page of 25 rows none of which was posted in the last 24 hours still looks like an answer to
+ *   "last 24 hours", and nothing on a card says otherwise. Every other rung leaves the fact on the card - the job type,
+ *   the place, the category - so a reader who looks can see the mismatch. A filter whose violation is invisible must not
+ *   relax, so a date filter with nothing behind it returns a short page with an honest hasNextPage instead.
  * - Work model and job type are preferences the reader ticked, not the subject of the search.
  * - Level next: it narrows within the category rather than replacing it.
  * - Location is narrower than country, so it opens before country does.
@@ -48,7 +51,6 @@ import type { Relaxation } from "@/lib/checklist/tierContinuation";
 
 /** Softest first, the reader's own category second to last, country last. */
 export const LADDER_RUNGS = [
-  "date",
   "job_type",
   "seniority",
   "place",
@@ -60,7 +62,6 @@ export type LadderRung = (typeof LADDER_RUNGS)[number];
 
 /** The rung's key in the tier-continuation contract, for the rungs that still exist. */
 export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
-  date: "date",
   job_type: "job_type",
   seniority: "seniority",
   place: "place",
@@ -81,7 +82,16 @@ export const NON_RUNG_RELAXATION: Record<string, Relaxation> = {
 };
 
 /** What the reader is told gave way. Plain nouns, because they sit on a card next to the category pill. */
-export const RUNG_LABEL: Record<LadderRung, string> = {
+/**
+ * The reader's word for each rung, plus one entry for a rung that no longer exists.
+ *
+ * `date` left the ladder on 20 Dec: the tail now keeps the date window instead of clearing it, so no new response can
+ * carry a `date` relaxation. The label stays anyway, because a label map is not the rung list - a stored or cached
+ * response from before the change can still carry one, and without this entry `rungLabels` falls back to the raw token
+ * and a card renders the literal word "date" to a reader. Typed as an extra key rather than a rung so the rung maps
+ * stay exactly the rungs, the same rule NON_RUNG_LABEL follows.
+ */
+export const RUNG_LABEL: Record<LadderRung, string> & { date: string } = {
   date: "Date posted",
   job_type: "Job type",
   seniority: "Level",
@@ -159,6 +169,8 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
   // Not a rung, but it is a reason a row can carry: the reader asked to see below their salary floor. The label is
   // the same word the ladder would have used, so the card reads the same either way.
   byRelaxation.set("salary", SALARY_FLOOR_LABEL);
+  // Also not a rung any more (20 Dec), and still a reason a cached row can carry: see the RUNG_LABEL comment.
+  byRelaxation.set("date", RUNG_LABEL.date);
   // Also not a rung: the work model stopped being one on 13 Dec, but a row can still carry `work_model` (the tail's
   // own reason, a page cached before the change). The reader should read "Work model", not the contract's internal
   // key. That label lives in NON_RUNG_LABEL so the rung maps stay exactly the rungs.
@@ -169,7 +181,7 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
 /**
  * How many rungs one request may walk when the strict page comes up short.
  *
- * The ladder is six rungs (date, job type, seniority, place, category, country) and each rung is one bounded PostgREST
+ * The ladder is five rungs (job type, seniority, place, category, country) and each rung is one bounded PostgREST
  * round trip inside the search route's LADDER_BUDGET_MS. Three is where the measured short page fills: the rungBudget
  * fixture sits at 17 of 25 rows after one rung, and the second, broader rung fills it. A request that needs a fourth
  * has already walked past the reader's own filters twice, and the honest answer there is the relaxed labelling plus the

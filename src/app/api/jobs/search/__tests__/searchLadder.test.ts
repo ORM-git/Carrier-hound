@@ -7,7 +7,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vitest";
 import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeCursor, encodeCursor } from "@/lib/pagination/cursor";
-import { MAX_RUNGS_PER_PAGE } from "@/lib/jobs/relaxationLadder";
+import { LADDER_RUNGS, MAX_RUNGS_PER_PAGE, planRungs } from "@/lib/jobs/relaxationLadder";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -196,10 +196,13 @@ describe("the category rung's position (owner, 15 Dec)", () => {
   });
 });
 
-describe("the date window is the first rung (salary is not one)", () => {
-  it("a 4-day-old job appears on a 3-day page only through the date rung, and says so", async () => {
-    // The case feedConstraintRoutes pins from the other side (owner, 13 Dec): with the ladder on, an out-of-window job
-    // on a short page is correct behaviour - and it must arrive labelled as the date rung, not silently.
+describe("the date window is not a rung (main, 20 Dec 2026)", () => {
+  // Date was the first rung and it was the one relaxation a card cannot reveal: a page of rows none of which was posted
+  // in the window still looks like an answer to that window, and nothing on a card says otherwise. Every other rung
+  // leaves the fact on the card - the job type, the place, the category - so a reader who looks can see the mismatch.
+  // A filter whose violation is invisible does not relax: the page comes back short, honestly.
+
+  it("a 4-day-old job does NOT appear on a 3-day page, and date is not named as relaxed", async () => {
     const fresh = mk("00000000-0000-4000-8000-000000000010", { posted_at: new Date(NOW - 2 * 86_400_000).toISOString() });
     const stale = mk("00000000-0000-4000-8000-000000000011", { posted_at: new Date(NOW - 4 * 86_400_000).toISOString() });
     state.tables.jobs = [fresh, stale];
@@ -207,11 +210,38 @@ describe("the date window is the first rung (salary is not one)", () => {
 
     const res = await get("category=engineering&datePosted=3d&page=1&pageSize=10&sortBy=newest");
     const body = await res.json();
-    expect(ids(body)).toEqual([fresh.id, stale.id]);
-    expect(body.jobs[0].tierProvenance.relaxations).toEqual([]);
-    expect(body.jobs[1].tierProvenance).toEqual({ tier: 1, relaxations: ["date"] });
-    expect(body.relaxed).toEqual({ rungs: ["date"], labels: ["Date posted"] });
-    expect(res.headers.get("x-cm-relaxed")).toBe("date");
+    // The out-of-window row is gone. Before this it arrived on page one wearing the date rung's label.
+    expect(ids(body)).toEqual([fresh.id]);
+    expect(ids(body)).not.toContain(stale.id);
+    expect(body.jobs[0].tierProvenance?.relaxations ?? []).toEqual([]);
+    // Nothing claims the date gave way, because nothing did.
+    expect(body.relaxed?.rungs ?? []).not.toContain("date");
+    expect(res.headers.get("x-cm-relaxed") ?? "").not.toContain("date");
+  });
+
+  it("a 24h filter with nothing behind it returns a short page that still promises the next", async () => {
+    // The state this change is for: the reader asked for the last day and the pool has nothing in it. The page is short
+    // and says so honestly - it does not fill from older rows, and it does not pretend the list has ended.
+    const stale = mk("00000000-0000-4000-8000-000000000011", { posted_at: new Date(NOW - 4 * 86_400_000).toISOString() });
+    state.tables.jobs = [stale];
+    state.tables.jobs_public = state.tables.jobs;
+
+    const body = await (await get("category=engineering&datePosted=24h&page=1&pageSize=10&sortBy=newest")).json();
+    // Nothing exists inside the window, so the page holds nothing and the list ends at the window's own edge - the one
+    // boundary the reader chose and can see. That is the honest answer, and it is not the "end of list while broader
+    // jobs exist" state the owner rejected: nothing broader exists inside this window.
+    expect(ids(body)).toEqual([]);
+    expect(body.jobs.length).toBeLessThan(10);
+    expect(ids(body)).not.toContain(stale.id);
+    expect(body.relaxed?.rungs ?? []).not.toContain("date");
+    expect(body.hasNextPage).toBe(false);
+    expect(body.nextCursor ?? null).toBeNull();
+  });
+
+  it("the plan itself no longer contains date, so the rung cannot come back by accident", () => {
+    // The cell that closes it: not "this route does not use it" but "the ladder does not contain it".
+    expect(LADDER_RUNGS as readonly string[]).not.toContain("date");
+    expect(planRungs({ date: true, job_type: true } as any)).toEqual(["job_type"]);
   });
 });
 

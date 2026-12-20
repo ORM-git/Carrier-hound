@@ -2509,7 +2509,8 @@ async function getHandler(
       // The rungs this request can step down, in ladder order (softest first, country last). Only filters the reader
       // actually set appear, so a rung never relaxes something that was not asked for.
       const declaredOrder: Relaxation[] = planRungs({
-        date: Boolean(dateParam && datePostedCutoff(dateParam)),
+        // No date rung (20 Dec): the tail keeps the reader's date window instead of clearing it, so there is nothing to
+        // plan here. A page cached before the change can still carry the relaxation, and RUNG_LABEL still names it.
         // No work_model rung (owner, 13 Dec, second report): a relaxed work model answers a "Remote" chip with on-site
         // rows. The chip filters in the query, and nothing below may open it again.
         job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
