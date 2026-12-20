@@ -85,6 +85,8 @@ describe("Settings billing tab: a plan is only stated when the read answered", (
     billing.readUserSubscription.mockResolvedValue({ subscription: null, status: "error" });
     // The old path: getUserSubscription() collapses a failure into null.
     billing.getUserSubscription.mockResolvedValue(null);
+    const push = vi.fn();
+    router.push = push;
     await openBillingTab();
 
     expect(screen.queryByText("Free Plan")).toBeNull();
@@ -94,11 +96,16 @@ describe("Settings billing tab: a plan is only stated when the read answered", (
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
     const cta = screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement;
     expect(cta.disabled).toBe(true);
+    // Row 91's close condition: a click that does not navigate. Removing disabled={!planKnown} makes this red.
+    fireEvent.click(cta);
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("a slow subscription read states no plan, and the upgrade CTA is present but inert", async () => {
     billing.readUserSubscription.mockReturnValue(new Promise(() => {}));
     billing.getUserSubscription.mockReturnValue(new Promise(() => {}));
+    const push = vi.fn();
+    router.push = push;
     await openBillingTab();
 
     expect(screen.queryByText("Free Plan")).toBeNull();
@@ -107,6 +114,9 @@ describe("Settings billing tab: a plan is only stated when the read answered", (
     expect(screen.getByText("Checking plan")).toBeTruthy();
     const cta = screen.getByRole("button", { name: "Upgrade to Pro" }) as HTMLButtonElement;
     expect(cta.disabled).toBe(true);
+    // Row 91's close condition: a click that does not navigate. Removing disabled={!planKnown} makes this red.
+    fireEvent.click(cta);
+    expect(push).not.toHaveBeenCalled();
   });
 
   it("the inert CTA becomes the real one when the read answers Free", async () => {

@@ -472,6 +472,11 @@ export async function POST(req: Request) {
     let appliedPromo: { promoId: string; percent: number } | null = null;
     const hasOffer = body.offerId !== undefined && body.offerId !== null && body.offerId !== "";
     const hasPromo = body.promoCode !== undefined && body.promoCode !== null && body.promoCode !== "";
+    // Row 117: Razorpay cannot take a zero-amount order, and forwarding one came back as the gateway's generic
+    // checkout error. A cart that resolves to nothing to charge is answered here instead, before the gateway call
+    // and before any payment_orders row. The only path that prices at zero today is a 100%-off code
+    // (validatePromoForOrder prices it at exactly 0); the redeem route serves that grant without a checkout, so a
+    // request like this is one that should not have been made. Nothing is charged and nothing is created.
     // A typed promo code and the spin offer are alternatives: never both on one order.
     if (hasOffer && hasPromo) {
       return NextResponse.json(
@@ -485,6 +490,18 @@ export async function POST(req: Request) {
         return NextResponse.json(
           { error: "This promo code cannot be applied to this order", code: promoCheck.code },
           { status: promoCheck.status }
+        );
+      }
+      // Checked before the open-order reuse below: a row left at `created` with amount 0 by a redeem whose grant
+      // failed would otherwise be handed back to the client as an order id Razorpay never issued.
+      if (!Number.isInteger(promoCheck.amountPaise) || promoCheck.amountPaise < 1) {
+        captureOrderFailure("ZERO_AMOUNT_ORDER", user.id, pricing.code, cfEnv);
+        return NextResponse.json(
+          {
+            error: "This code covers the full price, so there is nothing to pay. Redeem the code without a checkout.",
+            code: "ZERO_AMOUNT_ORDER",
+          },
+          { status: 422 }
         );
       }
       if (promoCheck.openOrder) {
@@ -507,6 +524,16 @@ export async function POST(req: Request) {
         return NextResponse.json(
           { error: "This offer cannot be applied to this order", code: offerCheck.code },
           { status: offerCheck.status }
+        );
+      }
+      if (!Number.isInteger(offerCheck.amountPaise) || offerCheck.amountPaise < 1) {
+        captureOrderFailure("ZERO_AMOUNT_ORDER", user.id, pricing.code, cfEnv);
+        return NextResponse.json(
+          {
+            error: "This offer leaves nothing to pay, so no order was created. Try again without the offer.",
+            code: "ZERO_AMOUNT_ORDER",
+          },
+          { status: 422 }
         );
       }
       const open = await findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code);
@@ -532,6 +559,19 @@ export async function POST(req: Request) {
       amountInPaise = offerCheck.amountPaise;
       appliedOffer = { offerId: offerCheck.offerId, percent: offerCheck.percent };
     }
+    // Belt and braces: whatever the discounts resolved to, and whatever a misconfigured catalog says, nothing is
+    // forwarded to the gateway below a rupee.
+    if (!Number.isInteger(amountInPaise) || amountInPaise < 1) {
+      captureOrderFailure("ZERO_AMOUNT_ORDER", user.id, pricing.code, cfEnv);
+      return NextResponse.json(
+        {
+          error: "There is nothing to charge for this order, so no order was created. Contact support with the plan you tried to buy.",
+          code: "ZERO_AMOUNT_ORDER",
+        },
+        { status: 422 }
+      );
+    }
+
     const currency = pricing.currency;
     const receipt = `rcpt_${user.id.slice(0, 8)}_${Date.now()}`;
 
