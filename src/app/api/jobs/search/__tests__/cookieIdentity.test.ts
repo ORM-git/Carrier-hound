@@ -118,8 +118,11 @@ describe("a request identified by its session cookie", () => {
     expect(res.status).toBe(200);
     expect(body.isPro).toBe(false);
     expect(body.jobs[0].company).toBe("Verified Employer");
-    // The field that separates a guest from a signed-in Free reader: salary is withheld only when there is no user.
-    expect(body.jobs[0].salary).toBe("");
+    // The fields that separate a guest from a signed-in Free reader: the pay is withheld only when there is no user.
+    // All three are asserted separately, so a red names the one that stopped withholding.
+    expect(body.jobs[0].salary, "salary").toBe("");
+    expect(body.jobs[0].salary_display ?? null, "salary_display").toBeNull();
+    expect(body.jobs[0].salary_original ?? null, "salary_original").toBeNull();
     expect(state.cookieReads).toBe(0);
   });
 

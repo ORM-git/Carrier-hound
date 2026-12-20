@@ -104,8 +104,11 @@ describe("detail salary for signed-in Free", () => {
   it("guest detail stays masked even though the columns are selected", async () => {
     const d = await detail(undefined);
     expect(d.id).toBe(ID);
-    expect(d.salary).toBe("");
-    expect(d.salary_original ?? null).toBeNull();
+    // One condition decides three fields, and each is asserted on its own so a red names the field that drifted
+    // rather than failing an equality on the whole row. salary_display had no assertion on any path before this.
+    expect(d.salary, "salary").toBe("");
+    expect(d.salary_display ?? null, "salary_display").toBeNull();
+    expect(d.salary_original ?? null, "salary_original").toBeNull();
   });
 
   it("Pro detail control still carries the salary", async () => {
