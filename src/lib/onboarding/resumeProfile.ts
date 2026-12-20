@@ -505,6 +505,28 @@ export function rolesFromHeadline(headline: string | null | undefined): string[]
     .filter((p) => p.length >= 3 && p.length <= 60 && /[a-z]/i.test(p) && !/^(ex|former|open to)\b/i.test(p));
 }
 
+/**
+ * The education list on its way into the database, cleaned the way the parse cleans it.
+ *
+ * The onboarding parse has run its education entries through this rule since the field was added: a placeholder
+ * degree is not an entry, an institution that is a placeholder is no institution, the year is the four digits and
+ * nothing else, and the list is capped. The two raw writers - the Resume page's save and /api/resume/profile -
+ * stored whatever they were given, so the same reader could hold two shapes of the same fact depending on which
+ * surface saved them (divergence cell, 20 Dec). The onboarding behaviour is the reference here, not an invention.
+ */
+export function educationForStorage(input: unknown): OnboardingResumeEducation[] {
+  const list = Array.isArray(input) ? input : [];
+  return list
+    .filter((e): e is Record<string, any> => Boolean(e) && typeof e === "object")
+    .map((e) => ({
+      degree: cleanField(e.degree, PROFILE_LIMITS.eduChars),
+      institution: PLACEHOLDER.test(String(e.institution || "")) ? "" : cleanField(e.institution, PROFILE_LIMITS.eduChars),
+      year: (String(e.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
+    }))
+    .filter((e) => e.degree && !PLACEHOLDER.test(e.degree))
+    .slice(0, PROFILE_LIMITS.education);
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -513,14 +535,7 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
       typeof p.yearsOfExperience === "number" && Number.isFinite(p.yearsOfExperience)
         ? Math.min(PROFILE_LIMITS.maxYears, Math.max(0, Math.round(p.yearsOfExperience * 10) / 10))
         : null,
-    education: p.education
-      .map((e) => ({
-        degree: cleanField(e.degree, PROFILE_LIMITS.eduChars),
-        institution: PLACEHOLDER.test(e.institution || "") ? "" : cleanField(e.institution, PROFILE_LIMITS.eduChars),
-        year: (String(e.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
-      }))
-      .filter((e) => e.degree && !PLACEHOLDER.test(e.degree))
-      .slice(0, PROFILE_LIMITS.education),
+    education: educationForStorage(p.education),
     location: placeName(p.location),
     preferredRoles: uniqueCaseless(p.preferredRoles.map((r) => cleanField(r, 80)), PROFILE_LIMITS.preferredRoles),
   };
