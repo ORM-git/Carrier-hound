@@ -66,6 +66,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
   { name: "scripts/test-job-function-pill-map.mjs", command: "node scripts/test-job-function-pill-map.mjs", classification: "offline" },
+  { name: "scripts/test-job-function-filter-rpc.mjs", command: "node scripts/test-job-function-filter-rpc.mjs", classification: "offline" },
   { name: "scripts/test-admin-analytics-reads.ts", command: "npx tsx scripts/test-admin-analytics-reads.ts", classification: "offline" },
   { name: "scripts/test-radar-concurrency.ts", command: "npx tsx scripts/test-radar-concurrency.ts", classification: "offline" },
   { name: "scripts/test-account-delete-parallel.ts", command: "npx tsx scripts/test-account-delete-parallel.ts", classification: "offline" },
