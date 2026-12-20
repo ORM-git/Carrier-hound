@@ -4051,6 +4051,9 @@ function JobsPageInner() {
       ["Country", savedDisplay?.countryCode, selectedCountryCode],
       ["Job type", savedDisplay?.jobType ? filterValuesLabel(JOB_TYPE_FILTER_LABELS, savedDisplay.jobType) : undefined, selectedJobType],
       ["Work model", savedDisplay?.workModel ? filterValueLabel(WORK_MODEL_FILTER_LABELS, savedDisplay.workModel) : undefined, selectedWorkModel || (remoteOnly ? "remote" : "")],
+      // The saved window is applied to the request even when the bar says "Any time" (service.ts:753 takes the
+      // stricter of the two), so the panel names it: a filter the reader cannot see is the row-120 shape.
+      ["Date posted", savedDisplay?.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, savedDisplay.datePosted) : undefined, selectedDatePosted],
     ] as Array<[string, string | undefined, string]>
   )
     .filter(([, saved, explicit]) => Boolean(saved) && !explicit)
