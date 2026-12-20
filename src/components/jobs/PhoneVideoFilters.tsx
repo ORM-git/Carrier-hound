@@ -79,6 +79,7 @@ export default function PhoneVideoFilters({
   isPro = true,
   planUnknown = false,
   onLockedFilterTap,
+  signInHref = `/signup?next=${encodeURIComponent("/jobs")}`,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -94,6 +95,12 @@ export default function PhoneVideoFilters({
    * locked row whose tap calls this, and the page opens the paywall. Absent = nothing locked.
    */
   onLockedFilterTap?: (label: string) => void;
+  /**
+   * Where the guest's sign-in link goes. A guest on the demo is handed the funnel's own entry - the account first,
+   * then the category chooser, then the demo (row 157) - so the surface that knows the reader is in the demo passes it
+   * in. Anywhere else this stays the feed, which is where a guest who signs in from a filter expects to land.
+   */
+  signInHref?: string;
 }) {
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
   // One locked row shape for every field the reader cannot use: same label it would have had, the same lock note the
@@ -303,7 +310,7 @@ export default function PhoneVideoFilters({
       <span className="cm-vf-label">Saved filters</span>
       <span>
         {`Sign in to set ${what} on your profile. `}
-        <a href={`/signup?next=${encodeURIComponent("/jobs")}`} className="underline">Sign in</a>
+        <a href={signInHref} className="underline">Sign in</a>
       </span>
     </p>
   );

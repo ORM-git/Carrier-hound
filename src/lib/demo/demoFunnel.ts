@@ -252,7 +252,21 @@ export function demoSignupHref(category: string): string {
  * hands them back to the chooser, where the tour runs again over their own rows before it reaches payment.
  */
 export function demoExitHref(input: { category: string; signedIn: boolean }): string {
-  return input.signedIn ? demoPricingHref(input.category) : `/signup?next=${encodeURIComponent(demoEntryHref())}`;
+  return input.signedIn ? demoPricingHref(input.category) : demoGuestSignupHref();
+}
+
+/**
+ * The one sign-up destination for a guest standing on the demo.
+ *
+ * Owner, 18 Dec 2026: the account comes first, then the category chooser, then that category's rows. Three controls
+ * on the demo surface hand a guest to sign-up - the tour's last step, the line under the cards, and Save on a card -
+ * and each of them used to write the destination out for itself. The tour's copy was moved to the marked chooser on
+ * 19 Dec and the line under the cards kept the pre-reorder "/jobs", so a guest who took the way on from the cap was
+ * dropped on the feed with no category and no demo (row 157, read live on d1ff6df167c3 at 07:31 IST). One expression
+ * means a copy cannot drift away from the funnel again.
+ */
+export function demoGuestSignupHref(): string {
+  return `/signup?next=${encodeURIComponent(demoEntryHref())}`;
 }
 
 /**
