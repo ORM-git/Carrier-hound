@@ -18,7 +18,7 @@ const state = vi.hoisted(() => ({
   /** "hang" makes the shared rate-limit store never answer, which is the bug the store budget exists for. */
   shared: "ok" as "ok" | "hang",
   /** "hang" makes the in-memory limiter never answer, which is the only way to outlive the request deadline. */
-  local: "hang" | "ok" as "hang" | "ok",
+  local: "ok" as "ok" | "hang",
   localCalls: 0,
 }));
 
