@@ -144709,5 +144709,411 @@
     "type": "careerspage",
     "target": "ditcos.com/careers.html",
     "enabled": true
+  },
+  {
+    "id": "smartrecruiters-interviewmaster",
+    "name": "Interview Master",
+    "type": "smartrecruiters",
+    "target": "interviewmaster",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-speakwell",
+    "name": "Speakwell Enterprises",
+    "type": "smartrecruiters",
+    "target": "speakwell",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-starclinch",
+    "name": "StarClinch",
+    "type": "smartrecruiters",
+    "target": "starclinch",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-skillate",
+    "name": "Skillate",
+    "type": "smartrecruiters",
+    "target": "skillate",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-gramophone",
+    "name": "Gramophone",
+    "type": "smartrecruiters",
+    "target": "gramophone",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kredx",
+    "name": "KredX",
+    "type": "smartrecruiters",
+    "target": "kredx",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-vegrow",
+    "name": "VeGrow",
+    "type": "smartrecruiters",
+    "target": "vegrow",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-healthassure",
+    "name": "HealthAssure",
+    "type": "smartrecruiters",
+    "target": "healthassure",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-knimbus",
+    "name": "Knimbus",
+    "type": "smartrecruiters",
+    "target": "knimbus",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-live2",
+    "name": "live2.ai",
+    "type": "smartrecruiters",
+    "target": "live2",
+    "enabled": true
+  },
+  {
+    "id": "lever-maya",
+    "name": "Maya",
+    "type": "lever",
+    "target": "maya",
+    "enabled": true
+  },
+  {
+    "id": "lever-oneimpression",
+    "name": "One Impression",
+    "type": "lever",
+    "target": "oneimpression",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-getmyparking",
+    "name": "Get My Parking",
+    "type": "smartrecruiters",
+    "target": "getmyparking",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-sacumen",
+    "name": "Sacumen",
+    "type": "smartrecruiters",
+    "target": "sacumen",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-shipsy",
+    "name": "Shipsy",
+    "type": "smartrecruiters",
+    "target": "shipsy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-homecredit",
+    "name": "Home Credit India",
+    "type": "smartrecruiters",
+    "target": "homecredit",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-rupeeredee",
+    "name": "RupeeRedee",
+    "type": "smartrecruiters",
+    "target": "rupeeredee",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-quicko",
+    "name": "Quicko",
+    "type": "smartrecruiters",
+    "target": "quicko",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ride",
+    "name": "Shuttl",
+    "type": "smartrecruiters",
+    "target": "ride",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-trstscore",
+    "name": "TRST Score",
+    "type": "smartrecruiters",
+    "target": "trstscore",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wework",
+    "name": "WeWork India",
+    "type": "smartrecruiters",
+    "target": "wework",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-emetechnologies",
+    "name": "EME Technologies",
+    "type": "smartrecruiters",
+    "target": "emetechnologies",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-expertrons",
+    "name": "Expertrons",
+    "type": "smartrecruiters",
+    "target": "expertrons",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-facets",
+    "name": "Facets.cloud",
+    "type": "smartrecruiters",
+    "target": "facets",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-finzy",
+    "name": "Finzy",
+    "type": "smartrecruiters",
+    "target": "finzy",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-freecharge",
+    "name": "FreeCharge",
+    "type": "smartrecruiters",
+    "target": "freecharge",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-functionup",
+    "name": "FunctionUp",
+    "type": "smartrecruiters",
+    "target": "functionup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-fynmobility",
+    "name": "Fyn",
+    "type": "smartrecruiters",
+    "target": "fynmobility",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-genietalk",
+    "name": "GenieTalk",
+    "type": "smartrecruiters",
+    "target": "genietalk",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-graminhealthcare",
+    "name": "Gramin Health Care",
+    "type": "smartrecruiters",
+    "target": "graminhealthcare",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-gripinvest",
+    "name": "Grip Invest",
+    "type": "smartrecruiters",
+    "target": "gripinvest",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-innov8",
+    "name": "Innov8",
+    "type": "smartrecruiters",
+    "target": "innov8",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-interviewbit",
+    "name": "InterviewBit",
+    "type": "smartrecruiters",
+    "target": "interviewbit",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-ituring",
+    "name": "iTuring.ai",
+    "type": "smartrecruiters",
+    "target": "ituring",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-kodo",
+    "name": "Kodo",
+    "type": "smartrecruiters",
+    "target": "kodo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-lendingkart",
+    "name": "Lendingkart",
+    "type": "smartrecruiters",
+    "target": "lendingkart",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-leucine",
+    "name": "Leucine",
+    "type": "smartrecruiters",
+    "target": "leucine",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-matrubharti",
+    "name": "Matrubharti",
+    "type": "smartrecruiters",
+    "target": "matrubharti",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-microchippayments",
+    "name": "Microchip Payments",
+    "type": "smartrecruiters",
+    "target": "microchippayments",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-bizup",
+    "name": "Navo",
+    "type": "smartrecruiters",
+    "target": "bizup",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-newtonschool",
+    "name": "Newton School",
+    "type": "smartrecruiters",
+    "target": "newtonschool",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-nowfloats",
+    "name": "NowFloats",
+    "type": "smartrecruiters",
+    "target": "nowfloats",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-peel-works",
+    "name": "Peel-Works",
+    "type": "smartrecruiters",
+    "target": "peel-works",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-paramountservices",
+    "name": "Paramount Services",
+    "type": "smartrecruiters",
+    "target": "paramountservices",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-rapidbox",
+    "name": "Rapidbox",
+    "type": "smartrecruiters",
+    "target": "rapidbox",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-rebelfoods",
+    "name": "Rebel Foods",
+    "type": "smartrecruiters",
+    "target": "rebelfoods",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-sharedpro",
+    "name": "Sharedpro",
+    "type": "smartrecruiters",
+    "target": "sharedpro",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-speedlabs",
+    "name": "Speedlabs",
+    "type": "smartrecruiters",
+    "target": "speedlabs",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-statiq",
+    "name": "Statiq",
+    "type": "smartrecruiters",
+    "target": "statiq",
+    "enabled": true
+  },
+  {
+    "id": "lever-goswift",
+    "name": "Swift",
+    "type": "lever",
+    "target": "goswift",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-unschool",
+    "name": "Unschool",
+    "type": "smartrecruiters",
+    "target": "unschool",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-upstox",
+    "name": "Upstox",
+    "type": "smartrecruiters",
+    "target": "upstox",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-verzeo",
+    "name": "Verzeo",
+    "type": "smartrecruiters",
+    "target": "verzeo",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wallter",
+    "name": "Wallter Systems",
+    "type": "smartrecruiters",
+    "target": "wallter",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wealthdesk",
+    "name": "WealthDesk",
+    "type": "smartrecruiters",
+    "target": "wealthdesk",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-whatfix",
+    "name": "Whatfix",
+    "type": "smartrecruiters",
+    "target": "whatfix",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-wondrx",
+    "name": "WONDRx",
+    "type": "smartrecruiters",
+    "target": "wondrx",
+    "enabled": true
+  },
+  {
+    "id": "smartrecruiters-zinghr",
+    "name": "ZingHR",
+    "type": "smartrecruiters",
+    "target": "zinghr",
+    "enabled": true
   }
 ]

@@ -143,6 +143,30 @@ describe("Owner-gated list filters (excludeTitle / includeCompany / excludeCompa
     expect(screen.queryByText(/Visa sponsorship, clearance and citizenship restrictions/)).toBeNull();
     expect(screen.queryByText(/Compensation & Sponsorship/)).toBeNull();
   });
+  it("a guest's Sign in link carries the destination the surface hands it", () => {
+    // Row 157: on the demo the way to an account is the funnel's entry, so the surface that knows the reader is in the
+    // demo passes it in rather than this sheet deciding for itself.
+    render(
+      <PhoneVideoFilters
+        isOpen
+        filters={base}
+        onApply={vi.fn()}
+        onClose={vi.fn()}
+        signInHref="/signup?next=%2Fdemo%3Fdemo%3D1"
+      />
+    );
+    const links = screen.getAllByRole("link", { name: "Sign in" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link.getAttribute("href")).toBe("/signup?next=%2Fdemo%3Fdemo%3D1");
+  });
+
+  it("keeps the feed destination when the surface hands it none", () => {
+    setup();
+    const links = screen.getAllByRole("link", { name: "Sign in" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link.getAttribute("href")).toBe("/signup?next=%2Fjobs");
+  });
+
   it("flag on: list entries stay draft until Update, then apply as lists", () => {
     vi.stubEnv("NEXT_PUBLIC_ENFORCE_SAVED_FEED_CONSTRAINTS", "true");
     const { onApply } = setup();

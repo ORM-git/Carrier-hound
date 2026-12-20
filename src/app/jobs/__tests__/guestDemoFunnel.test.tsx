@@ -18,6 +18,7 @@ vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).sup
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";
+import { demoGuestSignupHref } from "@/lib/demo/demoFunnel";
 
 const TEN = Array.from({ length: 10 }, (_, i) =>
   fixtureJob(i + 1, {
@@ -423,6 +424,52 @@ describe("the controls around the tour", () => {
     fireEvent.click(note);
     await flush();
     expect(h.router.push).toHaveBeenCalledWith("/signup?next=%2Fdemo%3Fdemo%3D1");
+  });
+
+  it("pins the destination the demo hands a guest to, once, so no control can drift from it", () => {
+    // Row 157, live on d1ff6df167c3 at 07:31 IST: the tour's sign-in line already carried the funnel's entry while the
+    // line under the cards carried /jobs. The value is pinned here and the controls below are asserted against the same
+    // function, so a copy that drifts reds instead of shipping.
+    expect(demoGuestSignupHref()).toBe("/signup?next=%2Fdemo%3Fdemo%3D1");
+  });
+
+  it("the line under the guest's cards carries the demo's entry, not /jobs", { timeout: 25000 }, async () => {
+    // The way on from the guest cap. Live on d1ff6df167c3 at 07:31:10 IST this control landed on
+    // /signup?next=%2Fjobs, so a guest who signed up from it was dropped on the feed with no category and no demo.
+    render(<JobsPage />);
+    await pickCategory();
+    const line = await screen.findByTestId("demo-guest-signin-line", {}, { timeout: 6000 });
+    const button = line.querySelector("button") as HTMLButtonElement;
+    fireEvent.click(button);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(demoGuestSignupHref());
+    expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
+  });
+
+  it("Save on a guest's demo card carries the demo's entry, not /jobs", { timeout: 25000 }, async () => {
+    // Live on d1ff6df167c3 at 07:31:34 IST: a guest tapping Save on a demo card landed on /signup?next=%2Fjobs - the
+    // same drift, one control further in. Save is not the apply path, so this is handleSaveJob's guest branch.
+    render(<JobsPage />);
+    await pickCategory();
+    const saves = await screen.findAllByRole("button", { name: "Save job" }, { timeout: 6000 });
+    fireEvent.click(saves[0]);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(demoGuestSignupHref());
+    expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
+  });
+
+  it("the phone filter sheet hands a guest on the demo the funnel's entry, not /jobs", { timeout: 25000 }, async () => {
+    // The third control of the same class (row 157): at phone width the Filters tap opens this sheet for a guest, and
+    // its "Sign in" link is the only way to an account from there. Live on d1ff6df167c3 it carried
+    // /signup?next=%2Fjobs, so a guest who took it signed up onto the feed with no category and no demo.
+    render(<JobsPage />);
+    await pickCategory();
+    fireEvent.click(await screen.findByRole("button", { name: "Open filter settings" }, { timeout: 6000 }));
+    await flush();
+    const links = await screen.findAllByRole("link", { name: "Sign in" });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) expect(link.getAttribute("href")).toBe(demoGuestSignupHref());
+    expect(links.some((link) => link.getAttribute("href") === "/signup?next=%2Fjobs")).toBe(false);
   });
 
   it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
