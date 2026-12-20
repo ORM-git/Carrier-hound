@@ -46,6 +46,14 @@ describe("findOpenOfferOrder", () => {
     expect(await findOpenOfferOrder(db([]), ID, "monthly")).toEqual({ ok: true, exists: false, order: null });
     expect(await findOpenOfferOrder(db(null, { message: "x" }), ID, "monthly")).toEqual({ ok: false });
   });
+
+  it("scopes the lookup to the reader when one is given", async () => {
+    // Live, 20 Dec 2026: the lookup was per offer and per plan only, so one reader's open offer order could answer for
+    // another reader and refuse their purchase with OFFER_ORDER_PENDING. The reader is part of the question now.
+    const filters: Record<string, any> = {};
+    await findOpenOfferOrder(db([], null, filters), ID, "monthly", "u-reader");
+    expect(filters).toEqual({ offer_id: ID, plan_code: "monthly", user_id: "u-reader" });
+  });
 });
 
 describe("reusableOfferOrder", () => {

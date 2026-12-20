@@ -362,7 +362,9 @@ describe("Netlify order mirror", () => {
     const src = fs.readFileSync("netlify/functions/billing-razorpay-order.ts", "utf8");
     expect(src).toContain("validateOfferForOrder(supabaseAdmin, user.id, body.offerId, pricing)");
     expect(src.indexOf("validateOfferForOrder(supabaseAdmin")).toBeLessThan(src.indexOf("amount: amountInPaise"));
-    expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code)");
+    // Scoped to the reader (20 Dec 2026): an open offer order used to answer for whoever asked, because neither this
+    // lookup nor its unique index carried user_id.
+    expect(src).toContain("findOpenOfferOrder(supabaseAdmin, offerCheck.offerId, pricing.code, user.id)");
     expect(src).toContain("reusableOfferOrder(open.order");
     expect(src).toContain("offer_id: appliedOffer.offerId");
     expect(src).toContain('"23505"');
