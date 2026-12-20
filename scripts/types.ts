@@ -150,6 +150,12 @@ export interface SourceStats {
   warnings?: number;
   duplicateSkipped?: number;
   error?: string;
+  /**
+   * Source-level block: the site answered with a bot challenge rather than failing. Kept apart from `warnings`
+   * and `failed` so a blocked board is not read as a dead one, does not count toward the disable-after-three-
+   * failures rule, and stays in rotation. `error` carries the message for a block as well as for a failure.
+   */
+  blocked?: number;
 }
 
 export interface IngestionRunSummary {
@@ -169,6 +175,8 @@ export interface IngestionRunSummary {
   /** Failed writes recorded inside the budget: the source kept ingesting and the shard still succeeds. */
   toleratedWriteErrors?: number;
   totalWarnings?: number;
+  /** Sources this run found blocked by a bot challenge (kept in rotation, not counted as failures). */
+  totalBlocked?: number;
   totalDuplicateSkipped?: number;
   sources: SourceStats[];
   cleanup: {

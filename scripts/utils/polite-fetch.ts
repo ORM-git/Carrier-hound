@@ -917,6 +917,9 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
         // board answering 404, the first response said so in 0.2s and the retry ladder took 4.7s to say
         // the same thing.
         if (status >= 400 && status < 500 && status !== 408 && status !== 429 && status !== 403) err.nonRetryable = true;
+        err.httpStatus = status;
+        // A challenge is a block, not a failure: the caller classifies it so a working board is never counted dead.
+        if (isBotChallenge(response)) err.challenge = true;
         throw err;
       }
 
@@ -941,6 +944,23 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
 /**
  * Convenient wrapper to fetch and parse JSON with politeFetch.
  */
+/**
+ * True when a non-OK response is a bot challenge rather than the site being broken or gone.
+ *
+ * 20 Dec 2026: ats.rippling.com answered every board with a Cloudflare challenge (403, `Just a moment...`) and the
+ * ingest recorded it as a source failure on thirteen working boards. A challenge says the fetcher was turned away,
+ * not that the board is dead, so it must not count toward a board being disabled.
+ */
+export function isBotChallenge(response: { status: number; headers?: { get(name: string): string | null } }): boolean {
+  if (response.status !== 403 && response.status !== 503) return false;
+  const headers = response.headers;
+  if (!headers || typeof headers.get !== 'function') return false;
+  const mitigated = headers.get('cf-mitigated');
+  if (mitigated && /challenge/i.test(mitigated)) return true;
+  const server = (headers.get('server') || '').toLowerCase();
+  return server.includes('cloudflare');
+}
+
 export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptions): Promise<T> {
   const res = await politeFetch(url, options);
   if (!rawCaptureActive()) return (await res.json()) as T; // snapshots off: unchanged path
