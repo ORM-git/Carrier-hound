@@ -3,7 +3,7 @@
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
-import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
@@ -1228,6 +1228,9 @@ function JobsPageInner() {
   const [detailLoading, setDetailLoading] = useState<boolean>(false);
   const [detailStatus, setDetailStatus] = useState<"not-found" | "expired" | null>(null);
   const lastQueryKeyRef = useRef<string>("");
+  // The key the last feed request was built from, kept past the feed effect's own cleanup (which clears the ref above
+  // so a remount asks again): the save on the way out needs the question the reader was looking at.
+  const snapKeyRef = useRef<string>("");
   // The exact question the last successful page-1 request asked: the fields that go on the wire, without the two
   // version markers that only say "preferences/profile finished loading". A re-attempt that would ask the identical
   // question right after a successful answer is the same answer, so it is not sent again (measured live 15 Dec: a
@@ -2043,6 +2046,25 @@ function JobsPageInner() {
     return () => clearTimeout(timer);
   }, [accessContextReady, sessionResolved, feedGateOpen]);
 
+  // Owner, 20 Dec 2026: "back to jobs me tap hoga to /jobs me jahan tap kiya tha wahan aana chahiye". The feed saves
+  // itself on the way out - one cleanup rather than a call at every exit - and the back control's link carries
+  // resume=1, which is what says the next arrival is a return (a Link is a push, so the tagged entry is gone).
+  // Declared above the feed effect on purpose: cleanups run in declaration order, and the feed's own cleanup clears
+  // the refs this one reads.
+  useEffect(
+    () => () => {
+      // Braces on purpose: a cleanup that returns a value is not a Destructor, and the build's type check says so.
+      saveFeedSnapshot({
+        q: snapKeyRef.current,
+        r: liveJobsRef.current,
+        p: loadedPageRef.current,
+        n: hasNextPageRef.current,
+        s: window.scrollY,
+      });
+    },
+    []
+  );
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
@@ -2168,6 +2190,7 @@ function JobsPageInner() {
       return;
     }
     lastQueryKeyRef.current = queryKey;
+    snapKeyRef.current = queryKey;
 
     // A preferences or profile read landing late re-keys the feed. When it lands with the values the page is already
     // showing, the request it would issue is byte-for-byte the one that just succeeded: keep the rows, skip the call.
@@ -2185,16 +2208,21 @@ function JobsPageInner() {
     }
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
-    const restored = readFeedSnapshot(queryKey);
+    // The Back to jobs control links here with ?resume=1: this arrival is the reader coming back to this list. One
+    // arrival, one restore - the marker is dropped from the address, so a reload is a reload.
+    const returning = new URLSearchParams(location.search).has("resume");
+    const restored = readFeedSnapshot(queryKey, returning);
+    if (returning)
+      history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]resume=1/, ""));
     if (restored) {
       chainGenRef.current++;
       feedAttemptRef.current += 1; // a restored snapshot supersedes any attempt still in flight
       pendingRefillRef.current = false;
       autoLoadArmedRef.current = false;
-      reachedPageRef.current = restored.loadedPage;
-      loadedPageRef.current = restored.loadedPage;
-      refillTargetRef.current = restored.loadedPage;
-      hasNextPageRef.current = restored.hasNextPage;
+      reachedPageRef.current = restored.p;
+      loadedPageRef.current = restored.p;
+      refillTargetRef.current = restored.p;
+      hasNextPageRef.current = restored.n;
       cursorRef.current = null;
       lastGoodCursorRef.current = null;
       emptyEndStreakRef.current = { cursor: null, count: 0 };
@@ -2202,16 +2230,16 @@ function JobsPageInner() {
       seenCursorsRef.current = new Set();
       seenJobIdsRef.current = new Set();
       scrollAnchorRef.current = null;
-      liveJobsRef.current = restored.rows;
-      restoreScrollYRef.current = restored.scrollY;
+      liveJobsRef.current = restored.r;
+      restoreScrollYRef.current = restored.s;
       setLoadMoreError(false);
       setAutoLoadPaused(false);
       setLoadingMore(false);
-      setPage(restored.loadedPage);
-      setLiveJobs(restored.rows);
-      setTotalCount(restored.totalCount);
-      setTotalCountScope(restored.totalCountScope);
-      setHasNextPage(restored.hasNextPage);
+      setPage(restored.p);
+      setLiveJobs(restored.r);
+
+
+      setHasNextPage(restored.n);
       setLoadingJobs(false);
       return;
     }
