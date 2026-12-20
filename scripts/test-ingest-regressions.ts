@@ -409,6 +409,15 @@ async function runRegressionTests() {
   assert(parts.silent[0].type === 'lever', 'the silent row carries its type');
   assert(parts.blocked[0].error === 'HTTP error 403 (Forbidden)', 'the blocked row carries the message the report prints');
 
+  // The guard itself: a row that is blocked AND carries errors must land only under Blocked. Without this cell the
+  // guard could be deleted and every other cell still passed, because a plain blocked row has errors 0.
+  const mixed = partitionReportRows([
+    { name: 'both', type: 'rippling', fetched: 0, written: 0, errors: 3, blocked: 1, error: 'HTTP error 403 (Forbidden)' },
+    { name: 'plain-failure', type: 'greenhouse', fetched: 0, written: 0, errors: 1, blocked: 0, error: 'boom' },
+  ] as any[]);
+  assert(mixed.blocked.length === 1 && mixed.failed.length === 1, `one blocked and one failed row partition to 1 and 1, not 1 and 2 (got ${mixed.blocked.length} and ${mixed.failed.length})`);
+  assert(mixed.failed.every((r: any) => r.name !== 'both'), 'a row that is both blocked and erroring is not counted as a failure');
+
   // A message that is recorded and not surfaced is how a failure report loses its reason: the row itself must carry it.
   const failedRow = reportSourceRow({ ...freshStats(), failed: 0, error: 'coverage probe timed out' } as any);
   assert(failedRow.error === 'coverage probe timed out', 'a source failure carries its message into the report row');
