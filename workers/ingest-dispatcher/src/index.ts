@@ -69,6 +69,11 @@ export const DECLARED_FIRES: DeclaredFire[] = [
   // all for the 19 Dec 04:30Z slot. A watchdog that reports staleness cannot itself be the thing that silently
   // does not run. Same fire the workflow file declares, so the two cannot drift.
   { workflow: "source-health-cron.yml", cron: "30 4 * * *", minute: 30, hour: 4, profile: "source-health" },
+  // Second daily slot, added with the workflow's own second cron (20 Dec 2026). The schedule copy is asserted equal
+  // to the workflow files by workers/ingest-dispatcher/test/index.test.ts, so the two move together or the test fails.
+  // A 12:30 dispatch and GitHub's 12:30 schedule cannot both produce a run: whichever is second finds the other
+  // inside the idempotency window and skips.
+  { workflow: "source-health-cron.yml", cron: "30 12 * * *", minute: 30, hour: 12, profile: "source-health" },
 ];
 
 export interface RunInfo {
