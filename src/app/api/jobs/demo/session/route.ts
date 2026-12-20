@@ -440,5 +440,16 @@ export async function POST(request: Request) {
     // number of ids the session actually names, so a one-row category opens its one card instead of refusing.
     openCards: Math.min(DEMO_GUEST_OPEN_IDS, ids.length),
   });
+  // 20 Dec, live on buildId befaeff2ba88: the constant moved to five and the committed sample carried three rows per
+  // category, so every guest still saw three open cards while the suite stayed green - the cap above is silent by
+  // design, and that silence is what let the fix land without an outcome. A sample short of the open-card count is a
+  // data fact worth a log line and a name: regenerate with scripts/generate-demo-sample.mjs.
+  if (ids.length < DEMO_GUEST_OPEN_IDS) {
+    log.warn("demo session: sample shorter than the open-card count", {
+      category: category ?? "",
+      rows: ids.length,
+      openCards: DEMO_GUEST_OPEN_IDS,
+    });
+  }
   return json({ token, ids });
 }
