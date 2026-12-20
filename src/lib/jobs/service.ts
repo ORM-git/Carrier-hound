@@ -784,23 +784,35 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     effectiveDatePosted ||
     isRequiredYearsRangeActive(requiredYears)
   );
-  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
+  // A reader with a session never gets their feed from the public pool below, and this is the condition that used to
+  // send them there. The pool reads `jobs_public`, the masked public view: it selects no company column at all (the
+  // view returns the literal "Verified Employer"), no description, no skills and no salary, so every row it yields is
+  // masked by construction, and the only thing that unmasks a page is a SECOND request (the batch Pro unlock). When
+  // that second request does not land - a slow or failed subscription read, a 401/403, a dropped connection - the
+  // reader's own feed renders a whole page of masked cards, all carrying one identical fallback score, while the same
+  // session's API answers real company names (owner report, 16 Dec: twice in ten minutes, signed in with a Pro badge
+  // in the header; the masked block was exactly one pool page of 25 cards).
+  //
+  // A reader with a resume and no filters was the one shape that reached the pool (candidate + relevance terms + no
+  // filters left the condition false), which is the ordinary For You reader - the reader the bug was reported by. The
+  // route ranks and scores that reader server-side and resolves the entitlement itself, in one request, so the pool
+  // buys nothing there and costs correctness. Guests keep the pool: the masked set is what a guest is supposed to see,
+  // and there is no session to resolve.
+  // sessionAccessToken, not a raw getSession: it answers a guest with no session cookie without a round trip, and
+  // refreshes once when the read comes back empty (a cold navigation, a token refresh in flight). The pool decision
+  // needs the same answer the request below needs, so it is read once here and reused there.
+  const browserSessionToken = await sessionAccessToken();
+  const signedInHere = Boolean(browserSessionToken);
+  const shouldUseServer = (typeof window !== "undefined" || Boolean(baseUrl)) && (signedInHere || hasServerFilter || identityFiltersActive || !candidate || relevanceTerms.length === 0);
   // Why the preview list below is being served *instead of* the search the reader asked for. Null on the ordinary
   // preview path (a guest browsing with no server): there the list is the answer, not a fallback. A failure sets it,
   // and the list then renders with the notice above it rather than passing itself off as the reader's search.
   let previewFallback: "preview-fallback" | null = null;
   if (shouldUseServer) {
     try {
-      // Two attempts, not one. This read can fail transiently - a storage lock, a token refresh in flight - and the
-      // failure used to be silent: the request went out with no Authorization header, and the route resolves identity
-      // from that header alone (recommended/route.ts:3245), so it answered as a guest and every card printed its
-      // no-score state for a signed-in reader. The page already retries this symptom in two places
-      // (page.tsx:1262-1280 before the gate opens, page.tsx:1966-1968 for a page the server stamped not-computed);
-      // the fetch path did not. Only a throw is retried: a null session is a guest, which is an answer, not a
-      // failure, and retrying it would double every guest's first request.
-      // One read, and one refresh attempt when the read finds nothing: a null from getSession is not a guest (see
-      // sessionAccessToken). This is the read that decides whether the route personalizes the feed at all.
-      const token = await sessionAccessToken();
+      // The session was read once above, because the pool decision needs it. Reuse that token: sessionAccessToken
+      // already refreshes once when the read comes back empty, so a cold load has had its second chance.
+      const token: string | undefined = browserSessionToken;
       const headers: Record<string, string> = {};
       if (token) {
         headers["Authorization"] = `Bearer ${token}`;
