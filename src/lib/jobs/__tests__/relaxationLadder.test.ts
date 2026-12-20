@@ -4,13 +4,14 @@ import { LADDER_RUNGS, NON_RUNG_RELAXATION, RELAXED_PILL, RUNG_LABEL, RUNG_RELAX
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 
 describe("rung order", () => {
-  it("is date, job type, level, location, category, country - the category second to last, the work model never", () => {
-    // Settled 14 Dec: the category is a rung again, but at the end rather than the start. The 11 Dec order put it
-    // first, so a Design search answered with engineering rows from row seven; 13 Dec removed it, which also stopped
-    // it ever giving way. Now it gives way only after every softer filter has, and the feed leaves the country only
-    // after the category itself has. The work model stays out: a relaxed work model answers a "Remote" chip with
-    // on-site rows, which is a question the reader did not ask.
-    expect([...LADDER_RUNGS]).toEqual(["date", "job_type", "seniority", "place", "category", "other_countries"]);
+  it("is job type, level, location, category, country - the category second to last, the work model never", () => {
+    // Inverted 20 Dec: `date` left the ladder. The tail now keeps the reader's date window instead of clearing it, so a
+    // 24h search no longer serves a four-day-old row through a date rung - the defect this replaces. The order of the
+    // rest is unchanged: the category gives way only after every softer filter has, and the country is last.
+    expect([...LADDER_RUNGS]).toEqual(["job_type", "seniority", "place", "category", "other_countries"]);
+    // A date flag is no longer plannable at all: the cast is what lets the old key be named, and the empty result is
+    // the point.
+    expect(planRungs({ date: true } as never)).toEqual([]);
     expect([...LADDER_RUNGS]).not.toContain("work_model");
   });
 
@@ -29,7 +30,8 @@ describe("rung order", () => {
     // cannot be planned at all, so a reader who ticked Remote never sees an on-site row from a rung.
     expect(planRungs({ category: true })).toEqual(["category"]);
     expect(planRungs({ category: true, work_model: true } as never)).toEqual(["category"]);
-    expect(planRungs({ category: true, date: true })).toEqual(["date", "category"]);
+    // `date` is not a rung any more, so asking for it changes nothing (20 Dec).
+    expect(planRungs({ category: true, date: true } as never)).toEqual(["category"]);
     expect(planRungs({ category: true, other_countries: true, place: true })).toEqual(["place", "category", "other_countries"]);
   });
 
@@ -41,11 +43,11 @@ describe("rung order", () => {
   });
 
   it("plans only the filters this request actually set, in ladder order", () => {
-    expect(planRungs({ job_type: true, date: true })).toEqual(["date", "job_type"]);
+    expect(planRungs({ job_type: true, date: true } as never)).toEqual(["job_type"]);
     expect(planRungs({ place: true })).toEqual(["place"]);
     expect(planRungs({})).toEqual([]);
     // A false or missing flag is not a rung: nothing is relaxed that was not asked for.
-    expect(planRungs({ date: false, place: true })).toEqual(["place"]);
+    expect(planRungs({ date: false, place: true } as never)).toEqual(["place"]);
   });
 
   it("maps the category rung to the tier contract's key", () => {
@@ -61,7 +63,11 @@ describe("rung order", () => {
 describe("what the reader is told", () => {
   it("names the relaxed filter in the reader's words", () => {
     expect(rungLabels(["category"])).toEqual(["Category"]);
+    // The legacy rung list: `date` left the ladder on 20 Dec, and the label stays so a cached page that still carries
+    // the relaxation renders "Date posted" instead of the raw token "date".
     expect(rungLabels(["date", "category"])).toEqual(["Date posted", "Category"]);
+    expect([...LADDER_RUNGS]).not.toContain("date");
+    expect(RUNG_LABEL.date).toBe("Date posted");
     expect(rungLabels([])).toEqual([]);
     expect(rungLabels(null)).toEqual([]);
   });

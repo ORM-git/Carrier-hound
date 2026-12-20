@@ -1152,15 +1152,21 @@ describe("owner 16 Dec: a rung is a list of rows the reader's own filters never 
 
     // The strict batch is strict, and hands the first rung on.
     expect(batches[0].rows.map((j: any) => j.id)).toEqual([uuid(1)]);
-    expect(batches[0].rung).toBe("date");
+    // 20 Dec: the window is not a rung, so the first rung the walk hands on is job type.
+    expect(batches[0].rung).toBe("job_type");
 
     const byRung = (rung: string) => batches.filter((b) => b.rows.some((j: any) => j.tierProvenance?.relaxations?.[0] === rung));
 
-    // DATE: older than the cutoff (or undated), and never the row the 7d window already served.
-    const dateBatch = byRung("date");
-    expect(dateBatch.flatMap((b) => b.rows.map((j: any) => j.id))).toEqual([uuid(5)]);
-    for (const row of dateBatch.flatMap((b) => b.rows)) {
-      expect(row.posted_at < cutoff || row.posted_at == null).toBe(true);
+    // DATE: no rung relaxes the window any more (20 Dec), so the 40-day-old row is never served at all and no batch
+    // claims a date relaxation. A rung is a list of rows the reader's own filters never served, and a filter whose
+    // violation a card cannot show must not give way - the page is short and says so instead.
+    expect(byRung("date")).toEqual([]);
+    expect(batches.flatMap((b) => b.rows.map((j: any) => j.id))).not.toContain(uuid(5));
+    // And the window is still enforced on what IS served - it stopped relaxing, it did not stop applying. Every row
+    // the walk serves is inside the cutoff (or undated, which the window has never excluded), so the cell pins the
+    // window itself rather than resting on one id being absent.
+    for (const row of batches.flatMap((b) => b.rows)) {
+      expect(row.posted_at == null || row.posted_at >= cutoff, `served row ${row.id} is inside the 7d window`).toBe(true);
     }
 
     // JOB TYPE: not full-time, and never the full-time row the strict pool served.
@@ -1188,7 +1194,7 @@ describe("owner 16 Dec: a rung is a list of rows the reader's own filters never 
 
     // Every rung fired, in the settled order, and the strict row was served exactly once across the whole walk.
     expect(batches.map((b) => b.rows[0]?.tierProvenance?.relaxations?.[0] ?? null).filter(Boolean))
-      .toEqual(["date", "job_type", "seniority", "category", "other_countries"]);
+      .toEqual(["job_type", "seniority", "category", "other_countries"]);
     const allIds = batches.flatMap((b) => b.rows.map((j: any) => j.id));
     expect(allIds.filter((id) => id === uuid(1))).toHaveLength(1);
     expect(new Set(allIds).size).toBe(allIds.length);

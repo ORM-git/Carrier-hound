@@ -388,47 +388,59 @@ describe("A4 saved-feed constraints are enforced for signed-in users (enforce bu
         expect(ids(body)).toEqual([...want].sort());
         return;
       }
-      // Search still serves the relaxed row on the page itself (unchanged by this PR).
-      if (route === "search") {
-        expect(ids(body)).toEqual([...want, IDC].sort());
-        return;
-      }
-      // Recommended walks, so this follows the browser's own contract rather than asking for a cursor by hand: the
-      // strict page holds exactly the strict rows, says there is more, and hands over the cursor. Only then is the next
-      // batch asked for, and it is the relaxed row alone - no strict row is served twice - after which the walk ends.
+      // 20 Dec: DATE IS NOT A RUNG. A date filter the corpus cannot satisfy answers with the strict rows and nothing
+      // else - the 48h-old row never arrives as a relaxed row, on either route, on any page the reader can reach.
       expect(ids(body)).toEqual([...want].sort());
-      expect(body.hasNextPage).toBe(true);
-      expect(body.nextCursor).toBeTruthy();
-      const next = await ROUTES.recommended(tier, { ...qs, cursor: body.nextCursor });
-      expect(ids(next.body)).toEqual([IDC]);
-      const relaxed = (next.body.jobs || []).find((j: any) => j.id === IDC);
-      expect(relaxed.tierProvenance.tier).toBeGreaterThan(0);
-      expect(relaxed.tierProvenance.relaxations).toEqual(["date"]);
-      expect(next.body.hasNextPage).toBe(false);
-      expect(next.body.nextCursor ?? null).toBeNull();
+      let seen = ids(body);
+      let page = body;
+      let hops = 0;
+      while (page.hasNextPage && page.nextCursor && hops++ < 5) {
+        const next = await ROUTES[route](tier, { ...qs, cursor: page.nextCursor });
+        seen = seen.concat(ids(next.body));
+        page = next.body;
+      }
+      expect(seen, `${route}: no page of a 24h filter carries the 48h-old row`).not.toContain(IDC);
+      // And the ladder still has rungs, and still plans them for the filters that set them. Without this half a later
+      // patch could empty the ladder and every assertion above would stay green: "the old row never arrives" is also
+      // true when no row can ever arrive. This corpus gives every row the same job type, place and level, so a rung
+      // that widens cannot be expressed at the route level here - the rung list itself is the honest second half.
+      const { LADDER_RUNGS, planRungs } = await import("@/lib/jobs/relaxationLadder");
+      expect(LADDER_RUNGS).not.toContain("date");
+      expect(LADDER_RUNGS.length).toBeGreaterThan(0);
+      expect(planRungs({ job_type: true, place: true })).toEqual(["job_type", "place"]);
     });
 
   it.each(ROUTE_NAMES.flatMap((route) => (["free", "pro"] as const).map((tier) => [route, tier] as const)))(
-    "%s / %s: the relaxed datePosted row is continuation-only, with date provenance (owner 9 Dec T6, 13 Dec both routes)",
+    "%s / %s: a 24h date filter never reaches an older row, and the rungs a card can show are still there (owner 9 Dec T6, 20 Dec)",
     async (route, tier) => {
       const { body } = await ROUTES[route](tier, { datePosted: "24h" });
-      // Search answers with the relaxed row on the page itself, and every other row there is strict.
-      if (route === "search") {
-        const idc = body.jobs.find((j: any) => j.id === IDC);
-        expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-        expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-        for (const j of body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
-        return;
-      }
-      // Recommended: the strict page carries no widened row at all, and the page that does carries only that row.
+      // Half one: no page of a 24h filter carries the 48h-old row, and nothing on the page claims a date relaxation.
       expect((body.jobs || []).some((j: any) => j.id === IDC)).toBe(false);
-      for (const j of body.jobs) expect(j.tierProvenance.tier).toBe(0);
-      expect(body.hasNextPage).toBe(true);
-      const next = await ROUTES.recommended(tier, { datePosted: "24h", cursor: body.nextCursor });
-      const idc = (next.body.jobs || []).find((j: any) => j.id === IDC);
-      expect(idc.tierProvenance.tier).toBeGreaterThan(0);
-      expect(idc.tierProvenance.relaxations).toEqual(["date"]);
-      for (const j of next.body.jobs.filter((x: any) => x.id !== IDC)) expect(j.tierProvenance.tier).toBe(0);
+      // The recommended route labels each row with the rung it came from; search does not carry that field at all, so
+      // the provenance half of this cell is the recommended route's own contract.
+      if (route === "recommended") {
+        for (const j of body.jobs) expect(j.tierProvenance.tier).toBe(0);
+        for (const j of body.jobs) expect(j.tierProvenance.relaxations || []).not.toContain("date");
+        let page = body;
+        let hops = 0;
+        while (page.hasNextPage && page.nextCursor && hops++ < 5) {
+          page = (await ROUTES[route](tier, { datePosted: "24h", cursor: page.nextCursor })).body;
+          expect((page.jobs || []).some((j: any) => j.id === IDC), "no continuation page carries it").toBe(false);
+          for (const j of page.jobs) expect(j.tierProvenance.relaxations || []).not.toContain("date");
+        }
+      }
+      // Half two: the ladder itself is alive, so "the old row never arrives" cannot be satisfied by turning relaxation
+      // off. The rungs a card can show are still there, still planned, and `date` is the only one that left.
+      const { LADDER_RUNGS, planRungs } = await import("@/lib/jobs/relaxationLadder");
+      expect(LADDER_RUNGS).not.toContain("date");
+      expect(LADDER_RUNGS).toEqual(["job_type", "seniority", "place", "category", "other_countries"]);
+      expect(planRungs({ job_type: true, seniority: true, place: true, category: true, other_countries: true })).toEqual([
+        "job_type",
+        "seniority",
+        "place",
+        "category",
+        "other_countries",
+      ]);
     });
 
   it.each(ROUTE_NAMES)("%s: includeCompany without the service key never broadens and never narrows for Free", async (route) => {

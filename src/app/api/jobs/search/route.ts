@@ -1993,7 +1993,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // open them. They are absent from this input rather than passed and ignored, so a filter that cannot widen is
     // visible at the call site. The tail names them separately, because the tail does clear them.
     const plannedRungs: LadderRung[] = planRungs({
-      date: Boolean(dateParam && datePostedCutoff(dateParam)),
       job_type: Boolean(jobTypeParam && jobTypeParam.trim().toLowerCase() !== "all"),
       seniority: Boolean((levelParam && levelParam.trim().toLowerCase() !== "all")
         || (experienceParam && !["all", "all experience"].includes(experienceParam.trim().toLowerCase()))),
@@ -2043,7 +2042,6 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // so the entry below is live: a category search that has exhausted its own rows widens the category before it
         // widens the country, and every row it adds says which filter gave way.
         const cleared: Record<LadderRung, Partial<FilterBar>> = {
-          date: { date: "" },
           job_type: { jobType: "" }, seniority: { level: "", experience: "" }, place: { location: "" },
           category: { category: "" },
           other_countries: { countryCode: "", location: "" },
@@ -2147,8 +2145,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (ladderOn && sortByParam === "newest" && sessionServed === null && !rowsCache.hit && rows.length < pageSize && ladderAdded === 0) {
       const anchorRow: any = rows.length > 0 ? rows[rows.length - 1] : null;
       const tailNeed = pageSize - rows.length;
+      // The date window is NOT cleared here (main, 20 Dec 2026). It stopped being a rung for the same reason: a row
+      // outside the reader's window is the one mismatch a card cannot reveal, so a page that fills from older rows
+      // looks like an answer to "last 24 hours" and is not one. The tail still clears every filter a card CAN reveal -
+      // the job type, the level, the place, the category - so the list still never ends inside the window the reader
+      // asked for; it ends at the window's own edge, which is the one boundary the reader chose and can see.
       const tailFilters: FilterBar = {
-        ...strictFilterBar, date: "", workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
+        ...strictFilterBar, workModel: "", remoteOnly: false, jobType: "", level: "", experience: "",
         location: "", category: "",
       };
       // What the tail row stands on: every rung this request planned, plus each filter the tail clears that is not a
