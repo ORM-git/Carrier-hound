@@ -12,6 +12,8 @@ import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
 import { applyLocationPoolFilter, locationAdmitsRow } from "@/lib/jobs/locationFilter";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { NextResponse } from "next/server";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { createLogger } from "@/lib/observability/logger";
@@ -373,6 +375,21 @@ export async function cheapDegradedResponse(
     const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedRows.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
+      // The number AND the label that lets a card print it, computed once for both row shapes (20 Dec). This path built
+      // `matchScore` and left off `scoreRevision`, which is the tag the card's gate reads: a Free reader's card prints a
+      // server number only when the revision carries the ".f." audience segment (displayScore.ts, `jobMatchScore`), so
+      // every row of a fallback page was a number the page then refused to draw - live, a deadline-fallback answer
+      // carried matchScore on all 25 rows and rendered 25 "Not scored yet" cards. The gate is right; this path was
+      // incomplete. Stamped with `proShape`, not `false`: when the entitlement read is unknown this path does not know
+      // the reader is Free, and a ".f" tag on a Pro row would mislabel the lane in the cache even though a Pro card
+      // ignores the tag. `scoreBasis` rides along because the card's placeholder reads it, so the number and the copy
+      // cannot disagree about whether a row was scored.
+      const rowScore = scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null;
+      const scoreFields = {
+        matchScore: rowScore,
+        scoreRevision: rowScore === null ? null : scoreInputRevision(row, proShape, scoredAt, scoreAnswers),
+        scoreBasis: scoreBasisOf(rowScore),
+      };
       const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
       return withLockedFields(proShape ? {
       id: row.id,
@@ -399,7 +416,7 @@ export async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: row.logo_url ?? null,
       logo_url: row.logo_url ?? null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
+      ...scoreFields,
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
@@ -425,7 +442,7 @@ export async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: null,
       logo_url: null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
+      ...scoreFields,
       }, lockOn, proShape || isOpen);
     });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a
