@@ -85,7 +85,10 @@ describe("cancelling an unconfirmed order", () => {
     const res = await POST(request({ orderId: "order-2" }));
     expect(res.status).toBe(404);
     const body = await res.json();
-    expect(body.cancelled).toBe(false);
+    // The canonical error shape: a printable `error` and a machine `code`. The body must not carry the other reader's
+    // id, and it must not say whether the row exists at all.
+    expect(typeof body.error).toBe("string");
+    expect(body.code).toBe("NOTHING_TO_CANCEL");
     expect(JSON.stringify(body)).not.toContain("someone-else");
   });
 

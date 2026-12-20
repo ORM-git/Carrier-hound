@@ -22,6 +22,10 @@ export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/billing/orders/cancel" } });
 
+/** Every answer here is private to one reader and changes state: never stored, at the edge or in the browser. */
+const NO_STORE = { "Cache-Control": "no-store" };
+const json = (body: any, status = 200) => NextResponse.json(body, { status, headers: NO_STORE });
+
 export async function POST(request: Request) {
   const deps = (request as any).__testDeps || {};
   // getRuntimeEnv already reads process.env and the Cloudflare request context, so only the test override is needed here.
@@ -29,7 +33,7 @@ export async function POST(request: Request) {
   const url = getRuntimeEnv("NEXT_PUBLIC_SUPABASE_URL", env);
   const serviceKey = getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", env) || getRuntimeEnv("SUPABASE_SERVICE_KEY", env);
   if (!url || !serviceKey) {
-    return NextResponse.json({ error: "Billing is not configured", code: "NOT_CONFIGURED" }, { status: 503 });
+    return json({ error: "Billing is not configured", code: "NOT_CONFIGURED" }, 503);
   }
 
   let body: any = {};
@@ -40,19 +44,19 @@ export async function POST(request: Request) {
   }
   const orderId = typeof body?.orderId === "string" ? body.orderId.trim() : "";
   if (!orderId) {
-    return NextResponse.json({ error: "Which order?", code: "ORDER_ID_REQUIRED" }, { status: 400 });
+    return json({ error: "Which order?", code: "ORDER_ID_REQUIRED" }, 400);
   }
 
   const bearer = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!bearer) {
-    return NextResponse.json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, { status: 401 });
+    return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
   }
 
   const supabaseAdmin = createClient(url, serviceKey);
   const { data: userData, error: userError } = await supabaseAdmin.auth.getUser(bearer);
   const user = userData?.user;
   if (userError || !user?.id) {
-    return NextResponse.json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, { status: 401 });
+    return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
   }
 
   const { data, error } = await supabaseAdmin
@@ -65,14 +69,16 @@ export async function POST(request: Request) {
 
   if (error) {
     log.error("order cancel: update failed", { error: String((error as any)?.message || error) });
-    return NextResponse.json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, { status: 503 });
+    return json({ error: "Could not cancel that order", code: "CANCEL_FAILED" }, 503);
   }
 
   const cancelled = Array.isArray(data) && data.length > 0;
   if (!cancelled) {
     // Nothing moved: the order is paid, already retired, or not this reader's. Same answer for all three, because
     // telling a caller which one would say whether an id belongs to somebody else.
-    return NextResponse.json({ cancelled: false, code: "NOTHING_TO_CANCEL" }, { status: 404 });
+    // The canonical error shape (docs/error-shape.md): a string `error` plus a machine `code`. The earlier body was
+    // { cancelled, code }, which the error-shape guard rejects and a client cannot print.
+    return json({ error: "That order is already closed.", code: "NOTHING_TO_CANCEL" }, 404);
   }
-  return NextResponse.json({ cancelled: true });
+  return json({ cancelled: true });
 }
