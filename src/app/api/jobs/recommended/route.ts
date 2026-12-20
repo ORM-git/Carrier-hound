@@ -1639,7 +1639,11 @@ async function getHandler(
     markStage("prebuilder", handlerStart);
     const timingHeaderValue = (builderMs: number) =>
       timingReader
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ")
+        // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
+        // with them - never reached the path they were built to measure: a signed-in request that asked for
+        // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
+        // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : [])].join(", ")
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks].join(", ")
           : `total;dur=${Math.round(builderMs)}`;
