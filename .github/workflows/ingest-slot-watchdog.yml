@@ -1,0 +1,108 @@
+name: Ingest Slot Watchdog
+
+# The ingest is meant to start every two hours (`17 0-23/2 * * *` in ingest.yml), and it does not always.
+#
+# Two things can make a slot produce no run:
+#   - GitHub's scheduler, which for this repository delivers `schedule` events late and irregularly. The same behaviour
+#     is documented in source-health-cron.yml, where 11 of 14 daily slots fired between 6 and 19 Dec and the ones that
+#     did fire arrived hours late. This workflow is the ingest's answer to that failure mode.
+#   - The external dispatcher that fires ingest.yml at :17:53 (and, on 19 Dec, also at :07:37 - either a second
+#     scheduler or one that drifts). It dispatches with a PAT belonging to the repository owner, so GitHub records the
+#     owner as both `actor` and `triggering_actor` and cannot say which machine called. If that machine stops, the
+#     ingest stops with it, and nothing in the repository notices.
+#
+# This workflow is the noticing. Once an hour it asks two questions and only acts on the second:
+#   1. Is an ingest run live right now (in_progress, queued, waiting, pending, requested)? If so, do nothing. A second
+#      ingest started alongside the first is the one outcome this must never cause - it writes data, and ingest.yml's
+#      concurrency group is `cancel-in-progress: false` for the same reason.
+#   2. When did the last ingest run START? A run lasts up to ~101 minutes (100-minute in-code deadline, 120-minute job
+#      timeout), so staleness is measured from the last start, not the last finish. 140 minutes is one cadence (120)
+#      plus slack for a slow scheduler, and it is deliberately longer than any single run.
+#
+# Firing at :47 is on purpose: the external scheduler fires at :17:53, so the two never race for the same slot, and a
+# skip here and a dispatch here are both distinguishable from the scheduler's runs in the run list. A skip is the
+# normal case and the intended one - most hours the ingest is simply already running or has just run.
+#
+# What this workflow does NOT do: it does not replace the ingest's own guard, which still decides whether a fire does
+# real work (in-flight check, recency window, DB pre-flight). It only starts a fire that would otherwise never exist.
+
+on:
+  schedule:
+    - cron: '47 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Dispatch ingest even when the last start is recent. A live run still refuses - this cannot start a second ingest.'
+        type: boolean
+        default: false
+
+# Nothing but the ability to start a workflow. A detector that cannot read the repository cannot damage it.
+permissions:
+  actions: write
+
+concurrency:
+  group: ingest-slot-watchdog
+  cancel-in-progress: false
+
+jobs:
+  dispatch-if-stale:
+    name: Dispatch ingest when the last start is stale
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check for a live or recent run, dispatch only when stale
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The manual test switch. Passed through the environment rather than interpolated into the script, so the
+          # only thing this can ever be is a boolean string.
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          set -euo pipefail
+
+          # One cadence plus slack. Must stay above the longest possible run (120-minute job timeout), because a live
+          # run is already excluded by the check above and a run that just finished should not be duplicated.
+          STALE_MINUTES=140
+
+          NOW=$(date -u +%s)
+
+          # Question one: is a run live right now? This is checked BEFORE the force switch, and force cannot override
+          # it: a test switch that can start a second concurrent ingest would be worse than no test switch. `pending`/`waiting`/`requested` count - a queued run is about to
+          # start, and dispatching on top of it would queue a second ingest behind it.
+          LIVE=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=30" \
+            --jq '[.workflow_runs[] | select(.status == "in_progress" or .status == "queued" or .status == "waiting" or .status == "pending" or .status == "requested")] | length')
+          if [ "${LIVE}" -gt 0 ]; then
+            echo "An ingest run is live (${LIVE}); not dispatching."
+            exit 0
+          fi
+
+          # The manual test switch, for proving the dispatch mechanism itself works. It skips the staleness question
+          # only - the live check above has already passed, and a forced dispatch still goes through ingest.yml's own
+          # guard, which can still decide the fire has nothing to do.
+          if [ "${FORCE:-false}" = "true" ]; then
+            echo "force=true: dispatching regardless of the last start (no run is live)."
+            gh workflow run ingest.yml --repo "${REPO}" --ref main -f fire='17 0-23/2 * * *'
+            echo "Dispatched."
+            exit 0
+          fi
+
+          # Question two: when did the last one start?
+          LAST=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=1" \
+            --jq '.workflow_runs[0] | .run_started_at // .created_at // empty')
+          if [ -z "${LAST}" ]; then
+            echo "No ingest run found at all; dispatching."
+          else
+            STARTED=$(date -u -d "${LAST}" +%s)
+            AGE=$(( (NOW - STARTED) / 60 ))
+            echo "Last ingest run started ${LAST}, ${AGE} min ago."
+            if [ "${AGE}" -lt "${STALE_MINUTES}" ]; then
+              echo "Not stale (${AGE} < ${STALE_MINUTES} min); not dispatching."
+              exit 0
+            fi
+          fi
+
+          # The `fire` input makes the new run behave exactly like the scheduled fire it replaces: the guard treats it
+          # as a schedule event, so the in-flight test, the recency window and the DB pre-flight all still apply.
+          echo "Dispatching ingest.yml as a scheduled fire."
+          gh workflow run ingest.yml --repo "${REPO}" --ref main -f fire='17 0-23/2 * * *'
+          echo "Dispatched."
