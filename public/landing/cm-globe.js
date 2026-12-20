@@ -21,26 +21,106 @@ const pins=[...box.children],reduce=matchMedia('(prefers-reduced-motion:reduce)'
 const counts=new Map();
 function paintCounts(){pins.forEach((p,i)=>{const n=counts.get(M[i][0]);if(typeof n!=='number'||!(n>0))return;const b=p.querySelector('b');if(b)b.textContent=M[i][2]+' · '+n.toLocaleString('en-US')})}
 try{fetch('/api/radar',{headers:{accept:'application/json'}}).then(r=>r.ok?r.json():null).then(d=>{if(!d||!Array.isArray(d.cities))return;for(const c of d.cities){if(c&&typeof c.totalCount==='number')counts.set(c.id,c.totalCount)}paintCounts()}).catch(()=>{})}catch(e){}
-let ro=null,io=null,globe=null,phi=-.6,theta=.25,drag=null,dPhi=0,dTheta=0,anchors=null,live=false,raf=0;
+let ro=null,io=null,globe=null,phi=-.6,theta=.25,drag=null,dPhi=0,dTheta=0,anchors=null,live=false,raf=0,cs=null,frames=0,dragMoved=false;
 const clampT=v=>Math.max(-.6,Math.min(.8,v));
 function tick(){
+ /* Main, 20 Dec 2026: the globe renders on every other frame. Its own motion is unchanged - the same .0025 per update,
+    at 30 updates a second - but the page between its frames gets its 60fps back. Measured on 6d14ee70: 30fps with the
+    globe in view, 60fps with it out of view, and 60fps again with its canvas hidden while the loop kept running. */
+ /* The advance stays OUTSIDE the gate: gating it too would halve the globe's own speed, which looks like a fix and is
+    worse. One .0025 per frame as before; the render below happens on every other frame and draws two frames' worth. */
  if(!reduce&&!drag)phi+=.0025;
- globe.update({phi:phi+dPhi,theta:clampT(theta+dTheta)});
- /* cobe drops one 1px anchor per marker next to the canvas; follow them (works with or without CSS anchor positioning) */
- if(!anchors){const a=[...cv.parentElement.children].filter(e=>e!==cv&&e.tagName==='DIV');if(a.length===M.length)anchors=a}
- if(anchors){const root=getComputedStyle(D.documentElement);
-  pins.forEach((p,i)=>{const a=anchors[i],edge=Math.hypot(parseFloat(a.style.left)-50,parseFloat(a.style.top)-50)/50;
-   p.style.left=a.style.left;p.style.top=a.style.top;p.classList.toggle('on',root.getPropertyValue('--cobe-visible-'+M[i][0])!==''&&edge<.7)})}
+ if((frames=(frames+1)%2)===0){
+  globe.update({phi:phi+dPhi,theta:clampT(theta+dTheta)});
+  /* cobe drops one 1px anchor per marker next to the canvas; follow them (works with or without CSS anchor positioning) */
+  if(!anchors){const a=[...cv.parentElement.children].filter(e=>e!==cv&&e.tagName==='DIV');if(a.length===M.length)anchors=a}
+  if(anchors){
+   /* One computed-style object, cached and dropped on resize: asking for it every frame is a style recalculation every
+      frame. The marker visibility is read into an array first and written after, so the loop never interleaves a read
+      with a write (each of those forces the recalc again). */
+   const root=cs||(cs=getComputedStyle(D.documentElement)),on=[];
+   for(let i=0;i<pins.length;i+=1)on[i]=root.getPropertyValue('--cobe-visible-'+M[i][0])!=='';
+   for(let i=0;i<pins.length;i+=1){const p=pins[i],a=anchors[i],edge=Math.hypot(parseFloat(a.style.left)-50,parseFloat(a.style.top)-50)/50;
+    p.style.left=a.style.left;p.style.top=a.style.top;p.classList.toggle('on',on[i]&&edge<.7)}
+  }
+ }
  raf=live?requestAnimationFrame(tick):0}
 function start(){const w=cv.offsetWidth;if(!w)return;
  globe=createGlobe(cv,{devicePixelRatio:Math.min(devicePixelRatio||1,2),width:w,height:w,phi,theta,dark:0,diffuse:1.4,mapSamples:16000,mapBrightness:7,mapBaseBrightness:.02,
   baseColor:[.86,.9,1],markerColor:[.11,.25,.73],glowColor:[.93,.95,1],markerElevation:.05,markers:M.map(([id,,,location])=>({id,location,size:.035})),arcs:[],opacity:.9});
  requestAnimationFrame(()=>cv.classList.add('ready'));
- ro=new ResizeObserver(()=>{const s=cv.offsetWidth;if(s)globe.update({width:s,height:s})}).observe(cv)}
+ ro=new ResizeObserver(()=>{const s=cv.offsetWidth;if(s)globe.update({width:s,height:s});cs=null}).observe(cv)}
 io=new IntersectionObserver(es=>{live=es[0].isIntersecting;if(live){if(!globe)start();if(globe&&!raf)raf=requestAnimationFrame(tick)}},{rootMargin:'200px'});io.observe(cv);
-cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};cv.classList.add('drag');cv.setPointerCapture(e.pointerId)});
-cv.addEventListener('pointermove',e=>{if(!drag)return;dPhi=(e.clientX-drag.x)/220;dTheta=(e.clientY-drag.y)/700});
+cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};dragMoved=false;cv.classList.add('drag');cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;if(Math.hypot(e.clientX-drag.x,e.clientY-drag.y)>6)dragMoved=true;dPhi=(e.clientX-drag.x)/220;dTheta=(e.clientY-drag.y)/700});
 for(const n of ['pointerup','pointercancel'])cv.addEventListener(n,()=>{if(!drag)return;phi+=dPhi;theta=clampT(theta+dTheta);dPhi=dTheta=0;drag=null;cv.classList.remove('drag')});
+/* Owner item 7 (20 Dec 2026): the copy says "tap to see every live open role there", so a tap opens that city's roles.
+   The marker anchors are cobe's own 1px divs, one per hub, carrying the marker's screen position as a percentage of the
+   canvas - the same values the pins are placed from. A tap picks the nearest one that is on the visible side of the
+   globe and within 9% of the canvas, so a tap on empty space still does nothing. A drag is not a tap: the pointer has
+   to stay within 6px, which is why pointermove records it. Keyboard: Enter or Space opens the hub nearest the centre,
+   because the canvas is focusable and a mouse-only affordance is not an affordance. */
+const taps=createCityTaps({
+ canvas:cv,
+ getPoints:()=>anchors?anchors.map((a,i)=>({x:parseFloat(a.style.left),y:parseFloat(a.style.top),city:M[i][2],id:M[i][0]})):[],
+ isVisible:p=>{const root=cs||(cs=getComputedStyle(D.documentElement));return root.getPropertyValue('--cobe-visible-'+p.id)!==''},
+ hasSession:()=>/(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(D.cookie||''),
+ navigate:href=>{location.href=href},
+ isDragging:()=>dragMoved});
+cv.addEventListener('click',taps.click);
+cv.addEventListener('keydown',taps.keyDown);
 cv.addEventListener('keydown',e=>{const d={ArrowLeft:-.25,ArrowRight:.25}[e.key];if(d){e.preventDefault();phi+=d}});
 return ()=>{live=false;cancelAnimationFrame(raf);raf=0;if(io)io.disconnect();if(ro)ro.disconnect();if(globe&&globe.destroy)globe.destroy();globe=null}
+}
+
+/* Owner item 7, the half that can be tested without a canvas.
+ *
+ * The globe's own render needs a WebGL context, so a test cannot start it; the behaviour a reader gets - which hub a
+ * point is on, where a tap goes, and that letting go of a drag is not a tap - is kept out of the render so it can be
+ * proven directly. initCmGlobe wires these to the real canvas; nothing here touches the DOM.
+ */
+
+/** The hub under a point, or null. `points` are {x,y,city,id} in canvas percentages, `rect` the canvas box. */
+export function cityAtPoint(points, rect, clientX, clientY, isVisible, radius = 9) {
+  if (!points || !points.length || !rect || !rect.width || !rect.height) return null;
+  const x = ((clientX - rect.left) / rect.width) * 100;
+  const y = ((clientY - rect.top) / rect.height) * 100;
+  let best = -1;
+  let bestDistance = Infinity;
+  for (let i = 0; i < points.length; i += 1) {
+    const point = points[i];
+    if (!point || !isFinite(point.x) || !isFinite(point.y)) continue;
+    const distance = Math.hypot(point.x - x, point.y - y);
+    if (distance < bestDistance) { bestDistance = distance; best = i; }
+  }
+  if (best < 0 || bestDistance > radius) return null;
+  if (isVisible && !isVisible(points[best])) return null;
+  return points[best].city;
+}
+
+/** Where a hub goes: the jobs for that city, or the sign-up form carrying that city for a reader without a session. */
+export function cityHref(city, signedIn) {
+  const next = "/jobs?location=" + encodeURIComponent(city);
+  return signedIn ? next : "/signup?next=" + encodeURIComponent(next);
+}
+
+/**
+ * The wiring: a tap opens the hub under the pointer, Enter or Space opens the one nearest the centre, and a pointer
+ * that moved before it came up is a drag, not a tap - letting go of a spin must never teleport the reader.
+ */
+export function createCityTaps({ canvas, getPoints, isVisible, hasSession, navigate, isDragging }) {
+  const open = (city) => { if (city) navigate(cityHref(city, hasSession())); };
+  return {
+    click(event) {
+      if (isDragging && isDragging()) return;
+      const rect = canvas.getBoundingClientRect();
+      open(cityAtPoint(getPoints(), rect, event.clientX, event.clientY, isVisible));
+    },
+    keyDown(event) {
+      if (event.key !== "Enter" && event.key !== " " && event.key !== "Spacebar") return;
+      event.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      open(cityAtPoint(getPoints(), rect, rect.left + rect.width / 2, rect.top + rect.height / 2, isVisible));
+    },
+  };
 }
