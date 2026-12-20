@@ -696,7 +696,10 @@ export function mergeAiProfile(
     skills: [...aiSkills, ...rules.skills],
     yearsOfExperience: aiYears ?? rules.yearsOfExperience,
     education: aiEdu.length > 0 ? aiEdu : rules.education,
-    location: (ai.location && String(ai.location)) || rules.location,
+    // The model's place goes through the same check the rules use (row 34, 20 Dec). Without it a model answer
+    // that names no place ("Python, SQL", read off a skills line) replaced the rules' real city and finalize then
+    // nulled it, so a resume that DID name a place ended up with no location at all.
+    location: placeName(ai.location) || rules.location,
     preferredRoles: [...rolesFromHeadline(ai.headline ? String(ai.headline) : null), ...rules.preferredRoles, ...aiTitles.slice(0, 2)],
   });
 }
