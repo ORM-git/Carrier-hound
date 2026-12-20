@@ -12,6 +12,7 @@ import {
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
+import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -1635,6 +1636,17 @@ export function countDetailBodies(
 const UPDATE_RETRY_DELAY_MS = 500;
 
 /**
+ * Count a statement the write gate deferred.
+ *
+ * Deferred is not failed: the statement never ran, so nothing about the source's data is in question and it must not
+ * spend the source's write-error budget. It is not silent either - the run summary says how many rows waited, because
+ * a shard that quietly defers is a shard whose sources stop refreshing without anyone seeing it.
+ */
+function countDeferred(stats: SourceStats, rows: number): void {
+  stats.deferredForGate = (stats.deferredForGate || 0) + rows;
+}
+
+/**
  * The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
  * per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN).
  *
@@ -1744,8 +1756,14 @@ export async function upsertLegacyTypedJobs(
     else typed.push(item);
   }
   if (!typed.length) return fallback;
-  const { data, error } = await supabase.from('jobs')
-    .upsert(typed, { onConflict: 'source,source_job_id' }).select('id, source_job_id');
+  const gated = await jobsWrite(
+    () => supabase.from('jobs').upsert(typed, { onConflict: 'source,source_job_id' }).select('id, source_job_id'),
+    { rows: typed.length }
+  );
+  // A deferred bulk upsert hands the batch back: the caller's identity path is gated too, so those rows are written
+  // when the gate frees or deferred there and counted. Writing them here, outside the gate, is the thing it prevents.
+  if (gated.status === 'deferred') return fallback;
+  const { data, error } = gated.value;
   if (error) return fallback;
   return { written: typed.length, rows: data ?? [], remainingIndexes };
 }
@@ -1843,7 +1861,12 @@ export async function touchUnchangedLastSeen(
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
     const doTouch = () => supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk);
-    let { error } = await doTouch();
+    const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
+    if (firstTouch.status === 'deferred') {
+      countDeferred(stats, chunk.length);
+      continue;
+    }
+    let { error } = firstTouch.value;
     // A slow statement and a row another writer held are both retried, inside the ladder and the run's budget:
     // a heartbeat that is slow is not a heartbeat that failed, and neither is one that lost a lock race.
     let attempts = 1;
@@ -1855,9 +1878,18 @@ export async function touchUnchangedLastSeen(
       }
       heartbeatRetryBudget.remaining--;
       await new Promise((r) => setTimeout(r, retryDelayFor(error, attempt, retryDelayMs)));
-      ({ error } = await doTouch());
+      const retriedTouch = await jobsWrite(doTouch, { rows: chunk.length });
+      if (retriedTouch.status === 'deferred') {
+        // Not a failure: the chunk never ran. Counted as deferred rows and skipped, not charged to the budget.
+        countDeferred(stats, chunk.length);
+        attempts = -1;
+        error = null;
+        break;
+      }
+      ({ error } = retriedTouch.value);
       attempts++;
     }
+    if (attempts === -1) continue;
     if (error) {
       // The rows are counted as un-heartbeaten, but the budget is judged on statements: one contended chunk is one
       // failure, not fifty. Charging the rows is what turned a lock race into a failed shard.
@@ -1907,7 +1939,13 @@ async function fillMissingScoringInputs(
       category: original.category ?? undefined,
     });
     if (!write.scoring_inputs) continue;
-    const { error } = await supabase.from('jobs').update({ scoring_inputs: write.scoring_inputs }).eq('id', c.id);
+    const filled = await jobsWrite(
+      () => supabase.from('jobs').update({ scoring_inputs: write.scoring_inputs }).eq('id', c.id),
+      { rows: 1 }
+    );
+    // A deferred fill is not lost: the value is derived from the stored body, and the next visit derives it again.
+    if (filled.status === 'deferred') continue;
+    const { error } = filled.value;
     if (error) console.error(`   scoring_inputs fill failed for ${c.id}: ${error.message}`);
   }
 }
@@ -1941,7 +1979,12 @@ export async function insertNewJobs(
               .from('jobs')
               .insert(toInsert)
               .select('id, source_job_id, scoring_inputs');
-          let { data: insertedRows, error: insErr } = await doInsert();
+          const firstInsert = await jobsWrite(doInsert, { rows: toInsert.length });
+          if (firstInsert.status === 'deferred') {
+            countDeferred(stats, toInsert.length);
+            return;
+          }
+          let { data: insertedRows, error: insErr } = firstInsert.value;
           // One retry before the row-by-row fallback, for the same reason the update path retries: a statement
           // timeout on a batch of N rows otherwise falls straight into the fallback, where every row that also
           // times out is counted, so one transient statement can spend N rows of a budget sized at 1 percent
@@ -1949,7 +1992,12 @@ export async function insertNewJobs(
           // out too, the fallback is doing exactly what it is for: isolating the rows that really are bad.
           if (insErr && isRetryableWriteError(insErr)) {
             await new Promise((r) => setTimeout(r, retryDelayFor(insErr, 0, retryDelayMs)));
-            ({ data: insertedRows, error: insErr } = await doInsert());
+            const retriedInsert = await jobsWrite(doInsert, { rows: toInsert.length });
+            if (retriedInsert.status === 'deferred') {
+              countDeferred(stats, toInsert.length);
+              return;
+            }
+            ({ data: insertedRows, error: insErr } = retriedInsert.value);
           }
 
           if (!insErr && insertedRows) {
@@ -1970,7 +2018,11 @@ export async function insertNewJobs(
                 .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
 
               if (descBatch.length > 0) {
-                await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
+                const descWrite = await jobsWrite(
+                  () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' }),
+                  { rows: descBatch.length }
+                );
+                if (descWrite.status === 'deferred') countDeferred(stats, descBatch.length);
                 // A row can be written with its body already in hand and still carry no value - the batch write only
                 // derives from the in-memory row, and an insert that reached this branch through the retry or the
                 // fallback may not have. Derive for those rows alone; a row with a value is skipped without work.
@@ -1987,23 +2039,35 @@ export async function insertNewJobs(
           } else {
             // Fallback: process row-by-row if a batch item conflicts
             for (const singleItem of toInsert) {
-              const { data: singleRow, error: singleErr } = await supabase
-                .from('jobs')
-                .insert([singleItem])
-                .select('id, source_job_id, scoring_inputs')
-                .maybeSingle();
+              const single = await jobsWrite(
+                () => supabase
+                  .from('jobs')
+                  .insert([singleItem])
+                  .select('id, source_job_id, scoring_inputs')
+                  .maybeSingle(),
+                { rows: 1 }
+              );
+              if (single.status === 'deferred') {
+                countDeferred(stats, 1);
+                continue;
+              }
+              const { data: singleRow, error: singleErr } = single.value;
 
               if (!singleErr && singleRow) {
                 stats.inserted++;
                 if (hasJobDescriptionsTable) {
                   const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
                   if (original?.description) {
-                    await supabase.from('job_descriptions').upsert({
-                      job_id: singleRow.id,
-                      description_text: original.description,
-                      updated_at: new Date().toISOString(),
-                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
-                    });
+                    const singleDesc = await jobsWrite(
+                      () => supabase.from('job_descriptions').upsert({
+                        job_id: singleRow.id,
+                        description_text: original.description,
+                        updated_at: new Date().toISOString(),
+                        ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                      }),
+                      { rows: 1 }
+                    );
+                    if (singleDesc.status === 'deferred') countDeferred(stats, 1);
                     await fillMissingScoringInputs(supabase, [
                       { id: singleRow.id as string, existing: (singleRow as any).scoring_inputs, original },
                     ]);
@@ -2089,12 +2153,22 @@ export async function updateExistingJobs(
             .lt('last_seen_at', seenAt)
             .select('id');
 
-        let { error: updErr, data: updData } = await doUpdate();
+        const firstUpdate = await jobsWrite(doUpdate, { rows: 1 });
+        if (firstUpdate.status === 'deferred') {
+          countDeferred(stats, 1);
+          return;
+        }
+        let { error: updErr, data: updData } = firstUpdate.value;
         if (updErr) {
           // The retry waits past the error it is retrying: a lock timeout means another writer held the row for
           // the role's whole 5s lock window, so 500ms later is inside the same hold.
           await new Promise((r) => setTimeout(r, retryDelayFor(updErr, 0, retryDelayMs)));
-          ({ error: updErr, data: updData } = await doUpdate());
+          const retriedUpdate = await jobsWrite(doUpdate, { rows: 1 });
+          if (retriedUpdate.status === 'deferred') {
+            countDeferred(stats, 1);
+            return;
+          }
+          ({ error: updErr, data: updData } = retriedUpdate.value);
         }
 
         // The guard filtered the write: another run refreshed this row after this one fetched it, so its content is
@@ -2152,16 +2226,27 @@ export async function updateExistingJobs(
       // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
       const byJobId = new Map<string, (typeof descRows)[number]>();
       for (const row of descRows) byJobId.set(row.job_id, row);
-      const { error: descErr } = (await supabase
-        .from('job_descriptions')
-        .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
+      const descWrite = await jobsWrite(
+        () => supabase.from('job_descriptions').upsert(Array.from(byJobId.values()), { onConflict: 'job_id' }),
+        { rows: byJobId.size }
+      );
+      if (descWrite.status === 'deferred') {
+        countDeferred(stats, byJobId.size);
+        continue;
+      }
+      const { error: descErr } = descWrite.value ?? { error: null };
       if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
     }
     // Rare by construction - the body at least doubled - so this stays a per-row write rather than a new batch shape.
     // A row whose new body states nothing keeps the value it has: overwriting it would trade a stale value for a
     // wrong one.
     for (const row of rescoreRows) {
-      const { error: rescoreErr } = await supabase.from('jobs').update({ scoring_inputs: row.scoring_inputs }).eq('id', row.id);
+      const rescored = await jobsWrite(
+        () => supabase.from('jobs').update({ scoring_inputs: row.scoring_inputs }).eq('id', row.id),
+        { rows: 1 }
+      );
+      if (rescored.status === 'deferred') continue;
+      const { error: rescoreErr } = rescored.value;
       if (rescoreErr) {
         console.warn(`   ⚠️ scoring_inputs re-derive failed for ${row.id} (non-fatal): ${rescoreErr.message || rescoreErr}`);
       }
@@ -3297,10 +3382,14 @@ async function main() {
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
                   if (descFill.length > 0) {
-                    const { error: fillErr } = await supabase
-                      .from('job_descriptions')
-                      .upsert(descFill, { onConflict: 'job_id', ignoreDuplicates: true });
-                    if (fillErr) console.warn(`   [Description Fill] ${source.name}: ${fillErr.message}`);
+                    const fillWrite = await jobsWrite(
+                      () => supabase
+                        .from('job_descriptions')
+                        .upsert(descFill, { onConflict: 'job_id', ignoreDuplicates: true }),
+                      { rows: descFill.length }
+                    );
+                    if (fillWrite.status === 'deferred') countDeferred(stats, descFill.length);
+                    else if (fillWrite.value?.error) console.warn(`   [Description Fill] ${source.name}: ${fillWrite.value.error.message}`);
                   }
                 }
 
@@ -3450,6 +3539,7 @@ async function main() {
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);
     summary.totalBlocked = (summary.totalBlocked || 0) + (stats.blocked || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
+    summary.totalDeferredForGate = (summary.totalDeferredForGate || 0) + (stats.deferredForGate || 0);
   }
 
   // Run sources with concurrency worker pool
@@ -3599,6 +3689,14 @@ async function main() {
   // The rules-only share is part of the summary whether the pass ran or not: a shortfall in coverage must
   // never read as full coverage.
   if (aiEnrichmentRunner) summary.aiEnrichment = aiEnrichmentRunner.summary();
+  // The gate's own counters, read once here: they are process-wide, so they also cover the writes whose helper had no
+  // source stats to charge (the late-body scoring fill).
+  summary.writeGate = {
+    statements: jobsWriteGate.statements,
+    deferredStatements: jobsWriteGate.deferredStatements,
+    deferredRows: jobsWriteGate.deferredRows,
+    maxInFlight: jobsWriteGate.maxInFlight,
+  };
 
   // Print Summary Table
   console.log(`\n======================================================`);
@@ -3624,6 +3722,12 @@ async function main() {
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
+  // The gate is reported even when it deferred nothing: a run that serialised its writes and a run that did not used
+  // to print the same summary, which is how the contention stayed invisible.
+  console.log(`Write Gate:       ${summary.writeGate?.statements ?? 0} statement(s) ran one at a time (max in flight ${summary.writeGate?.maxInFlight ?? 0})`);
+  if ((summary.writeGate?.deferredStatements ?? 0) > 0) {
+    console.warn(`   \u23f3 [Write Gate] ${summary.writeGate!.deferredStatements} write statement(s) carrying ${summary.writeGate!.deferredRows} row(s) were deferred: the writer ahead held the gate past the wait bound. Those rows are left for the next visit and are not counted as errors.`);
+  }
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);

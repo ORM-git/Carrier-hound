@@ -149,6 +149,8 @@ export interface SourceStats {
   failedUnchanged?: number;
   warnings?: number;
   duplicateSkipped?: number;
+  /** Rows whose write the gate deferred: never ran, not a failure, and reported so a quiet deferral is visible. */
+  deferredForGate?: number;
   error?: string;
   /**
    * Source-level block: the site answered with a bot challenge rather than failing. Kept apart from `warnings`
@@ -178,6 +180,13 @@ export interface IngestionRunSummary {
   /** Sources this run found blocked by a bot challenge (kept in rotation, not counted as failures). */
   totalBlocked?: number;
   totalDuplicateSkipped?: number;
+  /**
+   * What the write gate did this run. `statements` ran one at a time; `deferredStatements`/`deferredRows` never
+   * started because the writer ahead held the gate past the wait bound, and are left for the next visit.
+   */
+  writeGate?: { statements: number; deferredStatements: number; deferredRows: number; maxInFlight: number };
+  /** Rows the gate deferred, summed across sources. */
+  totalDeferredForGate?: number;
   sources: SourceStats[];
   cleanup: {
     markedExpired: number;
