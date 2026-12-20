@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LiveJob } from "@/lib/jobs/service";
 import type { DemoPhase } from "@/lib/demo/demoFunnel";
+import { DEMO_DEFAULT_CATEGORY } from "@/lib/demo/demoWindow";
 import { createClient } from "@/lib/supabase/client";
 
 /**
@@ -277,7 +278,11 @@ export function useDemoFeed(input: {
     const fail = () => setStatusSafe("unavailable");
 
     (async () => {
-      const sessionKey = `${category}|${idsKey}`;
+      // The key is the category the session will actually tour, not the one this render happens to carry: an absent
+      // category and the route's own default are the same request, so they must be the same key. Without this a guest
+      // arriving with no category minted once for "" and again when the default settled - the same ten ids, twice,
+      // 1.33-1.70s of it discarded (measured 20 Dec). A real pick still changes the key and still re-mints.
+      const sessionKey = `${category || DEMO_DEFAULT_CATEGORY}|${idsKey}`;
       let session = sessionRef.current;
       if (!session || session.key !== sessionKey) {
         // The value minted is the value the session route queries: the catalog id, exactly as the feed's own filter
