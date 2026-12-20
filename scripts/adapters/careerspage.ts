@@ -2,7 +2,8 @@ import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { extractHtmlList, HTMLLIST_TARGET_RE } from './htmllist';
 
 /**
@@ -269,17 +270,6 @@ export function trimLeadingTitle(text: string, title: string): string {
   return t.trim();
 }
 
-function normalizeJobType(raw: string | undefined, title: string): NormalizedJob['job_type'] {
-  const base = detectJobType(title, '');
-  if (!raw) return base;
-  const t = raw.toLowerCase();
-  if (/intern/.test(t)) return 'internship';
-  if (/part[\s-]?time/.test(t)) return 'part-time';
-  if (/contract|freelance|consultant/.test(t)) return 'contract';
-  if (/full[\s-]?time|permanent/.test(t)) return 'full-time';
-  return base;
-}
-
 /**
  * The owner's rule for this family: every target is an Indian employer's own careers page, so a row whose
  * page prints no place carries the country at that granularity - and nothing finer is ever invented. A page
@@ -373,7 +363,7 @@ export class CareersPageAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: normalizeJobType(r.jobType, title),
+        job_type: sourceEmploymentType(title, r.jobType),
         seniority: detectSeniority(`${title} ${r.experience || ''}`),
         description,
         apply_url: r.url,

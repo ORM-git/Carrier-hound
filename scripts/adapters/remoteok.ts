@@ -4,13 +4,13 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 interface RemoteOKJob {
   id?: string | number;
@@ -49,7 +49,7 @@ export class RemoteOKAdapter implements SourceAdapter {
         const company = cleanText(j.company);
         const location = cleanText(j.location || 'Remote');
         const remote = true; // RemoteOK is 100% remote
-        const jobType = detectJobType(title);
+        const jobType = sourceEmploymentType(title, undefined);
         const description = cleanAndTruncateDescription(j.description, 4000);
 
         const salaryMin = typeof j.salary_min === 'number' && j.salary_min > 0 ? j.salary_min : null;
