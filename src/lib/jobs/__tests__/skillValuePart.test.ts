@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { skillValuePart } from "../skillKey";
+import { computeFitDiagnostics, toFitInput } from "@/lib/matcher/scoring";
 import { scoreJobRecommendation } from "../recommendations";
 
 /**
@@ -48,5 +49,42 @@ describe("a labelled skill matches the posting", () => {
     const labelled = scoreJobRecommendation(job, answers(["Frameworks & Libraries: React"]), 0);
     expect(labelled.breakdown.skillsScore).toBe(plain.breakdown.skillsScore);
     expect(labelled.score).toBe(plain.score);
+  });
+});
+
+/**
+ * Row 62, 20 Dec 2026, the browser half. matchedSkills only exists on the fit path (computeFitDiagnostics), which is
+ * the number the Radar globe and the detail's fallback print. It tokenised the candidate's skill line as written, so
+ * "Frameworks & Libraries: React" matched nothing while the server matched React - the same candidate, two answers,
+ * one label. Measured on this posting before the fix: plain React 11.67, labelled React 5.00, Vue 5.00.
+ */
+describe("row 62: the fit path reads the same value part as the server", () => {
+  const desc =
+    "We build with React, TypeScript and Node.js every day. You will ship product features end to end with a small " +
+    "team and own the frontend architecture of the platform we sell to enterprises worldwide.";
+  const job = {
+    id: "j1", title: "Senior Software Engineer", company: "Acme", location: "Remote", remote: true,
+    remoteScope: "worldwide", category: "engineering", skills: [] as string[], description: desc, salary_text: "",
+  } as any;
+  const cand = (skills: string[]) =>
+    ({
+      name: "A", email: "", phone: "", headline: "Engineer", summary: "", skills, experience: [], education: [],
+      certifications: [], confirmedAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z",
+    }) as any;
+  const fit = (skills: string[]) => computeFitDiagnostics(cand(skills), toFitInput(job));
+
+  it("a labelled React is React, and costs nothing", () => {
+    const plain = fit(["React"]);
+    const labelled = fit(["Frameworks & Libraries: React"]);
+    expect(plain.matchedSkills).toContain("React");
+    expect(labelled.matchedSkills).toContain("React");
+    expect(labelled.score).toBe(plain.score);
+  });
+
+  it("negative control: a labelled skill the posting never mentions matches nothing and scores lower", () => {
+    const plain = fit(["React"]);
+    const vue = fit(["Frameworks & Libraries: Vue"]);
+    expect(vue.matchedSkills).not.toContain("React");
+    expect(vue.score).toBeLessThan(plain.score);
   });
 });

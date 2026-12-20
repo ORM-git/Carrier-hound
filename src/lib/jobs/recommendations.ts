@@ -23,6 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey, skillValuePart } from "./skillKey";
+import { extractSkillsFromJob, type StandardJobScoringInput } from "../matcher/scoring";
 import { statedMinExperienceYears } from "./jobFacts";
 import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
 
@@ -343,7 +344,42 @@ export function yearsForLevel(level: number): number {
 
 const LEVEL_WORD = ["entry-level", "mid-level", "senior-level", "staff/lead-level", "director-level"];
 
-/** 1. Skills: resume skills vs the job's listed skills, else a mention in the title/description. */
+/**
+ * The skills a row evidences, in the order the score trusts them (row 2, 20 Dec 2026).
+ *
+ * 1. A lean row's `evidencedSkills` - derived once at ingest from the full body by deriveScoringInputs, which calls
+ *    extractSkillsFromJob with exactly the fields below. This is the write-time input, and it is authoritative only for
+ *    an explicit lean row, the same rule scoring.ts already applies to the browser fit path.
+ * 2. Else, a row that carries its body derives the same set with the same function, so the Tracker's search read and a
+ *    lean feed row score identically.
+ * 3. Else nothing: the caller keeps the title + description fallback it had.
+ *
+ * Why this exists: the server scorer read `job.skills` and the raw description only, so `evidencedSkills` - the whole
+ * reason jobs.scoring_inputs is derived at ingest - was invisible to it. That is why RECOMMENDED_LEAN_SCORING_INPUTS has
+ * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
+ * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
+ */
+function evidencedSkillSet(job: JobScoringCandidate): string[] {
+  const clean = (list: unknown): string[] =>
+    Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
+  if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
+  const description = typeof job.description === "string" ? job.description : "";
+  if (!description.trim()) return [];
+  try {
+    return clean(extractSkillsFromJob({
+      title: job.title,
+      description,
+      skills: job.skills,
+      category: job.category,
+    } as StandardJobScoringInput));
+  } catch {
+    // A row shape that throws on read is a row with no evidence, never an error card (same guard as the skills read).
+    return [];
+  }
+}
+
+/** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
+ *  title/description. */
 function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
   if (!resume || resume.skills.length === 0) {
     return notStated("No skills were found in your resume, so skills cannot be compared", "resume");
@@ -377,28 +413,41 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
         : "None of this job's listed skills appear on your resume",
     };
   }
-  const description = typeof job.description === "string" ? job.description.slice(0, RESUME_DESCRIPTION_SCAN_CHARS) : "";
-  if (!description.trim()) {
-    return notStated("This job lists no skills and carries no description, so skills cannot be compared", "job");
+  // Row 2 (20 Dec 2026): one job printed one number on the Tracker and another on its card, because the two routes hand
+  // the scorer different text for the same row. /api/jobs/search resolves the posting body out of job_descriptions before
+  // it scores; /api/jobs/recommended, /api/jobs/pro and /api/jobs/top10 score jobs.description, which is null on 95.8% of
+  // active rows (scripts/backfill-scoring-inputs.ts). 62% of the newest 600 rows list no skills of their own, so for most
+  // of the corpus this part is the only thing that separates two jobs - and one path was measuring it against nothing.
+  //
+  // The evidence set is what every path can agree on: a lean row carries it (evidencedSkills, derived at ingest by
+  // deriveScoringInputs -> extractSkillsFromJob), and a row that carries its body derives it with that same function. One
+  // row, one evidence set, one number, whichever route answered. The listed-skills branch above still wins when the row
+  // states its own list, so a row that always agreed is untouched.
+  const evidenced = evidencedSkillSet(job);
+  if (evidenced.length > 0) {
+    const evidencedKeys = new Set(evidenced.map((s) => skillKey(s)).filter(Boolean));
+    const matched = resume.skills.filter((s) => evidencedKeys.has(skillKey(s.skill))).map((s) => s.skill);
+    // Owner decision, 20 Dec 2026: a part is either stated for every candidate on this job or unstated for every one.
+    // It used to split by candidate - a reader whose skills the posting named got a stated 4.375 of 35, while a reader
+    // whose skills it did not name got the stripped credit (0.5 of a 45% part, 22.5 points). A positive signal scored
+    // BELOW silence: measured on one posting, a reader with React showed 57.10 and a reader with only Vue showed 73.43.
+    // So a job that evidences skills states this part for everyone, and a candidate who matches none of them gets the
+    // zero the listed-skills branch already gives. Only a job that evidences nothing leaves the part unstated.
+    return {
+      points: matched.length === 0 ? 0 : Math.min(max, matched.length * (max / 8)),
+      stated: true,
+      reason:
+        matched.length === 0
+          ? "This posting names skills, and none of them appear on your resume"
+          : `Found in the posting: ${matched.slice(0, 3).join(", ")} (the job lists no skills of its own)`,
+    };
   }
-  const haystack = `${(job.title || "").toLowerCase()} | ${description.toLowerCase()}`;
-  const matched: string[] = [];
-  for (const { skill, re } of resume.skills) if (re.test(haystack)) matched.push(skill);
-  // Owner, 14 Dec: a stated zero is only legitimate when the job stated something. A posting that lists its own skills
-  // and matches none of yours has answered the question - that zero is above, and it stays. A posting that lists no
-  // skills and whose text never mentions yours has said nothing about them; scoring that silence as 0 of 35 is the same
-  // absence-of-evidence error the experience part had, and it is the larger part. Measured on 600 newest rows: 373 list
-  // no skills (62%), and all 373 produced a stated 0. Silence now leaves the part unstated and names the job, so the
-  // number is composed of the parts that carry evidence instead of filling the biggest one with a guess.
-  if (matched.length === 0) {
-    return notStated("This job lists no skills of its own and does not mention any of yours", "job");
-  }
-  const points = Math.min(max, matched.length * (max / 8));
-  return {
-    points,
-    stated: true,
-    reason: `Found in the posting: ${matched.slice(0, 3).join(", ")} (the job lists no skills of its own)`,
-  };
+  // No evidence anywhere: the posting names no skill in its own list or in its text, so it says the same thing to every
+  // candidate and the part is unstated for all of them. This used to be a second scan of the title and description for
+  // the reader's own skill names, which made the part stated for the candidates whose skills appeared and unstated for
+  // the rest - the same split, one layer down. The scan is gone: the evidence set is derived by extractSkillsFromJob,
+  // which reads the same title and description, so what it does not find the job does not state.
+  return notStated("This job lists no skills and its text names none, so skills cannot be compared", "job");
 }
 
 /**
