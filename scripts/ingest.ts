@@ -115,6 +115,8 @@ import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { SUPPLEMENTAL_FLAG, supplementalIngestColumns } from '../src/lib/jobs/supplementalJobFieldsWire';
 import { OCCUPATION_FLAG, occupationIngestColumns } from '../src/lib/jobs/occupationClassifier';
 import { titleWinsCategory } from './utils/categoryPrecedence';
+import { planCompanyClassification, companyNeedsClassification, type CompanyClassificationFacts } from '../src/lib/companies/companyClassificationRepair';
+import { classifyCompanyIndustry } from '../src/lib/companies/industryClassifier';
 import { rawSnapshotConfig } from '../src/lib/ingestion/rawSourceSnapshot';
 import { createRawCapture, emptySnapshotTotals, withRawCapture, writeCapturedSnapshots } from './utils/rawSnapshotCapture';
 
@@ -565,6 +567,7 @@ export function getSourceTimeoutMs(source: SourceConfig): number {
 // Track schema capability flags dynamically
 let hasCompaniesTable = false;
 let hasHighVolumeCompanyColumns = false;
+let hasCompanyIndustryColumns = false;
 let hasJobDescriptionsTable = false;
 // Row 26: job_descriptions.sections/sections_version (owner SQL 20261206d). Probed like every other
 // capability; when absent the persisted-sections fields are simply not written.
@@ -725,6 +728,13 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     if (hasCompaniesTable) {
       const { error: compHvErr } = await supabase.from('companies').select('canonical_domain, category').limit(1);
       hasHighVolumeCompanyColumns = !compHvErr;
+      // companies.industry was created in production outside the migrations (the 24-sector axis), so it is probed
+      // like every other optional column: an older database skips the industry half of the repair, it does not fail.
+      const { error: compIndustryErr } = await supabase
+        .from('companies')
+        .select('industry, industry_source, industry_confidence, industry_updated_at')
+        .limit(1);
+      hasCompanyIndustryColumns = !compIndustryErr;
     }
 
     const { error: descErr } = await supabase.from('job_descriptions').select('job_id').limit(1);
@@ -842,6 +852,93 @@ const logoRepairQueue = new Set<string>();
 /** Companies queued for the logo repair worker in this run (read-only view, for tests and summaries). */
 export const pendingLogoRepairIds = (): string[] => Array.from(logoRepairQueue);
 
+// Row 44: companies this run touched whose category or industry is still empty. Filled once at the end of the run
+// from the same deterministic classifiers the backfill uses, so a company discovered today can match an Industry
+// include tomorrow instead of waiting for somebody to run a script. A fill, never an overwrite: see
+// src/lib/companies/companyClassificationRepair.ts.
+const companyClassificationQueue = new Map<string, CompanyClassificationFacts>();
+/** Companies queued for classification in this run (read-only view, for tests and summaries). */
+export const pendingCompanyClassificationIds = (): string[] => Array.from(companyClassificationQueue.keys());
+
+export function queueCompanyClassification(row: CompanyClassificationFacts | null | undefined): void {
+  if (!row?.id || !companyNeedsClassification(row)) return;
+  // The first sighting wins: the same company is resolved once per board, and the facts do not change mid-run.
+  if (!companyClassificationQueue.has(row.id)) companyClassificationQueue.set(row.id, row);
+}
+
+/** The columns the repair reads from a company row. Industry is only asked for once the probe has seen it. */
+function companyClassificationSelect(): string {
+  return hasCompanyIndustryColumns
+    ? 'id, name, slug, canonical_domain, domain, category, industry'
+    : 'id, name, slug, canonical_domain, domain, category';
+}
+
+/** Industry columns for a company being inserted: written only when the classifier is confident. */
+function insertedIndustryColumns(companyName: string): Record<string, unknown> {
+  const answer = classifyCompanyIndustry({ name: companyName });
+  if (!answer.industry || !answer.confidence) return {};
+  return {
+    industry: answer.industry,
+    industry_source: 'rules',
+    industry_confidence: answer.confidence,
+    industry_matched_term: answer.matchedTerm,
+  };
+}
+
+/** Rows per run. A shard sees a few thousand companies at most; the cap keeps a first run from turning into a sweep. */
+export const COMPANY_CLASSIFICATION_LIMIT = 2000;
+
+/**
+ * Fills the empty category/industry of the companies this run touched. Bounded, fail-open and idempotent: it writes
+ * only null fields, so a second run writes nothing, and a failure is recorded as a degradation rather than failing
+ * the ingest.
+ */
+export async function flushCompanyClassification(
+  supabase: SupabaseClient,
+  opts?: { limit?: number }
+): Promise<{ queued: number; considered: number; patched: number; unanswered: number; limited: boolean }> {
+  const queued = companyClassificationQueue.size;
+  const limit = Math.max(0, opts?.limit ?? COMPANY_CLASSIFICATION_LIMIT);
+  const rows = Array.from(companyClassificationQueue.values()).slice(0, limit);
+  let patched = 0;
+  let unanswered = 0;
+  try {
+    for (const row of rows) {
+      // A complete row was queued by mistake or filled by another writer: nothing to do, and not an unanswered
+      // company either.
+      if (!companyNeedsClassification(row)) {
+        companyClassificationQueue.delete(row.id);
+        continue;
+      }
+      const patch = planCompanyClassification(row, { industryColumns: hasCompanyIndustryColumns });
+      if (!patch) {
+        // The classifier has no confident answer for this company. It stays null (row 43's rule) and is counted,
+        // so the summary says how much of the queue the classifier could not settle.
+        unanswered += 1;
+        companyClassificationQueue.delete(row.id);
+        continue;
+      }
+      const { id, ...fields } = patch;
+      const { error } = await supabase.from('companies').update(fields).eq('id', id);
+      if (error) {
+        recordDegradation('company classification', error);
+        unanswered += 1;
+        continue;
+      }
+      patched += 1;
+      companyClassificationQueue.delete(row.id);
+    }
+  } catch (err) {
+    recordDegradation('company classification', err);
+  }
+  return { queued, considered: rows.length, patched, unanswered, limited: queued > rows.length };
+}
+
+/** Test seam: the queue is module state for the run, and a unit test is not a run. */
+export function resetCompanyClassificationQueueForTests(): void {
+  companyClassificationQueue.clear();
+}
+
 // Resolve or create company record in companies table
 export async function getOrCreateCompany(
   supabase: SupabaseClient,
@@ -888,14 +985,20 @@ export async function getOrCreateCompany(
     for (const candidate of lookupSlugs) {
       const { data: existing } = await supabase
         .from('companies')
-        .select('id, logo_url, domain')
+        .select(companyClassificationSelect())
         .eq('slug', candidate)
         .maybeSingle();
 
-      if (existing?.id) {
-        companyCache.set(candidate, existing.id);
-        logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
-        return existing.id;
+      // A select built from a runtime string is not typed by supabase-js, so the row is read as the facts the
+      // repair needs; the columns are exactly what companyClassificationSelect() asked for.
+      const existingRow = existing as unknown as (CompanyClassificationFacts & { id: string }) | null;
+      if (existingRow?.id) {
+        companyCache.set(candidate, existingRow.id);
+        logoRepairQueue.add(existingRow.id); // SQL enqueue keeps only companies without an eligible logo
+        // Row 44: an existing row with no category/industry is exactly the company the Industry include can never
+        // match, and this path is the only place every board's company passes through.
+        queueCompanyClassification(existingRow);
+        return existingRow.id;
       }
     }
 
@@ -909,6 +1012,7 @@ export async function getOrCreateCompany(
           enabled: true,
           last_success_at: new Date().toISOString(),
           ...(hasHighVolumeCompanyColumns ? { category: detectCompanyCategory(companyName, slug, null) } : {}),
+          ...(hasCompanyIndustryColumns ? insertedIndustryColumns(companyName) : {}),
         },
       ])
       .select('id')
@@ -987,12 +1091,15 @@ export async function prefetchCompanyState(
   for (let i = 0; i < companies.length; i += INGEST_DB_CHUNK) {
     const { data, error } = await supabase
       .from('companies')
-      .select('id, slug')
+      .select(companyClassificationSelect())
       .in('slug', companies.slice(i, i + INGEST_DB_CHUNK));
     if (error) throw new Error(error.message);
-    for (const row of (data || []) as { id?: string; slug?: string }[]) {
+    for (const row of (data || []) as unknown as CompanyClassificationFacts[]) {
       if (!row?.id || !row?.slug) continue;
       state.slugIndex.set(row.slug, row.id);
+      // Row 44: the shard's one batched read is also the cheapest place to notice a company with no category or
+      // industry, because it already holds the row.
+      queueCompanyClassification(row);
     }
   }
 
@@ -3463,6 +3570,13 @@ async function main() {
       coverage: q.status === 'ok' ? q.coverage : null,
     };
     console.log(`Logo repair summary: ${JSON.stringify(summary.logos)}`);
+  }
+
+  // Row 44: fill the category/industry of the companies this run touched and left empty. Runs after the rows are
+  // written, so a company created a second ago is included, and never fails the ingest (see the helper).
+  if (supabase && !isDryRun && companyClassificationQueue.size > 0) {
+    summary.companyClassification = await flushCompanyClassification(supabase);
+    console.log(`Company classification summary: ${JSON.stringify(summary.companyClassification)}`);
   }
 
   // Refresh planner statistics after the bulk load (Database row #73,

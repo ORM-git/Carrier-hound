@@ -179,4 +179,6 @@ export interface IngestionRunSummary {
   aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
   logos?: { companiesSeen: number; enqueued: number | null; status: string; affectedIds: string[]; coverage: Record<string, number> | null };
+  /** Row 44: companies whose empty category/industry this run filled, and how many it could not answer. */
+  companyClassification?: { queued: number; considered: number; patched: number; unanswered: number; limited: boolean };
 }
