@@ -1394,6 +1394,49 @@ export function recordSourceBlocked(stats: SourceStats, err: unknown): void {
 }
 
 /**
+ * Record what happened to a source, in one place, so "blocked" cannot quietly become "failed" again.
+ *
+ * A challenge is a block: no warning, no failed job, and nothing counted against the board. Everything else is a
+ * failure, unchanged. The catch in the run loop calls this and nothing else, so a cell can assert the decision
+ * without standing up a whole ingest run.
+ */
+export function recordSourceOutcome(stats: SourceStats, err: unknown): 'blocked' | 'failed' {
+  if (isBlockedError(err)) {
+    recordSourceBlocked(stats, err);
+    return 'blocked';
+  }
+  recordSourceFailure(stats, err);
+  return 'failed';
+}
+
+/**
+ * Whether this source counts toward the disable-after-three-consecutive-failures rule.
+ *
+ * A blocked board must not: the block is the outside world refusing us, and letting it count is how a working board
+ * gets deleted after a bad week at a CDN.
+ */
+export function shouldCountBoardFailure(stats: Pick<SourceStats, 'blocked'>): boolean {
+  return !stats.blocked;
+}
+
+/**
+ * The three ways a board can produce nothing, kept apart for the report.
+ *
+ * A block is the outside world refusing us; a failure is something going wrong; silence is a board that ran and had
+ * no rows. A row must land in exactly one of them - a blocked board appearing under Failed as well is the bug this
+ * exists to prevent.
+ */
+export function partitionReportRows<T extends { fetched: number; blocked?: number; errors: number }>(
+  rows: T[]
+): { blocked: T[]; failed: T[]; silent: T[] } {
+  return {
+    blocked: rows.filter((row) => (row.blocked || 0) > 0),
+    failed: rows.filter((row) => (row.errors || 0) > 0 && !(row.blocked || 0)),
+    silent: rows.filter((row) => row.fetched === 0 && !(row.blocked || 0) && !(row.errors || 0)),
+  };
+}
+
+/**
  * True only when Postgres itself names the violated constraint as jobs_apply_url_unique:
  * the driver-provided constraint field when present, otherwise the quoted constraint name
  * anchored in the Postgres message. The details payload (row data) is never inspected: a 23505
@@ -2437,9 +2480,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
     // Three ways a board can produce nothing, kept apart on purpose. A block is the outside world refusing us; a
     // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
     // a block as a failure is how thirteen working Rippling boards would have looked dead for a day.
-    const blockedRows = report.sources.filter((row) => (row.blocked || 0) > 0);
-    const failedRows = report.sources.filter((row) => (row.errors || 0) > 0);
-    const zeroRows = report.sources.filter((row) => row.fetched === 0 && !(row.blocked || 0) && !(row.errors || 0));
+    const { blocked: blockedRows, failed: failedRows, silent: zeroRows } = partitionReportRows(report.sources);
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
     const md = [
@@ -3314,11 +3355,8 @@ async function main() {
       }
     } catch (err: any) {
       // A challenge is a block, not a failure: the board stays in rotation and is reported as blocked.
-      if (isBlockedError(err)) {
-        recordSourceBlocked(stats, err);
+      if (recordSourceOutcome(stats, err) === 'blocked') {
         console.warn(`   [Source Blocked] ${source.name} (${source.type}): the site answered a bot challenge, not a failure. The board stays in rotation and is not counted against. ${err.message}`);
-      } else {
-        recordSourceFailure(stats, err);
       }
       // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
       if (supabase && !isDryRun) {
@@ -3333,7 +3371,7 @@ async function main() {
 
       // Track consecutive board failures
       // A blocked board is not a failing board: it must not creep toward the disable-after-three-failures rule.
-      if (!stats.blocked && isAtsSource(source.type) && supabase && !isDryRun) {
+      if (shouldCountBoardFailure(stats) && isAtsSource(source.type) && supabase && !isDryRun) {
         try {
           const { data: boardRow } = await supabase
             .from('company_boards')

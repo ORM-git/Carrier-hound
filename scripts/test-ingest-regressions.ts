@@ -1,4 +1,5 @@
 import { detectJobType, slugify } from './utils/sanitizer';
+import { isBotChallenge } from './utils/polite-fetch';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { NormalizedJob } from './types';
@@ -13,6 +14,9 @@ import {
   recordSourceFailure,
   recordSourceBlocked,
   isBlockedError,
+  recordSourceOutcome,
+  shouldCountBoardFailure,
+  partitionReportRows,
   recordInsertFailure,
   isFullRunForExpiry,
   shouldFailShard,
@@ -371,6 +375,46 @@ async function runRegressionTests() {
     adapterErrStats.warnings === 1 && adapterErrStats.failed === 0 && adapterErrStats.error === 'ATS 503',
     'Adapter error records 1 warning and 0 failed jobs'
   );
+
+  // The decision itself: a challenge must come out 'blocked', an ordinary error 'failed'. Recording a block as a
+  // failure reds this, which is the exact regression the change exists to prevent.
+  const outcomeBlocked = freshStats();
+  const outcomeFailed = freshStats();
+  const blockErr: any = new Error('HTTP error 403 (Forbidden)');
+  blockErr.challenge = true;
+  assert(recordSourceOutcome(outcomeBlocked, blockErr) === 'blocked', 'the outcome for a challenge is blocked, not failed');
+  assert(outcomeBlocked.blocked === 1 && outcomeBlocked.warnings === undefined && outcomeBlocked.failed === 0,
+    'a blocked board records no warning and no failed job');
+  assert(recordSourceOutcome(outcomeFailed, new Error('ATS 503')) === 'failed', 'the outcome for an ordinary error is failed');
+  assert(outcomeFailed.warnings === 1 && outcomeFailed.blocked === undefined, 'a failed board records a warning and is not blocked');
+
+  // The disable-after-three rule must not count a block.
+  assert(shouldCountBoardFailure({ blocked: 1 }) === false, 'a blocked board does not count toward the disable rule');
+  assert(shouldCountBoardFailure({ blocked: undefined }) === true, 'a failed board still counts toward the disable rule');
+  assert(shouldCountBoardFailure(outcomeFailed) === true, 'a source that failed counts; the guard is not blanket-off');
+
+  // The report partition: a blocked row must appear under Blocked and NOT under Failed, with its message.
+  const rows = [
+    { name: 'blocked-board', type: 'rippling', fetched: 0, written: 0, errors: 0, blocked: 1, error: 'HTTP error 403 (Forbidden)' },
+    { name: 'failed-board', type: 'greenhouse', fetched: 0, written: 0, errors: 1, blocked: 0, error: 'boom' },
+    { name: 'silent-board', type: 'lever', fetched: 0, written: 0, errors: 0, blocked: 0, error: null },
+    { name: 'busy-board', type: 'ashby', fetched: 12, written: 3, errors: 0, blocked: 0, error: null },
+  ] as any[];
+  const parts = partitionReportRows(rows);
+  assert(parts.blocked.length === 1 && parts.blocked[0].name === 'blocked-board', 'the blocked board appears under Blocked');
+  assert(!parts.failed.some((r: any) => r.name === 'blocked-board'), 'the blocked board does NOT also appear under Failed');
+  assert(parts.failed.length === 1 && parts.failed[0].name === 'failed-board', 'the failing board appears under Failed');
+  assert(parts.silent.length === 1 && parts.silent[0].name === 'silent-board', 'the silent board appears under Attempted-and-returned-nothing');
+  assert(parts.silent[0].type === 'lever', 'the silent row carries its type');
+  assert(parts.blocked[0].error === 'HTTP error 403 (Forbidden)', 'the blocked row carries the message the report prints');
+
+  // isBotChallenge is what polite-fetch uses to tag the error: reverting that file must red these.
+  const hdr = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });
+  assert(isBotChallenge({ status: 403, headers: hdr({ 'cf-mitigated': 'challenge' }) }) === true, 'cf-mitigated: challenge on a 403 is a challenge');
+  assert(isBotChallenge({ status: 403, headers: hdr({ server: 'cloudflare' }) }) === true, 'a cloudflare 403 with no cf-mitigated is a challenge');
+  assert(isBotChallenge({ status: 403, headers: hdr({ server: 'nginx' }) }) === false, 'a plain 403 from another server is not a challenge');
+  assert(isBotChallenge({ status: 404, headers: hdr({ server: 'cloudflare' }) }) === false, 'a 404 through cloudflare is not a challenge');
+  assert(isBotChallenge({ status: 503, headers: hdr({ 'cf-mitigated': 'challenge' }) }) === true, 'a challenged 503 is a challenge');
 
   // A bot challenge is a BLOCK, not a failure: the board stays in rotation and nothing is counted against it.
   const blockedStats = freshStats();
