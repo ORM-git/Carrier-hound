@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SEARCH_DEADLINE_ENV } from "@/lib/api/responseDeadline";
 
-const state = vi.hoisted(() => ({ strictRows: [] as any[], rungRows: [] as any[], rungMode: "fill" as "fill" | "hang" }));
+const state = vi.hoisted(() => ({ strictRows: [] as any[], rungRows: [] as any[], rungMode: "fill" as "fill" | "hang", strictReads: 0 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 vi.mock("@supabase/supabase-js", () => {
@@ -19,6 +19,7 @@ vi.mock("@supabase/supabase-js", () => {
           // The rung and the tail are the only queries with the location filter cleared: that is the discriminator, not
           // the call order, because pre-work and hydration also read this table.
           const hasLocation = chain.some((c) => c[0] === "ilike" && c[1] === "location");
+          if (hasLocation) state.strictReads += 1;
           if (!hasLocation) {
             if (state.rungMode === "hang") return new Promise(() => {});
             return Promise.resolve({ data: state.rungRows.map((r) => ({ ...r })), count: null, error: null }).then(res);
@@ -72,6 +73,53 @@ beforeEach(() => {
   ];
   state.rungRows = Array.from({ length: 40 }, (_, i) => row(`r${i}`, "Mansfield, Massachusetts"));
   state.rungMode = "fill";
+  state.strictReads = 0;
+});
+
+describe("a window that adds nothing new hands the page to the ladder", () => {
+  // Found by instrumenting this route on this fixture (main, 20 Dec 2026): the page held ten cards made of two ids,
+  // because the scan appended whatever a window returned. The fixture's cause is a mock answering the same rows for
+  // every anchored read; the live shape of it is an anchor that does not advance, which is the duplicate-rows family.
+
+  it("never puts the same job on the page twice", async () => {
+    // The rung is dropped here so the page is the strict scan's own answer: before the guard this was ten rows made of
+    // j1 and j2 five times over.
+    state.rungMode = "hang";
+    const body = await (await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"))).json();
+    const ids = (body.jobs as any[]).map((j) => String(j.id));
+    expect(ids.length).toBe(2);
+    expect(new Set(ids).size).toBe(ids.length);
+  }, 20000);
+
+  it("stops the scan after one read that adds nothing, instead of reading the same rows again", async () => {
+    state.rungMode = "hang";
+    await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    // One window brought the two rows; the next added nothing, and the scan stopped rather than trying the remaining
+    // three of its five windows.
+    expect(state.strictReads).toBe(2);
+  }, 20000);
+
+  it("hands the short page to the first rung rather than ending the list", async () => {
+    // The stop is a handover: the page is short, so the ladder runs and fills it. A stop that ended the list here would
+    // be the end-of-list state the owner rejected outright.
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(body.jobs.length).toBe(25);
+    expect(body.hasNextPage).toBe(true);
+    expect((body.relaxed?.rungs ?? []).length).toBeGreaterThan(0);
+    // And the page it filled is still one card per job.
+    const ids = (body.jobs as any[]).map((j) => String(j.id));
+    expect(new Set(ids).size).toBe(ids.length);
+  }, 20000);
+
+  it("when the rungs are exhausted too, the short page keeps its relaxed labelling", async () => {
+    // The merged behaviour, pinned here so a stop condition cannot quietly turn it into a plain short list.
+    state.rungMode = "hang";
+    const body = await (await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"))).json();
+    expect(body.jobs.length).toBeLessThan(25);
+    expect(body.hasNextPage).toBe(true);
+    expect(body.degraded).toBeUndefined();
+  }, 20000);
 });
 
 describe("a relaxation rung runs under the scan's budget", () => {
