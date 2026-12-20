@@ -40,6 +40,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { collapseDuplicateRoles } from "@/lib/jobs/roleDedupe";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
@@ -3061,8 +3062,18 @@ async function getHandler(
     // the first five rows of the reader's own page are open, the rest masked, and the five belong to the category they
     // asked for. This replaces the single open card of 16 Dec; the gate above it is unchanged (signed in, not Pro,
     // page 1), so no query parameter, header or client flag can widen it, and a Pro reader still gets everything.
+    /**
+     * One card per role, before anything else looks at this page.
+     *
+     * Owner, 19 Dec 2026 (via main): the list must never repeat a posting, and it did - the same role ingested from
+     * three boards arrives as three rows whose served fields are identical but for the id (measured live on
+     * d1ff6df167c3 at 07:38 IST, ids eeba72cf / ed112402 / 8ffbabac). Collapsed here, on the stored company, title and
+     * location, so the open-row budget and the reader's page both see one row per role. The key and the keeper rule are
+     * in src/lib/jobs/roleDedupe.ts.
+     */
+    const servedRows = collapseDuplicateRoles(paginatedJobs);
     const openRowIds: string[] = openRowIdsForPage(
-      [...paginatedJobs].filter((row: any) => row.comp_masked !== true),
+      [...servedRows].filter((row: any) => row.comp_masked !== true),
       {
         enabled: openCardForFreeReader,
         page,
@@ -3139,7 +3150,7 @@ async function getHandler(
       };
     };
 
-    const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
+    const formattedJobs = enforceOpenRowCount(servedRows.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;
@@ -3438,7 +3449,8 @@ async function getHandler(
               // Owner, 15 Dec: the rung rides in the cursor. A full page stays on the rung it is walking; a page that
               // came up short has finished that rung, so the next request starts one rung further down - and when there
               // is no rung left, there is no cursor, because the last rung either fills or ends.
-              const fullPage = formattedJobs.length >= pageSize;
+              // A rung that filled the page filled it in the read, before any duplicate collapsed out of it.
+              const fullPage = paginatedJobs.length >= pageSize;
               // A rung walk that reached the end of the last rung says so with null, and null means no cursor at all:
               // a full page there is the end, not a page with a rung-less cursor that would restart the strict walk.
               let mintedRung: Relaxation | null = strictWalkContinues
@@ -3510,7 +3522,11 @@ async function getHandler(
               // a cached request never reaches the cursor path (the cache is only read when the ladder is off).
               // A page that ended short because a rung is still ahead of it is not the end of the list: the cursor it
               // carries says which rung the next request walks (owner, 15 Dec).
-              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || formattedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
+              // The short-page term measures the PAGE THE DATABASE RETURNED, not the payload after duplicates collapse:
+              // a page that filled pageSize and then lost a duplicate to the collapse still has rows behind it, and
+              // reading the collapsed length here ended the list on a page that had more (measured in the cell in
+              // continuationPool.test.ts - hasNextPage false on a five-row page with one duplicate and pageSize 4).
+              : tailFailed || cursorTerminalFailed || ladderTailHasNext || strictContinuationHasNext || paginatedJobs.length >= pageSize || Boolean(rungWalkNext) || cursorCarriesRung,
       // A stuck walk is the end of the list, whatever the branches above believed (owner, 15 Dec): no cursor, and no
       // promise of another page for a page that served the window it was already given.
       // A stuck cursor ends the list, except when the read that would have advanced it failed: a failed tail is not

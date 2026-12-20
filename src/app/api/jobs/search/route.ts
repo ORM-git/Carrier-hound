@@ -33,6 +33,7 @@ import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { collapseDuplicateRoles } from "@/lib/jobs/roleDedupe";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
@@ -2276,9 +2277,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // because the five the feed opens were only ever built on /api/jobs/recommended. A reader whose sort is not
     // "match" lands here (service.ts:702), and Load more does too, so the rule has to hold at this response boundary
     // as well. Same helper, same count, one place.
-    const openRowIdSet = new Set<string>(openRowIdsForPage(rows as any[], { enabled: Boolean(userId) && !isPro, page, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
+    /**
+     * One card per role on this path too, before the open rows and the payload are built (row: the same posting
+     * ingested from three boards is three rows whose served fields are identical but for the id). Same helper and same
+     * keeper rule as the recommended route, so the two paths serve the same role set for the same query.
+     */
+    const rowsForServing = collapseDuplicateRoles(rows as any[]);
+    const openRowIdSet = new Set<string>(openRowIdsForPage(rowsForServing as any[], { enabled: Boolean(userId) && !isPro, page, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
 
-    let formattedJobs = rows.map((row: any) => {
+    let formattedJobs = rowsForServing.map((row: any) => {
       const resolvedLogo =
         row.logo_url || row.logoUrl || row.companies?.logo_url || null;
       const originalSalary = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || null;

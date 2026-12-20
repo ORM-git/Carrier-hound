@@ -127,6 +127,36 @@ describe("flag off (default)", () => {
   });
 });
 
+describe("a page with a duplicate role still says there is more", () => {
+  it("serves the collapsed page and keeps hasNextPage", async () => {
+    // Same measurement as the search route's cell, on this path's own fixture: the dedupe drops a row from the payload,
+    // and the list must not read as finished because of it. This route pages by number, so hasNextPage is the whole
+    // continuation contract it carries - there is no nextCursor in this body.
+    // Newest two, so both copies of the role are on page 1 whatever the tie-break does: the collapse only shows on a
+    // page that actually carries both.
+    const newest = new Date(base + 2 * DAY).toISOString();
+    const dupA = job("dup-a", { title: "Backend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: newest, created_at: newest });
+    const dupB = job("dup-b", { title: "Backend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", company: dupA.company, company_id: dupA.company_id, posted_at: newest, created_at: newest });
+    const others = ["m1", "m2", "m3", "m4"].map((id, i) => job(id, { title: "Backend Developer", location: `City ${i}, India`, country_code: "IN", country: "IN" }));
+    const jobs = [dupA, dupB, ...others];
+    state.tables = {
+      ...state.tables,
+      jobs,
+      jobs_public: jobs,
+      user_preferences: [{ user_id: "u1", roles: ["Backend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
+    };
+
+    const res = await GET(new Request("http://localhost/api/jobs/recommended?x=1&pageSize=4&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const body: any = await res.json();
+
+    // One role collapsed, so the payload is one row shorter than the page size...
+    expect(body.jobs.length).toBeLessThan(4);
+    expect(body.jobs.filter((j: any) => j.title === "Backend Developer" && j.company === dupA.company)).toHaveLength(1);
+    // ...and the page still says there is more.
+    expect(body.hasNextPage).toBe(true);
+  });
+});
+
 describe("flag on", () => {
   beforeEach(() => { process.env.CONTINUATION_POOL_ENABLED = "true"; });
 
@@ -160,8 +190,10 @@ describe("flag on", () => {
   });
 
   it("continuation rows obey the per-company cap (3 in the first 30): a flood from one company is deferred behind the rest", async () => {
+    // Five DIFFERENT roles from one company: the subject here is the per-company cap, and five copies of one role are
+    // now one card (src/lib/jobs/roleDedupe.ts), which would leave the cap nothing to spread.
     const big = [1, 2, 3, 4, 5].map((n) => job(`big-${n}`, {
-      title: "Account Executive", category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
+      title: `Account Executive ${n}`, category: "sales", company_id: "co_big", company: "Big Co", location: "Mumbai, India", country_code: "IN", country: "IN",
       posted_at: new Date(base + 2 * DAY + n * 1000).toISOString(),
     }));
     const jobs = [KNOWN, UNKNOWN, OCC, ...big];

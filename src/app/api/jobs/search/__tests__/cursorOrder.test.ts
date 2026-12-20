@@ -152,6 +152,29 @@ async function walk(base: string, token?: string, maxPages = 200) {
   return ids;
 }
 
+describe("a page with a duplicate role still says there is more", () => {
+  it("serves the collapsed page and keeps hasNextPage and the cursor", async () => {
+    // The dedupe drops a row from the payload. The list must never look finished because of it: a page that serves
+    // fewer rows than asked for still has to carry hasNextPage true and a cursor the next read can use, or a collapse
+    // becomes the end of the feed. This is the measurement, not the reading: one duplicate role on page 1, pageSize 10,
+    // twelve rows behind it.
+    const rows = Array.from({ length: 12 }, (_, n) => mk(n + 1, true, n + 1));
+    // Two rows, one role: same company, same title, same location - the shape the live feed served three of.
+    rows[1] = { ...rows[1], company: rows[0].company, title: rows[0].title, location: rows[0].location };
+    state.tables = { jobs: rows, jobs_public: rows, user_preferences: [{ user_id: "u_in", locations: ["India"], eligibility_filter: true, salary_currency: null }], subscriptions: [] };
+
+    const res = await search(req("pageSize=10"));
+    const body: any = await res.json();
+
+    // One role collapsed, so the payload is one row shorter than the page size...
+    expect(body.jobs.length).toBeLessThan(10);
+    expect(body.jobs.filter((j: any) => j.company === rows[0].company && j.title === rows[0].title)).toHaveLength(1);
+    // ...and the page still says, and can act on, there being more.
+    expect(body.hasNextPage).toBe(true);
+    expect(body.nextCursor).toBeTruthy();
+  });
+});
+
 describe("cursor encode/decode", () => {
   it("round-trips verified true/false/null and keeps legacy 2-part cursors decodable", () => {
     for (const v of [true, false, null]) {
