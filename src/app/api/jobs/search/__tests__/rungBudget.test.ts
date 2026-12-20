@@ -138,6 +138,12 @@ describe("a relaxation rung runs under the scan's budget", () => {
     expect(body.hasNextPage).toBe(true);
     // Answered by the scan's budget, not by the handler deadline.
     expect(elapsed).toBeLessThan(4000);
+    // And the cut is named, in the body and in the header the monitors read (20 Dec). Live on 7ee39c80 this same shape
+    // answered 200 with 22 rows and said nothing: no `partial`, no `partialReason`, no `x-cm-partial`. A reader got a
+    // short page that looked like the end of the list, and the next identical read returned 25 rows.
+    expect(body.partial).toBe(true);
+    expect(body.partialReason).toBe("ladder");
+    expect(res.headers.get("x-cm-partial")).toBe(body.partialReason);
   }, 20000);
 
   it("still fills the page from a rung that does answer", async () => {
@@ -146,6 +152,14 @@ describe("a relaxation rung runs under the scan's budget", () => {
     expect(res.status).toBe(200);
     expect(body.jobs.length).toBe(25);
     expect(body.degraded).toBeUndefined();
+    // The negative half of the new flag: a page the rung filled is not a cut, and a partial claim on every read would be
+    // worth nothing. This is what a `ladderCutPage` that ignored the page's length would fail.
+    expect(body.partial).toBeUndefined();
+    expect(res.headers.get("x-cm-partial")).toBeNull();
+    // The relaxed labelling the reader already had is unchanged: the rung that filled the page still says which filter
+    // gave way, in the body and in the header.
+    expect(body.relaxed.rungs).toContain("place");
+    expect(res.headers.get("x-cm-relaxed")).toContain("place");
   }, 20000);
   it("does not claim another page when the scan found no position to continue from", async () => {
     // The strict scan matched nothing and the rung was dropped for budget. There is no cursor to ask with, so "no more
@@ -158,6 +172,11 @@ describe("a relaxation rung runs under the scan's budget", () => {
     expect(body.jobs).toEqual([]);
     expect(body.nextCursor).toBeNull();
     expect(body.hasNextPage).toBe(false);
+    // And it still says why: the walk was cut, not finished. This is the live shape with the rows taken away - nothing
+    // to continue from, so the flag is the only thing between the reader and a page that reads as "no jobs".
+    expect(body.partial).toBe(true);
+    expect(body.partialReason).toBe("ladder");
+    expect(res.headers.get("x-cm-partial")).toBe("ladder");
   }, 20000);
 
   it("keeps the walk moving past rows the filter rejected, with a real cursor", async () => {
@@ -172,6 +191,8 @@ describe("a relaxation rung runs under the scan's budget", () => {
     expect(typeof body.nextCursor).toBe("string");
     expect(body.nextCursor.length).toBeGreaterThan(0);
     expect(body.hasNextPage).toBe(true);
+    // A cursor does not make the cut disappear: the page is short because the rung was dropped, and it says so.
+    expect(body.partialReason).toBe("ladder");
   }, 20000);
 });
 

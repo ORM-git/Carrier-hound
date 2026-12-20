@@ -101,6 +101,12 @@ describe("the search route answers inside a wall-clock ceiling", () => {
     expect(cutReasonFor(true, false)).toBe("budget");
     expect(cutReasonFor(false, true)).toBe("deadline");
     expect(cutReasonFor(true, true)).toBe("deadline");
+    // The third cut, and its place in the order (20 Dec): a dropped rung is a cut of its own, and where the scan also ran
+    // out of budget the scan's bound is the fact worth naming. Without these lines the precedence is a comment.
+    expect(cutReasonFor(false, false, true)).toBe("ladder");
+    expect(cutReasonFor(true, false, true)).toBe("budget");
+    expect(cutReasonFor(false, true, true)).toBe("deadline");
+    expect(cutReasonFor(false, false, false)).toBeNull();
   });
 
   it("keeps the sibling route's number", () => {

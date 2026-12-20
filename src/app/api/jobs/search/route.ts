@@ -2538,7 +2538,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // A rung or the tail dropped for budget leaves the page short, and that is not the end of the feed: the reader ran
     // out of what we could afford this time, not out of rows. hasNextPage false there is the "feed ends" lie, so it stays
-    // true and the cursor the page already carries continues the walk (18 Dec).
+    // true and the cursor the page already carries continues the walk (18 Dec). With no cursor to continue from, the
+    // flag below is the only thing left that can say the page was cut.
     if (ladderBudgetDropped && rows.length < pageSize) {
       // Claim more only when there is somewhere to continue from. The page may hold no rows because the scan's raw rows
       // were all filtered out - the cursor for the position it reached still exists, it was just never encoded - so encode
@@ -2556,8 +2557,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
     ));
+    // The third cut, and the one that used to say nothing (20 Dec): a page left short because a rung or the tail was
+    // dropped for budget. The reader ran out of what we could afford this time, not out of rows - the same sentence the
+    // hasNextPage correction below has been acting on since 18 Dec, and until now the body and the headers never said it.
+    // No length test: a drop only ever happens while the page is short (the walk and the tail both run under
+    // `rows.length < pageSize`), so if one is ever dropped after the page filled, this flag over-claims and that is the
+    // line to look at. The walk's own LADDER_BUDGET_MS break is the same invisibility and is NOT covered here - it needs
+    // its own flag and its own cell, and a flag without a cell is not a fix.
+    const ladderCutPage = ladderBudgetDropped;
     // One value for why this page is short, computed once and read by both the body and the header.
-    const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage);
+    const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
