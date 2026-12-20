@@ -14,7 +14,8 @@ import { getLiveJobs, getLiveJobById, LiveJob } from "../src/lib/jobs/service";
  *    - Guests receive only title, location, category, with NO apply URL, company masked, and salary masked.
  * 3. Date Relative Formatting Behavioral Test:
  *    - A missing or unparseable date renders nothing (the header separator hides). A feed literal
- *      ("today", "recently") keeps main's "Posted recently" and never prints a bare "today".
+ *      ("today", "recently") keeps main's "Posted recently" and never prints a bare "today"; a real date
+ *      past thirty days prints its real age, not the constant.
  * 4. Similar Jobs Ranking Behavior Test:
  *    - Same category prioritized first; country only used as fallback.
  * 5. Negative Control:
@@ -227,7 +228,9 @@ async function runUndatedRelativeTimeBehaviorTest() {
   assert.strictEqual(formatRelativeTime(threeHoursAgo), "3 hours ago");
   assert.strictEqual(formatRelativeTime(oneDayAgo), "1 day ago");
   assert.strictEqual(formatRelativeTime(sixDaysAgo), "6 days ago");
-  assert.strictEqual(formatRelativeTime(ninetyDaysAgo), "Posted recently");
+  // Owner, 20 Dec 2026 (via main): past thirty days the label carries the REAL age. This suite pinned the
+  // old constant too, so the literal was fixed in two places: the vitest cell (cardAge.test.ts) and here.
+  assert.strictEqual(formatRelativeTime(ninetyDaysAgo), "Posted 3 mo ago");
 
   // A date in the future is a bad clock: clamped to "Just now" and logged once, never a negative age.
   const nextWeek = new Date(now + 7 * 24 * 3600 * 1000).toISOString();
