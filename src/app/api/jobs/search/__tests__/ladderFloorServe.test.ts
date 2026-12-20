@@ -77,7 +77,14 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    // A bearer is a reader here, exactly as the route reads it: `auth.getUser(token)` answers a user for THE test
+    // token and null for everything else - including any other string, so a future cell that sends a token expecting
+    // guest semantics cannot be silently authenticated.
+    auth: {
+      getUser: async (t?: string) => (t === "tok-in"
+        ? { data: { user: { id: "u_in", email: "in@example.com" } }, error: null }
+        : { data: { user: null }, error: { message: "invalid" } }),
+    },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -86,6 +93,9 @@ vi.mock("@supabase/supabase-js", () => {
 
 let GET: (r: Request) => Promise<Response>;
 const URL_NASHIK = "http://localhost/api/jobs/search?page=3&pageSize=25&location=Nashik&country_code=IN";
+// The two floor cases below read the timing trace, which this route serves only to a reader whose request carries a
+// session (the debug header is gated on one). They are signed in for that reason; the guest path keeps its own case.
+const SIGNED_IN = { Authorization: "Bearer tok-in" };
 
 /**
  * Track the floor's own timer while a request runs: which handle it armed, whether that handle was cleared, and
@@ -185,7 +195,9 @@ describe("a first window that times out with nothing in hand still gets one narr
   it("stays the honest 503 when the narrowed window has nothing either", async () => {
     // A short page with no rows on it reads as "no jobs", which is worse than saying the search could not be answered.
     state.narrowedRows = 0;
-    const res = await GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } }));
+    // Signed in: the timing trace is for the reader whose session earns it, and what this case is about is the ladder's
+    // floor, not the guest path. The guest path is pinned in its own case below.
+    const res = await GET(new Request(URL_NASHIK, { headers: { ...SIGNED_IN, "x-cm-debug-timing": "1" } }));
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
     // The branch says so, in a header and in the debug trace: without these, "the ladder ran and found nothing" and
@@ -223,6 +235,21 @@ describe("a first window that times out with nothing in hand still gets one narr
     expect(body.partial).toBeUndefined();
   }, 20000);
 
+  it("an anonymous caller gets the same honest 503 and no timing trace", async () => {
+    // The timing header is gated on a session, so the guest path keeps its own coverage: the 503, the ladder outcome and
+    // the degraded name still reach an anonymous caller. Only the trace does not, because a stranger gets no internal
+    // timings.
+    state.narrowedRows = 0;
+    const res = await GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } }));
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    expect(res.headers.get("x-cm-ladder")).toBe("empty");
+    expect(res.headers.get("x-cm-timing")).toBeNull();
+    const body = await res.json();
+    expect(body.jobs).toEqual([]);
+    expect(body.degraded).toBe(true);
+  }, 20000);
+
   it("gives up at the floor when the narrowed read runs past it, instead of serving it late", async () => {
     // The floor is a bound, not a wish: a narrowed read slower than the floor must not hold the response past the
     // deadline. The first window here is quick (500ms) so the ladder starts right after the 400ms budget expires and
@@ -231,7 +258,7 @@ describe("a first window that times out with nothing in hand still gets one narr
     state.narrowedDelayMs = 2000;
     state.firstDelayMs = 500;
     const started = Date.now();
-    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK, { headers: { "x-cm-debug-timing": "1" } })));
+    const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK, { headers: { ...SIGNED_IN, "x-cm-debug-timing": "1" } })));
     const res = tracked.result;
     const elapsed = Date.now() - started;
 
