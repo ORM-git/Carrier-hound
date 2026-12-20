@@ -7,7 +7,7 @@ vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi
 vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "../displayScore";
 import { scoreJobRecommendation } from "../recommendations";
-import { ZERO_MATCH_DISPLAY, remapMatchScore } from "@/lib/matcher/scoring";
+import { ZERO_MATCH_DISPLAY, boostBelow80, remapMatchScore, remapResumeScore } from "@/lib/matcher/scoring";
 
 const NOW = new Date("2026-11-26T00:00:00Z").getTime();
 const row = (title: string) => ({ id: "j", title, remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", posted_at: "2026-11-20T00:00:00Z", description: "Build UIs", skills: ["react"] });
@@ -22,10 +22,10 @@ describe("display score parity for a multi-level saved profile (feed card, detai
       expect(answers?.experienceLevel).toBe(level); // stored value reaches the scorer unchanged
       for (const t of TITLES) {
         const raw = scoreJobRecommendation(row(t), answers!, NOW).score;
-        expect(sharedDisplayScore(row(t), answers, true, NOW), t).toBe(remapMatchScore(raw));
+        expect(sharedDisplayScore(row(t), answers, true, NOW), t).toBe(remapResumeScore(boostBelow80(raw)));
         // free inputs hide paid fields but never change the level logic: same level penalty/boost either way
         const free = sharedDisplayScore(row(t), answers, false, NOW)!;
-        expect(free).toBeGreaterThanOrEqual(remapMatchScore(0));
+        expect(free).toBeGreaterThanOrEqual(ZERO_MATCH_DISPLAY);
       }
     });
   }
@@ -35,8 +35,10 @@ describe("display score parity for a multi-level saved profile (feed card, detai
     const shown = sharedDisplayScore(row("Junior Frontend Engineer"), answers, true, NOW)!;
     // Superseded on 14 Dec (owner: "zero to nhi rakhna he 30 40 hi dedo"): a computed zero now shows the zero floor
     // instead of 0. A positive raw is unchanged - the curve's own floor of 50 still applies to it.
-    expect(shown).toBe(raw > 0 ? Math.max(50, remapMatchScore(raw)) : ZERO_MATCH_DISPLAY);
-    expect(shown).toBe(remapMatchScore(raw));
+    // Main, 19 Dec: the resume score prints on its own map. A computed zero still shows the zero rule (35), and a
+    // positive raw is boosted below 80 first, then mapped across the whole scale.
+    expect(shown).toBe(raw > 0 ? remapResumeScore(boostBelow80(raw)) : ZERO_MATCH_DISPLAY);
+    expect(shown).toBe(remapResumeScore(boostBelow80(raw)));
   });
   it("a changed saved selection changes the shown score on every surface together", async () => {
     const a = await loadDisplayScoreAnswers(db(prefs("director")), "u");

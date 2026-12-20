@@ -1,4 +1,4 @@
-import { clampMatchScore, remapMatchScore } from "@/lib/matcher/scoring";
+import { clampMatchScore, remapResumeScore } from "@/lib/matcher/scoring";
 
 /**
  * The one ordering rule for a page of feed rows, extracted so it can be tested on its own.
@@ -34,7 +34,7 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
   const scored = Math.max(0, opts.pageTo + 1 + opts.pageSize);
   const entries: PageOrderEntry<T>[] = rows.map((row, index) => {
     const raw = index < scored ? opts.rawScoreOf(row) : null;
-    return { row, index, tier: opts.tierOf(row), raw, displayed: raw === null ? null : clampMatchScore(remapMatchScore(raw)) };
+    return { row, index, tier: opts.tierOf(row), raw, displayed: raw === null ? null : clampMatchScore(remapResumeScore(raw)) };
   });
   entries.sort((a, b) => {
     if (a.tier !== b.tier) return a.tier - b.tier;

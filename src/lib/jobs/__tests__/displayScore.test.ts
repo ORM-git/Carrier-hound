@@ -3,7 +3,7 @@ vi.mock("@/lib/onboarding/resumeParse", () => ({ loadResumeProfileForRanking: vi
 vi.mock("@/config/onboarding", () => ({ isOnboardingStep2EnabledServer: () => true }));
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore } from "../displayScore";
 import { scoreJobRecommendation, unstatedSidesFor } from "../recommendations";
-import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, remapMatchScore } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, boostBelow80, remapMatchScore, remapResumeScore } from "@/lib/matcher/scoring";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 
 const SAMPLE = {
@@ -85,7 +85,8 @@ describe("one display score across feed/detail/reload", () => {
     const feed = sharedDisplayScore(row, answers);
     const detail = sharedDisplayScore({ ...row }, await loadDisplayScoreAnswers(store, "user-a"));
     const reload = sharedDisplayScore(JSON.parse(JSON.stringify(row)), await loadDisplayScoreAnswers(store, "user-a"));
-    expect(feed).toBe(remapMatchScore(scoreJobRecommendation(row, answers!).score));
+    // Keeper, 20 Dec: the shared display pipeline is the boosted resume map, not the old preference band.
+    expect(feed).toBe(remapResumeScore(boostBelow80(scoreJobRecommendation(row, answers!).score)));
     expect([feed, detail, reload]).toEqual([feed, feed, feed]);
   });
 
