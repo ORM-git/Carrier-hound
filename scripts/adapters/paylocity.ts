@@ -2,7 +2,8 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
-import { cleanText, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
 // `window.pageData = {..., "Jobs": [...]}` in the server-rendered HTML. target = the tenant GUID. One GET per run. robots.txt is read from
@@ -145,7 +146,7 @@ export class PaylocityAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, ''),
+        job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description: descriptionById.get(Number(j.JobId)) || '',
         apply_url: url,
