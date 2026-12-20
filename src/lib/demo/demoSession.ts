@@ -42,10 +42,14 @@ export const DEMO_GUEST_MAX_IDS = 30;
 /**
  * How many of those a guest sees in full.
  *
- * The rule this implements: the first three cards open with full detail, every card after them masked. It is a count
- * of open cards from the top of the session's ids, which is what the session's `w` field carries.
+ * The rule this implements: the first cards open with full detail, every card after them masked. It is a count of open
+ * cards from the top of the session's ids, which is what the session's `w` field carries.
+ *
+ * Five, because that is the owner's number. 18 Dec 2026 (app chat): "Jo catagory pick karega uska 5 jobs" - five real
+ * jobs from the chosen category, the rest masked. The 19 Dec note below kept a guest to a taste; five is still a taste
+ * against a thirty-row page, so that protection survives the count going up from the three it was briefly set to.
  */
-export const DEMO_GUEST_OPEN_IDS = 3;
+export const DEMO_GUEST_OPEN_IDS = 5;
 
 /** Domain separation, so this key can never collide with another use of the same secret. */
 const KEY_LABEL = "cm-demo-session-v1";

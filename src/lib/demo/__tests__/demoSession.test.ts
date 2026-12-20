@@ -9,7 +9,7 @@ describe("the demo session token", () => {
     // The rule this implements: the first three cards open with full detail, every card after them masked, and the
     // list keeps going to the sample's end rather than stopping at three. The old numbers (three total, all masked)
     // were a misread of that rule, so this pin moves with the rule rather than the code moving to the pin.
-    expect(DEMO_GUEST_OPEN_IDS).toBe(3);
+    expect(DEMO_GUEST_OPEN_IDS).toBe(5);
     expect(DEMO_GUEST_MAX_IDS).toBe(30);
     expect(DEMO_SESSION_MAX_IDS).toBeGreaterThanOrEqual(DEMO_GUEST_MAX_IDS);
   });
