@@ -17,6 +17,7 @@ import {
   recordSourceOutcome,
   shouldCountBoardFailure,
   partitionReportRows,
+  reportSourceRow,
   recordInsertFailure,
   isFullRunForExpiry,
   shouldFailShard,
@@ -407,6 +408,15 @@ async function runRegressionTests() {
   assert(parts.silent.length === 1 && parts.silent[0].name === 'silent-board', 'the silent board appears under Attempted-and-returned-nothing');
   assert(parts.silent[0].type === 'lever', 'the silent row carries its type');
   assert(parts.blocked[0].error === 'HTTP error 403 (Forbidden)', 'the blocked row carries the message the report prints');
+
+  // A message that is recorded and not surfaced is how a failure report loses its reason: the row itself must carry it.
+  const failedRow = reportSourceRow({ ...freshStats(), failed: 0, error: 'coverage probe timed out' } as any);
+  assert(failedRow.error === 'coverage probe timed out', 'a source failure carries its message into the report row');
+  const blockedRow = reportSourceRow({ ...freshStats(), blocked: 1, error: 'HTTP error 403 (Forbidden)' } as any);
+  assert(blockedRow.error === 'HTTP error 403 (Forbidden)' && blockedRow.blocked === 1, 'a blocked row carries its message and its state');
+  assert(blockedRow.errors === 0, 'a blocked row is not an error row');
+  const cleanRow = reportSourceRow({ ...freshStats() } as any);
+  assert(cleanRow.error === null, 'a source with nothing to say reports null, not an empty string');
 
   // isBotChallenge is what polite-fetch uses to tag the error: reverting that file must red these.
   const hdr = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });

@@ -1378,6 +1378,31 @@ export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.error = err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * One source's row in the report.
+ *
+ * `error` is the message a source-level failure or block collected. It is carried into the report because a message
+ * that is recorded and never read is how thirteen blocked boards looked like thirteen dead ones for a day - and
+ * because a failure report without its reason is not a failure report.
+ */
+export function reportSourceRow(row: SourceStats) {
+  return {
+    source_id: row.sourceId,
+    name: row.sourceName,
+    type: row.type,
+    fetched: row.fetched,
+    written: row.inserted + row.updated,
+    unchanged: row.unchanged || 0,
+    skipped: row.skipped,
+    warnings: row.warnings || 0,
+    errors: row.failed,
+    // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
+    blocked: row.blocked || 0,
+    error: row.error ?? null,
+    ...changedColumnReport(row.changedColumns),
+  };
+}
+
 /** True when the source was turned away by a bot challenge rather than failing on its own account. */
 export function isBlockedError(err: unknown): boolean {
   return Boolean((err as { challenge?: boolean } | null)?.challenge);
@@ -2461,21 +2486,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         errors: summary.totalFailed,
       },
       coverage: shardProgress,
-      sources: summary.sources.map((row) => ({
-        source_id: row.sourceId,
-        name: row.sourceName,
-        type: row.type,
-        fetched: row.fetched,
-        written: row.inserted + row.updated,
-        unchanged: row.unchanged || 0,
-        skipped: row.skipped,
-        warnings: row.warnings || 0,
-        errors: row.failed,
-        // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
-        blocked: row.blocked || 0,
-        error: row.error ?? null,
-        ...changedColumnReport(row.changedColumns),
-      })),
+      sources: summary.sources.map(reportSourceRow),
     };
     // Three ways a board can produce nothing, kept apart on purpose. A block is the outside world refusing us; a
     // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
