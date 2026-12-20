@@ -474,6 +474,21 @@ describe("the controls around the tour", () => {
     expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
   });
 
+  it("a guest tapping an open demo card is asked to sign up, not to pay", { timeout: 25000 }, async () => {
+    // Owner, 18 Dec 2026 (app chat), on the demo's open cards: "not signed in -> sign in; signed up -> pricing".
+    // Read live on 20 Dec: a guest tapping an open card landed on
+    // /pricing?next=%2Fjobs%3Fcategory%3Dengineering%26id%3D...&demo=1 with the signed-in line about coming back to a
+    // job, so the first thing the product asked of someone with no account was money.
+    render(<JobsPage />);
+    await pickCategory();
+    const cards = await screen.findAllByTestId("job-card", {}, { timeout: 6000 });
+    fireEvent.click(cards[0]);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(demoGuestSignupHref());
+    const pushed = (h.router.push as unknown as { mock: { calls: [string][] } }).mock.calls.map((c) => c[0]);
+    expect(pushed.some((url) => url.startsWith("/pricing"))).toBe(false);
+  });
+
   it("the phone filter sheet hands a guest on the demo the funnel's entry, not /jobs", { timeout: 25000 }, async () => {
     // The third control of the same class (row 157): at phone width the Filters tap opens this sheet for a guest, and
     // its "Sign in" link is the only way to an account from there. Live on d1ff6df167c3 it carried

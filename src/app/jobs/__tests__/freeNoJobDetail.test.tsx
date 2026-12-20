@@ -35,6 +35,7 @@ vi.mock("@/components/jobs/JobDetailView", () => ({
 }));
 
 import JobsPage from "@/app/jobs/page";
+import { demoGuestSignupHref } from "@/lib/demo/demoFunnel";
 
 const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
 
@@ -135,7 +136,11 @@ describe("a reader without Pro never gets the job detail page", () => {
     expect(String(props?.job?.salary ?? "")).toBe("");
   });
 
-  it("a card tap during the demo opens the paywall and ends the demo", async () => {
+  it("a guest's card tap during the demo goes to the account door and ends the demo", async () => {
+    // The reader here is a GUEST: this cell never sets h.user, and resetHarness leaves it null. That is the reader the
+    // owner's 18 Dec line is about ("not signed in -> sign in; signed up -> pricing"), so the door is the sign-up one
+    // the rest of the demo surface already uses. A signed-in non-Pro reader is a different case, pinned two cells above
+    // and in guestDemoFunnel.test.tsx: for them a card tap is still the paywall, because they are already signed up.
     window.history.replaceState(null, "", "/demo");
     installDemoFetch();
 
@@ -156,21 +161,43 @@ describe("a reader without Pro never gets the job detail page", () => {
     });
     await flush();
 
-    // The feed's own params travel with the job; the demo's markers do not, so a reader who pays from the demo comes
-    // back to the feed with the job open, not into the demo's post-pricing phase.
-    const pushed = (h.router.push as any).mock.calls
-      .map((c: any[]) => String(c[0]))
-      .find((u: string) => u.startsWith("/pricing?next="));
-    expect(pushed).toBeTruthy();
-    const next = new URLSearchParams(pushed.split("?")[1]).get("next")!;
-    expect(next.startsWith("/jobs?")).toBe(true);
-    expect(next).toContain("id=demo-1");
-    expect(next).toContain("category=engineering");
-    expect(next).not.toContain("phase=");
+    // A guest is asked for an account, not for money: the funnel's single guest door, the same expression the tour's
+    // last step and the line under the cards use. Live on 20 Dec this tap went to /pricing?next=/jobs?...&demo=1.
+    const pushed = (h.router.push as any).mock.calls.map((c: any[]) => String(c[0]));
+    expect(pushed).toContain(demoGuestSignupHref());
+    expect(pushed.some((u: string) => u.startsWith("/pricing"))).toBe(false);
     expect(screen.queryByTestId("job-detail-view")).toBeNull();
     // The tour is over: the demo is marked as taken, so a return visit opens the one-open state.
     expect(localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   }, 20000);
+  it("a signed-in non-Pro reader's card tap during the demo still opens the pricing visit", async () => {
+    // The other half of the pair above, and the reason the pair exists: the two readers take different doors. This one
+    // sets h.user, so the page knows the account exists, and the 18 Dec line - "not signed in -> sign in; signed up ->
+    // pricing" - sends them to the marked pricing visit with the tapped job behind it. A change that gave a signed-up
+    // reader a sign-up prompt would red this cell.
+    h.user = { id: "fx-free", email: "free@example.invalid" };
+    h.isPro = false;
+    h.proDefinitive = true;
+    window.history.replaceState(null, "", "/demo");
+    installDemoFetch();
+
+    render(<JobsPage />);
+    fireEvent.click(await screen.findByRole("option", { name: /Engineering/i }, { timeout: 10000 }));
+    await flush();
+    const heading = await screen.findAllByText("Demo Role 1", undefined, { timeout: 10000 });
+    await act(async () => {
+      fireEvent.click(heading[0]);
+    });
+    await flush();
+
+    const pushed = (h.router.push as any).mock.calls.map((c: any[]) => String(c[0]));
+    const pricing = pushed.find((u: string) => u.startsWith("/pricing?next="));
+    expect(pricing).toBeTruthy();
+    expect(pricing).toContain("demo=1");
+    expect(pushed).not.toContain(demoGuestSignupHref());
+    expect(screen.queryByTestId("job-detail-view")).toBeNull();
+  }, 20000);
+
   // Row 94: this case runs in 1.4s here but took 5,421ms on CI shard 154191772361 and failed on the 5,000ms default,
   // blocking merges on PRs that do not touch it. The ceiling above is headroom, not a measurement: the case renders
   // the whole jobs page and walks the demo tour, and it says nothing about how fast the page should be.

@@ -3739,6 +3739,16 @@ function JobsPageInner() {
       // tapped as the destination behind onboarding - paying for a card still opens that card, once the resume is in.
       if (demo && demoPhase === "tour") {
         endDemoTour();
+        /* Owner, 18 Dec 2026 (app chat), on the demo's open cards: "not signed in -> sign in; signed up -> pricing".
+           A guest was taken to the marked pricing visit instead, so the first thing the product asked of someone with
+           no account was for money (read live 20 Dec: /pricing?next=%2Fjobs%3Fcategory%3Dengineering%26id%3D...).
+           The guest door is the funnel's single one, the same expression the tour's last step and the line under the
+           cards use, so the three controls cannot drift apart again. A reader with an account keeps the pricing visit
+           that carries the tapped job behind onboarding. */
+        if (!user) {
+          router.push(demoExitHref({ category: demoCategory, signedIn: false }));
+          return;
+        }
         router.push(
           `/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
         );
