@@ -23,6 +23,18 @@ export interface SearchFilterFlags {
 export function searchCountMode(f: SearchFilterFlags, estimatedCountOn: boolean): "exact" | "estimated" {
   const old = f.hasActiveFilter && !f.eligibilityActive && !f.hasQuery;
   if (!old) return "estimated";
+  // An unindexed filter cannot be counted cheaply, so it takes the estimate whatever the flag says.
+  //
+  // This field has been on the interface, documented and passed by the caller since the flag was added, and the
+  // function never read it - so a term-less request with one of these filters still asked for an exact count, which
+  // re-runs the whole filter plan over every active row. The experience bands are the worst case: seven NEGATED title
+  // ILIKEs (`not title ilike %senior%` and six more), and a negation cannot be served by the trigram index at all -
+  // an index finds what matches a pattern, not what does not - so the count visits the whole table (594k rows,
+  // measured 25.7s mean, and a 503 when it runs into the statement timeout).
+  //
+  // The flag stays meaningful for the shapes that CAN afford an exact count; it just no longer decides whether an
+  // unaffordable one is attempted.
+  if (f.hasUnindexedFilter) return "estimated";
   // Owner/parent order 7 Dec: with the flag ON every filtered request takes the estimated count (not only unindexed ones).
   return estimatedCountOn ? "estimated" : "exact";
 }
