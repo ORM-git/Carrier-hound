@@ -3,6 +3,12 @@ name: Source Health Monitoring
 on:
   schedule:
     - cron: '30 4 * * *' # Daily at 04:30 UTC
+    # Second daily slot (20 Dec 2026). GitHub drops scheduled events when the runner queue is
+    # saturated and never retries them: 11 of 14 daily slots fired between 6 and 19 Dec, and the
+    # ones that did fire arrived hours late (16 Dec 00:39Z, 17 Dec 11:12Z, 18 Dec 10:44Z,
+    # 19 Dec 10:15Z against a 04:30Z cron). Two entries halve the chance of a silent day. The job is
+    # idempotent and cheap - a read, plus a mail only when it fails.
+    - cron: '30 12 * * *' # Daily at 12:30 UTC
   workflow_dispatch:
 
 permissions:
