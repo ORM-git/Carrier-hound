@@ -1006,6 +1006,36 @@ function JobsPageInner() {
     enabled: demo && (demoPhase === "tour" || demoPhase === "post_pricing"),
   });
 
+  /**
+   * A category the reader picks on the page is the demo's category too (main, 20 Dec 2026, from the live walk).
+   *
+   * Measured on 31fc71b3: a guest on /demo?category=engineering, one Load more to 33 cards, then the category control -
+   * the chip and the URL moved to finance and the rows did not move at all. Nothing was fetched, because
+   * `demoCategory` was only ever set from the arrival (parseDemoQuery) and from the category step's picker, so the
+   * read hook's own `category` dependency never changed and the whole engineering sample stayed on screen under
+   * "MORE JOBS OUTSIDE FINANCE & ACCOUNTING". Reloading that same address gave finance rows: the address said finance
+   * and the page did not, which is the whole defect in one line.
+   *
+   * So the rows follow the reader's pick. Clearing the category is a pick too - "All" means the route chooses its own
+   * sample - so an empty value is mirrored rather than ignored. The read hook keys its session on the category and
+   * replaces rows, cursor and refusal when it changes, so switching back and forth cannot stack two categories' cards
+   * or hand out more open ones than the window allows.
+   *
+   * The tour phase only, on purpose. After the pricing return the demo is one open row and the normal feed, and that
+   * row is the top of the set the session named rather than a category list - re-minting there would walk a fresh
+   * sample after the tour has ended, which is the one thing the return state exists to stop.
+   */
+  const demoCategorySeenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!demo || !demoResolved) return;
+    if (demoPhase !== "tour") return;
+    const seen = demoCategorySeenRef.current;
+    demoCategorySeenRef.current = selectedCategory;
+    // The first pass records where the arrival put the reader; it is not a change.
+    if (seen === null || seen === selectedCategory) return;
+    setDemoCategory(selectedCategory);
+  }, [demo, demoResolved, demoPhase, selectedCategory]);
+
   // --- The post-onboarding demo (owner, 15 Dec) ----------------------------------------------------------------
   // The funnel he described: view jobs, sign up, onboarding and resume, then the demo, then pricing, and if they come
   // back, one job open and the rest masked. So this demo runs for a signed-in reader who has just finished onboarding,
