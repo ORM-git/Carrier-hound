@@ -76,6 +76,8 @@ export function shipsOn(envVar: string): boolean {
 export const FLAGS: readonly FlagDefinition[] = [
   { envVar: "CM_COUNTRY_EQUALITY_ONLY", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Country search matches the picked country codes plus the reserved XX remote-anywhere sentinel, and nothing else: rows with a null country_code match no country search, and no location text is compared. Turn on only after the country_code backfill has written XX for bare-remote rows and a real code for country-qualified remote. OFF = the historical OR clause, unchanged." },
+  { envVar: "DEMO_RATE_LIMIT_REDIS_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "The demo mint counts its rate limit in Redis (one atomic INCR+TTL EVAL) instead of the shared Supabase RPC, which costs about a second on every guest mint (measured 21 Dec 2026: the mint's rl stage 746-1,014ms warm while the rate-limit statement itself runs in 3.45ms). OFF = the shared RPC, unchanged. Turning it on trades a global limit for a per-isolate one while Redis is down, so the flip is the owner's call." },
   { envVar: "RADAR_MISS_BUILD_COOLDOWN_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "/api/radar with no stored aggregate row: one isolate starts at most one full rebuild a minute, other requests get the 503 warming answer at once. OFF = every request starts its own rebuild (today)." },
   { envVar: "NEXT_PUBLIC_CM_GLOBE_DESIGN", rule: "strict_true", defaultEnabled: false, scope: "public-build",
