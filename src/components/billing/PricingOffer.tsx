@@ -700,11 +700,24 @@ export default function PricingOffer({
     document.addEventListener("cm:checkout-open", onCheckoutOpen);
     document.addEventListener("cm:checkout-closed", onCheckoutClosed);
 
-    /* No exit but the two choices (owner, 21 Dec 2026: "isko remove kardo, ye cross ko").
-       The X went first; this also takes the scrim tap and Escape, which were the other two ways out. The scrim is
-       still drawn and still blocks the page behind it - it is a backdrop now, not a control - and the sheet keeps
-       its own two buttons. What a reader who will not pay does here is: pick one of the two, or leave the tab. */
-    scrim.setAttribute("aria-hidden", "true");
+    /* Two exits remain, both of them the reader's own: the two choices on the sheet, and a tap on the scrim
+       above it (the sheet is a sibling of the scrim, so a click inside it never reaches the scrim handler; the
+       target check keeps that true even if the markup nests them later). Escape still closes it for a keyboard.
+       The X in the corner is gone - owner, 21 Dec 2026, on a screenshot of this sheet over the feed: "isko remove
+       kardo, ye cross ko" - and it was the third exit added for #1515, so nothing here is a dead end. */
+    const onScrimClick = (e: MouseEvent) => {
+      if (e.target !== scrim) return;
+      if (!choiceSheet.classList.contains("show")) return;
+      closeChoice(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (!choiceSheet.classList.contains("show")) return;
+      e.preventDefault();
+      closeChoice(false);
+    };
+    scrim.addEventListener("click", onScrimClick);
+    document.addEventListener("keydown", onKeyDown);
 
     const openResult = () => {
       if (lockedRef.current) return;
@@ -1209,7 +1222,9 @@ export default function PricingOffer({
       document.removeEventListener("cm:checkout-open", onCheckoutOpen);
       document.removeEventListener("cm:checkout-closed", onCheckoutClosed);
 
-        document.removeEventListener("cm:offer-revoked", onRevoked);
+      scrim.removeEventListener("click", onScrimClick);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("cm:offer-revoked", onRevoked);
       document.removeEventListener("cm:offer-suppress", onSuppress);
       hapticSuccessTimers.forEach((t) => clearTimeout(t));
       if (barHideTimer !== undefined) clearTimeout(barHideTimer);
