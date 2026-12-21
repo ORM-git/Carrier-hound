@@ -111,7 +111,12 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     // same inputs at one instant - so the assertion follows the call site: whitespace is flattened and the gate itself
     // is what has to be there, on both routes. Dropping the check would have made this file pass by checking nothing.
     const flat = (t: string) => t.replace(/\s+/g, " ");
-    expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(row, true, scoredAt, displayAnswers) : null,");
+    // Two sites in this route, and both are asserted: the single/detail branch, whose row is `jobRow` and whose lane
+    // comes from `isPro`, and the widened Pro row, which takes the one-line form. The first version of this assertion
+    // named a shape the route no longer had, which is exactly the brittleness the comment below warns about - the fix
+    // is to follow every call site, not to loosen the check.
+    expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
+    expect(flat(search)).toContain("scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
     expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
     expect(flat(pro)).toContain("...scoreFields,");
