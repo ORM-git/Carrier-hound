@@ -32,4 +32,9 @@
 # src/lib/__tests__/redirectRules.test.ts fails the build if a rule whose target it also matches comes back.
 /jobs/* /jobs 301
 
+# The Resources section (guides) was removed on the owner's call, 21 Dec: old links, shares and search results
+# still point into it, so they go to the feed rather than a 404. Middleware carries the same rule because this
+# deployment ignores this file (see the /jobs/detail note in src/middleware.ts).
+/remote /jobs 301!
+/remote/* /jobs 301!
 /* /404.html 404

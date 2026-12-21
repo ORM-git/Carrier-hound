@@ -51,7 +51,6 @@ const CHROME_PATH = getChromePath();
 const ROUTES = [
   "/",
   "/early-access",
-  "/remote",
   "/worldwide",
   "/pricing",
   "/signup",
