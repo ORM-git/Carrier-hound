@@ -5714,8 +5714,19 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       }
       return work;
     };
+    // The strict read must GENUINELY not answer (21 Dec). It used to be enough for the seam to return `timeout`, but
+    // the cap is a soft deadline now: the same promise is raced again for a grace, and a read that had already
+    // resolved handed the grace its rows back instantly - a healthy answer where the cell expects a degraded one. A
+    // real timeout is a read that has not answered, so the first jobs read hangs and the grace has to expire.
+    let hung = false;
+    state.hangWhen = (table: string) => table.startsWith("jobs") && !hung && (hung = true);
     try {
-      const response = await recommendedRoute(hedgedReq());
+      const pending = recommendedRoute(hedgedReq());
+      let settled = false;
+      pending.finally(() => { settled = true; }).catch(() => {});
+      // The cap (advanced inside the hook) plus the 1,000ms grace, in steps so neither has to be guessed.
+      for (let i = 0; i < 8 && !settled; i++) await vi.advanceTimersByTimeAsync(500);
+      const response = await pending;
       expect(response.status).toBe(200);
       expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(response.headers.get("x-cm-degraded-source")).toBe("fresh");
@@ -5747,11 +5758,22 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       if (n === 1 || n === 3) return timeout;
       return work;
     };
+    // The strict read must genuinely not answer on each request, for the same reason as the cell above: with the cap
+    // a soft deadline, a promise that already resolved would be handed back to the grace and the answer would be
+    // healthy instead of degraded.
+    let jobsReads = 0;
+    state.hangWhen = (table: string) => table.startsWith("jobs") && (++jobsReads === 1 || jobsReads === 3);
+    const settle = async <T>(p: Promise<T>): Promise<T> => {
+      let settled = false;
+      p.finally(() => { settled = true; }).catch(() => {});
+      for (let i = 0; i < 8 && !settled; i++) await vi.advanceTimersByTimeAsync(500);
+      return p;
+    };
     try {
-      const signedIn = await recommendedRoute(new Request(hedgedUrl, { headers: { Authorization: `Bearer ${TOKEN}`, "x-cm-timing": "full" } }));
+      const signedIn = await settle(recommendedRoute(new Request(hedgedUrl, { headers: { Authorization: `Bearer ${TOKEN}`, "x-cm-timing": "full" } })));
       expect(signedIn.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(signedIn.headers.get("Server-Timing")).not.toContain("hedged with strict");
-      const secondPage = await recommendedRoute(hedgedReq(`${hedgedUrl}&page=2`));
+      const secondPage = await settle(recommendedRoute(hedgedReq(`${hedgedUrl}&page=2`)));
       expect(secondPage.headers.get("Server-Timing")).not.toContain("hedged with strict");
       // Four budgeted reads for two requests: a strict pool and the plain fallback each, and no speculative third.
       expect(races).toBe(4);
