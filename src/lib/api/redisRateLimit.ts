@@ -60,7 +60,7 @@ export interface RedisRateLimitInput {
   maxRequests: number;
   windowSeconds: number;
   /** Injected in tests; production resolves the process-wide adapter. */
-  adapter?: Pick<RedisAdapter, "eval" | "isEnabled">;
+  adapter?: Pick<RedisAdapter, "runScript" | "isEnabled">;
   budgetMs?: number;
 }
 
@@ -92,7 +92,7 @@ export async function checkRedisRateLimit(input: RedisRateLimitInput): Promise<R
     timer = setTimeout(() => resolve(null), budgetMs);
   });
   const call = Promise.resolve()
-    .then(() => store.eval(REDIS_RATE_LIMIT_SCRIPT, [key], [windowSeconds]))
+    .then(() => store.runScript(REDIS_RATE_LIMIT_SCRIPT, [key], [windowSeconds]))
     .then(readReply)
     .catch(() => null);
 
