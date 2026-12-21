@@ -103,6 +103,11 @@ jobs:
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
+      - name: Admin Errors Contract Check
+        # Reads the migration, the schema dump, the admin route and page, and exercises
+        # src/lib/monitoring/errorEvents.ts through tsx. Offline, about two seconds.
+        run: node scripts/check-admin-errors.cjs
+
       - name: Suite-runner Integrity
         run: npx tsx scripts/test-suite-runner-integrity.ts
 

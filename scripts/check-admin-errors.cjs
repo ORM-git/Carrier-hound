@@ -52,10 +52,20 @@ check("RLS enabled", /alter table public\.error_events enable row level security
 check("client roles revoked", /revoke all on table public\.error_events from anon, authenticated/i.test(migration));
 check("schema dump includes error_events", read("supabase/schema.generated.sql").includes("public.error_events"));
 
-// 2. Reporter wiring
-const reporter = read("src/lib/monitoring/sentryErrorReporter.ts");
-const reqFn = reporter.slice(reporter.indexOf("export function reportRequestErrorToSentry"));
-check("reportRequestErrorToSentry calls recordErrorEvent", /void recordErrorEvent\(request, error\)/.test(reqFn));
+// 2. Reporter wiring.
+// This section read sentryErrorReporter.ts and matched "void recordErrorEvent(request, error)". The function moved to
+// sentryServerReporter.ts in 3e9c4c99 ("server errors post to Sentry's envelope endpoint") and the call is now wrapped
+// in keepAlive, so the script failed on main and nothing noticed, because nothing ran it. Read the module that actually
+// exports the function, and fail with its own message if it moves again rather than reporting a wiring break.
+const REPORTER_PATH = "src/lib/monitoring/sentryServerReporter.ts";
+const REPORTER_SIGNATURE = "export function reportRequestErrorToSentry";
+const reporter = read(REPORTER_PATH);
+const sigIdx = reporter.indexOf(REPORTER_SIGNATURE);
+check(`reportRequestErrorToSentry is exported by ${REPORTER_PATH}`, sigIdx > -1);
+const afterSignature = sigIdx > -1 ? reporter.slice(sigIdx + REPORTER_SIGNATURE.length) : "";
+const nextExportIdx = afterSignature.indexOf("\nexport ");
+const reqFn = nextExportIdx > -1 ? afterSignature.slice(0, nextExportIdx) : afterSignature;
+check("reportRequestErrorToSentry calls recordErrorEvent", /recordErrorEvent\(request, error\)/.test(reqFn));
 
 // 3. Route
 const route = read("src/app/api/admin/errors/route.ts");
