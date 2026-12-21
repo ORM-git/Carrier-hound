@@ -2126,7 +2126,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // the ladder only the deadline one, so a budget-cut page is the one that reaches the ladder without a position. A
     // deep page skipped for another reason - a location filter, for instance - is served by the narrowed window on
     // purpose (ladderFloorServe pins that), and refusing it here would take away a page that works.
-    if (budgetCutPage && rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
+    // Any page-number page that reached the ladder without a position, not only a budget-cut one: the position block also
+    // stands down when a location filter is active, and that third way in was the hole. Measured live on 01fe49c878e4,
+    // 22 Dec: `location=Kohima` returned the SAME 25 rows for pages 1, 2, 3, 2500 and 2501 - every page of a small city's
+    // search repeated the first, which is an endless feed of one screen. With no position there is no honest page to
+    // build, so the walk ends the way a failed count ends it.
+    if (rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
