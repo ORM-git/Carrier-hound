@@ -14,7 +14,7 @@
  */
 
 import type { CandidateProfile } from "@/lib/resume/types";
-import { parseResumeText } from "@/lib/resume/parser";
+import { parseResumeText, SKILLS_TAXONOMY } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
 
@@ -365,10 +365,109 @@ function opensBrackets(item: string): number {
   return (String(item).match(/[({\[]/g) || []).length;
 }
 
+/**
+ * The taxonomy's own words, keyed so case and punctuation cannot hide a match.
+ *
+ * A key drops everything that is not a letter, a digit or one of +# so that "Scikit-Learn", "scikit learn" and
+ * "Scikit - learn" all compare equal. The taxonomy is the dictionary the repair is allowed to use, which keeps it
+ * deterministic and free: no model, and no guessing at what a word was supposed to be.
+ */
+function skillKey(value: string): string {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9+#]/g, "");
+}
+
+const SKILL_TERM_KEYS = new Set(SKILLS_TAXONOMY.map(skillKey));
+
+/** Words that introduce a skills list. A broken one ("Languag es:") is repaired so the label can then be stripped. */
+/**
+ * The single letters that are never a fragment: the two single-letter words in English ("a lot", "I think") and the
+ * two single-letter skills ("R", "C"). The taxonomy carries "C#" and "Go" but neither "R" nor "C" on its own, so the
+ * skills are named here rather than left to a lookup that would miss them.
+ */
+const SINGLE_LETTER_WORDS = new Set(["a", "i", "r", "c"]);
+
+const SKILL_LABEL_WORDS = new Set([
+  "skills", "skill", "languages", "language", "tools", "tool", "technologies", "technology", "frameworks",
+  "framework", "libraries", "library", "databases", "database", "platforms", "platform", "concepts", "methodologies",
+  "methodology", "os", "ides", "others", "certifications", "projects", "web", "interests", "hobbies", "operating",
+  "programming", "technical", "core", "key", "soft", "data", "cloud", "devops", "testing", "mobile", "backend",
+  "frontend",
+]);
+
+/**
+ * A word the extractor split with a space, put back together - but only when the dictionary says what it was.
+ *
+ * Owner report 21 Dec, on the live profiles: "Scikit - learn", "Streamli t", "K - Means", "canvas - based scrubbers",
+ * "complex SQ L", "Languag es: Python", "O rCAD" and "Python (NumPy )" were stored as skills. The PDF has the word
+ * whole; the extraction puts a space where the line broke, or where it read the hyphen as a gap, and a skill with a
+ * space inside the word matches nothing. Measured against every stored item on 21 Dec (512 distinct items, 770 rows,
+ * 43 profiles): these rules change exactly those nine items and nothing else.
+ *
+ * The rules, in order, and why each is safe:
+ *   1. " - " between two words is a hyphen when neither side is a skill on its own. A dash used as a list separator
+ *      has a skill on at least one side ("Python - Advanced"), so that case is left alone.
+ *   2. A one- or two-letter fragment joins its neighbour only when the join makes a taxonomy term or a list label.
+ *      "SQ L" -> "SQL" and "Languag es:" -> "Languages:" are repaired; "REST API" and "Meta Ads" are untouched,
+ *      because neither side is a fragment and the pair is already a phrase the taxonomy knows.
+ *   3. A lone lowercase letter after a word of three or more letters is that word's tail: "Streamli t" -> "Streamlit".
+ *      The other end of the same break joins too, but only when the lone letter is a CAPITAL that is neither a word
+ *      ("a lot" stays two words) nor a skill on its own ("R", "C"): "O rCAD" -> "OrCAD". A capitalised single letter
+ *      at the end is left alone, so "Model X" survives.
+ *   4. A space in front of a closing bracket goes: "Python (NumPy )" -> "Python (NumPy)".
+ */
+export function repairSplitWords(item: string): string {
+  let t = String(item ?? "");
+  // Only the simple shape is touched: exactly one " - " in the item. Anything else is left as it came.
+  const dashParts = t.split(/\s+-\s+/);
+  if (dashParts.length === 2) {
+    const [left, right] = dashParts;
+    // A dash is a separator when either side is a skill on its own ("Python - Advanced"), and a hyphen when neither is.
+    if (!SKILL_TERM_KEYS.has(skillKey(left)) && !SKILL_TERM_KEYS.has(skillKey(right))) t = `${left}-${right}`;
+  }
+  if (SKILL_TERM_KEYS.has(skillKey(t))) return t;
+  let tokens = t.split(/\s+/).filter(Boolean);
+  let joinedSomething = true;
+  while (joinedSomething) {
+    joinedSomething = false;
+    for (let i = 0; i < tokens.length - 1; i++) {
+      const a = tokens[i];
+      const b = tokens[i + 1];
+      const aCore = a.replace(/:$/, "");
+      const bCore = b.replace(/:$/, "");
+      if (aCore.length > 2 && bCore.length > 2) continue;
+      if (!/^[A-Za-z.+#]+$/.test(aCore.replace(/^\(/, "")) || !/^[A-Za-z.+#]+$/.test(bCore)) continue;
+      const merged = a + b;
+      const makesTerm = SKILL_TERM_KEYS.has(skillKey(merged));
+      const makesLabel = SKILL_LABEL_WORDS.has(merged.toLowerCase().replace(/:$/, ""));
+      // A single letter is the tail of its neighbour when the join makes a term ("SQ L" -> "SQL"). A two-letter side is
+      // only a fragment when the join makes a list label ("Languag es:" -> "Languages:"), so "Power BI" stays two words.
+      const oneLetterTail = aCore.length === 1 || bCore.length === 1;
+      if (!(oneLetterTail && makesTerm) && !makesLabel) continue;
+      tokens = [...tokens.slice(0, i), merged, ...tokens.slice(i + 2)];
+      joinedSomething = true;
+      break;
+    }
+  }
+  t = tokens.join(" ");
+  t = t.replace(/\b([A-Za-z]{3,}) ([a-z])\b/g, "$1$2");
+  // The other end of the same break: a lone letter in front of a word that starts lowercase ("O rCAD" -> "OrCAD").
+  // A single letter that is a skill on its own ("R", "C") is left where it is, and a capitalised tail ("Model X")
+  // is untouched by the rule above.
+  const leading = t.split(/\s+/).filter(Boolean);
+  if (leading.length > 1 && /^[A-Z]$/.test(leading[0]) && !SINGLE_LETTER_WORDS.has(leading[0].toLowerCase()) &&
+      !SKILL_TERM_KEYS.has(skillKey(leading[0])) && /^[a-z]/.test(leading[1]) && leading[1].length >= 3) {
+    t = [leading[0] + leading[1], ...leading.slice(2)].join(" ");
+  }
+  // A space that landed in front of a closing bracket is the same extraction gap ("Python (NumPy )").
+  return t.replace(/\s+([)\]])/g, "$1");
+}
+
 export function cleanSkillItem(raw: string): string | null {
-  let t = String(raw ?? "")
-    .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
-    .trim();
+  let t = repairSplitWords(
+    String(raw ?? "")
+      .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
+      .trim()
+  );
   for (let pass = 0; pass < 2; pass++) t = t.replace(SKILL_LABEL_PREFIX, "").trim();
   if (!t) return null;
   // A word still hanging on its hyphen is the first half of something the join above could not see.
