@@ -327,6 +327,61 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(d.alert?.summary).toContain("TrustLayer");
   });
 
+  // Observed 21 Dec: the newest completed row was a python shard cycle (50788454007-python) whose rows carry no
+  // blocked count, so the gate printed "unknown" while a full run twenty minutes earlier held 27 blocked, all
+  // rippling. A gate that says it cannot tell while the answer sits one cycle back is worse than silence: it looks
+  // like it checked. The reading now takes the newest cycle that can answer and names the one it fell back past.
+  it("reads the newest cycle that can answer, not a newer one that cannot", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        started_at: "2026-12-21T09:50:00.000Z",
+        finished_at: "2026-12-21T10:04:00.000Z",
+        per_source_counts: {
+          coverage: { cycle_id: "full-cycle", blocked: [{ name: "rippling-acme", type: "rippling", message: "403" }] },
+          summary: { blocked: 27 },
+        },
+      }),
+      run({
+        started_at: "2026-12-21T10:20:00.000Z",
+        finished_at: "2026-12-21T10:31:00.000Z",
+        per_source_counts: { coverage: { cycle_id: "50788454007-python", shard_id: "python" } },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(27);
+    expect(reading.cycleId).toBe("full-cycle");
+    expect(reading.asOf).toBe("2026-12-21T10:04:00.000Z");
+    expect(reading.fellBackFrom).toEqual({
+      cycleId: "50788454007-python",
+      asOf: "2026-12-21T10:31:00.000Z",
+      skippedCycles: 1,
+    });
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
+    expect(d.exitCode).toBe(1);
+    expect(d.alert?.summary).toContain("27 board(s) were turned away");
+    // The count must never read as a fact about the last fire.
+    expect(d.alert?.summary).toContain("50788454007-python");
+    expect(d.alert?.summary).toContain("not the last fire's");
+  });
+
+  it("a newer cycle that can answer is read with no fallback note", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        started_at: "2026-12-21T09:50:00.000Z",
+        finished_at: "2026-12-21T10:04:00.000Z",
+        per_source_counts: { coverage: { cycle_id: "old", blocked: [{ name: "rippling-old", type: "rippling" }] }, summary: { blocked: 9 } },
+      }),
+      run({
+        started_at: "2026-12-21T10:20:00.000Z",
+        finished_at: "2026-12-21T10:31:00.000Z",
+        per_source_counts: { coverage: { cycle_id: "new", blocked: [] }, summary: { blocked: 0 } },
+      }),
+    ]);
+    expect(reading.status).toBe("none");
+    expect(reading.cycleId).toBe("new");
+    expect(reading.fellBackFrom).toBeUndefined();
+  });
+
   it("an unreadable cycle is stated, not silently green", () => {
     const reading = evaluateBlockedBoards([run({ per_source_counts: { coverage: { cycle_id: "c-9" } } })]);
     const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
