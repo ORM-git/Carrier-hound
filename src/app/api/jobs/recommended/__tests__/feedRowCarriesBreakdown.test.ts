@@ -19,7 +19,9 @@ import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 const DESCRIPTION = "About the role: We are hiring a React Native developer.\nPrimary Skills: Javascript,React Native, Redux, Design Patterns\nSecondary Skills: Unit Testing, HTML/CSS, CI/CD\nRoles and Responsibilities: Build mobile apps, ship features, review code.\nExperience: 3-6 years. Location: Bengaluru.";
 const answers = { roles: ["Frontend Developer"], experienceLevel: "mid",
   resumeProfile: { skills: ["React", "JavaScript"], years: 5, jobTitles: ["Frontend Developer"], preferredRoles: ["Frontend Developer"] } } as any;
-const scoredAt = new Date("2026-12-01T09:00:00.000Z");
+// sharedDisplayBreakdown takes `now` as epoch milliseconds, not a Date. A Date compiled under the test runner
+// (esbuild strips types) and failed `tsc` with TS2345 on both call sites.
+const scoredAt = Date.parse("2026-12-01T09:00:00.000Z");
 const row = (o: Record<string, unknown>) => ({
   id: "e1-rn", title: "ReactNative Developer", company: "Co", category: "engineering", country_code: "IN", country: "IN",
   salary_min: 100000, salary_max: 120000, currency: "USD", salary_period: "year", posted_at: "2026-11-29T00:00:00.000Z",
