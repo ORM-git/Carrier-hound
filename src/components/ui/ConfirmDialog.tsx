@@ -61,23 +61,27 @@ export default function ConfirmDialog({
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4"
-      // A click on the backdrop itself cancels; a click inside the panel must not. Deciding that on the target
-      // removes the stopPropagation listener from the panel, which is a non-interactive element and had no business
-      // carrying a mouse listener (jsx-a11y/no-noninteractive-element-interactions).
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onCancel();
-      }}
-      data-testid={testId ? `${testId}-backdrop` : undefined}
-    >
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4">
+      {/*
+        The backdrop is a real control, not a div with a click listener. Moving the handler here from the panel
+        cleared one a11y violation and created another (jsx-a11y/click-events-have-key-events and
+        no-static-element-interactions), so it is a full-bleed button behind the panel: it takes the click, the
+        keyboard and the label, and the panel sits above it in the paint order as a later sibling.
+      */}
+      <button
+        type="button"
+        aria-label="Dismiss dialog"
+        onClick={onCancel}
+        data-testid={testId ? `${testId}-backdrop` : undefined}
+        className="absolute inset-0 h-full w-full cursor-default"
+      />
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={messageId}
         data-testid={testId}
-        className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
+        className="relative w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
       >
         <h2 id={titleId} className="text-base font-bold text-slate-900">
           {title}
