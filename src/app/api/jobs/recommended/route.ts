@@ -17,6 +17,7 @@ import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedC
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
+import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
@@ -3853,6 +3854,10 @@ export async function GET(req: Request) {
         });
     });
   });
+  // Counted here rather than where the header is set: every answer this route emits passes through this line, so a
+  // degraded path added later is counted without anyone remembering to, and the deadline fallback is counted without
+  // editing its own composition. Fire and forget, so the reader waits for nothing (see degradedCounter).
+  countDegradedAnswer(response);
   // `serialized` is the point the handler returned a response whose body already exists, so route work can be told
   // apart from what happens to the response afterwards (15 Dec).
   // The post-handler marks are phases too (app, flags, middleware, serialized), so they follow the same rule: only a
