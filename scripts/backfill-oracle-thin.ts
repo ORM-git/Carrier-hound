@@ -26,7 +26,7 @@ import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
-import { THIN_MAX, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
+import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
 import { SourceConfig } from './types';
 
 function valueOf(flag: string): string | undefined {
@@ -36,6 +36,21 @@ function valueOf(flag: string): string | undefined {
 
 const isDryRun = process.argv.includes('--dry');
 const ONLY = valueOf('only') || '';
+/**
+ * Explicit board list, comma separated. A pass with no scope at all is refused: walking every board of a source by
+ * default is 432 boards on oracle, and a dispatch that forgot one flag would start a multi-hour run that looks like a
+ * sample. One of --only or --boards is required, and every id in --boards has to name a real board of the source.
+ */
+const BOARDS = (valueOf('boards') || '')
+  .split(',')
+  .map((b) => b.trim())
+  .filter(Boolean);
+/**
+ * Which source to walk. Oracle by default because that is the board this pass was measured on and the only one it
+ * has ever run against; another source is allowed so the same exact-match counting can be pointed at a board whose
+ * earlier sample is in doubt, which is the only way to tell "the source has nothing" from "the sample was wrong".
+ */
+const SOURCE = (valueOf('source') || 'oracle').toLowerCase();
 const LIMIT = Number(valueOf('limit') || 0);
 const MINUTES = Number(valueOf('minutes') || 45);
 const BOARD_CAP = Number(valueOf('boards') || 0);
@@ -67,12 +82,11 @@ const sha = (t: string) => createHash('sha256').update(t).digest('hex').slice(0,
 function boards(): SourceConfig[] {
   const file = path.resolve(__dirname, 'config/companies-scheduled.json');
   const all = JSON.parse(fs.readFileSync(file, 'utf-8')) as SourceConfig[];
-  return all.filter((s) => (s.type as string) === 'oracle' && s.enabled !== false);
+  return all.filter((s) => (s.type as string).toLowerCase() === SOURCE && s.enabled !== false);
 }
 
 function boardPrefix(source: SourceConfig): string {
-  const [host, site] = String(source.target).split(':');
-  return `${(host || '').split('.')[0].toLowerCase()}-${(site || '').toLowerCase()}`;
+  return boardPrefixFor(String(source.type), String(source.target));
 }
 
 async function main() {
@@ -100,14 +114,26 @@ async function main() {
   process.once('SIGTERM', () => onSignal('SIGTERM'));
   console.error('HANDLERS_READY');
 
-  const adapter: any = getAdapter('oracle' as any);
+  const adapter: any = getAdapter(SOURCE as any);
   if (!adapter) {
-    console.error('no oracle adapter');
+    console.error(`no ${SOURCE} adapter`);
     process.exit(1);
   }
   adapter.maxDetailFetchesPerBoard = Number(valueOf('per-board') || 400);
 
-  const all = boards().filter((b) => !ONLY || boardPrefix(b) === ONLY);
+  const known = boards();
+  const knownPrefixes = new Set(known.map((b) => boardPrefix(b)));
+  if (!ONLY && BOARDS.length === 0) {
+    console.error('Refusing to run without a scope: pass --only=<board> or --boards=<a,b,c>. Walking every board of a source is not a sample.');
+    process.exit(2);
+  }
+  const unknown = BOARDS.filter((b) => !knownPrefixes.has(b));
+  if (unknown.length > 0) {
+    console.error(`Unknown board id(s) for ${SOURCE}: ${unknown.join(', ')}. Nothing was walked.`);
+    process.exit(2);
+  }
+  const wanted = new Set([...(ONLY ? [ONLY] : []), ...BOARDS]);
+  const all = known.filter((b) => wanted.has(boardPrefix(b)));
   let visited = 0;
   for (const source of all) {
     if (BOARD_CAP && visited >= BOARD_CAP) break;
@@ -117,15 +143,28 @@ async function main() {
     stats.boards++;
 
     // The board's stored rows, best-of-both-columns, exactly the way the census measures them.
-    const { data, error } = await supabase
-      .from('jobs')
-      .select('id, source_job_id, description')
-      .eq('is_active', true)
-      .eq('source', 'oracle')
-      .like('source_job_id', `${boardPrefix(source)}%`)
-      .limit(20000);
-    if (error) throw new Error(`jobs read failed: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+    // Paged, because PostgREST caps a page at 1,000 rows and a single `.limit(20000)` read silently returns the
+    // first thousand. On eofd-cx_1001 that made the pass see 1,000 of ~7,600 stored rows and report "522 class
+    // rows" for a board whose class is 7,496 - a rate over a slice, presented as a rate over the board. The drain
+    // pages its reads for the same reason.
+    const rows: Array<{ id: string; source_job_id: string; description: string | null }> = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('jobs')
+        .select('id, source_job_id, description')
+        .eq('is_active', true)
+        .eq('source', SOURCE)
+        // ilike, because a board name's casing in the config need not match the casing in the stored id
+        // (`BoschGroup:...` against a lowercased target).
+        .ilike('source_job_id', `${boardPrefix(source)}%`)
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw new Error(`jobs read failed: ${error.message}`);
+      const page = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
     const tableText = new Map<string, string>();
     for (let i = 0; i < rows.length; i += 200) {
       const ids = rows.slice(i, i + 200).map((r) => r.id);
@@ -155,6 +194,11 @@ async function main() {
       knownForAdapter.set(r.source_job_id, { description: text || null, salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null });
     }
     stats.offered += thin.length;
+    const boardFilled: number[] = [];
+    const boardHashes = new Set<string>();
+    let boardAttempted = 0;
+    let boardBeyond = 0;
+    let boardUnchanged = 0;
     console.log(`\n=== ${source.target}: ${rows.length} stored rows, ${thin.length} in the 1-${THIN_MAX} class`);
 
     let jobs;
@@ -175,17 +219,25 @@ async function main() {
     const attempted = reach.attempted.length;
     stats.attempted += attempted;
     stats.beyond_cap += reach.beyondCap.length;
+    boardAttempted = attempted;
+    boardBeyond = reach.beyondCap.length;
     console.log(
       `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${reach.beyondCap.length} not returned ` +
         `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
     );
+    const attemptedIds = new Set(reach.attempted);
     for (const row of thin) {
+      // A row the fetch never returned was not attempted. Counting it as "unchanged" - which is what the first dry
+      // run did, and it reported unchanged 109 against beyond_cap 109 - makes the two numbers say the same thing
+      // twice and hides that the cap is what stopped those rows rather than the source having nothing.
+      if (!attemptedIds.has(row.source_job_id)) continue;
       const job: any = bySourceJobId.get(row.source_job_id) || bySourceJobId.get(row.source_job_id.split('-').pop() as string);
       const body = String(job?.description || '').trim();
       // The guard, from the rules module: a real body over thin text, and nothing else. A body under the floor, a
       // row that already holds 60 characters, and a row with no text at all (the drain's) are all refused there.
       if (!shouldReplace(row.stored, body)) {
         stats.unchanged++;
+        boardUnchanged++;
         continue;
       }
       if (!isDryRun) {
@@ -206,8 +258,15 @@ async function main() {
         }
       }
       stats.filled++;
+      boardFilled.push(body.length);
+      boardHashes.add(sha(body));
       replacements.push({ board: source.target, id: row.source_job_id, oldLength: textLength(row.stored), oldHash: sha(row.stored), newLength: body.length });
-      console.log(`   ${row.source_job_id}: ${textLength(row.stored)} -> ${body.length} characters${isDryRun ? ' (dry)' : ''}`);
+      // The length says how much was written; the hash says whether two fills are the same text. A board that fills
+      // 338 rows at 4,000 characters each is not the same finding as 338 copies of one templated block, and only a
+      // hash can tell them apart.
+      console.log(
+        `   ${row.source_job_id}: ${textLength(row.stored)} -> ${body.length} characters (sha ${sha(body)})${isDryRun ? ' (dry)' : ''}`
+      );
       if (LIMIT && stats.filled >= LIMIT) break;
       // A collapsing fill rate is information: stop rather than spend the rest of the wave on rows that will not fill.
       const seen = stats.filled + stats.unchanged;
@@ -220,10 +279,17 @@ async function main() {
         process.exit(7);
       }
     }
-    console.log(`--- ${source.target}: ${thin.length} offered, ${attempted} attempted, ${stats.filled} filled so far`);
+    // Per board, not just in total: a total over a stratified sample is an average with no meaning when one board
+    // fills 338 of 338 and another fills 1 of 312.
+    const rate = boardAttempted > 0 ? ((boardFilled.length / boardAttempted) * 100).toFixed(1) : '0.0';
+    console.log(
+      `--- ${boardPrefix(source)}: class ${thin.length}, attempted ${boardAttempted}, beyond_cap ${boardBeyond}, ` +
+        `filled ${boardFilled.length}, unchanged ${boardUnchanged}, hash_distinct ${boardHashes.size}/${boardFilled.length}, ` +
+        `fill_rate ${rate}%`
+    );
   }
 
-  emitSummary(null);
+  emitSummary(`\nCOMPLETE: every board in scope was walked (${stats.boards} board(s)).`);
 }
 
 main().catch((err) => {

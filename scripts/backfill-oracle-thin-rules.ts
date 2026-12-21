@@ -55,3 +55,34 @@ export function classifyReach(thinIds: string[], returnedIds: string[]): { attem
   }
   return { attempted, beyondCap };
 }
+
+/**
+ * A board's prefix, from the source's own config.
+ *
+ * Oracle publishes `host.site.oraclecloud.com:SITE`, and its rows are keyed `<host>-<site>-<id>`. Every other source
+ * keys its rows by the board name itself. Getting this wrong is silent: the DB read is a prefix match, so a wrong
+ * prefix reads no rows and the pass reports a board with nothing in it.
+ */
+export function boardPrefixFor(type: string, target: string): string {
+  const t = String(target || '');
+  if (type.toLowerCase() === 'oracle') {
+    const [host, site] = t.split(':');
+    return `${(host || '').split('.')[0].toLowerCase()}-${(site || '').toLowerCase()}`;
+  }
+  return t.trim().toLowerCase();
+}
+
+/**
+ * The board a stored source_job_id belongs to, for sources that use two separators.
+ *
+ * smartrecruiters has both `accorhotel-744000164016360` and `BoschGroup:744000167098589` in the corpus. Splitting on
+ * a dash alone turns the second into the whole host name and matches nothing; a sample drawn with the wrong split is
+ * a sample of one id format, not of the source. Returns null when the id carries neither separator, so a caller
+ * refuses rather than guessing.
+ */
+export function boardOfJobId(sourceJobId: string): string | null {
+  const id = String(sourceJobId || '');
+  const cut = Math.max(id.lastIndexOf('-'), id.lastIndexOf(':'));
+  if (cut <= 0) return null;
+  return id.slice(0, cut).toLowerCase();
+}
