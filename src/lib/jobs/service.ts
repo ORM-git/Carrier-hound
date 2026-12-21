@@ -2382,6 +2382,66 @@ const detailInFlight = new Map<string, Promise<JobReadResult>>();
  * The discriminated read, for callers that must tell "withheld" from "absent" (the detail view's
  * not-found branch). Returns a copy of the job so a caller's edits cannot reach the shared result.
  */
+/**
+ * The Similar jobs rail: a rail that cannot show the reader a DIFFERENT job is worse than no rail.
+ *
+ * Live, 21 Dec (job detail lane, confirmed against the card): five distinct postings whose full titles were identical -
+ * "Founding Lead, Client Onboarding & Implementation" - filled the rail, and to a Free reader they were indistinguishable
+ * because the employer is masked. The rail was the first five rows of the same-category pool with no dedupe, so a category
+ * dominated by one role, or one requisition re-posted across boards, filled it with five cards that read the same.
+ *
+ * Two postings are "the same card" here when the normalised title AND the employer NAME THE READER SEES match. The key
+ * is deliberately the displayed company and not the company group id: on a masked card every employer prints the same
+ * name, so two postings a Free reader cannot tell apart are one card to them, whatever the hidden ids say. Using the
+ * group id would have kept five cards that read identically, which is the defect this exists to remove.
+ *
+ * Under `minDistinct` survivors the rail is hidden: [] is the caller's signal to render nothing.
+ */
+export function distinctSimilarJobs<T extends { id?: string | null; title?: string | null; company?: string | null; companyGroupId?: string | null; company_id?: string | null }>(
+  rows: readonly T[],
+  selectedId: string | null | undefined,
+  limit = 5,
+  minDistinct = 2
+): T[] {
+  const normalise = (v: unknown) =>
+    String(v ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    if (!row || (row.id && selectedId && String(row.id) === String(selectedId))) continue;
+    const employer = normalise(row.company);
+    const key = `${normalise(row.title)}|${employer}`;
+    // A row with neither a title nor an employer cannot be told apart from anything: it does not earn a slot.
+    if (!normalise(row.title) && !employer) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+    if (out.length >= limit) break;
+  }
+  return out.length >= minDistinct ? out : [];
+}
+
+/**
+ * The rail's whole decision, in one place so it can be tested: same category first, the same country only as a fallback,
+ * the job the reader is on removed, then distinctSimilarJobs. A rail that cannot show a different job is no rail.
+ */
+export function similarJobsFor<
+  T extends { id?: string | null; title?: string | null; company?: string | null; category?: string | null; country?: string | null }
+>(pool: readonly T[], selectedJob: { id?: string | null; category?: string | null; country?: string | null } | null | undefined, limit = 5): T[] {
+  if (!selectedJob) return [];
+  const cat = String(selectedJob.category ?? "").toLowerCase();
+  const country = String(selectedJob.country ?? "").toUpperCase();
+  const others = pool.filter((j) => j && (!j.id || !selectedJob.id || String(j.id) !== String(selectedJob.id)));
+  const sameCategory = others.filter((j) => cat && j.category && String(j.category).toLowerCase() === cat);
+  const sameCountryFallback = others.filter(
+    (j) => !(cat && j.category && String(j.category).toLowerCase() === cat) && country && j.country && String(j.country).toUpperCase() === country
+  );
+  return distinctSimilarJobs([...sameCategory, ...sameCountryFallback], selectedJob.id, limit);
+}
+
 export async function readLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
