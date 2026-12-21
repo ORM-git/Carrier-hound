@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decideSourceHealthGate } from "@/lib/observability/sourceHealthGate";
 import {
+  evaluateBlockedBoards,
   evaluateSourceFreshness,
   evaluateSourceHealth,
   type IngestRunSnapshot,
@@ -227,5 +228,191 @@ describe("a window of only in-flight runs", () => {
     const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), expectedSourceCount: 3 });
     expect(d.exitCode).toBe(0);
     expect(String(d.message)).toContain("Source health is healthy");
+  });
+});
+
+// =============================================================================
+// BLOCKED BOARDS (21 Dec 2026)
+//
+// Rippling sat at zero for three days with this gate green. The run row carried the count the whole time
+// (`per_source_counts.summary.blocked`) and nothing read it, so "lost 32 boards" and "lost none" produced the same
+// green line. These tests pin the reader and the verdict, including the case where a row cannot answer at all.
+// =============================================================================
+function run(over: Partial<IngestRunSnapshot> & { per_source_counts?: any } = {}): IngestRunSnapshot {
+  return {
+    started_at: "2026-12-21T01:50:00.000Z",
+    finished_at: "2026-12-21T03:30:00.000Z",
+    status: "warning",
+    ...over,
+  } as IngestRunSnapshot;
+}
+
+describe("blocked boards: the count on the row the gate never read", () => {
+  it("names the boards the newest completed cycle lost", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        per_source_counts: {
+          coverage: {
+            cycle_id: "c-1",
+            blocked: [{ name: "TrustLayer", type: "rippling", message: "HTTP error 403" }],
+          },
+          summary: { failed: 0, warnings: 0, blocked: 1, warning_reasons: ["1 board(s) blocked"] },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(1);
+    expect(reading.boards[0]).toEqual({ name: "TrustLayer", type: "rippling", reason: "HTTP error 403" });
+  });
+
+  it("sums every row of the cycle, not just the newest", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        per_source_counts: { coverage: { cycle_id: "c-1", blocked: [] }, summary: { blocked: 0 } },
+      }),
+      run({
+        started_at: "2026-12-21T01:50:00.000Z",
+        finished_at: "2026-12-21T02:30:00.000Z",
+        per_source_counts: {
+          coverage: { cycle_id: "c-1", blocked: [{ name: "MarketOnce", type: "rippling", message: "403" }] },
+          summary: { blocked: 27 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(27);
+    expect(reading.boards.map((b) => b.name)).toEqual(["MarketOnce"]);
+  });
+
+  it("a row that carries no blocked count is unknown, never 'nothing lost'", () => {
+    const reading = evaluateBlockedBoards([
+      run({ per_source_counts: { coverage: { cycle_id: "c-2", blocked: [] }, summary: { blocked: 0 } } }),
+      run({ finished_at: "2026-12-21T03:29:00.000Z", per_source_counts: { coverage: { cycle_id: "c-2" } } }),
+    ]);
+    expect(reading.status).toBe("unknown");
+    expect(reading.rowsWithoutAnswer).toBe(1);
+    expect(reading.rowsWithAnswer).toBe(1);
+    expect(reading.reason).toContain("carry no blocked count");
+  });
+
+  it("a cycle that answered and lost nothing reads none", () => {
+    const reading = evaluateBlockedBoards([
+      run({ per_source_counts: { coverage: { cycle_id: "c-3", blocked: [] }, summary: { blocked: 0 } } }),
+    ]);
+    expect(reading.status).toBe("none");
+    expect(reading.count).toBe(0);
+  });
+
+  it("an in-flight row is not the cycle's answer", () => {
+    const reading = evaluateBlockedBoards([
+      run({ status: "running", finished_at: null, per_source_counts: { coverage: { cycle_id: "c-4" } } }),
+      run({ per_source_counts: { coverage: { cycle_id: "c-4", blocked: [] }, summary: { blocked: 0 } } }),
+    ]);
+    expect(reading.status).toBe("none");
+  });
+
+  it("blocked boards fail the gate and alert, naming what was lost", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        per_source_counts: {
+          coverage: { cycle_id: "c-1", blocked: [{ name: "TrustLayer", type: "rippling", message: "403" }] },
+          summary: { blocked: 32 },
+        },
+      }),
+    ]);
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
+    expect(d.exitCode).toBe(1);
+    expect(d.alert?.kind).toBe("degraded");
+    expect(d.alert?.summary).toContain("32 board(s) were turned away");
+    expect(d.alert?.summary).toContain("TrustLayer");
+  });
+
+  it("an unreadable cycle is stated, not silently green", () => {
+    const reading = evaluateBlockedBoards([run({ per_source_counts: { coverage: { cycle_id: "c-9" } } })]);
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }), blockedBoards: reading });
+    expect(d.exitCode).toBe(0);
+    expect(d.notice).toContain("blocked boards: unknown");
+    expect(d.message).toContain("Blocked boards are unknown");
+  });
+
+  // Observed 21 Dec: eleven runs spread over 21 hours all carried cycle id 50583093315-1. Grouping by id alone read
+  // 137 lost boards for a run that lost 32. A fire's shards start within minutes; fires are two hours apart.
+  it("does not sum a day of fires that share one cycle id", () => {
+    const readings = [
+      ["2026-12-21T04:08:00.000Z", 32],
+      ["2026-12-21T01:50:00.000Z", 2],
+      ["2026-12-21T00:08:00.000Z", 42],
+      ["2026-12-20T21:44:00.000Z", 20],
+      ["2026-12-20T20:02:00.000Z", 41],
+    ].map(([started, blocked]) =>
+      run({
+        started_at: String(started),
+        finished_at: String(started),
+        per_source_counts: { coverage: { cycle_id: "50583093315-1", blocked: [] }, summary: { blocked } },
+      })
+    );
+    const reading = evaluateBlockedBoards(readings);
+    expect(reading.status).toBe("blocked");
+    // The 04:08 row only: 01:50 is 2h18m earlier, which is the next fire, not this one. Without the window this
+    // read 137.
+    expect(reading.count).toBe(32);
+    expect(reading.rowsWithAnswer).toBe(1);
+  });
+
+  it("a caller that has not been taught to read it cannot change the gate by omission", () => {
+    const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }) });
+    expect(d.exitCode).toBe(0);
+    expect(d.notice).toBeUndefined();
+  });
+
+  // ---------------------------------------------------------------------------
+  // The column, not only the JSONB (21 Dec 2026). migration 20261221a added `blocked_boards` and scripts/ingest.ts
+  // writes it, and nothing read it: the gate parsed the JSONB only. These cells give the two sources DIFFERENT values
+  // on purpose - with the same value on both, a passing assertion cannot say which one was read.
+  // ---------------------------------------------------------------------------
+  it("the blocked_boards column wins when the row carries one", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        blocked_boards: [{ name: "FromColumn", type: "wpjobs", reason: "HTTP error 403 (Forbidden)" }],
+        per_source_counts: {
+          coverage: { cycle_id: "c-col", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 9 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(1);
+    expect(reading.boards.map((b) => b.name)).toEqual(["FromColumn"]);
+    expect(reading.boards[0].reason).toBe("HTTP error 403 (Forbidden)");
+  });
+
+  it("a row written before the migration still answers from the JSONB", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        // No blocked_boards key at all: the shape of every row written before 20261221a.
+        per_source_counts: {
+          coverage: { cycle_id: "c-jsonb", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 27 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(27);
+    expect(reading.boards.map((b) => b.name)).toEqual(["FromJsonb"]);
+  });
+
+  it("an empty column is the run saying it lost none, and it outranks a stale JSONB", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        blocked_boards: [],
+        per_source_counts: {
+          coverage: { cycle_id: "c-empty", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 5 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("none");
+    expect(reading.count).toBe(0);
+    expect(reading.boards).toEqual([]);
   });
 });
