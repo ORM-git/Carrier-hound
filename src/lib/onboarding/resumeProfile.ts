@@ -298,7 +298,7 @@ function unclosedBrackets(item: string): number {
  * ("Node.js: Express") is untouched.
  */
 const SKILL_LABEL_PREFIX =
-  /^(?:(?:[A-Za-z][A-Za-z+/-]*\s*&\s*)?(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control|web|mobile|data)\s+)?(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?|web)\s*:\s*/i;
+  /^(?:(?:[A-Za-z][A-Za-z+/-]*\s*&\s*)?(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control|web|mobile|data)\s+)?)(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?|web)\s*:\s*/i;
 
 /** Product names that really do start with a lowercase letter and are followed by a capitalised word. */
 const MIXED_CASE_PREFIX =
