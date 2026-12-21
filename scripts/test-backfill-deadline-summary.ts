@@ -25,11 +25,16 @@
  * Run: npx tsx scripts/test-backfill-deadline-summary.ts
  */
 import assert from 'assert';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { spawn } from 'child_process';
 
 const SCRIPT = path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts');
+const TSX_BIN = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
+// Spawned directly, so it has to exist. `npm ci` provides it; without this check a missing binary would surface as
+// `code: null` from a failed spawn, which reads exactly like the bug this cell was written to catch.
+assert.ok(fs.existsSync(TSX_BIN), `expected the tsx binary at ${TSX_BIN} (run npm ci)`);
 
 interface Run {
   code: number | null;
@@ -60,8 +65,11 @@ function startDb(mode: 'empty' | 'hang'): Promise<{ url: string; close: () => vo
 
 function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run> {
   return new Promise((resolve) => {
-    // detached: npx is a wrapper, and the signal has to reach the node process it starts, not stop at the wrapper.
-    const child = spawn('npx', ['tsx', SCRIPT, ...args], {
+    // The child has to be the script's own process. `npx tsx` puts a wrapper in between: the wrapper dies from the
+    // signal and reports `code: null, signal SIGTERM` while the script underneath exits 6, so the cell would be
+    // asserting on the wrapper's death rather than the handler's exit. node_modules/.bin/tsx is exec'd by the kernel
+    // with node, with no shell in the way. detached keeps the process-group kill working for anything it starts.
+    const child = spawn(TSX_BIN, [SCRIPT, ...args], {
       env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: dbUrl, SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
@@ -89,16 +97,16 @@ function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run>
         // The group is already gone: nothing to signal, which is the outcome the handler is supposed to produce.
       }
     };
-    child.stdout.on('data', (d) => {
-      stdout += d;
-      // The child says when its handlers are installed. Signalling on that line is what makes this cell
-      // deterministic; counting seconds from spawn is a bet on how fast the runner starts tsx.
-      if (signalOnReady && !ready && stdout.includes('HANDLERS_READY')) {
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => {
+      stderr += d;
+      // Readiness is announced on stderr: stdout's last line is the summary, and a diagnostic must not sit in the
+      // stream that the workflow tails.
+      if (signalOnReady && !ready && stderr.includes('HANDLERS_READY')) {
         ready = true;
         signalNow();
       }
     });
-    child.stderr.on('data', (d) => (stderr += d));
     // A child that never announces readiness would otherwise hang the file: give it 60s, then hard-kill and let
     // the assertion on `ready` report why.
     const readyTimer = signalOnReady

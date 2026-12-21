@@ -439,9 +439,9 @@ async function main() {
   process.once('SIGTERM', () => onSignal('SIGTERM'));
   // Said out loud so a caller can know the handlers are installed instead of guessing from elapsed time. A test
   // that signals at a fixed delay is testing the runner's speed: the signal lands during tsx startup on a slow box
-  // and the process dies by default action, which reads as a broken handler. This line is the readiness the test
-  // waits for, and it is one line in the log on every fire.
-  console.log('HANDLERS_READY');
+  // and the process dies by default action, which reads as a broken handler. On stderr, because stdout's last line
+  // is a contract - the JSON summary - and a diagnostic belongs on the stream that has no contract.
+  console.error('HANDLERS_READY');
 
   for (const type of sourcesToRun) {
     if (Date.now() - startedAt >= budgetMinutes * 60_000) {
