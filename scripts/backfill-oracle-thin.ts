@@ -37,6 +37,15 @@ function valueOf(flag: string): string | undefined {
 const isDryRun = process.argv.includes('--dry');
 const ONLY = valueOf('only') || '';
 /**
+ * Explicit board list, comma separated. A pass with no scope at all is refused: walking every board of a source by
+ * default is 432 boards on oracle, and a dispatch that forgot one flag would start a multi-hour run that looks like a
+ * sample. One of --only or --boards is required, and every id in --boards has to name a real board of the source.
+ */
+const BOARDS = (valueOf('boards') || '')
+  .split(',')
+  .map((b) => b.trim())
+  .filter(Boolean);
+/**
  * Which source to walk. Oracle by default because that is the board this pass was measured on and the only one it
  * has ever run against; another source is allowed so the same exact-match counting can be pointed at a board whose
  * earlier sample is in doubt, which is the only way to tell "the source has nothing" from "the sample was wrong".
@@ -113,7 +122,19 @@ async function main() {
   }
   adapter.maxDetailFetchesPerBoard = Number(valueOf('per-board') || 400);
 
-  const all = boards().filter((b) => !ONLY || boardPrefix(b) === ONLY);
+  const known = boards();
+  const knownPrefixes = new Set(known.map((b) => boardPrefix(b)));
+  if (!ONLY && BOARDS.length === 0) {
+    console.error('Refusing to run without a scope: pass --only=<board> or --boards=<a,b,c>. Walking every board of a source is not a sample.');
+    process.exit(2);
+  }
+  const unknown = BOARDS.filter((b) => !knownPrefixes.has(b));
+  if (unknown.length > 0) {
+    console.error(`Unknown board id(s) for ${SOURCE}: ${unknown.join(', ')}. Nothing was walked.`);
+    process.exit(2);
+  }
+  const wanted = new Set([...(ONLY ? [ONLY] : []), ...BOARDS]);
+  const all = known.filter((b) => wanted.has(boardPrefix(b)));
   let visited = 0;
   for (const source of all) {
     if (BOARD_CAP && visited >= BOARD_CAP) break;
@@ -172,6 +193,11 @@ async function main() {
       knownForAdapter.set(r.source_job_id, { description: text || null, salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null });
     }
     stats.offered += thin.length;
+    const boardFilled: number[] = [];
+    const boardHashes = new Set<string>();
+    let boardAttempted = 0;
+    let boardBeyond = 0;
+    let boardUnchanged = 0;
     console.log(`\n=== ${source.target}: ${rows.length} stored rows, ${thin.length} in the 1-${THIN_MAX} class`);
 
     let jobs;
@@ -192,6 +218,8 @@ async function main() {
     const attempted = reach.attempted.length;
     stats.attempted += attempted;
     stats.beyond_cap += reach.beyondCap.length;
+    boardAttempted = attempted;
+    boardBeyond = reach.beyondCap.length;
     console.log(
       `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${reach.beyondCap.length} not returned ` +
         `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
@@ -208,6 +236,7 @@ async function main() {
       // row that already holds 60 characters, and a row with no text at all (the drain's) are all refused there.
       if (!shouldReplace(row.stored, body)) {
         stats.unchanged++;
+        boardUnchanged++;
         continue;
       }
       if (!isDryRun) {
@@ -228,6 +257,8 @@ async function main() {
         }
       }
       stats.filled++;
+      boardFilled.push(body.length);
+      boardHashes.add(sha(body));
       replacements.push({ board: source.target, id: row.source_job_id, oldLength: textLength(row.stored), oldHash: sha(row.stored), newLength: body.length });
       // The length says how much was written; the hash says whether two fills are the same text. A board that fills
       // 338 rows at 4,000 characters each is not the same finding as 338 copies of one templated block, and only a
@@ -247,10 +278,17 @@ async function main() {
         process.exit(7);
       }
     }
-    console.log(`--- ${source.target}: ${thin.length} offered, ${attempted} attempted, ${stats.filled} filled so far`);
+    // Per board, not just in total: a total over a stratified sample is an average with no meaning when one board
+    // fills 338 of 338 and another fills 1 of 312.
+    const rate = boardAttempted > 0 ? ((boardFilled.length / boardAttempted) * 100).toFixed(1) : '0.0';
+    console.log(
+      `--- ${boardPrefix(source)}: class ${thin.length}, attempted ${boardAttempted}, beyond_cap ${boardBeyond}, ` +
+        `filled ${boardFilled.length}, unchanged ${boardUnchanged}, hash_distinct ${boardHashes.size}/${boardFilled.length}, ` +
+        `fill_rate ${rate}%`
+    );
   }
 
-  emitSummary(null);
+  emitSummary(`\nCOMPLETE: every board in scope was walked (${stats.boards} board(s)).`);
 }
 
 main().catch((err) => {

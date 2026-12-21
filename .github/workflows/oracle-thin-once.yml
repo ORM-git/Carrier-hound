@@ -22,10 +22,15 @@ on:
         type: string
         default: 'oracle'
       board:
-        description: 'Board prefix to walk, e.g. ecwr-cx_1. Empty = every board of that source.'
+        description: 'Single board prefix to walk, e.g. ecwr-cx_1. Leave empty and use boards= for a list.'
         required: false
         type: string
         default: 'ecwr-cx_1'
+      boards:
+        description: 'Comma-separated board list, for a stratified sample. Overrides board= when set.'
+        required: false
+        type: string
+        default: ''
       minutes:
         description: 'Wall-clock budget for the pass'
         required: false
@@ -63,10 +68,14 @@ jobs:
           set -euo pipefail
           # --dry is not an input and not a default: it is the only thing this workflow can pass.
           ARGS="--dry --source=${{ github.event.inputs.source }} --minutes=${{ github.event.inputs.minutes }} --per-board=${{ github.event.inputs.per_board }}"
-          if [ -n "${{ github.event.inputs.board }}" ]; then
+          # One of these is required: the pass refuses to run with no scope, because walking every board of a source
+          # is 432 boards on oracle and a forgotten flag would start a multi-hour run that looks like a sample.
+          if [ -n "${{ github.event.inputs.boards }}" ]; then
+            ARGS="$ARGS --boards=${{ github.event.inputs.boards }}"
+          elif [ -n "${{ github.event.inputs.board }}" ]; then
             ARGS="$ARGS --only=${{ github.event.inputs.board }}"
           fi
-          echo "dry run, source=${{ github.event.inputs.source }} board=${{ github.event.inputs.board }}, args=${ARGS}"
+          echo "dry run, source=${{ github.event.inputs.source }} board=${{ github.event.inputs.board }} boards=${{ github.event.inputs.boards }}, args=${ARGS}"
           # The summary line is the last stdout line and must reach the job summary even when the pass stops itself
           # (exit 6 on a signal, 7 on a collapsed fill rate). Same shape as the description backfill: capture the
           # code, copy the line, then leave with the code.

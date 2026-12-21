@@ -39,6 +39,6 @@
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
     ".github/workflows/workflow-failure-alert.yml": "837db9c3cc14f59e7ccda803c5e10d314d7cb9b9633e88b0f4422490e706ffa0",
     ".github/workflows/dead-link-dry-run.yml": "c4f8f95214ae7f3499fd76dd40d4d029cafbd2c8f0b8d2c6c2ea77a1316c0dc1",
-    ".github/workflows/oracle-thin-once.yml": "47a37e041737ed05a1b9e3f16b813b61e27b63d8615144fb7d6a29398b135236"
+    ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96"
   }
 }
