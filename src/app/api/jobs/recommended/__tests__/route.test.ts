@@ -1937,6 +1937,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.degraded).toBe("pool-timeout-empty");
+        // The read ran, and kept the category. Without this the cell passes whether or not the last resort was reached,
+        // and a cell that passes either way is not evidence: the mark is the proof it ran, the empty page is the proof
+        // it kept the heading rather than filling it from another category.
+        expect(res.headers.get("Server-Timing") || "").toMatch(/lastresort;dur=\d+/);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;

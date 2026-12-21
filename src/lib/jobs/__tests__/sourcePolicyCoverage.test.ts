@@ -13,7 +13,9 @@ const SITES: Record<string, number> = {
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
   "src/app/api/jobs/top10/route.ts": 2,
-  "src/app/api/jobs/recommended/route.ts": 6,
+  // 7, not 6: the country-and-category last resort (readCountryBoundedNewest, #3131) is a seventh read and it carries
+  // VISIBLE_SOURCE_FILTER like the rest. The guard follows the read; no filter was lost.
+  "src/app/api/jobs/recommended/route.ts": 7,
   "src/lib/jobs/deadlineFallback.ts": 1,
   "src/app/api/jobs/suggest/route.ts": 1,
   // 0 since 21 Dec: the corpus count moved into src/lib/jobs/activeJobsCount.ts, listed below. The route no longer
