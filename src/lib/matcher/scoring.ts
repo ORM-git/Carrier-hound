@@ -791,7 +791,7 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * scoring. Only the number changes: the breakdown a Free read returns keeps its hidden tiles, and no skills list is
  * shown. The number a row gets changes for a Free viewer, so a cached row scored under 11 cannot be reused under 12.
  */
-export const MATCH_SCORE_VERSION = 13;
+export const MATCH_SCORE_VERSION = 14;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
