@@ -13,7 +13,6 @@ vi.mock("@/components/CookieNotice", () => ({ COOKIE_CONSENT_EVENT: "cm_cookie_c
 
 import {
   clearPendingOnboardingStart,
-  flushPendingOnboardingStart,
   markOnboardingStartPending,
   watchOnboardingStartConsent,
 } from "@/lib/analytics/onboardingStartFlush";
@@ -22,13 +21,22 @@ const CONSENT_EVENT = "cm_cookie_consent_updated";
 const answer = () => window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: { height: 0, visible: false } }));
 const visibility = () => window.dispatchEvent(new CustomEvent(CONSENT_EVENT, { detail: { height: 120, visible: true } }));
 
+// The listener is registered for every cell, as the page registers it on mount. Without it the two "nothing before
+// consent" cells passed because no listener existed at all, and the two send cells could never see a flush.
+let stopWatching: (() => void) | null = null;
+
 beforeEach(() => {
   ph.phCapture.mockReset();
   fn.trackFunnelEvent.mockReset();
   fn.hasAnalyticsConsent.mockReturnValue(false);
   clearPendingOnboardingStart();
+  stopWatching = watchOnboardingStartConsent();
 });
-afterEach(() => clearPendingOnboardingStart());
+afterEach(() => {
+  stopWatching?.();
+  stopWatching = null;
+  clearPendingOnboardingStart();
+});
 
 describe("the held onboarding arrival", () => {
   it("sends nothing at all before the banner is answered", () => {
@@ -87,9 +95,9 @@ describe("the held onboarding arrival", () => {
   });
 
   it("drops the held arrival when the page unmounts", () => {
-    const stop = watchOnboardingStartConsent();
     markOnboardingStartPending("/onboarding");
-    stop();
+    stopWatching?.();
+    stopWatching = null;
     fn.hasAnalyticsConsent.mockReturnValue(true);
     answer();
     expect(ph.phCapture).not.toHaveBeenCalled();
