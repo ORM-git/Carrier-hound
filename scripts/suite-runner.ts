@@ -21,12 +21,24 @@ if (fs.existsSync(envLocalPath)) {
   dotenv.config({ path: envLocalPath });
 }
 
+/**
+ * An environment a suite needs in order to run at all.
+ *
+ * `export` means it reads the static export in `out/`, which only the last shard builds. Declared here rather than
+ * inferred from the suite's position in the deal: see `selectShard`.
+ */
+export type SuiteNeed = "export";
+
+export const SUITE_NEEDS: readonly SuiteNeed[] = ["export"];
+
 export interface SuiteSpec {
   name: string;
   command: string;
   classification?: "offline" | "db-read" | "db-write" | "db-anon-write-attempt";
   requiresSupabase?: boolean; // Maintained for backward compatibility
   timeout?: number;
+  /** Environments this suite cannot run without. `["export"]` pins it to the shard that builds `out/`. */
+  needs?: readonly SuiteNeed[];
 }
 
 // In-source documented test-project allowlist. Strictly EMPTY by default.
@@ -103,7 +115,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-auth-presentation.ts", command: "npx tsx scripts/test-auth-presentation.ts", classification: "offline" },
   { name: "scripts/test-tracker-resume-rebuild.ts", command: "npx tsx scripts/test-tracker-resume-rebuild.ts", classification: "offline" },
   { name: "scripts/test-tracker-isolation.ts", command: "npx tsx scripts/test-tracker-isolation.ts", classification: "offline" },
-  { name: "scripts/test-url-state-assertions.ts", command: "npx tsx scripts/test-url-state-assertions.ts", classification: "offline" },
+  { name: "scripts/test-url-state-assertions.ts", command: "npx tsx scripts/test-url-state-assertions.ts", classification: "offline", needs: ["export"] },
   { name: "scripts/test-production-fixes.ts", command: "npx tsx scripts/test-production-fixes.ts", classification: "offline" },
   { name: "scripts/test-structured-data-validation.ts", command: "npx tsx scripts/test-structured-data-validation.ts", classification: "offline" },
   { name: "scripts/test-openapi-spec.ts", command: "npx tsx scripts/test-openapi-spec.ts", classification: "offline" },
@@ -218,6 +230,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
   { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
   { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-suite-runner-shard-needs.ts", command: "npx tsx scripts/test-suite-runner-shard-needs.ts", classification: "offline" },
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
   { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
   { name: "scripts/test-polite-fetch-host-interval.ts", command: "npx tsx scripts/test-polite-fetch-host-interval.ts", classification: "offline" },
@@ -341,7 +354,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-footer-copyright.ts", command: "npx tsx scripts/test-footer-copyright.ts", classification: "offline" },
   { name: "scripts/test-reconciliation.ts", command: "npx tsx scripts/test-reconciliation.ts", classification: "offline" },
   { name: "scripts/test-request-size-limits.ts", command: "npx tsx scripts/test-request-size-limits.ts", classification: "offline" },
-  { name: "scripts/test-zoom-reflow.ts", command: "npx tsx scripts/test-zoom-reflow.ts", classification: "offline" },
+  { name: "scripts/test-zoom-reflow.ts", command: "npx tsx scripts/test-zoom-reflow.ts", classification: "offline", needs: ["export"] },
   { name: "scripts/test-pbt-parsers.ts", command: "npx tsx scripts/test-pbt-parsers.ts", classification: "offline" },
   { name: "scripts/test-hover-touch-guards.ts", command: "npx tsx scripts/test-hover-touch-guards.ts", classification: "offline" },
   { name: "scripts/test-source-health-cron.ts", command: "npx tsx scripts/test-source-health-cron.ts", classification: "offline" },
@@ -484,6 +497,11 @@ export const WEIGHTS_STALE_AFTER_DAYS = 90;
  * and the 20 Dec gate change did exactly that: `test-zoom-reflow.ts` and `test-url-state-assertions.ts` moved into a
  * shard with no build and hard-failed on a missing `out/`, which reads as "the branch broke two suites" when nothing
  * in the branch touched them. Pinned here so membership stops depending on how many suites exist.
+ *
+ * The pin is a declared property as well: every suite in this set carries `needs: ["export"]` on its SUITES entry, and
+ * `selectShard` places a suite by that declaration. The set stays as the list of who needs it today, so a suite that is
+ * in the set but has not been given the field still lands in the export shard - and
+ * `scripts/test-suite-runner-shard-needs.ts` fails until the declaration is added.
  */
 export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   "scripts/test-zoom-reflow.ts",
@@ -509,7 +527,11 @@ export function suiteWeightSeconds(name: string): number {
  *
  * Which suites run is unchanged - this decides which job runs each one, and every registered suite still runs once.
  */
-export function selectShard<T extends { name: string }>(suites: T[], shard: ShardSpec | null): T[] {
+export function needsExport(suite: { name: string; needs?: readonly string[] }): boolean {
+  return (suite.needs ?? []).includes("export") || EXPORT_READING_SUITES.has(suite.name);
+}
+
+export function selectShard<T extends { name: string; needs?: readonly string[] }>(suites: T[], shard: ShardSpec | null): T[] {
   if (!shard) return suites;
   const ordered = [...suites].sort((a, b) => {
     const weight = suiteWeightSeconds(b.name) - suiteWeightSeconds(a.name);
@@ -520,16 +542,16 @@ export function selectShard<T extends { name: string }>(suites: T[], shard: Shar
   const buckets: T[][] = Array.from({ length: shard.total }, () => []);
   const load = new Array<number>(shard.total).fill(0);
 
-  // The export readers go to the last shard first, whatever the arithmetic would have done with them.
+  // The suites that declare the export need go to the last shard first, whatever the arithmetic would have done.
   const lastShard = shard.total - 1;
   for (const suite of ordered) {
-    if (!EXPORT_READING_SUITES.has(suite.name)) continue;
+    if (!needsExport(suite)) continue;
     buckets[lastShard].push(suite);
     load[lastShard] += suiteWeightSeconds(suite.name);
   }
 
   for (const suite of ordered) {
-    if (EXPORT_READING_SUITES.has(suite.name)) continue;
+    if (needsExport(suite)) continue;
     let target = 0;
     for (let index = 1; index < shard.total; index++) {
       if (load[index] < load[target]) target = index;
