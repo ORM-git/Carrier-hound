@@ -278,11 +278,20 @@ export function visitOrderEnabled(value: string | undefined | null): boolean {
 }
 
 /**
- * How many recent runs the visit-order pass reads. A fire visits one shard, so 36 runs is three visits per shard: enough
- * to date every source that has been visited in this cycle, at 655 KB for the whole read (measured 13 Dec 2026) - one
- * query per shard, not one per source.
+ * How many recent runs the visit-order pass reads (120, 22 Dec; was 36).
+ *
+ * The old window was three visits per shard, which is enough only if every source is served inside one cycle. It is not:
+ * a fire visits one shard of twelve, so a full cycle is about twelve fires (~24 h) and the never-visited queue takes
+ * several cycles to serve. At 36 runs the window covered about 72 hours, so a source visited three days ago read as
+ * never-visited again. Measured on shard 11 on 21 Dec: of 561 never-visited sources, 401 (71%) had been visited before
+ * the window and fallen out of it, and only 160 had never appeared in any run - so most of the "backlog" was the window
+ * manufacturing it. At 120 runs the window is about ten days, longer than any source's realistic service time, and the
+ * read grows from a measured 655 KB to roughly 2 MB per visit - one query per shard either way, not one per source.
+ *
+ * The durable fix is to record last-visited per shard instead of reconstructing it from run history; that is a schema
+ * change and a decision for the owner, not something this constant can settle.
  */
-export const VISIT_HISTORY_RUNS = 36;
+export const VISIT_HISTORY_RUNS = 120;
 
 /**
  * The most recent attempt time per source id, read from the runs' own per_source_counts.
@@ -348,31 +357,88 @@ export function estimateVisitCostSeconds(source: { type: string }): number {
 }
 
 /**
+ * How many visits a never-visited source may be deferred before it is promoted whatever the budget says (22 Dec).
+ *
+ * "Deferred to a later rotation" was true only while the deferred set stayed smaller than the budget. Measured on shard
+ * 11 across four visits: promoted 167, 125, 104, 104 against deferred 1,045, 438, 605, 907, so the set in front of a
+ * source is far larger than the window that serves it and the rotation never reaches the back. Two deferrals is one
+ * full cycle of waiting; on the third visit the source goes first regardless, which is a bound a growing queue cannot
+ * defeat. It is deliberately not capped: the point is that the backlog drains, and it drains once.
+ */
+export const DEFERRALS_BEFORE_UNCONDITIONAL = 2;
+
+/**
+ * How many deferred ids one visit records. The queue is the next visit's carry-over, so it has to be written down; the
+ * bound keeps a pathological visit from doubling the size of its own row. Ids past the bound simply lose their wait
+ * count and re-enter the queue at zero, which costs them a rotation and nothing else.
+ */
+export const DEFERRED_QUEUE_LIMIT = 1_500;
+
+/**
  * Split the never-visited sources of a slice into the ones this visit promotes and the ones it defers.
  *
- * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Deferred
- * sources are not dropped and do not lose their place in the queue: they are visited in a later rotation, and the count
- * is recorded so the number of rotations is visible rather than guessed.
+ * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Order is
+ * oldest-deferred first, config order breaking ties: a source that has waited two visits goes ahead of one that was
+ * deferred last visit, which goes ahead of one that has never been deferred. A source deferred twice is promoted on the
+ * third visit whatever the budget says (see DEFERRALS_BEFORE_UNCONDITIONAL) - without that, a deferred set larger than
+ * the budget keeps the same sources at the front forever, which is the lottery this replaces, one level up.
+ *
+ * `carryOver` is the previous visit's queue for this shard: id -> how many visits it has been deferred.
  */
 export function promoteNeverVisited<T extends { id: string; type: string }>(
   slice: readonly T[],
   lastVisited: ReadonlyMap<string, string>,
-  budgetSeconds: number = NEVER_VISITED_BUDGET_SECONDS
-): { promoted: T[]; deferred: T[]; seconds: number } {
+  budgetSeconds: number = NEVER_VISITED_BUDGET_SECONDS,
+  carryOver: ReadonlyMap<string, number> = new Map()
+): { promoted: T[]; deferred: T[]; seconds: number; queue: Array<{ id: string; deferred: number }> } {
   const promoted: T[] = [];
   const deferred: T[] = [];
+  const queue: Array<{ id: string; deferred: number }> = [];
+  const ordered = slice
+    .map((source, index) => ({ source, index }))
+    .filter(({ source }) => !lastVisited.has(source.id))
+    .map((entry) => ({ ...entry, waited: carryOver.get(entry.source.id) ?? 0 }))
+    .sort((a, b) => (b.waited - a.waited) || (a.index - b.index));
   let seconds = 0;
-  for (const source of slice) {
-    if (lastVisited.has(source.id)) continue;
+  for (const { source, waited } of ordered) {
     const cost = estimateVisitCostSeconds(source);
-    if (promoted.length > 0 && seconds + cost > budgetSeconds) {
+    const unconditional = waited >= DEFERRALS_BEFORE_UNCONDITIONAL;
+    if (!unconditional && promoted.length > 0 && seconds + cost > budgetSeconds) {
       deferred.push(source);
+      if (queue.length < DEFERRED_QUEUE_LIMIT) queue.push({ id: source.id, deferred: waited + 1 });
       continue;
     }
     seconds += cost;
     promoted.push(source);
   }
-  return { promoted, deferred, seconds };
+  return { promoted, deferred, seconds, queue };
+}
+
+/**
+ * The previous visit's deferral queue for one shard, read from the run rows this code already writes.
+ *
+ * A source's wait is measured in visits to its own shard, not in wall clock: the shard rotation is what decides when it
+ * could have been served, so a count carried across the shard's own visits is the number that means something.
+ */
+export function deferredQueueFrom(rows: readonly any[], shardId: number | null): Map<string, number> {
+  const waits = new Map<string, number>();
+  if (shardId === null || !Number.isFinite(shardId)) return waits;
+  const forShard = rows
+    .map((row) => ({
+      row,
+      progress: row?.per_source_counts?.coverage?.shard_progress ?? null,
+      shard: row?.per_source_counts?.coverage?.shard_id,
+    }))
+    .filter(({ progress, shard }) => progress && Number(shard) === shardId)
+    .sort((a, b) => String(b.row?.finished_at ?? '').localeCompare(String(a.row?.finished_at ?? '')));
+  const queue = forShard[0]?.progress?.deferred_queue;
+  if (!Array.isArray(queue)) return waits;
+  for (const entry of queue) {
+    const id = entry?.id;
+    const waited = Number(entry?.deferred);
+    if (typeof id === 'string' && id.length > 0 && Number.isFinite(waited)) waits.set(id, waited);
+  }
+  return waits;
 }
 
 /**
@@ -2540,6 +2606,12 @@ export interface ShardProgress {
   /** Never-visited sources this visit promoted to the front, and the ones it deferred to a later rotation. */
   unvisited_promoted?: number;
   unvisited_deferred?: number;
+  /**
+   * The never-visited ids this visit deferred, with how many visits each has now waited (22 Dec). This is the next
+   * visit's carry-over: without it, "deferred to a later rotation" is a promise nothing keeps, because the order is
+   * recomputed from config position every visit and a source behind a larger deferred set is never reached.
+   */
+  deferred_queue?: Array<{ id: string; deferred: number }>;
 }
 
 /** The cursor a previous visit left for this shard, read back from ingest_runs. */
@@ -3240,24 +3312,32 @@ async function main() {
   let orderedByVisitAge = false;
   let unvisitedPromoted = 0;
   let unvisitedDeferred = 0;
+  let deferredQueue: Array<{ id: string; deferred: number }> = [];
   let resumeAt = 0;
   if (VISIT_ORDER_ON && runHistory.length > 0) {
     // Never attempted first, then longest wait. The cursor is not used here: it resumes at a position in an order that
     // no longer exists, and the ordering itself is what carries a cut run's leftovers into the next visit.
     const lastVisited = buildVisitIndex(runHistory);
-    const promotion = promoteNeverVisited(sources, lastVisited);
+    // What the previous visit to this shard deferred, so a source's wait is a number carried across visits rather than
+    // a fresh draw from config order every time (22 Dec).
+    const carryOver = deferredQueueFrom(runHistory, SHARD_INDEX);
+    const promotion = promoteNeverVisited(sources, lastVisited, NEVER_VISITED_BUDGET_SECONDS, carryOver);
     const visited = sources.filter((s) => lastVisited.has(s.id));
     sources = [...promotion.promoted, ...orderSliceByVisitAge(visited, lastVisited), ...promotion.deferred];
     orderedByVisitAge = true;
     unvisitedPromoted = promotion.promoted.length;
     unvisitedDeferred = promotion.deferred.length;
+    deferredQueue = promotion.queue;
     const oldest =
       visited.length > 0
         ? visited.map((s) => lastVisited.get(s.id) as string).reduce((a, b) => (a < b ? a : b))
         : null;
     const neverAttempted = promotion.promoted.length + promotion.deferred.length;
+    // How much of this visit's promotion was forced by the deferral bound rather than by the budget: the number that
+    // says whether the backlog is draining or the queue is just being walked.
+    const forced = promotion.promoted.filter((s) => (carryOver.get(s.id) ?? 0) >= DEFERRALS_BEFORE_UNCONDITIONAL).length;
     console.log(
-      `[Visit Order] ON: ${neverAttempted} of ${sliceIds.length} sources in shard ${SHARD_INDEX} have not been attempted in the last ${runHistory.length} runs. ${promotion.promoted.length} go first for an estimated ${promotion.seconds} s of detail and list work (${NEVER_VISITED_BUDGET_SECONDS} s budget), ${promotion.deferred.length} defer to a later rotation; then the rest longest-wait-first (oldest attempt in this slice: ${oldest ?? 'none'}).`
+      `[Visit Order] ON: ${neverAttempted} of ${sliceIds.length} sources in shard ${SHARD_INDEX} have not been attempted in the last ${runHistory.length} runs (${carryOver.size} carried over from the last visit; ${forced} of the promotions below are past their second deferral and went regardless of the budget). ${promotion.promoted.length} go first for an estimated ${promotion.seconds} s of detail and list work (${NEVER_VISITED_BUDGET_SECONDS} s budget), ${promotion.deferred.length} defer to a later rotation; then the rest longest-wait-first (oldest attempt in this slice: ${oldest ?? 'none'}).`
     );
     if (promotion.deferred.length > 0) {
       const rotations = Math.ceil(neverAttempted / Math.max(1, promotion.promoted.length));
@@ -3507,6 +3587,11 @@ async function main() {
         // Still red/quarantined and visible: state is re-emitted into this run's record, nothing is hidden or deleted.
         boardRecordsOut[source.id] = carryForward(boardHistory[source.id], new Date().toISOString());
         console.warn(`   🔴 [Self-Heal] ${source.name} is QUARANTINED (${boardHistory[source.id].consecutiveFailures} consecutive failed runs); skipped, next re-probe ${decision.nextProbeAt}.`);
+        // Recorded as a visit, with no rows (22 Dec). This returned after the source was counted as attempted and
+        // before the stats were recorded, so no key reached per_source_counts, the visit index never saw the board,
+        // and it stayed never-visited forever - taking a promotion slot and up to 36 s of the never-visited budget on
+        // every visit to its shard. Quarantine is a deliberate skip; a deliberate skip should leave the queue.
+        summary.sources.push(stats);
         return;
       }
       boardProbe = decision.probe;
@@ -4189,6 +4274,7 @@ async function main() {
     order: orderedByVisitAge ? 'visit_age' : 'config',
     unvisited_promoted: unvisitedPromoted,
     unvisited_deferred: unvisitedDeferred,
+    ...(deferredQueue.length > 0 ? { deferred_queue: deferredQueue } : {}),
     last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
     sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
