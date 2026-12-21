@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { scoreJobRecommendation } from "../../jobs/recommendations";
 import { describe, expect, it, vi } from "vitest";
 import corpus from "../__fixtures__/golden-score-corpus.json";
 import { compare, distribution, DRIFT_SAMPLE_SIZE, DRIFT_TOLERANCES, GOLDEN_BASELINE_PATH, goldenBaseline, LIVE_BASELINE_PATH, profileDistributions, readLiveBaseline } from "../../../../scripts/score-distribution-check";
@@ -68,6 +69,16 @@ describe("row 75: final tolerances and committed baselines (owner decision for #
   });
   it("the committed golden baseline equals the current scorer's output (drift here = scorer change)", () => {
     expect(JSON.parse(readFileSync(GOLDEN_BASELINE_PATH, "utf8"))).toEqual(JSON.parse(JSON.stringify(goldenBaseline())));
+  });
+  it("the distributions are scored through goldenAnswers, not the raw profile answers", () => {
+    // The raw-answers door scores every pair 0 (the corpus profiles carry their resume as a CandidateProfile, and the
+    // scorer reads a resumeProfile). Scored that way the committed baseline was four all-zero distributions and this
+    // gate compared zeros with zeros, so a change to what the scorer reads could not move it. Guard the door, not just
+    // the file: a revert to p.answers puts the first mean back at 0.
+    const d = profileDistributions({ captured_at: "2026-12-21T00:00:00Z", jobs: corpus.jobs });
+    expect(d["fe-senior-remote"].mean).toBeGreaterThan(20);
+    const raw = corpus.profiles.map((p) => distribution(corpus.jobs.map((j) => scoreJobRecommendation(j, p.answers as any, Date.parse("2026-12-21T00:00:00Z")).score)));
+    expect(raw.every((x) => x.mean === 0)).toBe(true);
   });
   it("baselines hold distributions only: no job ids, titles, descriptions or profile answers", () => {
     const text = readFileSync(GOLDEN_BASELINE_PATH, "utf8");
