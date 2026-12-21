@@ -1,6 +1,14 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { extractRunCoverage } from '../src/lib/observability/sourceHealth';
 import { isEmployerAtsSourceType } from '../src/lib/jobs/atsSourceTypes';
+import {
+  buildReadAcceptance,
+  toBoardRead,
+  unseenExpiryAllowed,
+  type BoardRead,
+  type ReadAcceptanceIndex,
+  type ReadVerdict,
+} from '../src/lib/ingestion/readAcceptance';
 
 export interface UnseenCleanupSafetyCheckParams {
   isScheduled: boolean;
@@ -364,7 +372,7 @@ export interface ExpiryDecision {
 }
 
 export function decideExpiry(
-  job: { id?: string; source?: string; source_type?: string; expires_at?: string | null; last_seen_at?: string | null; posted_at?: string | null },
+  job: { id?: string; source?: string; source_id?: string | null; source_type?: string; expires_at?: string | null; last_seen_at?: string | null; posted_at?: string | null },
   ctx: {
     nowIso: string;
     unseenCutoff: string;
@@ -374,6 +382,11 @@ export function decideExpiry(
     unseenExpiryDays: number;
     maxPostedDays: number;
     isUsablePostedAt: (postedAt: string, floor: string) => boolean;
+    /**
+     * Whether this row's board was read completely. Absent means "treat the read as complete", which is the
+     * behaviour every caller had before the guard existed; a caller that can look at fetch evidence must supply it.
+     */
+    readAcceptance?: ReadAcceptanceIndex;
   }
 ): ExpiryDecision {
   const keep = { expire: false, reason: "", preserved: false };
@@ -394,9 +407,20 @@ export function decideExpiry(
       return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
     }
   }
-  // 2. Unseen for unseenExpiryDays (vanished from source / board)
+  // 2. Unseen for unseenExpiryDays (vanished from source / board).
+  //    Absence from a read is evidence of a dropped job only when the read was complete. A read that timed out, lost
+  //    a page, was capped, or did not run at all proves nothing about the board, and the per-source time budget makes
+  //    those reads routine, so the verdict gates the rule here rather than annotating the log afterwards. A shielded
+  //    row is NOT expired on the unseen rule, and it falls through to the age rules below, which judge its dates
+  //    instead of its absence - so an unreadable board still drains at the posted_at maximum rather than living
+  //    forever.
+  let shieldedByRead: string | null = null;
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
-    return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
+    const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'complete';
+    if (unseenExpiryAllowed(verdict)) {
+      return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
+    }
+    shieldedByRead = `source read not accepted (${verdict}): a timed-out or partial read is not a miss (last seen ${job.last_seen_at})`;
   }
   // 3. posted_at older than maxPostedDays, and inside the usable window
   if (job.posted_at && job.posted_at < ctx.postedCutoff && ctx.isUsablePostedAt(job.posted_at, ctx.usablePostedFloor)) {
@@ -413,6 +437,9 @@ export function decideExpiry(
       reason: `Active open board job (expires_at ${job.expires_at} passed, but last seen ${job.last_seen_at} >= cutoff; employer still listing role)`,
       preserved: true,
     };
+  }
+  if (shieldedByRead) {
+    return { expire: false, reason: shieldedByRead, preserved: true };
   }
   return keep;
 }
@@ -441,6 +468,56 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
  */
 export function cleanupExitCode(result: Pick<CleanupResult, "failures">): number {
   return result.failures.length > 0 ? 1 : 0;
+}
+
+/**
+ * The fetch-evidence rows for the boards in one expiry pass.
+ *
+ * Returns null when the evidence cannot be read at all, so the caller can tell "no board was read" from "I could not
+ * find out": the first shields every row, the second must not silently become that. Rows are selected for the whole
+ * family rather than for the candidate boards, because the evidence table keys a board as (source, board) and the job
+ * row only carries the two joined into `source_id`.
+ */
+export async function loadBoardReads(
+  supabase: SupabaseClient,
+  jobs: readonly { source_id?: string | null }[],
+  unseenCutoff: string
+): Promise<BoardRead[] | null> {
+  const families = Array.from(
+    new Set(
+      jobs
+        .map((job) => String(job.source_id ?? '').split(/[:\-]/)[0].trim().toLowerCase())
+        .filter((family) => family.length > 0)
+    )
+  );
+  if (families.length === 0) return [];
+  // Paged newest-first. The table holds one row per FETCH, so a week of one busy family is tens of thousands of rows
+  // and a one-shot select would silently stop at the server's page cap and read every board past it as unread.
+  // Newest-first also means that if the cap is reached, the reads kept are the ones that decide a verdict today.
+  const reads: BoardRead[] = [];
+  const PAGE = 1000;
+  const MAX_ROWS = 50000;
+  for (let from = 0; from < MAX_ROWS; from += PAGE) {
+    const { data, error } = await supabase
+      .from('job_fetch_evidence')
+      .select('source, board, complete, completeness_reason, finished_at')
+      .gte('finished_at', unseenCutoff)
+      .in('source', families)
+      .order('finished_at', { ascending: false })
+      .range(from, from + PAGE - 1);
+    if (error) {
+      console.warn(`   ⚠️ [Cleanup] Fetch evidence read failed: ${error.message}`);
+      return null;
+    }
+    const page = (data ?? []) as Record<string, unknown>[];
+    for (const row of page) {
+      const read = toBoardRead(row);
+      if (read) reads.push(read);
+    }
+    if (page.length < PAGE) return reads;
+  }
+  console.warn(`   ⚠️ [Cleanup] Fetch evidence read stopped at ${MAX_ROWS.toLocaleString()} rows; boards beyond it read as unread and are shielded.`);
+  return reads;
 }
 
 export async function runJobCleanup(
@@ -498,7 +575,7 @@ export async function runJobCleanup(
     expiryCandidateQuery(
       supabase,
       window,
-      'id, title, company, source, source_type, last_seen_at, posted_at, expires_at'
+      'id, title, company, source, source_id, source_type, last_seen_at, posted_at, expires_at'
     )
       .order('posted_at', { ascending: true, nullsFirst: false })
       .order('id', { ascending: true });
@@ -542,7 +619,7 @@ export async function runJobCleanup(
     } else {
       const fallbackRes = await supabase
         .from('jobs')
-        .select('id, title, company, source, source_type, last_seen_at')
+        .select('id, title, company, source, source_id, source_type, last_seen_at')
         .eq('status', 'active')
         .lt('last_seen_at', unseenCutoff)
         .limit(1000);
@@ -556,6 +633,26 @@ export async function runJobCleanup(
 
   const jobsToExpire: any[] = [];
   const preservedBoardJobs: any[] = [];
+  /** Rows the unseen rule would have expired but could not, because their board's last read was not complete. */
+  const shieldedByReadJobs: any[] = [];
+
+  // Read acceptance: which of these rows' boards were read completely inside the window. Absence from a complete
+  // read is the only thing that authorizes an unseen expiry, so the index is built once per pass from the evidence
+  // the ingest already writes per board fetch. A database without the table, or a failed read, leaves the index
+  // undefined and the pass behaves exactly as it did before the guard existed - loudly, because the alternative is
+  // a cleanup that quietly stops expiring anything and nobody learns why.
+  let readAcceptance: ReadAcceptanceIndex | undefined;
+  if (!skipUnseenCheck && expiredJobs && expiredJobs.length > 0) {
+    const reads = await loadBoardReads(supabase, expiredJobs, unseenCutoff);
+    if (reads === null) {
+      console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: unseen expiries run without the read-acceptance guard this pass.');
+    } else {
+      readAcceptance = buildReadAcceptance(reads);
+      console.log(
+        `   - [Cleanup] Read acceptance: ${reads.length} board read(s) inside the unseen window govern ${expiredJobs.length} candidate row(s)`
+      );
+    }
+  }
   // What ONE run would actually act on, and what a dry run must therefore report (main, 19 Dec). The dry run reads up
   // to drainMaxRows candidates while a real run stops at MAX_EXPIRY_ROWS_PER_RUN, so below the real bound the two
   // agree and above it the dry run reports a number no single run will ever act on - the reader decides on that number.
@@ -572,10 +669,11 @@ export async function runJobCleanup(
     for (const [index, job] of expiredJobs.entries()) {
       // One decision, in one place, exported so the rule can be tested without a database: see decideExpiry.
       const decision = decideExpiry(job, {
-        nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt,
+        nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt, readAcceptance,
       });
       if (decision.preserved) {
-        preservedBoardJobs.push({
+        const bucket = decision.reason.startsWith('source read not accepted') ? shieldedByReadJobs : preservedBoardJobs;
+        bucket.push({
           id: job.id,
           title: job.title,
           company: job.company,
@@ -591,6 +689,22 @@ export async function runJobCleanup(
         // Only the first run's worth: a real run stops reading at this bound, so a row beyond it is not something this
         // run would act on whatever the dry run says about the backlog.
         if (dryRun && index < MAX_EXPIRY_ROWS_PER_RUN) firstPassExpireIds.push(String(job.id));
+      }
+    }
+
+    if (shieldedByReadJobs.length > 0) {
+      const shownShielded = shieldedByReadJobs.slice(0, PRESERVED_LIST_LIMIT);
+      console.log(
+        `\n🛡️ [Cleanup] Kept ${shieldedByReadJobs.length} job(s) the unseen rule could not expire: their board's last ` +
+          `read was not a complete one` +
+          (dryRun ? ` (within this run's first ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} candidate(s))` : '') +
+          ':'
+      );
+      for (const p of shownShielded) {
+        console.log(`   - [SHIELDED] "${p.title}" at ${p.company} (${p.source}) | ${p.reason}`);
+      }
+      if (shieldedByReadJobs.length > shownShielded.length) {
+        console.log(`   ... and ${shieldedByReadJobs.length - shownShielded.length} more shielded row(s), counted but not listed.`);
       }
     }
 
