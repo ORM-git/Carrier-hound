@@ -759,6 +759,12 @@ export interface BlockedBoardsReading {
   /** finished_at of the newest completed row this reading came from. */
   asOf: string | null;
   reason?: string;
+  /**
+   * Set when the newest completed cycle could not answer - a python shard cycle writes rows with no blocked count - and
+   * an older cycle was read instead. Names that cycle, when it finished and how many newer cycles were skipped, so a
+   * count can never be mistaken for a fact about the last fire.
+   */
+  fellBackFrom?: { cycleId: string | null; asOf: string; skippedCycles: number };
 }
 
 /**
@@ -833,26 +839,47 @@ export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): Block
   const stampOf = (run: IngestRunSnapshot) =>
     Date.parse(String(run?.finished_at || run?.started_at || ""));
   const newest = finalized.reduce((a, b) => (stampOf(b) > stampOf(a) ? b : a));
-  const newestCoverage = extractRunCoverage(newest);
-  const cycleId = newestCoverage?.cycle_id ? String(newestCoverage.cycle_id) : null;
 
-  // The cycle is the newest completed row plus its siblings, bounded in time as well as by id.
+  // The cycle is a completed row plus its siblings, bounded in time as well as by id.
   //
   // The time bound is not belt-and-braces: `cycle_id` is reused across fires in this table - observed 21 Dec, eleven
   // runs spread over 21 hours all carried `50583093315-1` - so grouping by id alone would sum a day of fires into one
   // reading and report 137 lost boards for a run that lost 32. A fire's shards start within minutes of each other and
   // fires are at least two hours apart, so 90 minutes separates one fire from the next without ever splitting one.
   const CYCLE_WINDOW_MS = 90 * 60 * 1000;
-  const newestStart = Date.parse(String(newest?.started_at || newest?.finished_at || ''));
-  const cycleRows = finalized.filter((run) => {
-    const runStart = Date.parse(String(run?.started_at || run?.finished_at || ''));
-    if (Number.isFinite(newestStart) && Number.isFinite(runStart) && Math.abs(runStart - newestStart) > CYCLE_WINDOW_MS) {
-      return false;
+  const cycleRowsFor = (anchor: IngestRunSnapshot): IngestRunSnapshot[] => {
+    const anchorCoverage = extractRunCoverage(anchor);
+    const anchorCycleId = anchorCoverage?.cycle_id ? String(anchorCoverage.cycle_id) : null;
+    const anchorStart = Date.parse(String(anchor?.started_at || anchor?.finished_at || ''));
+    return finalized.filter((run) => {
+      const runStart = Date.parse(String(run?.started_at || run?.finished_at || ''));
+      if (Number.isFinite(anchorStart) && Number.isFinite(runStart) && Math.abs(runStart - anchorStart) > CYCLE_WINDOW_MS) {
+        return false;
+      }
+      if (!anchorCycleId) return run === anchor;
+      const cov = extractRunCoverage(run);
+      return cov?.cycle_id ? String(cov.cycle_id) === anchorCycleId : false;
+    });
+  };
+
+  // THE NEWEST CYCLE THAT CAN ANSWER, not simply the newest (21 Dec). A python shard cycle finishes last and writes
+  // rows that carry no blocked count, so taking the newest completed row reported "unknown" while a full run twenty
+  // minutes earlier held the answer - 27 blocked boards, all rippling. A gate that says "I cannot tell" when the
+  // answer exists is worse than one that says nothing, because it looks like it checked.
+  const orderedNewestFirst = [...finalized].sort((a, b) => stampOf(b) - stampOf(a));
+  let anchor: IngestRunSnapshot = newest;
+  let skippedCycles = 0;
+  for (const candidate of orderedNewestFirst) {
+    const rows = cycleRowsFor(candidate);
+    if (rows.some((run) => blockedBoardsOfRun(run))) {
+      anchor = candidate;
+      break;
     }
-    if (!cycleId) return run === newest;
-    const cov = extractRunCoverage(run);
-    return cov?.cycle_id ? String(cov.cycle_id) === cycleId : false;
-  });
+    skippedCycles++;
+  }
+  const chosenCoverage = extractRunCoverage(anchor);
+  const cycleId = chosenCoverage?.cycle_id ? String(chosenCoverage.cycle_id) : null;
+  const cycleRows = cycleRowsFor(anchor);
 
   const boards: BlockedBoard[] = [];
   const seen = new Set<string>();
@@ -875,9 +902,19 @@ export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): Block
     }
   }
 
-  const asOf = new Date(stampOf(newest)).toISOString();
+  const asOf = new Date(stampOf(anchor)).toISOString();
+  // When the newest completed cycle could not answer, the reading names the one it used instead and how old that is,
+  // so "blocked: 27" can never be mistaken for a fact about the last fire.
+  const fellBackFrom =
+    skippedCycles > 0
+      ? {
+          cycleId: extractRunCoverage(newest)?.cycle_id ? String(extractRunCoverage(newest)!.cycle_id) : null,
+          asOf: new Date(stampOf(newest)).toISOString(),
+          skippedCycles,
+        }
+      : undefined;
   if (count > 0) {
-    return { status: "blocked", count, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf };
+    return { status: "blocked", count, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf, ...(fellBackFrom ? { fellBackFrom } : {}) };
   }
   if (rowsWithoutAnswer > 0) {
     return {
@@ -889,9 +926,10 @@ export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): Block
       cycleId,
       asOf,
       reason: `${rowsWithoutAnswer} of ${cycleRows.length} row(s) in the newest completed cycle carry no blocked count`,
+      ...(fellBackFrom ? { fellBackFrom } : {}),
     };
   }
-  return { status: "none", count: 0, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf };
+  return { status: "none", count: 0, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf, ...(fellBackFrom ? { fellBackFrom } : {}) };
 }
 
 // =============================================================================

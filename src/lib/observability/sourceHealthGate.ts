@@ -57,6 +57,16 @@ export interface SourceHealthGateDecision {
   message?: string;
 }
 
+/** Names the cycle actually read when the newest completed one could not answer. Empty when it could. */
+function fallbackNote(b: BlockedBoardsReading): string {
+  const fb = b.fellBackFrom;
+  if (!fb) return "";
+  return (
+    `; the ${fb.skippedCycles} newer completed cycle(s) carry no blocked count (newest: cycle ` +
+    `${fb.cycleId ?? "standalone"}, finished ${fb.asOf}), so this count is that older cycle's, not the last fire's`
+  );
+}
+
 function freshnessParts(freshness: SourceFreshnessResult): string {
   return [
     freshness.staleSources.length
@@ -122,10 +132,13 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   const blockedSummary = (b: BlockedBoardsReading): string => {
     const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
     const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
+    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
+    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
     return (
       `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
       (named.length ? `: ${named.join(", ")}${more}` : "") +
-      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})`
+      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
+      fallbackNote(b)
     );
   };
   const cronSummary = (c: CronRunReading): string =>
@@ -205,7 +218,10 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
       exitCode: 0,
       notice:
         `blocked boards: unknown - ${b.reason ?? "the newest completed cycle carries no blocked count"}` +
-        ` (as of ${b.asOf}); this line is not evidence that every board contributed.`,
+        ` (as of ${b.asOf}); this line is not evidence that every board contributed.` +
+        (b.fellBackFrom
+          ? ` No completed cycle in the window carried a blocked count (${b.fellBackFrom.skippedCycles} skipped, newest finished ${b.fellBackFrom.asOf}).`
+          : ""),
       message:
         expected === 1
           ? "Source health is healthy; the configured source was visited inside the freshness window. Blocked boards are unknown for the newest cycle."
