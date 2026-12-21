@@ -71,6 +71,14 @@ export const COMPANY_STEP_MASKED_DESCRIPTION =
 export const FACTS_STEP_MASKED_DESCRIPTION =
   "The open cards carry location, work model, level, experience and salary. Masked cards keep those blank.";
 
+/**
+ * Live, 21 Dec 2026: step 1 promised a score "against your profile" to a reader who has no profile yet. A demo's open
+ * cards all read "PREVIEW SCORE", and a reader with no scorable resume has no score at all, so the step taught the
+ * reader to distrust the number it was pointing at. This is the truthful version for those readers.
+ */
+export const SCORE_STEP_PREVIEW_DESCRIPTION =
+  "The score on these cards is an example. Once your resume is in, every listing we can rate is scored against your own profile before you open it.";
+
 export interface JobsProductTourProps {
   isActive: boolean;
   onComplete: () => void;
@@ -85,6 +93,8 @@ export interface JobsProductTourProps {
   filtersLocked?: boolean;
   /** True when the feed masks cards for this reader (guest, or a signed-in reader without Pro). */
   cardsMasked?: boolean;
+  /** True when this reader's scores are examples or absent - a demo, or no scorable resume - not a measured match. */
+  scoreIsPreview?: boolean;
   /**
    * What the last step's button says. The demo funnel now ends at sign-up (owner, 18 Dec: "fir sign up khatam hoga to
    * jobs me redirect kardena"), so a guest's last button names the step it actually takes. Every other run keeps
@@ -100,14 +110,17 @@ export interface JobsProductTourProps {
 }
 
 /**
- * The copy a step shows this reader. Two steps describe facts that only an open card carries, so a reader whose feed
- * is masked reads the masked version instead of a promise the screen breaks two lines below it.
+ * The copy a step shows this reader. Three steps describe facts this reader's own screen does not carry - a masked
+ * card's company and facts, and a score that is an example or absent - so each reads a version that is true of it
+ * instead of a promise the screen breaks two lines below it.
  */
 export function stepDescription(
   step: TourStepDefinition,
   filtersLocked: boolean,
-  cardsMasked: boolean
+  cardsMasked: boolean,
+  scoreIsPreview = false
 ): string {
+  if (scoreIsPreview && step.id === "score") return SCORE_STEP_PREVIEW_DESCRIPTION;
   if (filtersLocked && step.id === "filters") return FILTERS_STEP_LOCKED_DESCRIPTION;
   if (cardsMasked && step.id === "company") return COMPANY_STEP_MASKED_DESCRIPTION;
   if (cardsMasked && step.id === "facts") return FACTS_STEP_MASKED_DESCRIPTION;
@@ -128,6 +141,7 @@ export default function JobsProductTour({
   onStepChange,
   filtersLocked = false,
   cardsMasked = false,
+  scoreIsPreview = false,
   completeLabel = "Done",
   completeNote,
 }: JobsProductTourProps) {
@@ -569,7 +583,7 @@ export default function JobsProductTour({
             {activeStep.title}
           </h3>
           <p className="text-xs text-slate-600 leading-relaxed mb-4">
-            {stepDescription(activeStep, filtersLocked, cardsMasked)}
+            {stepDescription(activeStep, filtersLocked, cardsMasked, scoreIsPreview)}
           </p>
           {isLastStep && completeNote ? <div className="mb-4 text-xs leading-relaxed">{completeNote}</div> : null}
         </div>
@@ -616,3 +630,4 @@ export default function JobsProductTour({
     </div>
   );
 }
+
