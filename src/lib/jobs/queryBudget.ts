@@ -13,11 +13,15 @@
  * reads of one live page came back continuation-timeout with ONE row where the same twelve had served 25 before the
  * clamp. The cap fired just under what the query needs.
  *
+ * A typed ceiling then failed the second measurement: 3,500 sat exactly on the line - the SF query needs
+ * 3,430-3,505ms - and 7 of 12 reads answered with nothing. The ceiling is now the tier budget itself, 4,134, which
+ * clears the measured read with 600ms of room and still satisfies the invariant exactly rather than loosely.
+ *
  * The invariant the numbers satisfy, and the subtraction did not:
  *
  *     cap <= tier budget           a read cannot outlive the tier it belongs to
- *     cap + reserve <= budget      the fallback answer is always affordable (3,500 + 2,066 = 5,566 <= 6,200)
- *     cap >= the pool class needs  3,500 >= the 3,400ms measured for a filtered read on this table
+ *     cap + reserve <= budget      the fallback answer is always affordable (4,134 + 2,066 = 6,200, exactly)
+ *     cap >= the pool class needs  4,134 >= the 3,505ms measured for a filtered read on this table
  *
  * The continuation floor needs no term: it is spent from the reserve, which is what is left after the cap is paid.
  */
