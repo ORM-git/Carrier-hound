@@ -293,6 +293,22 @@ export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0
  */
 export const STRIPPED_PART_CREDIT = 0.5;
 
+/**
+ * How many skills a posting must name before its list counts as evidence of fit.
+ *
+ * Why three, not two: one skill is a tag, two is a coincidence, three is the point where "how many of these do I
+ * have" starts to answer something. Below it the list is not a measurement of fit, so the part is unstated and takes
+ * the same half credit every unmeasured part takes - it is not a fraction of a denominator that was never a
+ * measurement. Scaling the denominator instead (hit / max(size, 3)) would still let a one-skill posting earn a third
+ * of the part for one hit, and it explains worse: "we did not measure this" is a sentence a reader can hold.
+ *
+ * Measured 21 Dec 2026, 2,000-row pool, one reader: 71 of the 88 rows that stated a skills list named one or two
+ * skills, and a one-skill posting that names a skill the reader has scored a full 35 of 35. Combined with a
+ * satisfied industry part and unstated experience and seniority, that is raw 77.72 - the value that printed 85 and
+ * "STRONG MATCH" on five unrelated roles.
+ */
+export const SKILLS_EVIDENCE_MIN = 3;
+
 /** Which side of the comparison did not say enough for a part to be measured. "plan" = the entitlement hid the input. */
 export type UnstatedSide = "job" | "resume" | "plan";
 
@@ -413,6 +429,15 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     jobSkills = [];
   }
   if (jobSkills.length > 0) {
+    // Too short a list is not evidence of fit (see SKILLS_EVIDENCE_MIN): a posting that names one skill the reader
+    // happens to have would otherwise score the whole part. Unstated, not scaled - the half credit the mix gives an
+    // unmeasured part is the honest answer, and it is the same answer for every reader on that posting.
+    if (jobSkills.length < SKILLS_EVIDENCE_MIN) {
+      return notStated(
+        `This job lists only ${jobSkills.length} skill${jobSkills.length === 1 ? "" : "s"}, too few to measure a match`,
+        "job"
+      );
+    }
     const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
     // s.skill already holds the value part, so "Frameworks & Libraries: React" is compared as React here too.
     const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
