@@ -174,11 +174,19 @@ export function filterRowsByLocation<T extends { location?: string | null; remot
  * remote data role whose location reads "Berlin, Germany", remote true), which is a row a "remote" filter must keep.
  */
 export function locationAdmitsRow(
-  row: { location?: string | null; remote?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null } | null | undefined,
+  row: { location?: string | null; remote?: boolean | null; comp_masked?: boolean | null; tierProvenance?: { relaxations?: readonly string[] | null } | null } | null | undefined,
   input: string | null | undefined
 ): boolean {
   const normalised = normaliseLocationInput(input);
   if (!normalised || normalised === "all") return true;
+  // A row the paywall masked carries no place at all (owner, 5 Dec: guests and Free get location "" with
+  // comp_masked true, blanked in lockedFields.ts:30) even though the server has already answered the reader's place
+  // filter for it. Testing the blank field drops every masked row, which is how a city-filtered feed stopped at the
+  // unmasked remainder - five cards on /jobs?location=Mumbai while the tail asked for more and threw them all away.
+  // Taken on the server's word ONLY when the field is blank: a masked row that still carries a real city is checked
+  // below like any other, and an unmasked row with no location is still dropped - nothing was blanked there, so there
+  // is nothing to take on trust.
+  if (row?.comp_masked === true && !String(row?.location ?? "").trim()) return true;
   const relaxed = row?.tierProvenance?.relaxations;
   if (relaxed && relaxed.includes("place")) return true;
   if (REMOTE.test(normalised) && row?.remote === true) return true;
