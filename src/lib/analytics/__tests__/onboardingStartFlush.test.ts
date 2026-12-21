@@ -33,6 +33,9 @@ beforeEach(() => {
   stopWatching = watchOnboardingStartConsent();
 });
 afterEach(() => {
+  // First, on purpose: a cell that throws while fake timers are installed still restores real time here. Last, it
+  // would be skipped by the same throw it exists to survive.
+  vi.useRealTimers();
   stopWatching?.();
   stopWatching = null;
   clearPendingOnboardingStart();
@@ -54,6 +57,10 @@ describe("the held onboarding arrival", () => {
     expect(ph.phCapture).not.toHaveBeenCalled();
   });
 
+  // THE ANCHOR. Five cells in this file assert that something did not happen, and they are only worth something
+  // because this one proves the same harness can send. Do not delete it and do not weaken its payload assertions.
+  // Without a real send to lean on, every negative here passes for the wrong reason - which is exactly how this file
+  // shipped vacuous the first time.
   it("sends exactly one event, with the arrival time, when consent arrives", () => {
     const arrival = new Date("2026-12-21T10:00:00.000Z");
     vi.useFakeTimers();
