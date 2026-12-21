@@ -3407,8 +3407,13 @@ async function getHandler(
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
-        // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
-        // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
+        // Signed-in Free gets the number the shared scorer computes on the full row. The third argument below is `isPro`,
+        // so includePaidInputs is false for a Free reader - but that parameter does not reach the number: it is
+        // underscored and unused in sharedDisplayScore (src/lib/jobs/displayScore.ts:128, since #3020), and it was
+        // already unused for the number before that. What is withheld from a Free reader is this object's own fields -
+        // description, skills and salary, emptied above - and that happens AFTER the number was computed from `row`.
+        // The strip the flag still describes lives in sharedDisplayBreakdown, which is the bars, not the number.
+        // Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
         matchScore: maskedRowScore,
         scoreBasis: scoreBasisOf(maskedRowScore),
