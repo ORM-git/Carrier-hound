@@ -26,7 +26,6 @@ const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
 
 const ingest = read("ingest.ts");
 const workflow = read("../.github/workflows/ingest.yml");
-const health = read("../src/lib/observability/sourceHealth.ts");
 const sourceHealthGate = read("check-source-health.ts");
 const runsWindow = read("../src/lib/observability/sourceHealthRuns.ts");
 const radar = read("../src/lib/jobs/radarAggregate.ts");
