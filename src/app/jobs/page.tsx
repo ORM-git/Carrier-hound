@@ -5259,10 +5259,20 @@ function JobsPageInner() {
                     </div>
                   )}
 
-                  {/* Current filter summary, derived from the live filter state */}
+                  {/* Current filter summary, derived from the live filter state. The heading names what the rail is
+                      doing: the saved onboarding preferences in here RANK the Recommended feed and are never sent as
+                      filters (see JobFilterBar's savedDisplay and savedControlDisplay), so a rail headed "Current
+                      filters" told a reader their list was narrowed by three values that only reorder it. With no
+                      real filter applied, the heading says what those rows are. Live walk, 21 Dec 2026: a Free reader
+                      saw "Current filters" over "Country (saved) IN / Job type (saved) Full-time / Work model (saved)
+                      Onsite" with an empty Active row above it. */}
                   <section className="space-y-2" data-testid="current-filter-summary" aria-labelledby="current-filters-title">
                     <div className="flex items-center justify-between">
-                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">Current filters</h3>
+                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">
+                        {currentFilterRows.length > 0 || appliedCompanyTypes.length > 0 || appliedIndustries.length > 0
+                          ? "Current filters"
+                          : "Ranked by your saved preferences"}
+                      </h3>
                       {currentFilterRows.length > 0 && (
                         <button
                           type="button"
@@ -5465,3 +5475,4 @@ export default function JobsPage() {
     </Suspense>
   );
 }
+
