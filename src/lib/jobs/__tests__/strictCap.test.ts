@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { strictCapMs } from "../queryBudget";
+import { GRACE_CAP_MS, softGraceMs, strictCapMs } from "../queryBudget";
 
 // The cap that collapsed a live page to one row (21 Dec). These cells pin the arithmetic, not the behaviour: the
 // route's own cells cover what a capped pool serves, and this one exists because every behavioural cell passed while
@@ -49,5 +49,41 @@ describe("the strict pool cap is a ceiling, not a subtraction", () => {
     expect(strictCapMs({ ceilingMs: tier, tierBudgetMs: tier })).toBe(600);
     // And the 400ms floor still stops a degenerate budget from producing a zero cap.
     expect(strictCapMs({ ceilingMs: 100, tierBudgetMs: 100 })).toBe(400);
+  });
+});
+
+// The grace the cap gets before the read is abandoned (21 Dec). These cells pin the arithmetic for the same reason the
+// ones above do: the behaviour is covered by the route's cells, and the number that decides whether a late read is
+// served or thrown away is derived here.
+describe("the soft-deadline grace is bounded three ways, and zero means today's behaviour", () => {
+  const BUDGET = 6_200;
+  const RESERVE = 2_066;
+  const DEADLINE = 6_200;
+
+  it("the live request gets the full 1,000ms: reserve and deadline both have room", () => {
+    // 4,134ms cap spent, 2,066ms of budget left, so the cap binds - not the reserve, not the deadline.
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: 4_134 })).toBe(1_000);
+    expect(GRACE_CAP_MS).toBe(1_000);
+  });
+
+  it("a spent reserve gives zero, which is today's behaviour: abort at the cap, not a longer wait", () => {
+    expect(softGraceMs({ reserveMs: 0, responseDeadline: DEADLINE, now: 4_134 })).toBe(0);
+  });
+
+  it("a deadline already passed gives zero rather than a negative wait", () => {
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE })).toBe(0);
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE + 50 })).toBe(0);
+  });
+
+  it("a deadline with less room than the cap binds before the cap does", () => {
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE - 250 })).toBe(250);
+  });
+
+  it("cap plus grace stays inside the budget the cap was derived from", () => {
+    const cap = strictCapMs({ ceilingMs: BUDGET - RESERVE, tierBudgetMs: BUDGET - RESERVE });
+    const grace = softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: cap });
+    // 4,134 + 1,000 = 5,134 against a 6,200 budget: the grace comes out of the reserve, it does not add to it.
+    expect(cap + grace).toBeLessThanOrEqual(BUDGET);
+    expect(cap + grace).toBe(5_134);
   });
 });

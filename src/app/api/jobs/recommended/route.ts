@@ -42,7 +42,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
-import { strictCapMs } from "@/lib/jobs/queryBudget";
+import { softGraceMs, strictCapMs } from "@/lib/jobs/queryBudget";
 import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
@@ -1580,9 +1580,6 @@ async function getHandler(
     // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
     // when one cheap recent-slice query would have filled the page.
     const FALLBACK_RESERVE_MS = Math.min(2500, Math.floor(TOTAL_QUERY_BUDGET_MS / 3));
-    // How much longer the strict read may run after its cap before it is abandoned. Bounded three ways so it can
-    // never outlive the response it belongs to.
-    const GRACE_CAP_MS = 1000;
     // The degraded fallback's posted_at ladder, narrowest last. Every rung carries the full strict filter set; only
     // the window moves, so a degraded page can never show a row that contradicts the chips. Narrowing the window is a
     // real plan change rather than a clause the planner ignores: the pool orders by posted_at DESC and
@@ -1869,12 +1866,9 @@ async function getHandler(
         // The grace runs on the plain race, not through the test seam: the seam exists to decide which budgeted read
         // expired, and a second hook call per rung would change that contract for every cell that counts the rungs.
         if (outcome.kind === "timeout" && softOnTimeout) {
-          // The grace is capped at 1,000ms (main, 21 Dec). The case that motivated this missed by 6ms - 3,506ms
-          // against a 3,500ms cap - and the useful tail is reads landing a few hundred ms late. A full-reserve grace
-          // would cover those too and push the worst degraded answer to about 6.2s; past five seconds a reader has
-          // left, so the extra second buys rows nobody sees. 25 rows at 5.1s beats 1 row at 4.1s, and 25 rows at
-          // 6.2s is a coin flip with a slow page.
-          const graceMs = Math.min(GRACE_CAP_MS, FALLBACK_RESERVE_MS, responseDeadline - Date.now());
+          // Bounded three ways - the cap, the reserve and the response deadline - in one place so the arithmetic is
+          // celled rather than re-derived here. See softGraceMs in lib/jobs/queryBudget.
+          const graceMs = softGraceMs({ reserveMs: FALLBACK_RESERVE_MS, responseDeadline, now: Date.now() });
           if (graceMs > 0) {
             const late = await plainRace(
               query.then((result: any) => asOk(result, true)),

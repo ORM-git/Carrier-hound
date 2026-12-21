@@ -28,3 +28,33 @@
 export function strictCapMs(args: { ceilingMs: number; tierBudgetMs: number }): number {
   return Math.max(400, Math.min(args.ceilingMs, args.tierBudgetMs));
 }
+
+/**
+ * How long the strict read may keep running after its cap has passed, before it is abandoned.
+ *
+ * The cap stopped being the moment the read dies and became the moment the answer stops waiting on it (21 Dec). The
+ * case that forced it: a filtered SF read measures 3,430-3,505ms against a 3,500ms cap, and one build served ONE row
+ * where 25 were due on a 3,506ms read. Six milliseconds late is not a dead read, and the abandoned read had already
+ * paid for itself.
+ *
+ * Bounded three ways so the grace can never outlive the answer it belongs to:
+ *
+ *     <= GRACE_CAP_MS        the trade. A full-reserve grace would push the worst degraded answer to ~6.2s; past five
+ *                            seconds a reader has left, so the extra second buys rows nobody sees.
+ *     <= reserveMs           the money left for the fallback answer
+ *     <= responseDeadline-now  the request's own ceiling
+ *
+ * A ZERO here is not a degraded case, it is today's behaviour exactly: abort at the cap, record the timeout, run the
+ * ladder. That is what happens when the reserve is spent or the deadline has already passed, and a cell pins it.
+ */
+export const GRACE_CAP_MS = 1_000;
+
+export function softGraceMs(args: {
+  reserveMs: number;
+  responseDeadline: number;
+  now: number;
+}): number {
+  const room = args.responseDeadline - args.now;
+  if (room <= 0) return 0;
+  return Math.max(0, Math.min(GRACE_CAP_MS, args.reserveMs, room));
+}
