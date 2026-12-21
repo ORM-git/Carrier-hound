@@ -1558,6 +1558,12 @@ async function getHandler(
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
+    // The strict cap (21 Dec). It now applies to EVERY strict read, the filtered-db-paging path included: that path
+    // used to be raced against nothing at all (`dbPaging ? undefined : STRICT_SLOW_MS`), so a filtered request - the
+    // class a reader produces the moment they touch the filter bar - was bounded only by the 6,500ms deadline. Measured
+    // on a reader's SF query: 3 of 12 reads carried no `pool` and no `poolcache` mark at all, which can only mean the
+    // pool was still in flight when the deadline fired; the nine that answered settled at 3.4s. Every read either has
+    // a bound or is the bound.
     // The strict cap (21 Dec). It was 1,800, chosen on 15 Dec when the arms ran 758-1,262ms; on 21 Dec the same arms
     // run 2,570-3,345ms and a filtered read on this table completes at up to 3,400ms, so 1,800 was abandoning reads
     // that were about to answer, and the ladder then paid the arms plus a second full read - four to five seconds of
@@ -1931,7 +1937,7 @@ async function getHandler(
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;

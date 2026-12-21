@@ -2204,7 +2204,6 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             };
           },
         });
-      let jobQueries = 0;
       (globalThis as any).__mockSupabaseClient = {
         ...db,
         from: (table: string) => {
@@ -5877,30 +5876,6 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
-    let jobsQueries = 0;
-    const delayed = (b: any, ms: number): any =>
-      new Proxy(b, {
-        get(t, p) {
-          if (p === "then") {
-            return (onF: any, onR: any) =>
-              new Promise((res2: any, rej2: any) =>
-                setTimeout(() => {
-                  try {
-                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
-                  } catch (e) {
-                    rej2(e);
-                  }
-                }, ms)
-              );
-          }
-          const v = (t as any)[p];
-          if (typeof v !== "function") return v;
-          return (...args: any[]) => {
-            const r = v.apply(t, args);
-            return r && typeof r.then === "function" ? delayed(r, ms) : r;
-          };
-        },
-      });
     (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => db.from(table) };
     // The stall is the CACHE read, not the jobs read (21 Dec, the clamp): the query budget now expires before the
     // deadline, so a slow jobs query answers pool-timeout and never reaches the deadline page. The cache read is the
