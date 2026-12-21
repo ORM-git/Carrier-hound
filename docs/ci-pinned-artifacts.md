@@ -32,7 +32,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 14 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+These 15 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
 same patch fails the config drift step.
 
 | Path | Why it is covered |
@@ -45,6 +45,7 @@ same patch fails the config drift step.
 | `.github/workflows/claude.yml` | Agent workflow |
 | `.github/workflows/ci.yml` | The gate itself |
 | `.github/workflows/daily-digest-cron.yml` | Scheduled digest |
+| `.github/workflows/demo-warmup.yml` | Warms the demo after a production deploy; makes real requests to the live site |
 | `.github/workflows/ingest.yml` | Ingest entry point |
 | `.github/workflows/ingest-cleanup-cron.yml` | Ingest cleanup sweep |
 | `.github/workflows/plan-regression.yml` | Plan regression |

@@ -34,6 +34,7 @@ const COVERED_FILES = [
   ".github/workflows/claude.yml",
   ".github/workflows/ci.yml",
   ".github/workflows/daily-digest-cron.yml",
+  ".github/workflows/demo-warmup.yml",
   ".github/workflows/ingest.yml",
   ".github/workflows/ingest-cleanup-cron.yml",
   ".github/workflows/plan-regression.yml",
