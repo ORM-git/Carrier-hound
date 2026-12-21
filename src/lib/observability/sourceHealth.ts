@@ -895,6 +895,109 @@ export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): Block
 }
 
 // =============================================================================
+// CRON RUN LOGS (21 Dec). Written by every retention job, read by nobody: neither the gate nor the script mentioned
+// `cron_run_logs` at all, so a failed cron row did nothing - it did not exit non-zero, it did not name the job, it
+// moved nothing. `job_archival` reported `success` with 0 archived on every retention run from 8 Nov to 20 Dec, six
+// weeks, while the insert could never have worked; a gate reading failed rows would not have caught that one (it said
+// success), but it catches the next failure of that shape, and nothing does today.
+//
+// Judged per job type, newest row first: a failure that a later run of the same job superseded is reported, not
+// re-degraded on every read. Degrading on any failed row in a seven-day window would leave the gate red until the row
+// ages out, which is the always-on warning this gate keeps having to unlearn.
+// =============================================================================
+export interface CronRunRow {
+  job_type?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  error_message?: string | null;
+}
+
+export interface CronRunReading {
+  status: "failed" | "ok" | "unknown";
+  /** The newest row of a job type that is `failed`: the job's current state, not a stale row. */
+  failures: { jobType: string; startedAt: string; error?: string }[];
+  /** Failed rows a later run of the same job superseded. Reported, never degrading on their own. */
+  olderFailures: { jobType: string; startedAt: string }[];
+  jobTypesRead: number;
+  /** Newest row seen at all, inside the window or not, so "predates the window" can be said with a date. */
+  newestAt: string | null;
+  reason?: string;
+}
+
+/**
+ * Reads cron rows into a verdict. `readError` is the client's error, passed in rather than thrown: an unreadable table
+ * must come back as `unknown` with its reason, never as a pass.
+ */
+export function evaluateCronRuns(
+  rows: readonly CronRunRow[] | null | undefined,
+  opts: { now: string; windowStart: string; readError?: string | null; newestAnywhere?: string | null }
+): CronRunReading {
+  const nowMs = Date.parse(opts.now);
+  const startMs = Date.parse(opts.windowStart);
+  if (opts.readError) {
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: [],
+      jobTypesRead: 0,
+      newestAt: opts.newestAnywhere ?? null,
+      reason: `cron_run_logs could not be read: ${opts.readError}`,
+    };
+  }
+  const inWindow = (Array.isArray(rows) ? rows : []).filter((row) => {
+    const t = Date.parse(String(row?.started_at || ""));
+    return Number.isFinite(t) && (!Number.isFinite(startMs) || t >= startMs) && (!Number.isFinite(nowMs) || t <= nowMs);
+  });
+  if (inWindow.length === 0) {
+    const newest = opts.newestAnywhere ?? null;
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: [],
+      jobTypesRead: 0,
+      newestAt: newest,
+      reason: newest
+        ? `no cron_run_logs row started inside the window; the newest row anywhere started ${newest}`
+        : "no cron_run_logs row in the window and none anywhere: nothing has recorded a cron run",
+    };
+  }
+
+  const byJob = new Map<string, CronRunRow[]>();
+  for (const row of inWindow) {
+    const job = String(row?.job_type ?? "").trim();
+    if (!job) continue;
+    const list = byJob.get(job) ?? [];
+    list.push(row);
+    byJob.set(job, list);
+  }
+  const stamp = (row: CronRunRow) => Date.parse(String(row?.started_at || ""));
+  const failures: CronRunReading["failures"] = [];
+  const olderFailures: CronRunReading["olderFailures"] = [];
+  for (const [jobType, list] of byJob) {
+    const ordered = [...list].sort((a, b) => stamp(b) - stamp(a));
+    const newest = ordered[0];
+    if (String(newest?.status ?? "") === "failed") {
+      const error = typeof newest?.error_message === "string" && newest.error_message.trim() ? newest.error_message.trim().slice(0, 200) : undefined;
+      failures.push({ jobType, startedAt: new Date(stamp(newest)).toISOString(), ...(error ? { error } : {}) });
+    }
+    for (const row of ordered.slice(1)) {
+      if (String(row?.status ?? "") === "failed") {
+        olderFailures.push({ jobType, startedAt: new Date(stamp(row)).toISOString() });
+      }
+    }
+  }
+  const newestInWindow = inWindow.reduce((a, b) => (stamp(b) > stamp(a) ? b : a));
+  return {
+    status: failures.length > 0 ? "failed" : "ok",
+    failures: failures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    jobTypesRead: byJob.size,
+    newestAt: new Date(stamp(newestInWindow)).toISOString(),
+  };
+}
+
+// =============================================================================
 // PER-SOURCE FRESHNESS (checklist #46). Separate from evaluateSourceHealth, opt-in via expectedSources.
 //
 // Evidence shape (scripts/ingest.ts, ingest_runs insert): per_source_counts = { [sourceId]: inserted+updated,

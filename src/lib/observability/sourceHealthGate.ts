@@ -16,6 +16,7 @@
  */
 import type {
   BlockedBoardsReading,
+  CronRunReading,
   SourceFreshnessResult,
   SourceHealthResult,
   SuccessGapResult,
@@ -37,6 +38,11 @@ export interface SourceHealthGateInput {
    * a caller that has not been taught to read it cannot change the gate by omission.
    */
   blockedBoards?: BlockedBoardsReading;
+  /**
+   * What the cron jobs recorded about themselves (21 Dec). Absent keeps the previous behaviour exactly, so a caller that
+   * has not been taught to read it cannot change the gate by omission.
+   */
+  cronRuns?: CronRunReading;
 }
 
 export interface SourceHealthGateDecision {
@@ -110,14 +116,35 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   // Boards the newest completed cycle could not fetch (21 Dec). Rippling sat at zero for three days with this gate
   // green, because nothing read the count the run had already written. It ranks with the other red signals: a run
   // that lost 32 boards and a run that lost none are not the same evidence, and the row said so all along.
-  if (input.blockedBoards?.status === "blocked") {
-    const b = input.blockedBoards;
+  // Two independent red signals, assembled rather than ranked: a cron job that failed and an ingest cycle that lost
+  // boards are different problems, and the person reading the alert should not have to guess which one fired. Each
+  // part is labelled with its source only when both are present, so a single signal reads exactly as it did before.
+  const blockedSummary = (b: BlockedBoardsReading): string => {
     const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
     const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
-    const summary =
+    return (
       `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
       (named.length ? `: ${named.join(", ")}${more}` : "") +
-      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})`;
+      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})`
+    );
+  };
+  const cronSummary = (c: CronRunReading): string =>
+    `cron job(s) failed: ` +
+    c.failures
+      .map((f) => `${f.jobType} (started ${f.startedAt}${f.error ? `: ${f.error}` : ""})`)
+      .join(", ") +
+    (c.olderFailures.length
+      ? `; superseded earlier failure(s): ${c.olderFailures.map((f) => `${f.jobType} at ${f.startedAt}`).join(", ")}`
+      : "");
+
+  const degradedParts: string[] = [];
+  if (input.blockedBoards?.status === "blocked") degradedParts.push(blockedSummary(input.blockedBoards));
+  if (input.cronRuns?.status === "failed") degradedParts.push(cronSummary(input.cronRuns));
+  if (degradedParts.length > 0) {
+    const summary =
+      degradedParts.length === 1
+        ? degradedParts[0]
+        : degradedParts.map((part, i) => `${i === 0 ? "ingest: " : "cron: "}${part}`).join("; ");
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
@@ -159,6 +186,19 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
 
   // Everything else is green, but the newest cycle cannot say whether it lost boards. That is not a pass and it is not
   // a failure: it is stated, so nobody reads a green line as proof that every board contributed.
+  // A cron table that cannot be read, or a window with no rows, is not a pass: it is stated, the way the blocked
+  // branch states it. Silence would read as "the cron jobs are fine", which nothing here has established.
+  if (input.cronRuns?.status === "unknown") {
+    const c = input.cronRuns;
+    return {
+      exitCode: 0,
+      notice:
+        `cron run logs: unknown - ${c.reason ?? "no cron_run_logs row in the window"}` +
+        `; this line is not evidence that the cron jobs ran.`,
+      message: `Source health is healthy; cron run logs are unknown (${c.reason ?? "no row in the window"}).`,
+    };
+  }
+
   if (input.blockedBoards?.status === "unknown") {
     const b = input.blockedBoards;
     return {
