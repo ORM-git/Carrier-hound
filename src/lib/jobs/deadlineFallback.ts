@@ -394,9 +394,14 @@ export async function cheapDegradedResponse(
     // samples: a San Francisco full-time read reported relaxed ["job_type","other_countries"] while the country was
     // still bounding it). Only what actually stopped applying is named. The order and the eligibility filter are
     // untouched: this changes the report, not what the read does.
-    const relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
-    const relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
-    const read = async (withCategory: boolean) => {
+    // Reassignable: the read below can widen further, and when it does the header has to name what actually gave way
+    // in that second read rather than what this line predicted.
+    let relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
+    let relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
+    const read = async (withCategory: boolean, withTypedFilters = true) => {
+      // What this read actually attached, so the answer can name the difference between two reads instead of a list
+      // written by hand. The bug this path is fixing was a header claiming a filter gave way that was never dropped.
+      const applied: Relaxation[] = [];
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       if (withCategory && cats.length > 0) q = q.in("category", cats);
@@ -406,26 +411,24 @@ export async function cheapDegradedResponse(
       // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
       // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
       if (locationParam) q = applyLocationPoolFilter(q, locationParam);
-      if (deadlineJobTypeClause) q = q.or(deadlineJobTypeClause);
-      if (deadlineLevelClause) q = q.or(deadlineLevelClause);
+      if (withTypedFilters && deadlineJobTypeClause) { q = q.or(deadlineJobTypeClause); applied.push("job_type"); }
+      if (withTypedFilters && deadlineLevelClause) { q = q.or(deadlineLevelClause); applied.push("seniority"); }
       if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
       if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return await Promise.race([
+        const result = await Promise.race([
           query.then((result: any) => result),
           new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.min(CHEAP_READ_MS, fallbackRoomMs())); }),
         ]);
+        return { result, applied };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
     };
-    // One read, category applied when there is one: another category's rows under this heading would be a silent
-    // lie about what the user picked, so an empty cheap read is the 503 below instead.
-    const result = await read(true);
-    const fetched: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    const rowsOf = (r: any): any[] => (r && !r.error && Array.isArray(r.data) ? r.data : []);
     // The exclusion, applied to the rows already fetched - a job that lists an excluded skill is dropped, a job with no
     // skill data is kept, the same rule the pool applies. A page that comes up short because of it is honest; a page that
     // carries the excluded skill is not.
@@ -434,9 +437,35 @@ export async function cheapDegradedResponse(
     // on this exact answer. It is locationAdmitsRow rather than the text predicate because the clause has a second arm -
     // `remote.eq.true` for a "remote" filter - and a text-only decision dropped a remote job whose location names a city
     // on this path alone. One function, so this answer cannot disagree with the pool about what the filter means.
-    const rows: any[] = (excludedSkillKeys.length > 0
-      ? fetched.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
-      : fetched).filter((row: any) => locationAdmitsRow(row, locationParam));
+    const rowsFor = (f: any[]): any[] => (excludedSkillKeys.length > 0
+      ? f.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      : f).filter((row: any) => locationAdmitsRow(row, locationParam));
+    // One read, category applied when there is one: another category's rows under this heading would be a silent lie
+    // about what the user picked.
+    // Apply the reader's job type and level; if what comes back SERVES NOTHING, one re-read without them (21 Dec 2026).
+    // A deadline page that answers 503 because the filters matched nothing is worse than one that serves the newest
+    // rows and says which filter gave way - this path exists because something else already failed. Emptiness is judged
+    // after the row filters below, not on the raw read: a read full of another city's rows is empty to this reader.
+    // Bounded to a single re-read - no loop, no ladder behind it - and if the second read serves nothing either, the 503
+    // below stands as it is today.
+    const firstRead = await read(true);
+    let rows: any[] = rowsFor(rowsOf(firstRead.result));
+    let gaveWay: Relaxation[] = [];
+    if (rows.length === 0 && firstRead.applied.length > 0) {
+      const relaxedRead = await read(true, false);
+      const relaxedRows = rowsFor(rowsOf(relaxedRead.result));
+      if (relaxedRows.length > 0) {
+        rows = relaxedRows;
+        // The difference between what the first read attached and what the second did - not a hand-written pair. The bug
+        // this path is fixing was a header claiming a filter gave way that was never dropped.
+        gaveWay = firstRead.applied.filter((f) => !relaxedRead.applied.includes(f));
+      }
+    }
+    if (gaveWay.length > 0) {
+      const named = Array.from(new Set<Relaxation>([...droppedFilters, ...gaveWay]));
+      relaxedHeader = named.join(",");
+      relaxedBody = { relaxed: { rungs: named, labels: rungLabels(named) } };
+    }
     if (rows.length === 0) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
