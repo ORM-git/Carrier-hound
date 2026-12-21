@@ -90,6 +90,28 @@ afterEach(() => {
   delete process.env.LOCK_LOCATION_SALARY_ENABLED;
 });
 
+describe("the fallback's page order follows the numbers it prints (row 1, 21 Dec)", () => {
+  it("orders the served window by the score, so a better match is never below a weaker one", async () => {
+    // Measured live on build 89b0218ad7aa as a Free reader: the first page read 80, 73, 66, 49, 49, 80, 80, 80...
+    // This path kept the cheap read's posted_at order and only decorated it with scores, so a card's number was never
+    // used to place that card. The disclosure explains a weaker ranking; it does not make the page honest.
+    const now = Date.now();
+    const base = jobRows(1)[0];
+    const rows = [
+      { ...base, id: "weak-newest", title: "Welder", skills: ["Welding", "Forklift"], description: "Weld metal.", posted_at: new Date(now - 60_000).toISOString() },
+      { ...base, id: "strong-oldest", title: "Engineer", skills: ["JavaScript", "TypeScript"], description: "Build things with JavaScript and TypeScript.", posted_at: new Date(now - 5 * 24 * 3600_000).toISOString() },
+    ];
+    const { body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, rows);
+    const scores = body.jobs.map((j: any) => j.matchScore);
+    // Both rows must be scored, or the order proves nothing about numbers.
+    expect(scores.every((v: any) => typeof v === "number")).toBe(true);
+    expect(body.jobs[0].id).toBe("strong-oldest");
+    for (let i = 1; i < scores.length; i++) {
+      expect(scores[i], `row ${i} prints a higher number than the row above it`).toBeLessThanOrEqual(scores[i - 1]);
+    }
+  });
+});
+
 describe("a fallback page carries numbers a Free reader's card may print", () => {
   it("stamps the Free lane on every scored row, so the card's gate lets the number through", async () => {
     const { cardMatchScore } = await import("@/lib/matcher/displayScore");
