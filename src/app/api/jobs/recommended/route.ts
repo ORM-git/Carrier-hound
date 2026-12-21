@@ -1539,14 +1539,19 @@ async function getHandler(
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
-    // Owner, 15 Dec: 2750ms was most of a page's budget spent on a query we then abandon, and a timed-out pool is
-    // never cached, so a reader whose pool reaches the budget pays it again on every load. Measured on the live build
-    // (73a49102), same reader, Server-Timing: the strict arm's SUCCESSFUL loads were 758-859ms on fifteen anonymous
-    // loads, 737-1262ms on the app's own feed requests, and its failed ones were cut at 2755 in every personalized load
-    // measured. So the success range ends a little above 1.3s and the failures never land between it and 2750: the cut
-    // belongs above the last successful arm, not in the low hundreds of ms - a low cut would abandon queries that were
-    // about to answer. 1800ms keeps every successful arm measured, and takes 950ms off every load that would time out.
-    const STRICT_SLOW_MS = Math.min(1800, Math.floor(TIER_BUDGET_MS / 3));
+    // The strict cap (21 Dec). It was 1,800, chosen on 15 Dec when the arms ran 758-1,262ms; on 21 Dec the same arms
+    // run 2,570-3,345ms and a filtered read on this table completes at up to 3,400ms, so 1,800 was abandoning reads
+    // that were about to answer, and the ladder then paid the arms plus a second full read - four to five seconds of
+    // work to avoid waiting two. Measured the same minute: one four-filter request settled at pool 921-1,388ms in
+    // three reads and capped in four others, so the cap sat inside the read's own variance.
+    //
+    // It cannot simply be raised to the tail: the tier budget is the query budget minus the fallback reserve, and a cap
+    // equal to it would leave the continuation read - the one that fills a short fallback page - without its floor,
+    // which turned a slow page into a short one in the suite. So the cap is what is left of the tier budget after that
+    // floor, derived rather than typed so a smaller budget cannot leave a cap that outlives it, and ceilinged so a
+    // future larger budget cannot make one read unbounded.
+    const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || "3500", 10) || 3500);
+    const STRICT_SLOW_MS = Math.min(STRICT_CAP_CEILING_MS, TIER_BUDGET_MS, Math.max(400, TIER_BUDGET_MS - CONTINUATION_QUERY_FLOOR_MS));
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
