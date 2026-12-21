@@ -99,17 +99,27 @@ function fakeClient(
               return resolve({ error: null });
             },
           }),
-          in: async (_col: string, ids: string[]) => {
-            log.batchedTouches.push({ ids, payload });
-            if (touchFailuresLeft > 0) {
-              touchFailuresLeft--;
-              const code = opts.failCode || '57014';
-              const message = code === '57014' ? 'canceling statement due to statement timeout'
-                : code === '55P03' ? 'canceling statement due to lock timeout'
-                  : 'duplicate key value violates unique constraint';
-              return { error: { code, message } };
-            }
-            return { error: null };
+          in: (_col: string, ids: string[]) => {
+            // Row 46: production sends .in('id', chunk).lt('last_seen_at', stamp) so the heartbeat can only move
+            // last_seen_at forward. The fake answers both shapes: a caller that awaits the .in() chain directly,
+            // and one that adds the guard first.
+            const settle = () => {
+              log.batchedTouches.push({ ids, payload });
+              if (touchFailuresLeft > 0) {
+                touchFailuresLeft--;
+                const code = opts.failCode || '57014';
+                const message = code === '57014' ? 'canceling statement due to statement timeout'
+                  : code === '55P03' ? 'canceling statement due to lock timeout'
+                    : 'duplicate key value violates unique constraint';
+                return { error: { code, message } };
+              }
+              return { error: null };
+            };
+            const chain: any = {
+              lt: (_col2: string, _stamp: string) => ({ then: (resolve: (v: any) => any) => resolve(settle()) }),
+              then: (resolve: (v: any) => any) => resolve(settle()),
+            };
+            return chain;
           },
         }),
       };

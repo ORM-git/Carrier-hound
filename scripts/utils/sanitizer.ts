@@ -1,4 +1,4 @@
-import { normalizeDateWithProvenance } from '@/lib/jobs/dateProvenance';
+import { normalizeDateWithProvenance, resolveNamedZone } from '@/lib/jobs/dateProvenance';
 import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
 /**
  * Text and metadata sanitization & normalization utilities
@@ -1289,6 +1289,15 @@ const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
 function parseLegacyDateInUtc(input: string): Date | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
+  // Row 168: a named zone V8 does not know ("… 10:30 IST") is rewritten to the offset it names before
+  // parsing. Without this the whole string was Invalid Date and the last resort below was Invalid too, so
+  // an India-first board lost posted_at on every row it dated this way. An unknown abbreviation is not
+  // resolved here and still ends as null rather than a guessed instant.
+  const namedZone = resolveNamedZone(trimmed);
+  if (namedZone) {
+    const named = new Date(namedZone.rewritten);
+    if (!isNaN(named.getTime())) return named;
+  }
   const withZone = EXPLICIT_ZONE_SUFFIX.test(trimmed) ? trimmed : `${trimmed} UTC`;
   const parsed = new Date(withZone);
   if (!isNaN(parsed.getTime())) return parsed;
