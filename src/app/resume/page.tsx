@@ -183,7 +183,12 @@ export default function ResumePage() {
       getAuthUser().then((u) => {
         if (u) {
           setUser(u);
-          loadData(u.id);
+          // Row 199, 20 Dec 2026: this re-read ran with the page already out of its skeleton, so a reader who had
+          // just uploaded and confirmed saw "Add your resume" for as long as the read took - a save that succeeded
+          // reading as a save that vanished. The skeleton is the same state the first load shows; there is no empty
+          // state while a read is in flight.
+          setLoading(true);
+          void loadData(u.id);
         }
       });
     };
