@@ -211,7 +211,11 @@ check(
 );
 check(
   "and the row carries the summary block beside the counts",
-  /summary: runRecordSummary\(summary, \{ schemaDetectionError, degradedFeatures \}\)/.test(ingest)
+  /summary: composedSummary,/.test(ingest)
+);
+check(
+  "the composed summary is one value, passed in by the caller so the row and the console cannot disagree",
+  /const composedSummary = opts\.runSummary \?\? runRecordSummary\(summary, \{ schemaDetectionError, degradedFeatures \}\);/.test(ingest)
 );
 check(
   "runCoverageRecord takes no self-heal or board-record flag",

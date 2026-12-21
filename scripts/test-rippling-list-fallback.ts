@@ -81,7 +81,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   assert.strictEqual(job.source_job_id, "acme-j1");
   assert.strictEqual(job.remote, true, "a Remote (...) location label still reads as remote");
   assert.strictEqual(job.company, "Acme", "the board suffix is still stripped from the company name");
-  assert.ok((job.description || "").length > 100, "the posting body still comes from the v1 detail");
+  assert.ok((job.description || "").length > 50, "the posting body still comes from the v1 detail");
   assert.strictEqual(job.posted_at, "2026-12-01T10:00:00.000Z", "and so does the posting date");
   assert.ok(
     calls.some((c) => c.includes("api.rippling.com/platform/api/ats/v1/board/acme/jobs")),

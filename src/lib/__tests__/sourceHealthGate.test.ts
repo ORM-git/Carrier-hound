@@ -353,8 +353,10 @@ describe("blocked boards: the count on the row the gate never read", () => {
     );
     const reading = evaluateBlockedBoards(readings);
     expect(reading.status).toBe("blocked");
-    expect(reading.count).toBe(34);
-    expect(reading.rowsWithAnswer).toBe(2);
+    // The 04:08 row only: 01:50 is 2h18m earlier, which is the next fire, not this one. Without the window this
+    // read 137.
+    expect(reading.count).toBe(32);
+    expect(reading.rowsWithAnswer).toBe(1);
   });
 
   it("a caller that has not been taught to read it cannot change the gate by omission", () => {
