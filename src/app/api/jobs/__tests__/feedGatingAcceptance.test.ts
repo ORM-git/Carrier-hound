@@ -257,7 +257,7 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
 //   return identical ids. Guest vs signed-in may differ, because a guest gave no answers for the gate to apply.
 describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reader with no answers", () => {
   const PUBLIC = ["title", "location", "postedAt", "firstSeenAt", "country", "type", "remote", "remoteScope", "category"];
-  it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary + score; Pro shares every public field", async (route) => {
+  it.each(ROUTE_NAMES)("%s: same ids; guest vs Free differ only in salary, score and an open row's apply destination; Pro shares every public field", async (route) => {
     const [g, f, p] = await Promise.all(TIERS.map(async (t) => byId((await ROUTES[route](t)).body)));
     expect(Object.keys(g).sort()).toEqual(ALL);
     expect(Object.keys(f).sort()).toEqual(ALL);
@@ -334,9 +334,11 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
         }
         continue;
       }
-      // 21 Dec: an open row's apply destination comes from the route that opened it, and only the recommended route
-      // selects it so far, so a row open on one route and masked on the other may differ on applyUrl alone. A row both
-      // routes open still has to agree, and every other key still has to agree on every row.
+      // 21 Dec: an open row's apply destination comes from the route that opened it. Each route opens its own five by
+      // its own ranking, and only the recommended route selects apply_url so far, so a row open on one route and masked
+      // on the other may differ on applyUrl alone. A row both routes open still has to agree, and every other key still
+      // has to agree on every row. DELETE this exception the day the search route selects apply_url too - then both
+      // routes carry a destination for their open rows and the comparison should hold unqualified.
       if (tier === "free" && k === "applyUrl" && openOnEither && !(openOnRecommended.includes(id) && openOnSearch.includes(id))) continue;
       expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
     }
