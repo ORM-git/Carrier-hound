@@ -1760,6 +1760,13 @@ async function getHandler(
       if (eligibilityFilter) query = query.or(eligibilityFilter);
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
+      // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
+      // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
+      // assembly answers 503 - the "Couldn't load jobs" panel. Measured live on build 1145c67a5, twelve cold San
+      // Francisco reads: eleven served 25 rows, one answered 503 pool-timeout-empty, and which one you got depended only
+      // on whether the pool budget or the request deadline expired first. The deadline fallback filters in the query;
+      // this read filtered at the far end of the pipe, where the rows it had already paid for were all thrown away.
       // NOT the eligibility predicate. It was added here on 13 Dec to stop a degraded page being emptied by the
       // in-memory filter, and it made the cheapest read in the route a scan: eligibilityOrFilter is a set of
       // leading-wildcard ILIKE clauses that no btree index can serve, so a timed-out Pro request paid a second
@@ -1770,7 +1777,25 @@ async function getHandler(
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
-      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+      // The reader's salary floor, applied to the query for the same reason and with the same helper the pool uses
+      // (route.ts:1234-1241). Without it this read returns rows the reader's floor excludes, the JS floor filter removes
+      // them, and a reader whose floor excludes the newest rows gets a 503 or a near-empty page - measured on a Pro
+      // account carrying salaryMin=1200000. The deadline fallback already applies the floor to its own read
+      // (deadlineFallback.ts:357), so this is the cheap read catching up with it, not a new rule.
+      if (hasServiceKey) {
+        const cheapFloor = parseInt(strictFilters.salaryMin || "", 10);
+        if (!isNaN(cheapFloor) && cheapFloor > 0) {
+          query = applySalaryMin(query, salaryMinToUsdYearly(cheapFloor, floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
+        }
+      }
+      // The reader's job types, through the same clause the pool uses (route.ts:1177). Without it the cheap read
+      // returns every employment type and the JS authority then removes the ones the reader did not ask for - measured
+      // live on build a0930edf8fd2: Chicago, country=US and jobType=full-time, pool at its 4,134 cap, answered
+      // pool-timeout-fallback with ONE row, from a city that normally serves 25.
+      const cheapJobType = jobTypeOrClause(strictFilters.jobType);
+      if (cheapJobType) query = query.or(cheapJobType);
+      const located = strictFilters.location ? applyLocationPoolFilter(query, strictFilters.location) : query;
+      return located.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
