@@ -3288,6 +3288,11 @@ async function main() {
     }
 
     const sourceStartedAt = new Date().toISOString();
+    // Where this source's time went, in the units the summary line reports it. Fetch is everything up to the board
+    // having answered; write is everything after that until the summary is printed. Nothing else changes: these are
+    // two Date.now() reads and one subtraction, and no call is added or moved.
+    const sourceStartMs = Date.now();
+    let sourceFetchMs: number | null = null;
     try {
       const sourceAdapter = getAdapter(source.type);
       if (!sourceAdapter) {
@@ -3332,6 +3337,8 @@ async function main() {
           throw fetchErr;
         }
       }
+      // The board has answered. Everything after this line is this source's write side.
+      sourceFetchMs = Date.now() - sourceStartMs;
       if (capture) {
         const results = await writeCapturedSnapshots(supabase!, buildSourceId(source.type, source.target), capture, snapshotCfg, snapshotTotals);
         const problem = results.find((r) => r.status === 'failed' || (r.status === 'skipped' && r.reason === 'table_missing'));
@@ -3744,6 +3751,9 @@ async function main() {
         }
       }
     } catch (err: any) {
+      // A fetch that threw spent this source's whole time failing, so it is reported as fetch time rather than as a
+      // missing number: "fetch_ms=4100, write_ms=0" says the board never answered, which is the useful reading.
+      if (sourceFetchMs === null) sourceFetchMs = Date.now() - sourceStartMs;
       // A challenge is a block, not a failure: the board stays in rotation and is reported as blocked.
       if (recordSourceOutcome(stats, err) === 'blocked') {
         console.warn(`   [Source Blocked] ${source.name} (${source.type}): the site answered a bot challenge, not a failure. The board stays in rotation and is not counted against. ${err.message}`);
@@ -3792,8 +3802,13 @@ async function main() {
     } finally {
       const written = stats.inserted + stats.updated;
       const warnings = stats.warnings || 0;
+      // Per source, not per worker slot: both spans are read inside this source's own block, so a pooled run cannot
+      // attribute one board's work to another. The split is what makes the tail greppable - sort by fetch_ms and the
+      // boards that eat the budget are the top of the list.
+      const sourceTotalMs = Date.now() - sourceStartMs;
+      const fetchMs = sourceFetchMs ?? sourceTotalMs;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}`
       );
       if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
         const top = Object.entries(stats.changedColumns)
