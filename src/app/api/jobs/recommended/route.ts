@@ -3354,6 +3354,12 @@ async function getHandler(
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
           matchScore: servedRowScore,
           scoreBasis: scoreBasisOf(servedRowScore),
+          /* The parts the printed number was made of, computed HERE, from the full row (21 Dec). The feed computed
+             the number from the full row and sent no breakdown with it, so a row opened from the feed had nothing
+             to draw the four tiles from. Search and the Pro list have sent this field all along; the feed did not.
+             Measured on the Pro account, build de09ba22df8a: ReactNative Developer printed 73% GOOD MATCH with the
+             posting's body naming Javascript, React Native, Redux and Design Patterns. */
+          matchBreakdown: (isPro || isSignedIn) ? sharedDisplayBreakdown(row, displayAnswersFor(row), isPro, scoredAt) : null,
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),

@@ -277,7 +277,11 @@ function setupMockFetch() {
       });
     }
 
-    return new Response(JSON.stringify({ error: 'Not Found' }), { status: 404 });
+    // Row 176: an unmocked URL used to be answered with a 404, which reads exactly like a live 404 from the vendor -
+    // the suite went red on #2892 with "eightfold position endpoint 404" and nobody could tell whether the network
+    // had been reached. The fallback now names itself, so a fixture gap is a fixture gap and never looks like a
+    // vendor failure. A cell that wants a 404 answers it from its own mock, above this line.
+    throw new Error(`test-ats-adapters: unmocked request (this suite is offline): ${urlStr}`);
   };
 }
 
@@ -293,6 +297,19 @@ async function runTests() {
   console.log('======================================================\n');
 
   setupMockFetch();
+
+  // Row 176: the catch-all used to answer an unmocked URL with a 404, which is exactly what a live vendor 404 looks
+  // like - the suite went red on #2892 and the red could not be told apart from the network being reached. This cell
+  // is the guard: the fallback must name itself. Restore the 404 and this reds.
+  {
+    let named = '';
+    try {
+      await globalThis.fetch('https://unmocked.example/none');
+    } catch (err) {
+      named = String(err);
+    }
+    assert(/unmocked request/.test(named), 'an unmocked URL fails as an unmocked request, not as a 404 that reads like a vendor answer', named);
+  }
 
   // ---------------------------------------------------------------------------
   // 1. Workable Adapter Test
