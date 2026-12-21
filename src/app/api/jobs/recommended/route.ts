@@ -1602,7 +1602,12 @@ async function getHandler(
     //   cap >= the pool class needs   (3,500 >= the 3,400ms measured for a filtered read on this table)
     // The continuation floor needs no term here: it is spent from the reserve, which is the money left over after the
     // cap has already been paid.
-    const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || "3500", 10) || 3500);
+    // The ceiling IS the tier budget (21 Dec, second live measurement). A typed 3,500 sat exactly on the line: the SF
+    // query needs 3,430-3,505ms, so the cap fired inside its own variance and 7 of 12 reads came back with no rows.
+    // Nothing above the tier budget is allowed - cap + reserve must stay inside the request budget, and with the tier
+    // budget as the cap that sum is exactly 4,134 + 2,066 = 6,200. An explicit RECOMMENDED_STRICT_CAP_MS still clamps
+    // down for tests; it can no longer raise the cap above the tier.
+    const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS);
     const STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
