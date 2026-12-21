@@ -54,7 +54,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
     slug: "flexjobs-alternative-review",
     label: "OUR ANALYSIS",
     title: "Why High-Intent Job Seekers Are Moving Beyond Traditional Paid Boards in 2026",
-    lede: "A structural breakdown of closed subscription portals versus modern direct employer job discovery, evaluating listing freshness, application friction, and verified offer conversion rates.",
+    lede: "A structural breakdown of closed subscription portals versus modern direct employer job discovery, evaluating listing freshness, application friction, and offer conversion rates.",
     updatedDate: "Updated September 2026",
     verdict: {
       label: "THE VERDICT",

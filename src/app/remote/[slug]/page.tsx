@@ -163,10 +163,13 @@ export default function GuideArticlePage({ params }: PageProps) {
                 </div>
               </div>
 
-              {/* Source Note */}
-              <div className="pt-2 text-xs text-slate-400 italic">
-                {article.verdict.sourceNote}
-              </div>
+              {/* Source Note. Rendered only when there is one: the note is optional on the article type, and an
+                  empty wrapper showed the reader a stray italic line where a source used to be. */}
+              {article.verdict.sourceNote ? (
+                <div className="pt-2 text-xs text-slate-400 italic">
+                  {article.verdict.sourceNote}
+                </div>
+              ) : null}
             </div>
           </section>
 
