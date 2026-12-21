@@ -238,13 +238,16 @@ describe("ladder on without an env var", () => {
 describe("a slow strict pool still continues", () => {
   beforeEach(() => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
-    // Budget 4000 -> reserve 1333 -> tier budget 2667 -> the slow threshold is 1333ms. The strict pool sleeps 1500ms,
-    // so it is slow by the route's own arithmetic and still leaves ~1167ms for rungs.
+    // Budget 4000 -> reserve 1333 -> tier budget 2667. The cap is pinned at 400 here (21 Dec): it is derived from the
+    // tier budget now, so on this budget it lands at 1,867ms, above the 1,500ms pool below - and a pool that never
+    // reaches its cap is not slow, so the cell would stop testing the capped path it exists for. Pinned, the strict
+    // pool sleeps past its cap and the answer is still degraded AND continued, which is the case this describe owns.
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "4000";
+    process.env.RECOMMENDED_STRICT_CAP_MS = "400";
     state.slowJobsQueryNo = 1;
     state.slowMs = 1500;
   });
-  afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; });
+  afterEach(() => { delete process.env.RECOMMENDED_QUERY_BUDGET_MS; delete process.env.RECOMMENDED_STRICT_CAP_MS; });
 
   it("continues from a short, slow strict pool instead of ending the page", async () => {
     const { status, body } = await call();

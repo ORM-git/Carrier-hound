@@ -18,6 +18,10 @@ vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: u
 const ROW_COUNT = 8;
 
 function jobRows(n = ROW_COUNT) {
+  // One clock for the whole fixture. These rows are meant to be interchangeable, and the fallback breaks a score tie on
+  // posted_at, so a timestamp read per row let two of them straddle a millisecond and outrank row 1 - which moved the
+  // open five to rows 2-6 on roughly one run in three. Frozen here so the cell pins the served order, not the clock.
+  const stamp = new Date().toISOString();
   return Array.from({ length: n }, (_, i) => ({
     id: `job-${i + 1}`,
     title: `Engineer ${i + 1}`,
@@ -39,8 +43,8 @@ function jobRows(n = ROW_COUNT) {
     source: "direct",
     status: "active",
     is_active: true,
-    posted_at: new Date().toISOString(),
-    created_at: new Date().toISOString(),
+    posted_at: stamp,
+    created_at: stamp,
   }));
 }
 
