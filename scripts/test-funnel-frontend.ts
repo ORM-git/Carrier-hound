@@ -79,6 +79,32 @@ check("apply_started on Apply click", jobs.includes('trackFunnelEvent("apply_sta
 const completedCount = (jobs.match(/trackFunnelEvent\("apply_completed"/g) || []).length;
 check("apply_completed on both mark-applied paths", completedCount === 2);
 
+// 5b. the resume upload's result reaches both sinks, on the same guard, with a coarse reason on failure.
+// An emit that only fires on success is a step that looks like it never fails, and a failure emit carrying the
+// server's sentence can store the reader's own filename in an analytics row.
+const step2 = fs.readFileSync("src/components/onboarding/OnboardingStep2.tsx", "utf8");
+const resumeEmits = [...step2.matchAll(/if \(reported\) \{\s*trackFunnelEvent\("onboarding_resume_upload",([\s\S]*?)\}\);/g)].map(
+  (m) => m[1]
+);
+check("the resume upload emits on success and on failure", resumeEmits.length === 2);
+check(
+  "the success emit carries surface and parsed_ok",
+  resumeEmits.some((b) => b.includes('surface: "onboarding"') && b.includes("parsed_ok: Boolean(finalParse)"))
+);
+check(
+  "the failure emit carries surface, parsed_ok false, and a coarse reason",
+  resumeEmits.some(
+    (b) => b.includes('surface: "onboarding"') && b.includes("parsed_ok: false") && b.includes("/empty/i.test(")
+  )
+);
+check(
+  "no emit stores the server's message",
+  resumeEmits.every((b) => !/reason:\s*(message|reason)\b/.test(b) && !b.includes("message:"))
+);
+check("every resume-upload emit is gated on reported", !/trackFunnelEvent\("onboarding_resume_upload"/.test(
+  step2.replace(/if \(reported\) \{\s*trackFunnelEvent\("onboarding_resume_upload"/g, "GATED")
+));
+
 // 6. no user-facing copy changed by the wiring (toasts/buttons untouched)
 check("no toast copy touched", jobs.includes('Marked "${job.title}" as applied! Added to Tracker.') && jobs.includes('Moved to Tracker Applied tab.'));
 
