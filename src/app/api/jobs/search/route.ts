@@ -45,7 +45,7 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
-import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore, type SharedLimitResult } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
@@ -124,7 +124,30 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean } = {}) {
+/**
+ * One search request's IP limit, started wherever the caller wants it to start.
+ *
+ * The call is a Supabase round trip (`check_rate_limit`): 0.26-0.8s measured live on 21 Dec, against an `app` time of
+ * 1.8-2.6s for a 25-row page, and it was awaited before the handler did anything else - so every search paid for it in
+ * series. The flag read that runs before the handler is another round trip and needs nothing from this one, so the
+ * promise is started there and awaited in the handler before a single row is read: the verdict still gates the answer,
+ * a limited caller still costs no list query, and the call is still made exactly once.
+ */
+function isLegacyLimiter(): boolean {
+  return process.env.NODE_ENV === "test" && process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
+}
+
+function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
+  const clientIp = getClientIpFromRequest(req);
+  return checkSharedRateLimit(
+    `search:ip:${clientIp}`,
+    FEED_RATE_LIMIT.maxRequests,
+    FEED_RATE_LIMIT.windowSeconds,
+    () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
+  );
+}
+
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -150,9 +173,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   const tStart = Date.now();
   const log = requestLog(req);
   try {
-    const isLegacy =
-      process.env.NODE_ENV === "test" &&
-      process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
+    const isLegacy = isLegacyLimiter();
 
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -164,20 +185,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
-      const clientIp = getClientIpFromRequest(req);
       const stopRateLimit = startTiming();
-      const ipLimit = await checkSharedRateLimit(
-        `search:ip:${clientIp}`,
-        FEED_RATE_LIMIT.maxRequests,
-        FEED_RATE_LIMIT.windowSeconds,
-        () =>
-          checkRateLimit(
-            clientIp,
-            searchRateLimitStore,
-            FEED_RATE_LIMIT.maxRequests,
-            FEED_RATE_LIMIT.windowSeconds * 1000
-          )
-      );
+      // The promise the caller already started (the flag read is running under it), or one started here for a caller
+      // that has none. Either way this is the only place the verdict is read, and it is read before the scan.
+      const ipLimit = await (opts.limiterPromise ?? startSearchIpLimit(req));
       dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0) + stopRateLimit();
 
       if (!ipLimit.allowed) {
@@ -3013,6 +3024,15 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
   // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
   const startedAt = Date.now();
+  // The limiter's round trip starts here, not after the flag read: both are database round trips and neither needs the
+  // other's answer, so paying for them one after the other was the route's own cost (21 Dec: 0.26-0.8s of limiter against
+  // a 1.8-2.6s request). The verdict is still awaited in the handler before any list query, so shedding is unchanged.
+  // The legacy in-process limiter (tests only) and a load-test caller skip the shared call entirely, exactly as the
+  // handler does - so a request that never made this call still makes none.
+  const limiterPromise = isLegacyLimiter() || loadTestBypass(req) ? null : startSearchIpLimit(req);
+  // A promise nothing awaits (a revalidation, or a caller that skips the limiter) must not surface as an unhandled
+  // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
+  limiterPromise?.catch(() => {});
   const stopApp = startTiming();
   const stopFlagRead = startTiming();
   // Which of the three the read paid for, carried into the `flags` mark's desc below (17 Dec). Diagnostic only: the
@@ -3044,7 +3064,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)) }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
