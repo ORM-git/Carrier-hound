@@ -43,6 +43,7 @@ import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/obs
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { strictCapMs } from "@/lib/jobs/queryBudget";
+import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
 import { VIEWER_HEADER, viewerTierOf, type ViewerTier } from "@/lib/jobs/viewerHeader";
@@ -348,17 +349,27 @@ async function getHandler(
     const onNet = (durationMs: number) => {
       if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}`);
     };
+    const hasServiceKey = Boolean(
+      getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
+      getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
+    );
+    const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
+    // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
+    // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
+    // production carries: this is the misconfigured shape, and an honest 503 beats a silent empty list.
+    if (locationFilterNeedsTheTable(targetTable, new URL(req.url).searchParams.get("location"))) {
+      return respond(
+        { error: "A location filter needs the jobs table, and this request did not reach it.", jobs: [], totalCount: null, degraded: LOCATION_VIEW_REFUSAL },
+        { status: 503 }
+      );
+    }
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet });
     // The relaxation ladder (owner 13 Dec). Read once, here, so every branch below asks the same question: the cache
     // bypass, the tier block and the terminal continuation. src/lib/jobs/relaxationLadder.ts owns the order.
     const tierContinuationOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
-    const hasServiceKey = Boolean(
-      getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
-      getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
-    );
-    const targetTable = hasServiceKey ? "jobs" : "jobs_public";
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;

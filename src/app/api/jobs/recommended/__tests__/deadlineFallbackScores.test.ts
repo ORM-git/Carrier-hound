@@ -68,11 +68,11 @@ const ANSWERS = {
   },
 };
 
-async function fallback(resolved: any, rows = jobRows()) {
+async function fallback(resolved: any, rows = jobRows(), query = "") {
   (globalThis as any).__mockSupabaseClient = fakeClient(rows);
   const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
   const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
-  const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+  const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25" + query, {
     headers: { Authorization: "Bearer test-token" },
   });
   const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, resolved, { server: [], stage: [], on: false }, Date.now() + 3000);
@@ -177,5 +177,24 @@ describe("a fallback page carries numbers a Free reader's card may print", () =>
         expect(row.scoreBasis).toBe("not-computed");
       }
     }
+  });
+});
+
+describe("a location filter refuses the view rather than returning nothing (21 Dec)", () => {
+  // jobs_public.location is a CASE over the viewer's plan - empty on every row an unpaid viewer reads, 0 of 754,399
+  // rows filled. Without the service key this path reads the view, so a location filter there can only match nothing
+  // and the reader would get an empty page that reads as "no jobs in San Francisco" rather than as a refusal.
+  it("answers 503 naming the reason when a location term meets the view", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { res, body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&location=San%20Francisco");
+    expect(res.status).toBe(503);
+    expect(body.degraded).toBe("location-filter-unavailable");
+    expect(body.jobs).toEqual([]);
+  });
+
+  it("and answers normally when no location was asked for, so the refusal is the filter and not the missing key", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows());
+    expect(res.status).not.toBe(503);
   });
 });

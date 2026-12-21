@@ -7,6 +7,7 @@
  */
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { viewerTierOf } from "@/lib/jobs/viewerHeader";
+import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
@@ -213,6 +214,21 @@ export async function cheapDegradedResponse(
     const admin = getSupabaseAdminClient(cfEnv, true);
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // A location filter cannot run against the view (21 Dec): its location column is a CASE that returns nothing for
+    // an unpaid viewer - 0 of 754,399 rows carry it - so the filter can only match nothing, and the reader would get an
+    // empty page that reads as "no jobs there" rather than as a refusal. See locationViewGuard.
+    if (locationFilterNeedsTheTable(targetTable, new URL(req.url).searchParams.get("location"))) {
+      return answer(
+        {
+          error: "A location filter needs the jobs table, and this request did not reach it. Please try again.",
+          jobs: [],
+          totalCount: null,
+          degraded: LOCATION_VIEW_REFUSAL,
+        },
+        503,
+        LOCATION_VIEW_REFUSAL
+      );
+    }
     // Owner, 14 Dec: when this request already resolved the reader as Pro, this answer must not be the masked shape.
     // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
