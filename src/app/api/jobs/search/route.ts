@@ -238,7 +238,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
     const cursorParam = searchParams.get("cursor") || "";
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
+    // `page` is an offset multiplier (see `from` below), so it has to stay an integer the offset can carry. Measured live
+    // on 21 Dec: `page=999999999999999999999` made `from` a float (2.5e22) and the read answered a single row with
+    // hasNextPage false - an answer nothing in the data supports. A page whose offset would not be a safe integer is past
+    // anything this route can address, so it clamps to the last one that can be, where the honest answer is the empty page.
+    const rawPage = parseInt(searchParams.get("page") || "1", 10);
+    const page = Number.isFinite(rawPage)
+      ? Math.min(Math.floor(Number.MAX_SAFE_INTEGER / MAX_API_PAGE_SIZE), Math.max(1, rawPage))
+      : 1;
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
