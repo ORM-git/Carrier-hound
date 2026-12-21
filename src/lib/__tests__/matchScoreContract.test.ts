@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MATCH_SCORE_VERSION, ZERO_MATCH_DISPLAY, computeFitDiagnostics, displayMatchScore, displaySumScore, scoreInputRevision, toFitInput } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_VERSION, computeFitDiagnostics, displayMatchScore, displaySumScore, scoreInputRevision, toFitInput } from "@/lib/matcher/scoring";
 import { candidateProfileVersion, matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { withFeedScore } from "@/lib/jobs/recommendations";
 import type { CandidateProfile } from "@/lib/resume/types";

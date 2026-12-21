@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, boostBelow80, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, displaySumScore, remapMatchScore, remapResumeScore } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_FLOOR, ZERO_MATCH_DISPLAY, clampMatchScore, displayMatchScore, displayScoreFromRankedRow, displaySumScore, remapMatchScore } from "@/lib/matcher/scoring";
 import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 
 describe("score display (owner 9 Dec, restored 14 Dec: the curve, floor 50)", () => {

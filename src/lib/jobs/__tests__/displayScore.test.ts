@@ -180,7 +180,9 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     const full = sharedDisplayBreakdown(row as any, a, true, now)!;
     // The four parts, then the shares the card draws its bars from (owner, 21 Dec): the parts are still whole % of their
     // own maximum, and the shares are points of the printed number that add up to it.
-    const { shares, credited, floorApplied, ...parts } = full;
+    // `credited` and `floorApplied` are pulled out so they stay out of `parts`, which is compared whole below; this cell
+    // is about the parts and the shares, so the other two are held out rather than asserted here.
+    const { shares, credited: _credited, floorApplied: _floorApplied, ...parts } = full;
     expect(parts).toEqual({
       skills: b.stated.skills ? pct(b.skillsScore, 35) : null,
       experience: b.stated.experience ? pct(b.experienceScore, 30) : null,
