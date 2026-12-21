@@ -10,7 +10,7 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 afterEach(() => __setFeedNoCountForTests(null));
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0, poolDelayMs: 0 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -44,7 +44,13 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") return (res: any, rej: any) => {
+          // A slow read is the pool: the test sets a delay and only a wide range pays it, so the page-sized cheap read
+          // still answers at once while the pool loses its budget.
+          const slow = state.poolDelayMs > 0 && range && range[1] - range[0] > 100;
+          const go = slow ? new Promise((r) => setTimeout(r, state.poolDelayMs)).then(run) : Promise.resolve(run());
+          return go.then(res, rej);
+        };
         if (prop === "select") return (cols: string) => ((isOpenCardRead = isOpenCardRead || isCompanyMarkRead(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
@@ -190,4 +196,37 @@ describe("flag off, explicit filter, underfilled gated list", () => {
     expect(body.totalCount).toBe(feedNoCountEnabled() ? null : 2);
   });
 }
+});
+
+describe("a location filter survives the pool timing out", () => {
+  /* 21 Dec 2026, from twelve cold San Francisco reads on build 1145c67a5: eleven came back with 25 rows and one came
+     back 503 `pool-timeout-empty`, which is the "Couldn't load jobs" panel. The difference was which budget expired
+     first. When the REQUEST deadline wins, the deadline fallback answers, and it applies the reader's location to its
+     query (`deadlineFallback.ts:355`). When the POOL budget wins, the route's cheap recent read runs
+     (`route.ts:1664-1685`) - and that read carries no location predicate at all, so it returns the newest rows in the
+     corpus, the JS location filter removes every one of them, and the deliberate "a degraded answer with no rows is a
+     failure" check turns a filled pipeline into a 503. Same filter, opposite ends of the pipe. */
+  it("serves the reader's own rows from the cheap read instead of the 503", async () => {
+    const hour = 3600e3;
+    const SF = (i: number) => job(`sf-${i}`, { title: `Frontend Developer ${i}`, location: "San Francisco, CA", country_code: "US", country: "US", posted_at: new Date(base - (i + 1) * hour).toISOString() });
+    const NY = (i: number) => job(`ny-${i}`, { title: `Frontend Developer ${i}`, location: "New York, NY", country_code: "US", country: "US", posted_at: new Date(base + (i + 1) * hour).toISOString() });
+    const rows = [...Array.from({ length: 60 }, (_, i) => NY(i)), ...Array.from({ length: 60 }, (_, i) => SF(i))];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"] }],
+    };
+    // The pool read is slow and the reader's budget is short, which is the live shape: the pool loses its budget while
+    // the cheap recent read, which is a small range, answers at once. A wide range is the pool; a page-sized one is not.
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&location=San%20Francisco");
+      // On the code this cell was written against: 503 `pool-timeout-empty`, 0 rows - the "Couldn't load jobs" panel.
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(String(body.degraded)).toContain("pool-timeout");
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.every((j: any) => /san francisco/i.test(String(j.location))), JSON.stringify(body.jobs.map((j: any) => j.location).slice(0, 5))).toBe(true);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
 });

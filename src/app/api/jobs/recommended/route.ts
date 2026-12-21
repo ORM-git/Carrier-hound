@@ -1744,6 +1744,13 @@ async function getHandler(
       if (eligibilityFilter) query = query.or(eligibilityFilter);
       if (hasServiceKey) query = query.eq("is_active", true);
       if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
+      // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
+      // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
+      // assembly answers 503 - the "Couldn't load jobs" panel. Measured live on build 1145c67a5, twelve cold San
+      // Francisco reads: eleven served 25 rows, one answered 503 pool-timeout-empty, and which one you got depended only
+      // on whether the pool budget or the request deadline expired first. The deadline fallback filters in the query;
+      // this read filtered at the far end of the pipe, where the rows it had already paid for were all thrown away.
       // NOT the eligibility predicate. It was added here on 13 Dec to stop a degraded page being emptied by the
       // in-memory filter, and it made the cheapest read in the route a scan: eligibilityOrFilter is a set of
       // leading-wildcard ILIKE clauses that no btree index can serve, so a timed-out Pro request paid a second
@@ -1754,7 +1761,8 @@ async function getHandler(
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
-      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+      const located = strictFilters.location ? applyLocationPoolFilter(query, strictFilters.location) : query;
+      return located.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
