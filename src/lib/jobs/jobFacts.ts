@@ -120,9 +120,7 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
  * Null means the job states no years at all (the chip prints UNKNOWN_EXPERIENCE). "Up to 3 yrs" is a ceiling rather
  * than a minimum, so it reads as 0: there is nothing for a reader to fall short of.
  */
-export function statedMinExperienceYears(
-  job: { title?: string | null; description?: string | null; experience?: unknown; min_experience_years?: unknown; max_experience_years?: unknown } | null | undefined
-): number | null {
+export function statedMinExperienceYears(job: FactSource | null | undefined): number | null {
   const label = experienceFact(job);
   if (!label) return null;
   if (/^up to\s+\d/i.test(label)) return 0;
