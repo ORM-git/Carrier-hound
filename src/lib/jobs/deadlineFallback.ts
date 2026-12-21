@@ -240,10 +240,15 @@ export async function cheapDegradedResponse(
     // so only a row this page has already decided to open can name an employer, and the picker opens five.
     const opensRows = signedIn && deadlineIsPro === false;
     const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
+    // The open rows need their apply destination (21 Dec): the five cards a signed-in Free reader gets are real cards,
+    // and without apply_url their apply affordance fell through to the detail page instead of the employer's own site.
+    // It is read for the whole page and blanked below for every row that is not open - the same shape as `company`,
+    // which is selected for the page and kept only on an open row.
+    const openCols = `${maskedCols}, apply_url`;
     const cols = proShape
       ? proCols
       : opensRows
-        ? `${maskedCols}, company`
+        ? `${openCols}, company`
         : maskedCols;
     // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
     // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
@@ -484,8 +489,10 @@ export async function cheapDegradedResponse(
       country: displayCountry(row.country_code, row.country),
       type: wireJobType(row.job_type),
       directSource: Boolean(row.verified ?? true),
-      applyUrl: "",
-      applyDestination: classifyApplyDestination(""),
+      // An open card carries the employer's own destination; a masked one carries none, so the field is not a hole a
+      // reader can read a masked card's apply link out of.
+      applyUrl: isOpen ? (row.apply_url || "") : "",
+      applyDestination: classifyApplyDestination(isOpen ? (row.apply_url || "") : ""),
       description: "",
       skills: [],
       postedAt: row.posted_at || row.created_at,
