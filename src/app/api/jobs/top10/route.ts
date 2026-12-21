@@ -4,7 +4,7 @@ import { wireJobType } from "@/lib/jobs/formatJobType";
 import { createClient } from "@supabase/supabase-js";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
-import { boostBelow80, computeFitDiagnostics, remapResumeScore, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displaySumScore, StandardJobScoringInput, withSharedScore } from "@/lib/matcher/scoring";
 import { answersFromCandidate, scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { extractCandidateRelevanceTerms, LiveJob } from "@/lib/jobs/service";
@@ -273,7 +273,7 @@ export async function POST(req: Request) {
         salary_text: displaySalary || originalSalary || "",
       };
 
-      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), remapResumeScore(boostBelow80(shared.score))); // raw gate above; shown score is the boosted, remapped one
+      const diagnostics = withSharedScore(computeFitDiagnostics(candidate, standardizedJob), displaySumScore(shared.score)); // raw gate above; the shown score is the sum of the parts the card draws
 
       const liveJob: LiveJob = {
         id: row.id,

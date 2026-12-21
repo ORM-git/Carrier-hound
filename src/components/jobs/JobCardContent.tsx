@@ -243,12 +243,30 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const [whyOpen, setWhyOpen] = React.useState(false);
   // Owner, 14 Dec (second shape): the same four parts the score is made of, in the same order as the detail panel.
   // A part the job does not state is left out of the sentence rather than read as 0%.
-  const whyBars: Array<{ label: string; value: number }> = [];
+  // Owner, 21 Dec (option (a)): each bar is the part's SHARE of the number above it, so the bars add up to the number
+  // and a reader can check the arithmetic. It used to be the part as a percentage of its own maximum, drawn beside a
+  // number computed through two display curves, which is how a card could read 93% and expand to one bar at 100%.
+  const whyBars: Array<{ label: string; value: number; credited?: boolean }> = [];
   if (job.matchBreakdown) {
-    if (typeof job.matchBreakdown.skills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.skills });
-    if (typeof job.matchBreakdown.experience === "number") whyBars.push({ label: "Experience", value: job.matchBreakdown.experience });
-    if (typeof job.matchBreakdown.seniority === "number") whyBars.push({ label: "Seniority", value: job.matchBreakdown.seniority });
-    if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
+    const shares = job.matchBreakdown.shares;
+    if (shares) {
+      const credited = job.matchBreakdown.credited || {};
+      const labels = { skills: "Skills", experience: "Experience", seniority: "Seniority", industry: "Industry" } as const;
+      for (const key of ["skills", "experience", "seniority", "industry"] as const) {
+        const value = shares[key];
+        if (typeof value !== "number") continue;
+        // A part the posting does not state is drawn too: its share is the credit the scorer gave it, in a lighter fill,
+        // so the reader sees what the silence was worth instead of a part that quietly vanished.
+        if (value === 0 && !credited[key] && job.matchBreakdown[key] === null) continue;
+        whyBars.push({ label: labels[key], value, credited: Boolean(credited[key]) });
+      }
+    } else {
+      // Rows served before the shares existed still draw their own parts, so an old cached response is not a blank panel.
+      if (typeof job.matchBreakdown.skills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.skills });
+      if (typeof job.matchBreakdown.experience === "number") whyBars.push({ label: "Experience", value: job.matchBreakdown.experience });
+      if (typeof job.matchBreakdown.seniority === "number") whyBars.push({ label: "Seniority", value: job.matchBreakdown.seniority });
+      if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
+    }
   }
   const whySentence = whyBars.length
     ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${formatWholeNumber(b.value)}%`).join(" and ")}.`
@@ -272,7 +290,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
             <div key={bar.label} className="flex items-center gap-2">
               <span className="w-[112px] shrink-0 text-[11px] text-[#475569]">{bar.label}</span>
               <span className="h-1.5 flex-1 rounded-full bg-[#E2E8F0] overflow-hidden">
-                <span className="block h-full rounded-full bg-[#2563EB]" style={{ width: `${bar.value}%` }} />
+                {/* A credited share is drawn in the lighter fill: the length is what the posting's silence was worth,
+                    and the shade is what says it was credit rather than a measurement (owner, 21 Dec). */}
+                <span
+                  className={`block h-full rounded-full ${bar.credited ? "bg-[#93C5FD]" : "bg-[#2563EB]"}`}
+                  style={{ width: `${bar.value}%` }}
+                  data-credited={bar.credited ? "true" : undefined}
+                />
               </span>
               <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{formatWholeNumber(bar.value)}%</span>
             </div>
@@ -631,9 +655,17 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
-                                      return verdict
-                                        ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
-                                        : null;
+                                      // Owner, 21 Dec (option (a) with a stated floor): when the number is the display
+                                      // minimum rather than the measured sum, the card says so. An unstated floor is what
+                                      // would invert the order - a rejected 35 above a genuine 16 - and a stated one is a
+                                      // route from the explanation to the number.
+                                      const floored = job.matchBreakdown?.floorApplied === true;
+                                      return (
+                                        <>
+                                          {verdict ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div> : null}
+                                          {floored ? <div data-testid="card-score-floor" className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">minimum</div> : null}
+                                        </>
+                                      );
                                     })()}
 
                                     {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
@@ -731,6 +763,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
                                       ) : mobileVerdict ? (
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
+                                      ) : null}
+                                      {/* Same rule as the laptop panel: a floored number says it is a minimum. */}
+                                      {job.matchBreakdown?.floorApplied === true ? (
+                                        <span data-testid="mobile-card-score-floor" className="text-[8px] font-semibold uppercase tracking-wider text-[#94A3B8] leading-none">minimum</span>
                                       ) : null}
                                     </div>
                                     );

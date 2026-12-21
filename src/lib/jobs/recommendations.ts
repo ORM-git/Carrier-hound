@@ -83,6 +83,23 @@ export interface JobScoreBreakdown {
  */
 const UNSTATED_SIDES = new WeakMap<object, Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>>>();
 
+/**
+ * Each part's share of the printed number, in points of the 0-99 scale, recorded beside the breakdown for the same reason
+ * UNSTATED_SIDES lives here: the breakdown's key set is pinned by the equivalence test, and a new key would make that
+ * baseline unreachable.
+ *
+ * Owner, 21 Dec, option (a): the number and the bars are one arithmetic. A part's share is its weight times how much of it
+ * the posting satisfied, and the four shares add up to the score exactly, so a card whose bars are drawn from these adds
+ * up to the number above them. A part the posting does not state carries the credit the mix already gives it (half the
+ * reader's measured mix), which is what lets a bar show credit as credit instead of as a measurement.
+ */
+const PART_SHARES = new WeakMap<object, Record<"skills" | "experience" | "seniority" | "industry", number>>();
+
+/** The per-part shares recorded for a breakdown this scorer produced. Empty for a breakdown from anywhere else. */
+export function partSharesFor(breakdown: unknown): Partial<Record<"skills" | "experience" | "seniority" | "industry", number>> {
+  return (breakdown && typeof breakdown === "object" ? PART_SHARES.get(breakdown as object) : undefined) ?? {};
+}
+
 /** The sides recorded for a breakdown this scorer produced. Empty for a breakdown from anywhere else. */
 export function unstatedSidesFor(breakdown: unknown): Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> {
   return (breakdown && typeof breakdown === "object" ? UNSTATED_SIDES.get(breakdown as object) : undefined) ?? {};
@@ -1319,6 +1336,19 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   };
   // Recorded beside the breakdown, not on it (see UNSTATED_SIDES). Only when a part is actually unstated.
   if (Object.keys(unstated).length > 0) UNSTATED_SIDES.set(breakdown, unstated);
+  // The same recording for the parts' shares of the number (owner, 21 Dec, option (a)). Each share is the part's weight
+  // times how much of it the posting satisfied, on the 0-99 scale, so the four of them add up to `totalScore` exactly;
+  // an unstated part carries the credit the mix already gives it (half the reader's measured mix), which is what lets a
+  // bar show credit as credit instead of as a measurement. Beside the breakdown for the same reason as the sides: the
+  // key set is pinned.
+  const shareOf = (part: { points: number; stated: boolean }, weight: number, max: number) =>
+    99 * weight * (part.stated ? Math.min(1, part.points / max) : STRIPPED_PART_CREDIT * measuredMix);
+  PART_SHARES.set(breakdown, {
+    skills: shareOf(skillsPart, SCORE_PART_WEIGHTS.skills, SCORE_PART_MAX.skills),
+    experience: shareOf(experiencePart, SCORE_PART_WEIGHTS.experience, SCORE_PART_MAX.experience),
+    seniority: shareOf(seniorityPart, SCORE_PART_WEIGHTS.seniority, SCORE_PART_MAX.seniority),
+    industry: shareOf(industryPart, SCORE_PART_WEIGHTS.industry, SCORE_PART_MAX.industry),
+  });
 
   return { job, score: totalScore, breakdown, reasons };
 }
