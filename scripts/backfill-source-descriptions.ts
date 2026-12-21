@@ -33,7 +33,7 @@ import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
-import { isRobotsRequest } from './utils/robotsRequest';
+import { blocksTheRun } from './utils/robotsRequest';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -107,7 +107,7 @@ const realFetch = globalThis.fetch;
  */
 globalThis.fetch = async (input: any, init?: any) => {
   const res = await realFetch(input, init);
-  if ((res.status === 429 || res.status === 403 || res.status === 503) && !isRobotsRequest(input)) {
+  if (blocksTheRun(res.status, input)) {
     blocked = `HTTP ${res.status} from ${String(typeof input === 'string' ? input : input?.url).slice(0, 120)}`;
   }
   return res;

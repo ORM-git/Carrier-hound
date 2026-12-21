@@ -67,7 +67,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read   # the guard below reads in-progress ingest runs
 
 jobs:
   backfill:
@@ -76,7 +75,13 @@ jobs:
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
-      max-parallel: 4
+      # 9, not 4, and the number matters: there are nine sources, a job is capped at 120 minutes, and the workflow
+      # fires every 6 hours with cancel-in-progress false. At 4 the nine sources run in three waves, so a bad day is
+      # 3 x 120 = 360 minutes - longer than the 6-hour cadence - and the next fire queues behind it and is dropped
+      # silently. That is the failure this file exists to stop. At 9 the worst case is one wave, 120 minutes, well
+      # inside the interval. The sources do not contend for the rate floor: the script paces per registrable domain
+      # at 1 req/s (2 s for paylocity), and each matrix entry is a different domain.
+      max-parallel: 9
       matrix:
         # Detail sources first: they hold the rows with no body at all.
         source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy]
@@ -99,7 +104,6 @@ jobs:
         run: sleep $(( RANDOM % 600 ))
 
       - name: Backfill descriptions (${{ matrix.source }})
-        if: steps.ingest_guard.outputs.skip != 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}

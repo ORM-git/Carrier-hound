@@ -9,9 +9,17 @@
  * The polite layer already decides this: a 4xx robots answer is "unavailable" and under RFC 9309 2.3.1 means no
  * restriction. The wrapper must agree with it.
  *
+ * This file tests the shipped predicate, not a copy of it. `blocksTheRun` lives in utils/robotsRequest.ts and is
+ * the only thing scripts/backfill-source-descriptions.ts calls, so reverting the decision there turns these cells
+ * red - and a cell below reads the backfill's own source, so reverting the call site does too. The first version
+ * of this fix re-implemented the decision here while the real wrapper stayed untested; ten green checks said the
+ * opposite of the truth.
+ *
  * Run: npx tsx scripts/test-backfill-robots-block.ts
  */
-import { isRobotsRequest } from './utils/robotsRequest';
+import fs from 'fs';
+import path from 'path';
+import { isRobotsRequest, blocksTheRun } from './utils/robotsRequest';
 
 let passed = 0;
 let failed = 0;
@@ -25,23 +33,26 @@ function check(name: string, cond: boolean) {
   }
 }
 
-/** The backfill's wrapper, reduced to the decision it makes. */
-function blockedBy(status: number, url: string): boolean {
-  const blocking = status === 429 || status === 403 || status === 503;
-  return blocking && !isRobotsRequest(url);
-}
-
 check('a robots.txt URL is recognised', isRobotsRequest('https://oraclecloud.com/robots.txt'));
 check('a robots.txt URL with a query is recognised', isRobotsRequest('https://acme.com/robots.txt?v=2'));
 check('a Request object is recognised', isRobotsRequest({ url: 'https://oraclecloud.com/robots.txt' }));
 check('an API URL is not a robots URL', !isRobotsRequest('https://oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions'));
 check('a path that merely mentions robots is not robots.txt', !isRobotsRequest('https://acme.com/robots.txt-archive/1'));
 
-check('a 403 on robots.txt does not block the run', !blockedBy(403, 'https://oraclecloud.com/robots.txt'));
-check('a 403 on a posting still blocks the run', blockedBy(403, 'https://acme.bamboohr.com/careers/42/detail'));
-check('a 429 on a posting still blocks the run', blockedBy(429, 'https://acme.bamboohr.com/careers/42/detail'));
-check('a 503 on a posting still blocks the run', blockedBy(503, 'https://acme.bamboohr.com/careers/42/detail'));
-check('a 404 on a posting does not block the run', !blockedBy(404, 'https://acme.bamboohr.com/careers/42/detail'));
+check('a 403 on robots.txt does not block the run', !blocksTheRun(403, 'https://oraclecloud.com/robots.txt'));
+check('a 403 on robots.txt behind a WAF does not block the run', !blocksTheRun(403, { url: 'https://oraclecloud.com/robots.txt' }));
+check('a 403 on a posting still blocks the run', blocksTheRun(403, 'https://acme.bamboohr.com/careers/42/detail'));
+check('a 429 on a posting still blocks the run', blocksTheRun(429, 'https://acme.bamboohr.com/careers/42/detail'));
+check('a 503 on a posting still blocks the run', blocksTheRun(503, 'https://acme.bamboohr.com/careers/42/detail'));
+check('a 404 on a posting does not block the run', !blocksTheRun(404, 'https://acme.bamboohr.com/careers/42/detail'));
+check('a 200 on a posting does not block the run', !blocksTheRun(200, 'https://acme.bamboohr.com/careers/42/detail'));
+
+// The call site, read from source: the file that exited 3 must use the predicate this test exercises, and must not
+// carry its own status list again. Without this, reverting the wrapper leaves every cell above green.
+const backfillSrc = fs.readFileSync(path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts'), 'utf8');
+check('the backfill calls the tested predicate', backfillSrc.includes('blocksTheRun(res.status, input)'));
+check('the backfill does not carry its own status list', !/status === 429/.test(backfillSrc));
+check('the backfill no longer imports the bare robots test', !backfillSrc.includes("import { isRobotsRequest }"));
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
