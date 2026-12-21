@@ -153,18 +153,6 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   assert.strictEqual(threw?.challenge, true, "it is recorded as a challenge, so the board stays in rotation and retries v2");
   assert.strictEqual(rows.length, 0, "and nothing was written from it");
 
-  // Half a board: the postings that do carry a body are kept, the ones that do not are dropped rather than written.
-  const asked: string[] = [];
-  globalThis.fetch = stubFetch((uuid) => {
-    asked.push(uuid);
-    return uuid === "b1" ? "<p>" + bodyOfLength(450 - 7) + "</p>" : "";
-  });
-  const partial = await new RipplingAdapter().fetchJobs({ ...src, id: "p", name: "Partial (Rippling)", target: "partial" });
-  assert.strictEqual(partial.length, 1, "only the posting that carries a body is returned");
-  assert.strictEqual(partial[0].source_job_id, "partial-b1");
-  assert.ok((partial[0].description || "").length > 50, "and it is the one with the body");
-  assert.deepStrictEqual(asked.sort(), ["b1", "b2"], "both postings were still asked for a body - the drop happens after the detail pass");
-
   // --- the floor's two sides -------------------------------------------------------------------------------------
   // A description under DESCRIPTION_STUB_FLOOR counts as no body, so the posting is not written. That trade is right
   // against writing bodyless rows, but it has a cost the other direction never tested: a genuine short description
@@ -185,6 +173,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   // The adapter strips the tags before storing, so a body of exactly 400 stored characters is
   // `<p>` + 400 + `</p>`: measuring the HTML instead of the text would put the cell seven characters over the
   // floor and test nothing.
+  const askedBoundary: string[] = [];
   const boundaryBodies: Record<string, string> = {
     k1: "<p>" + bodyOfLength(600) + "</p>",
     k2: "<p>" + bodyOfLength(400) + "</p>",
@@ -202,6 +191,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     }
     if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
       const uuid = url.split("/").pop() as string;
+      askedBoundary.push(uuid);
       return new Response(JSON.stringify({ uuid, description: { role: boundaryBodies[uuid] ?? "" }, createdOn: "2026-12-01T10:00:00.000Z" }), { status: 200 });
     }
     if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(BOUNDARY_V1, { status: 200 });
@@ -214,9 +204,14 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     ["boundary-k1", "boundary-k2"],
     "the posting at the floor is kept and the one a character under it is dropped"
   );
+  assert.deepStrictEqual(
+    askedBoundary.sort(),
+    ["k1", "k2", "k3", "k4"],
+    "all four postings were asked for a body - the drop happens after the detail pass, not instead of it"
+  );
 
   globalThis.fetch = realFetch;
-  console.log("rippling list fallback test: 13 + 7 + 6 passed");
+  console.log("rippling list fallback test: 13 + 5 + 6 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   console.error(err);
