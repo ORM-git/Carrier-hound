@@ -312,6 +312,59 @@ const MIXED_CASE_PREFIX =
  * short or unfamiliar. "R", "Go", "C++", "Vue" and "iOS App Development" all survive; "Sys-" and
  * "tem Design Basics." cannot.
  */
+/**
+ * Every skill, from every source, put through the same repairs before it is stored.
+ *
+ * Owner report 21 Dec, from a live profile: the stored list held "AWS (ECS, S3" and "Lambda)" beside a clean "AWS".
+ * The document said "AWS (ECS, S3, Lambda)" on one line and the PDF wrapped it inside the parenthesis, so the section
+ * reader saw two lines - and the line-level join repairs a hyphen break, not an open bracket. The item-level join
+ * (joinBrokenSkillItems) already knows how to put a bracketed list back together, but it only ran when a stored row was
+ * read, never when one was written, which is why the damage was on disk rather than only in memory.
+ *
+ * The shape decision: a parenthesised list stays ONE skill. "AWS (ECS, S3, Lambda)" is what the section splitter
+ * already stores when the line is intact, so splitting here would make the same resume parse two different ways
+ * depending on where the PDF happened to wrap, and the umbrella term is already in the taxonomy, so splitting would
+ * also store "AWS" twice beside its own parts. One rule, one shape, whichever path produced the item.
+ *
+ * Separators are re-read with splitSkillList, which never splits inside brackets, so an item that arrives with a
+ * comma at depth 0 ("Python, SQL") is still two skills, and all three bracket kinds, pipes, bullets and semicolons go
+ * through that one function. A slash is deliberately not a separator: "HTML5/CSS3" is one skill.
+ */
+export function normalizeSkillItems(items: string[]): string[] {
+  const out: string[] = [];
+  for (const item of joinBrokenSkillItems(items)) {
+    // An orphan tail: a closing bracket with no opener left, and nothing to join to. "GCP (Dataflow",
+    // "Vertex AI)", "Rekognition)" is one parenthesis the PDF wrapped twice - the join closes it after the second
+    // item, and the third is the remainder. It belongs inside the bracket the previous item just closed, so it is
+    // spliced in before that bracket instead of being stored as a word ending in punctuation.
+    const tail = String(item).trim().match(/^(.*?)([)\]}])$/);
+    if (tail && opensBrackets(item) === 0) {
+      const last = out[out.length - 1];
+      if (last && last.endsWith(tail[2])) {
+        out[out.length - 1] = `${last.slice(0, -1)}, ${tail[1].trim()}${tail[2]}`;
+        continue;
+      }
+      // Nothing to splice into: the opener went with the head of the line ("VNet)" alone, where the document read
+      // "Virtual Network (VNet)"). A closing bracket with no opener in its own item is debris, so it goes and the
+      // word is kept - the alternative is storing a skill whose last character makes it match nothing.
+      const trimmed = String(item).trim().replace(/[)\]}]+$/, "").trim();
+      const cleaned = trimmed ? cleanSkillItem(trimmed) : null;
+      if (cleaned) out.push(cleaned);
+      continue;
+    }
+    for (const part of splitSkillList(item)) {
+      const s = cleanSkillItem(part);
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+/** Opening brackets in an item. With unclosedBrackets, it separates an orphan tail from a fresh item. */
+function opensBrackets(item: string): number {
+  return (String(item).match(/[({\[]/g) || []).length;
+}
+
 export function cleanSkillItem(raw: string): string | null {
   let t = String(raw ?? "")
     .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
@@ -558,7 +611,9 @@ export function educationForStorage(input: unknown): OnboardingResumeEducation[]
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
-    skills: uniqueCaseless(p.skills.map((s) => cleanField(s, PROFILE_LIMITS.skillChars)), PROFILE_LIMITS.skills),
+    // Every source lands here, so the repairs live here: a bracket the PDF wrapped is put back together before it
+    // can be stored, not only when the row is read again (see normalizeSkillItems).
+    skills: uniqueCaseless(normalizeSkillItems(p.skills).map((s) => cleanField(s, PROFILE_LIMITS.skillChars)), PROFILE_LIMITS.skills),
     yearsOfExperience:
       typeof p.yearsOfExperience === "number" && Number.isFinite(p.yearsOfExperience)
         ? Math.min(PROFILE_LIMITS.maxYears, Math.max(0, Math.round(p.yearsOfExperience * 10) / 10))
