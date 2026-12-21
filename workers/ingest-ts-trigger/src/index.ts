@@ -178,10 +178,20 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // hours against a six-hour cadence: a fallback that far behind is a second schedule, not a backstop.
   { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
   { key: "daily-digest", workflow: "daily-digest-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
-  // Nightly, and it writes: a missed night leaves that source's posted_at backfill a day behind, which is exactly the
-  // kind of quiet drift the fallback exists for. Its own run now fails when it had dates to fill and filled none.
-  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
-  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
+  // Every 6 hours since 21 Dec 2026 (`40 0-23/6 * * *`), and it writes: a missed fire leaves the description hole
+  // open for another six hours, which is the drift the fallback exists for. The cadence here was 1440 for a year of
+  // this file's life because the workflow was a daily 02:00 cron; when the cron became six-hourly the constant did
+  // not, and a fallback 26 hours behind a 6-hour cron does not back the schedule up - it hides it, which is the one
+  // thing a fallback must never do. 360 + 60 means a dropped slot is caught within an hour of the next one, and
+  // decideWorkflow already refuses to dispatch while a run is queued or in progress, so the tighter slack cannot
+  // double-fire against a run that is still going.
+  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
+  // Two daily slots, 04:30 and 12:30 UTC, so the longest gap between fires is 16 hours - not the 24 a daily
+  // cadence implies. 960 + 60 puts the threshold at 17 hours: a missed fire is caught within an hour of the next
+  // slot. At 1440 + 120 a missed pair sat for 26 hours, ten hours longer than the schedule it backs up.
+  // The cadence-from-cron guard deliberately does not claim two-cron files, so this number is a decision, not
+  // something a test enforces.
+  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 960, slackMinutes: 60, safety: "read", realRun: "any-completed" },
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
   { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },
   { key: "corpus-cleanup", workflow: "ingest-cleanup-cron.yml", cadenceMinutes: 1440, slackMinutes: 360, safety: "deletes", realRun: "any-completed" },
