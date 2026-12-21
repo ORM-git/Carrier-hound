@@ -147,7 +147,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -189,7 +189,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // The promise the caller already started (the flag read is running under it), or one started here for a caller
       // that has none. Either way this is the only place the verdict is read, and it is read before the scan.
       const ipLimit = await (opts.limiterPromise ?? startSearchIpLimit(req));
-      dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0) + stopRateLimit();
+      // The mark is the limiter's own cost, not what was left of it here: with the promise started above, the await returns
+      // in a few milliseconds while the round trip took hundreds, and a mark reporting the remainder would say the limiter
+      // is cheap exactly when the overlap works (21 Dec, measured on 9548a28974b0 before this line existed).
+      dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0)
+        + (opts.limiterPromise && opts.limiterStartedAt ? Date.now() - opts.limiterStartedAt : stopRateLimit());
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -3090,6 +3094,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // a 1.8-2.6s request). The verdict is still awaited in the handler before any list query, so shedding is unchanged.
   // The legacy in-process limiter (tests only) and a load-test caller skip the shared call entirely, exactly as the
   // handler does - so a request that never made this call still makes none.
+  const limiterStartedAt = Date.now();
   const limiterPromise = isLegacyLimiter() || loadTestBypass(req) ? null : startSearchIpLimit(req);
   // A promise nothing awaits (a revalidation, or a caller that skips the limiter) must not surface as an unhandled
   // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
@@ -3125,7 +3130,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
