@@ -177,7 +177,13 @@ function main() {
     check('an unchanged row is not rewritten', () => assert.equal(rowPatches.length, 0, rowPatches));
     check('the unchanged rows are heartbeated in one batched statement', () => {
       assert.equal(batchedPatches.length, 1, batchedPatches);
-      assert.equal(batchedPatches[0].body && Object.keys(batchedPatches[0].body).join(), 'last_seen_at', batchedPatches[0].body);
+      // last_seen_at is the heartbeat; expires_at rides with it so a re-fetched posting's expiry moves forward
+      // (scripts/test-ingest-expiry-refresh.ts proves the stored date moves).
+      assert.equal(
+        batchedPatches[0].body && Object.keys(batchedPatches[0].body).sort().join(),
+        'expires_at,last_seen_at',
+        batchedPatches[0].body
+      );
     });
     check('the heartbeat covers every row the run saw', () => {
       const ids = patchId(batchedPatches[0]).slice('in.('.length, -1).split(',');

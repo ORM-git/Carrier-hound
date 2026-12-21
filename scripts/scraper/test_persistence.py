@@ -569,3 +569,56 @@ class WriteOutcomeStatusTests(unittest.TestCase):
         self.assertEqual(reports[0]["status"], "ok")
         self.assertEqual(failed, [])
 
+
+
+class ExpiryRefreshTests(unittest.TestCase):
+    """expires_at must move forward with every fetch that still lists a job.
+
+    Before this, the column was written only by the expiry paths (a board drop, cleanup), which stamped it
+    with "now" at the moment of death, and nothing extended it when the same posting came back on a later
+    fetch. On 21 Dec 2026 that left 4,895 active rows past their own expires_at, 4,060 of them seen inside
+    the last 48 hours. These cells hold the two pieces the write path uses: the stamp itself, and the row
+    builder every Python-written job passes through.
+    """
+
+    def test_expires_at_is_the_fetch_instant_plus_the_window(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from scripts.scraper.persistence import JOB_EXPIRY_DAYS, expires_at_for_fetch
+
+        fetched_at = datetime(2026, 12, 21, 6, 0, tzinfo=timezone.utc)
+        self.assertEqual(
+            expires_at_for_fetch(fetched_at),
+            (fetched_at + timedelta(days=JOB_EXPIRY_DAYS)).isoformat(),
+        )
+        # A naive instant is read as UTC rather than raising: the fetchers always pass an aware one.
+        self.assertEqual(
+            expires_at_for_fetch(datetime(2026, 12, 21, 6, 0)),
+            (fetched_at + timedelta(days=JOB_EXPIRY_DAYS)).isoformat(),
+        )
+
+    def test_row_builder_stamps_an_expiry_ahead_of_the_last_seen_it_records(self) -> None:
+        from datetime import datetime
+
+        row = fetchers.build_normalized_job(
+            {"name": "Stripe", "slug": "stripe"},
+            title="Engineer",
+            location="Remote US",
+            apply_url="https://example.test/job",
+            description_raw="Build things.",
+            source="greenhouse",
+            source_type="greenhouse",
+            source_job_id="s-1",
+        )
+        seen = datetime.fromisoformat(row["last_seen_at"])
+        expires = datetime.fromisoformat(row["expires_at"])
+        self.assertGreater(expires, seen, row.get("expires_at"))
+        self.assertEqual((expires - seen).days, 7)
+
+    def test_changed_columns_only_keeps_a_moved_expiry(self) -> None:
+        # The update path must carry the extension, not drop it as "unchanged" content.
+        payload = {"title": "Engineer", "last_seen_at": "2026-12-21T06:00:00+00:00", "expires_at": "2026-12-28T06:00:00+00:00"}
+        existing = {"title": "Engineer", "last_seen_at": "2026-12-20T06:00:00+00:00", "expires_at": "2026-12-27T06:00:00+00:00"}
+        from scripts.scraper.engine import changed_columns_only
+
+        self.assertEqual(changed_columns_only(payload, existing), {"last_seen_at": "2026-12-21T06:00:00+00:00",
+                                                                  "expires_at": "2026-12-28T06:00:00+00:00"})

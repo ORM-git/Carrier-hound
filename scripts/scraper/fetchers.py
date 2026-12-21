@@ -24,7 +24,7 @@ from .enrichment import (
     resolve_logo_url,
     strip_html,
 )
-from .persistence import normalize_salary_period
+from .persistence import normalize_salary_period, expires_at_for_fetch
 from .conditional_state import BoardUnchanged, BoardView
 from .rate_limiter import RequestHTTPError, PerHostRateLimiter, parse_retry_after, redact_sensitive_params, request_with_backoff
 
@@ -54,8 +54,8 @@ _US_STATE_COUNTRY_CODE_COLLISIONS = frozenset({
 })
 
 
-def _iso_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def _iso_now(instant: datetime | None = None) -> str:
+    return (instant or datetime.now(timezone.utc)).isoformat()
 
 
 # Row 168: the named zones a board actually prints, and the offset each one names. The TS lane carries the same
@@ -444,7 +444,8 @@ def build_normalized_job(
     legacy_category = assign_legacy_category(clean_title, role_category)
     logo_url = resolve_logo_url(ats_logo_url or seed.get("logo_url"), canonical_domain)
     dedupe_hash = compute_dedupe_hash(company_name, clean_title, country_code or country_name, clean_location)
-    now_iso = _iso_now()
+    fetched_at = datetime.now(timezone.utc)
+    now_iso = _iso_now(fetched_at)
 
     job = {
         "company": company_name,
@@ -485,6 +486,9 @@ def build_normalized_job(
         "verified": source_priority == 1,
         "posted_at": _normalize_iso_date(posted_at, missing_as_now=posted_at_missing_as_now),
         "last_seen_at": now_iso,
+        # A job this fetch lists is live for JOB_EXPIRY_DAYS from the fetch; every later write moves it forward,
+        # so the date only stands still once the source stops listing the posting (persistence.py).
+        "expires_at": expires_at_for_fetch(fetched_at),
         "is_active": True,
         "status": "active",
     }

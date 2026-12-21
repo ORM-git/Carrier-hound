@@ -58,6 +58,7 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
+import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
@@ -1936,8 +1937,16 @@ export async function touchUnchangedLastSeen(
     // counts the rows it deferred, and row 46's forward-only guard stays on the statement itself, so the heartbeat
     // still never moves last_seen_at backward. Taking either side alone loses the other: the branch's bare doTouch()
     // drops the gate, and main's unguarded update lets an old run stamp a row fresher than a newer one.
+    // expires_at rides with the heartbeat for the same reason last_seen_at does: a row the run saw is live now,
+    // and a date frozen at the moment it once expired (or at first sight) is a claim the fetch just disproved.
+    // Writing it here is what keeps a re-fetched posting's date in the future, so the column means something
+    // a reader can enforce instead of a stale stamp nobody can act on.
     const doTouch = () =>
-      supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk).lt('last_seen_at', touchedAt);
+      supabase
+        .from('jobs')
+        .update({ last_seen_at: touchedAt, expires_at: expiresAtForFetch(touchedAt) })
+        .in('id', chunk)
+        .lt('last_seen_at', touchedAt);
     const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
     if (firstTouch.status === 'deferred') {
       countDeferred(stats, chunk.length);
@@ -2235,6 +2244,10 @@ export async function updateExistingJobs(
             .update({
               ...updateItem,
               last_seen_at: seenAt,
+              // A re-fetch of a still-listed job extends its expiry. Without this a row that cleanup or a board
+              // drop once expired keeps that past date when the same posting comes back, which is how 4,060 live
+              // rows ended up past their own expires_at on 21 Dec while being refreshed every day.
+              expires_at: expiresAtForFetch(seenAt),
               is_active: true,
               status: 'active',
             })
@@ -3423,6 +3436,9 @@ async function main() {
           const batchSize = 50;
           for (let i = 0; i < validJobs.length; i += batchSize) {
             const batchChunk = validJobs.slice(i, i + batchSize);
+            // One instant for both liveness stamps of this batch: a row is live from the fetch that listed it,
+            // so last_seen_at and expires_at are derived from the same moment and can never disagree.
+            const seenAt = new Date().toISOString();
 
             // Construct payload conforming to available columns
             const jobsPayload = batchChunk.map((j) => {
@@ -3470,7 +3486,11 @@ async function main() {
                   : {}),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
-                last_seen_at: new Date().toISOString(),
+                last_seen_at: seenAt,
+                // A job a fetch lists is live for JOB_EXPIRY_DAYS from that fetch. Written on insert and moved
+                // forward by every later write (updateExistingJobs, touchUnchangedLastSeen), so the date only
+                // stands still once the source stops listing the posting.
+                expires_at: expiresAtForFetch(seenAt),
                 is_active: true,
                 status: 'active',
               };
