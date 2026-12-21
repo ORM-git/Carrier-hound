@@ -139,7 +139,11 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
       "https://employer4.example/jobs/4",
       "https://employer5.example/jobs/5",
     ]);
-    expect(open.every((j: any) => j.applyDestination?.kind === "unknown" || j.applyDestination)).toBe(true);
+    // And the destination is the row's own host, not just "something is there": the card draws its affordance from
+    // applyDestination, so a URL with an empty classification would still leave the card with nothing to draw.
+    for (const j of open) {
+      expect(j.applyDestination?.domain, `no destination for ${j.applyUrl}`).toBe(new URL(j.applyUrl).hostname);
+    }
     // The select asked for it, which the row assertion above cannot prove: the fake client returns whole rows
     // whatever the column list says, so a select without apply_url would still hand the mapping a value.
     expect(
