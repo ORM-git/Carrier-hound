@@ -546,7 +546,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const formatted = {
         id: jobRow.id,
         title: jobRow.title || "Untitled Position",
-        company: isPro && !isInactive ? (jobRow.company || "Verified Employer") : "Verified Employer",
+        company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
           : { companyGroupId: singleGroupId }),
@@ -2505,7 +2505,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
-          company: row.company || row.companies?.name || "Verified Employer",
+          company: row.company || row.companies?.name || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -2618,7 +2618,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // the card reads to show the employer, the place and the pay for this row alone.
       return {
         ...maskedRow,
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         salary: displaySalary || originalSalary || "",
         salary_display: displaySalary,
