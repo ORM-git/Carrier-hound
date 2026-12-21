@@ -45,7 +45,7 @@ const TERMS_REQUIRED_MESSAGE = "Please tick the box to confirm you have read the
 export default function SignupPage() {
   const router = useRouter();
 
-  const [next, setNext] = useState("/onboarding");
+  const [next, setNext] = useState("/start");
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -64,7 +64,7 @@ export default function SignupPage() {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
       const rawNext = params.get("returnTo") || params.get("return_to") || params.get("next");
-      setNext(getValidReturnUrl(rawNext, "/onboarding"));
+      setNext(getValidReturnUrl(rawNext, "/start"));
       if (params.get("reason") === "link_unusable") setLinkRecovery(true);
       // Carried over from /login ("New here? Create an account"): prefill only, nothing is sent.
       const carried = (params.get("email") || "").trim();
@@ -94,7 +94,7 @@ export default function SignupPage() {
     const params = new URLSearchParams(window.location.search);
     const destination = getValidReturnUrl(
       params.get("returnTo") || params.get("return_to") || params.get("next"),
-      "/onboarding"
+      "/start"
     );
     getValidatedAuthUser().then(async (user) => {
       if (cancelled || !user) return;

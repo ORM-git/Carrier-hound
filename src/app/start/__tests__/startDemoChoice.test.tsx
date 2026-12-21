@@ -112,6 +112,46 @@ describe("the sign-in branch after the demo", () => {
     }
   });
 
+  it("shows the chooser to a bare /start, because naming no destination is not naming Jobs", async () => {
+    // 20 Dec: the default destination used to be /jobs, and the Jobs path is the one branch that navigates with no
+    // chooser - so a reader who arrived with no destination, which is what a plain signup lands on after the emailed
+    // link, went to the feed having never picked a category. With no destination the chooser is the answer.
+    window.history.replaceState({}, "", "/start");
+    render(<StartPage />);
+    await waitFor(() => expect(screen.getByTestId("start-signup")).toBeTruthy());
+    expect(screen.getByTestId("start-demo")).toBeTruthy();
+    expect(screen.getByText("How do you want to start?")).toBeTruthy();
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it("shows the chooser when the destination is this page, which is how /signup's default arrives", async () => {
+    // /signup names /start as its default destination (signup/page.tsx), so the callback hands the reader back here
+    // with `next=/start`. That is still "no destination": the reader has chosen nothing yet.
+    window.history.replaceState({}, "", "/start?next=%2Fstart");
+    render(<StartPage />);
+    await waitFor(() => expect(screen.getByTestId("start-signup")).toBeTruthy());
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it("still shows the chooser to a reader who just signed up with no destination", async () => {
+    // The plain-signup path: /signup names /start as its default, so the callback leaves the just-signed-up marker and
+    // this page with no destination. Without the no-destination branch the marker sends them to
+    // pricing -> onboarding -> /start, which is payment before the category they never picked.
+    window.history.replaceState({}, "", "/start");
+    window.sessionStorage.setItem(JUST_SIGNED_UP_KEY, "1");
+    render(<StartPage />);
+    await waitFor(() => expect(screen.getByTestId("start-signup")).toBeTruthy());
+    expect(nav.replace).not.toHaveBeenCalled();
+  });
+
+  it("shows the chooser on the doubly-encoded destination too, so both entry points agree", async () => {
+    // The URL the live walk showed the chooser on. The bare one above now agrees with it instead of skipping.
+    window.history.replaceState({}, "", "/start?next=%2Fonboarding%3Fnext%3D%252Fjobs");
+    render(<StartPage />);
+    await waitFor(() => expect(screen.getByTestId("start-signup")).toBeTruthy());
+    expect(screen.queryByText("Your signup is not finished yet.")).toBeNull();
+  });
+
   it("does not show the chooser to a signed-in reader whose destination is Jobs", async () => {
     // Owner, 18 Dec 2026: a signed-in visitor who lands on Jobs goes straight to the feed. The chooser, both options
     // and every other destination are untouched; this is the one path where it does not appear.
