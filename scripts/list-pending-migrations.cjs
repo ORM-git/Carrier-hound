@@ -2,13 +2,28 @@
 /**
  * scripts/list-pending-migrations.cjs
  *
- * Machine-readable pending-apply list (Database row "Pending-apply markers").
- * Scans supabase/migrations and prints every migration whose header carries a
- * NOT APPLIED / PENDING APPLICATION marker, plus whether the header includes
- * a self-referencing record command (node scripts/record-migration.cjs <id>).
+ * What this database has recorded, and which migration files it has no record for.
  *
- * Exits 1 when a marked migration lacks a valid self-referencing record
- * command, so the pending list can never silently become unactionable.
+ * The authority is `public.schema_migrations`, not a comment in the file. Until 21 Dec 2026 this script read each
+ * migration's header for `-- Status: NOT APPLIED` and printed that as the pending list. The header is a claim
+ * somebody typed, so the tool reported whatever the claim said: a migration applied by hand and recorded in the
+ * table still read NOT APPLIED, and one whose header said APPLIED read applied even when the table had no row for
+ * it. A reader had no reason to doubt either answer, because the output never named its source.
+ *
+ * What it reports now, per file:
+ *   recorded             the table has a row and its checksum equals the file's bytes
+ *   changed-since-record the table has a row but the file's bytes differ from the recorded checksum
+ *   not-recorded         the table has no row for this file
+ * and per row:
+ *   recorded-not-in-repo a row names a file the migrations directory does not hold
+ *
+ * A header marker is still printed, beside the fact and never as the fact, because a header that disagrees with
+ * the table is worth seeing: `header: NOT APPLIED` next to `recorded` is the contradiction this change exists for.
+ *
+ * Exit codes:
+ *   0  the table was read, and no file's bytes differ from its recorded checksum
+ *   1  at least one file changed after it was recorded - the repo and the database disagree about what is applied
+ *   2  the table could not be read at all; an unreadable table is not an empty one, and nothing is claimed
  *
  * Usage:
  *   node scripts/list-pending-migrations.cjs          # human-readable list
@@ -19,58 +34,203 @@
 
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../supabase/migrations");
 const HEADER_LINES = 20;
-const MARKER = /--\s*Status:\s*(NOT APPLIED|PENDING APPLICATION)/i;
-const RECORD_RE = /record-migration\.cjs\s+([A-Za-z0-9_]+)/;
+const HEADER_MARKER = /--\s*Status:\s*(NOT APPLIED|PENDING APPLICATION|APPLIED)/i;
 
-function scan() {
-  const files = fs.readdirSync(MIGRATIONS_DIR).filter((f) => f.endsWith(".sql")).sort();
-  const pending = [];
-  const malformed = [];
-  const appliedMarkers = [];
-  for (const f of files) {
-    const id = f.replace(/\.sql$/, "");
-    const src = fs.readFileSync(path.join(MIGRATIONS_DIR, f), "utf8");
-    const header = src.split("\n").slice(0, HEADER_LINES).join("\n");
-    if (/--\s*Status:\s*APPLIED/i.test(header)) {
-      appliedMarkers.push(id);
+const STATUS = {
+  RECORDED: "recorded",
+  CHANGED: "changed-since-record",
+  NOT_RECORDED: "not-recorded",
+  NOT_IN_REPO: "recorded-not-in-repo",
+};
+
+function checksumOf(bytes) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+/** The header's own claim about this file, kept only to print beside the fact. Null when it makes none. */
+function headerMarkerOf(src) {
+  const header = src.split("\n").slice(0, HEADER_LINES).join("\n");
+  const m = header.match(HEADER_MARKER);
+  return m ? m[1].toUpperCase().replace(/\s+/g, " ") : null;
+}
+
+/** Every .sql file in the migrations directory, with the bytes it holds now. */
+function readMigrationFiles(dir = MIGRATIONS_DIR) {
+  const files = new Map();
+  for (const filename of fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    const bytes = fs.readFileSync(path.join(dir, filename));
+    files.set(filename, { checksum: checksumOf(bytes), headerMarker: headerMarkerOf(bytes.toString("utf8")) });
+  }
+  return files;
+}
+
+/**
+ * The rows the database holds, keyed by filename. Throws when the table cannot be read, because a failed read
+ * rendered as an empty list would read as "nothing is recorded" - the same lie in a new place.
+ */
+async function readRecorded(client) {
+  const { data, error } = await client.from("schema_migrations").select("filename, checksum, applied_at, applied_by");
+  if (error) throw new Error(`schema_migrations could not be read: ${error.message}`);
+  if (!Array.isArray(data)) throw new Error("schema_migrations returned no rows array");
+  const recorded = new Map();
+  for (const row of data) {
+    if (!row || typeof row.filename !== "string" || !row.filename) continue;
+    recorded.set(row.filename, {
+      checksum: typeof row.checksum === "string" && row.checksum ? row.checksum : null,
+      appliedAt: row.applied_at ?? null,
+      appliedBy: row.applied_by ?? null,
+    });
+  }
+  return recorded;
+}
+
+/** One row per file the repo holds, plus one per recorded row with no file. Sorted by filename. */
+function classify(files, recorded) {
+  const rows = [];
+  for (const [filename, file] of files) {
+    const row = recorded.get(filename);
+    if (!row) {
+      rows.push({ filename, status: STATUS.NOT_RECORDED, headerMarker: file.headerMarker, fileChecksum: file.checksum });
       continue;
     }
-    const m = header.match(MARKER);
-    if (!m) continue;
-    const r = header.match(RECORD_RE);
-    const recordId = r ? r[1] : null;
-    const ok = recordId === id;
-    pending.push({ id, status: m[1].toUpperCase(), recordCommand: recordId, selfReferencing: ok });
-    if (!ok) malformed.push(id);
+    rows.push({
+      filename,
+      status: row.checksum && row.checksum !== file.checksum ? STATUS.CHANGED : STATUS.RECORDED,
+      headerMarker: file.headerMarker,
+      appliedAt: row.appliedAt,
+      appliedBy: row.appliedBy,
+      recordedChecksum: row.checksum,
+      fileChecksum: file.checksum,
+    });
   }
-  return { pending, malformed, appliedMarkers, total: files.length };
+  for (const [filename, row] of recorded) {
+    if (files.has(filename)) continue;
+    rows.push({
+      filename,
+      status: STATUS.NOT_IN_REPO,
+      appliedAt: row.appliedAt,
+      appliedBy: row.appliedBy,
+      recordedChecksum: row.checksum,
+    });
+  }
+  rows.sort((a, b) => a.filename.localeCompare(b.filename));
+  return rows;
 }
 
-const result = scan();
-if (process.argv.includes("--json")) {
-  console.log(JSON.stringify(result, null, 2));
-} else {
-  console.log(`Scanned ${result.total} migrations in supabase/migrations/`);
-  if (result.appliedMarkers.length) {
-    console.log(`Marked APPLIED (${result.appliedMarkers.length}): ${result.appliedMarkers.join(", ")}`);
+function exitCodeFor(rows) {
+  return rows.some((r) => r.status === STATUS.CHANGED) ? 1 : 0;
+}
+
+async function scan(options = {}) {
+  const { client, migrationsDir = MIGRATIONS_DIR } = options;
+  if (!client) throw new Error("scan() needs a client that can read schema_migrations");
+  const files = readMigrationFiles(migrationsDir);
+  const recorded = await readRecorded(client);
+  return { rows: classify(files, recorded), fileCount: files.size, recordedCount: recorded.size };
+}
+
+function counts(rows) {
+  const out = { recorded: 0, changed: 0, notRecorded: 0, notInRepo: 0 };
+  for (const row of rows) {
+    if (row.status === STATUS.RECORDED) out.recorded += 1;
+    else if (row.status === STATUS.CHANGED) out.changed += 1;
+    else if (row.status === STATUS.NOT_RECORDED) out.notRecorded += 1;
+    else if (row.status === STATUS.NOT_IN_REPO) out.notInRepo += 1;
   }
-  if (!result.pending.length) {
-    console.log("No pending migrations: every migration is unmarked or marked APPLIED.");
-  } else {
-    console.log(`Pending apply (${result.pending.length}):`);
-    for (const p of result.pending) {
-      console.log(
-        `  ${p.id}  [${p.status}]  record: ${
-          p.selfReferencing ? `node scripts/record-migration.cjs ${p.id}` : p.recordCommand ? `MISMATCH (${p.recordCommand})` : "MISSING"
-        }`
-      );
+  return out;
+}
+
+function makeClient() {
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY;
+  if (!supabaseUrl || !serviceRoleKey) {
+    throw new Error(
+      "Missing Supabase credentials (NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY). This script reads schema_migrations and will not guess from file headers."
+    );
+  }
+  const { createClient } = require("@supabase/supabase-js");
+  return createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
+}
+
+function printHuman(result) {
+  const { rows, fileCount, recordedCount } = result;
+  const c = counts(rows);
+  console.log(`Read ${recordedCount} rows from schema_migrations; ${fileCount} files in supabase/migrations/`);
+  console.log(
+    `Recorded ${c.recorded}  Changed since record ${c.changed}  Not recorded ${c.notRecorded}  Recorded without a file ${c.notInRepo}`
+  );
+  const changed = rows.filter((r) => r.status === STATUS.CHANGED);
+  if (changed.length) {
+    console.log(`\nChanged after being recorded (${changed.length}) - the file on disk is not the file the database recorded:`);
+    for (const r of changed) {
+      console.log(`  ${r.filename}  recorded ${(r.recordedChecksum || "none").slice(0, 12)}  file ${r.fileChecksum.slice(0, 12)}`);
     }
   }
-  if (result.malformed.length) {
-    console.error(`\nERROR: marked migrations without a self-referencing record command: ${result.malformed.join(", ")}`);
+  const notRecorded = rows.filter((r) => r.status === STATUS.NOT_RECORDED);
+  if (notRecorded.length) {
+    console.log(`\nNot recorded (${notRecorded.length}) - no row in schema_migrations, so this list makes no claim about whether they are applied:`);
+    for (const r of notRecorded) {
+      const id = r.filename.replace(/\.sql$/, "");
+      const header = r.headerMarker ? `  header: ${r.headerMarker}` : "";
+      console.log(`  ${id}${header}  record: node scripts/record-migration.cjs ${id}`);
+    }
+  }
+  const notInRepo = rows.filter((r) => r.status === STATUS.NOT_IN_REPO);
+  if (notInRepo.length) {
+    console.log(`\nRecorded but not in the repo (${notInRepo.length}) - the row names a file this directory does not hold:`);
+    for (const r of notInRepo) console.log(`  ${r.filename}  applied ${r.appliedAt || "unknown"} by ${r.appliedBy || "unknown"}`);
+  }
+  const contradictions = rows.filter((r) => r.status === STATUS.RECORDED && r.headerMarker && /NOT APPLIED|PENDING/.test(r.headerMarker));
+  if (contradictions.length) {
+    console.log(
+      `\nHeader disagrees with the table (${contradictions.length}) - recorded in schema_migrations, header still says otherwise:`
+    );
+    for (const r of contradictions) console.log(`  ${r.filename}  header: ${r.headerMarker}  applied ${r.appliedAt || "unknown"}`);
   }
 }
-process.exit(result.malformed.length ? 1 : 0);
+
+async function main(argv = process.argv.slice(2)) {
+  const asJson = argv.includes("--json");
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log("Usage: node scripts/list-pending-migrations.cjs [--json]");
+    console.log("Reads public.schema_migrations and compares it with supabase/migrations/. Exit 1 when a file changed after being recorded, 2 when the table could not be read.");
+    return 0;
+  }
+  let result;
+  try {
+    result = await scan({ client: makeClient() });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (asJson) console.log(JSON.stringify({ error: message }, null, 2));
+    else console.error(`[MIGRATION LIST ERROR] ${message}`);
+    return 2;
+  }
+  if (asJson) {
+    console.log(JSON.stringify({ ...result, counts: counts(result.rows), exitCode: exitCodeFor(result.rows) }, null, 2));
+  } else {
+    printHuman(result);
+  }
+  return exitCodeFor(result.rows);
+}
+
+if (require.main === module) {
+  main().then((code) => process.exit(code));
+}
+
+module.exports = {
+  MIGRATIONS_DIR,
+  STATUS,
+  checksumOf,
+  headerMarkerOf,
+  readMigrationFiles,
+  readRecorded,
+  classify,
+  counts,
+  exitCodeFor,
+  scan,
+  main,
+};

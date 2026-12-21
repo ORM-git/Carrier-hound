@@ -330,6 +330,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-memory-bounds.ts", command: "npx tsx scripts/test-memory-bounds.ts", classification: "offline" },
   { name: "scripts/test-jitter-policy.ts", command: "npx tsx scripts/test-jitter-policy.ts", classification: "offline" },
   { name: "scripts/test-migration-discipline.ts", command: "npx tsx scripts/test-migration-discipline.ts", classification: "offline" },
+  { name: "scripts/test-list-pending-migrations.ts", command: "npx tsx scripts/test-list-pending-migrations.ts", classification: "offline" },
   { name: "scripts/test-hotfix-process-doc.ts", command: "npx tsx scripts/test-hotfix-process-doc.ts", classification: "offline" },
   { name: "scripts/test-concurrency-posture.ts", command: "npx tsx scripts/test-concurrency-posture.ts", classification: "offline" },
   { name: "scripts/test-upstream-streaming-core.ts", command: "npx tsx scripts/test-upstream-streaming-core.ts", classification: "offline" },
