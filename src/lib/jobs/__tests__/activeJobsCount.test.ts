@@ -6,14 +6,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * pin the cache in front of it and, just as importantly, pin that every failure path still answers.
  */
 
-const readCorpusCount = vi.fn<[], Promise<number | null>>();
-const readCorpusCountLastGood = vi.fn<[], Promise<number | null>>();
-const writeCorpusCount = vi.fn<[number], Promise<void>>();
+// hoisted: vi.mock is hoisted above the imports, so a plain const would be in its temporal dead zone
+const mocks = vi.hoisted(() => ({
+  readCorpusCount: vi.fn<() => Promise<number | null>>(),
+  readCorpusCountLastGood: vi.fn<() => Promise<number | null>>(),
+  writeCorpusCount: vi.fn<(n: number) => Promise<void>>(),
+}));
+const { readCorpusCount, readCorpusCountLastGood, writeCorpusCount } = mocks;
 
 vi.mock("@/lib/cache/corpusCountCache", () => ({
-  readCorpusCount: () => readCorpusCount(),
-  readCorpusCountLastGood: () => readCorpusCountLastGood(),
-  writeCorpusCount: (n: number) => writeCorpusCount(n),
+  readCorpusCount: () => mocks.readCorpusCount(),
+  readCorpusCountLastGood: () => mocks.readCorpusCountLastGood(),
+  writeCorpusCount: (n: number) => mocks.writeCorpusCount(n),
 }));
 
 import { countActiveJobs, getActiveJobsCount } from "../activeJobsCount";

@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const store = new Map<string, string>();
-const adapter = {
-  get: vi.fn(async (k: string) => store.get(k) ?? null),
-  set: vi.fn(async (k: string, v: string, _o?: { exSeconds?: number }) => {
-    store.set(k, v);
-    return true;
-  }),
-};
+// hoisted: vi.mock is hoisted above the imports, so a plain const would be in its temporal dead zone
+const mocks = vi.hoisted(() => {
+  const store = new Map<string, string>();
+  const adapter = {
+    get: vi.fn(async (k: string) => store.get(k) ?? null),
+    set: vi.fn(async (k: string, v: string, _o?: { exSeconds?: number }) => {
+      store.set(k, v);
+      return true;
+    }),
+  };
+  return { store, adapter };
+});
+const { store, adapter } = mocks;
 
-vi.mock("@/lib/cache/redis", () => ({ getRedis: () => adapter }));
+vi.mock("@/lib/cache/redis", () => ({ getRedis: () => mocks.adapter }));
 
 import {
   CORPUS_COUNT_FRESH_SECONDS,
