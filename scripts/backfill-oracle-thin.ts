@@ -25,11 +25,9 @@ import fs from 'fs';
 import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
-import { DESCRIPTION_STUB_FLOOR, isStubDescription } from './adapters/descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
+import { THIN_MAX, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
 import { SourceConfig } from './types';
-
-/** A row is in this pass when its best stored text is 1-59 characters: the class the census counts and the drain skips. */
-const THIN_MAX = 59;
 
 function valueOf(flag: string): string | undefined {
   const hit = process.argv.find((a) => a.startsWith(`--${flag}=`));
@@ -148,7 +146,7 @@ async function main() {
     for (const r of rows) {
       const text = best(r);
       const len = textLength(text);
-      if (len >= 1 && len <= THIN_MAX) {
+      if (isThinRow(text)) {
         thin.push({ id: r.id, source_job_id: r.source_job_id, stored: text, jobsDescription: r.description });
         continue;
       }
@@ -170,24 +168,26 @@ async function main() {
     stats.fetched += jobs.length;
 
     const bySourceJobId = new Map<string, any>(jobs.map((j: any) => [String(j.source_job_id), j]));
-    const attempted = thin.filter(
-      (row) => bySourceJobId.has(row.source_job_id) || bySourceJobId.has(row.source_job_id.split('-').pop() as string)
-    ).length;
+    const reach = classifyReach(
+      thin.map((r) => r.source_job_id),
+      [...bySourceJobId.keys()]
+    );
+    const attempted = reach.attempted.length;
     stats.attempted += attempted;
-    stats.beyond_cap += thin.length - attempted;
+    stats.beyond_cap += reach.beyondCap.length;
     console.log(
-      `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${thin.length - attempted} not returned ` +
+      `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${reach.beyondCap.length} not returned ` +
         `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
     );
     for (const row of thin) {
       const job: any = bySourceJobId.get(row.source_job_id) || bySourceJobId.get(row.source_job_id.split('-').pop() as string);
       const body = String(job?.description || '').trim();
-      if (!body || body.length < DESCRIPTION_STUB_FLOOR || isStubDescription(body)) {
+      // The guard, from the rules module: a real body over thin text, and nothing else. A body under the floor, a
+      // row that already holds 60 characters, and a row with no text at all (the drain's) are all refused there.
+      if (!shouldReplace(row.stored, body)) {
         stats.unchanged++;
         continue;
       }
-      // The guard: only a real body over stored text shorter than 60 characters. Nothing else is touched.
-      if (textLength(row.stored) >= 60) continue;
       if (!isDryRun) {
         const now = new Date().toISOString();
         const up = await supabase
