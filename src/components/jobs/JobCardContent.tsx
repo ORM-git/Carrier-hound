@@ -574,11 +574,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
-                                  ) : job.applyUrl ? (
-                                    // A row the deadline answer opened carries the employer's own apply destination, and
-                                    // only an open row does (deadlineFallback.ts blanks it for every masked row). Without
-                                    // this branch the card offered to apply and then answered with the paywall: the card
-                                    // asking for money for something it had just offered (live, 21 Dec 2026).
+                                  ) : serverOpenedRow && job.applyUrl ? (
+                                    // A row the server opened carries the employer's own apply destination. The condition
+                                    // reads the card's own open marker (serverOpenedRow, above) as well as the field, so a
+                                    // masked row can never render a destination even if a payload or a fixture hands it
+                                    // one; the server blanks it too, at the same mask that sets comp_masked. Without this
+                                    // branch the card offered to apply and then answered with the paywall: the card asking
+                                    // for money for something it had just offered (live, 21 Dec 2026).
                                     <a
                                       href={job.applyUrl}
                                       target="_blank"
@@ -950,7 +952,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
-                                  ) : job.applyUrl ? (
+                                  ) : serverOpenedRow && job.applyUrl ? (
                                     // Same rule as the desktop button above: an open row's apply goes to the employer.
                                     <a
                                       href={job.applyUrl}
@@ -1108,4 +1110,3 @@ function CircularMatchRing({
     </div>
   );
 }
-
