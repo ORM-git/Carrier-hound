@@ -1687,11 +1687,6 @@ async function getHandler(
     // resolved-reader gate above excludes. Every value is a real elapsed time measured with Date.now() at the two
     // ends; none is derived.
     //
-    // Read through the flag registry rather than as a string compare against "1": the registry is where a flag's
-    // default lives, and a direct compare makes that entry a description of behaviour nothing consults. The env record
-    // is resolved first so the Cloudflare binding and process.env both reach it, and "0" still turns the marks off
-    // without a deploy.
-    const flagEnv = { RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) };
     // AND the caller asks for them. Owner, 18 Dec, through main: an anonymous reader gets one number, so the marks
     // are not on by default for anyone - they are on for a caller that sends `x-cm-timing: full`. A header rather than
     // a query param because it does not land in logs or in a shared link, and a measuring client already controls its
@@ -1699,7 +1694,6 @@ async function getHandler(
     // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
     // Decided up front (see marksRequested above the auth block) and switched on only once the identity is confirmed.
     // A guest keeps the one coarse total, and so does a request whose auth has not answered yet.
-    const askedForMarks = marksRequested;
     const stageMarksOn = marks.on;
     // Recorded on the collector as well: the wrapper builds the expiry response and needs the same decision, and
     // recomputing it there would mean passing the request and the CF env into a function that should not have them.
