@@ -225,12 +225,16 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
         expect(j.companyId).toMatch(/^co-/);
         expect(j.applyUrl).toMatch(/^https:\/\/jobs\./);
       } else if (openedIds.includes(id)) {
-        // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
+        // The open card names its employer. 21 Dec: it now also carries the employer's own apply destination on the
+        // recommended route (openRowHydrate.ts) - the card had offered to apply and then answered with the paywall.
+        // The search route's open rows still carry none until its own PR lands, so the link is asserted per route; a
+        // masked row carries neither link nor destination, asserted below and untouched.
         // Which id field carries that identity is the route's own shape - the recommended route sends companyId, the
         // search route the keyed companyGroupId - so the assertion is that one of them is there, not which.
         expect(j.company).toMatch(/qxid Corp$/);
         expect(j.companyId ?? j.company_id ?? j.companyGroupId ?? null).not.toBeNull();
-        expect(j.applyUrl).toBe("");
+        if (route === "recommended") expect(j.applyUrl).toMatch(/^https:\/\/jobs\./);
+        else expect(j.applyUrl).toBe("");
       } else {
         expect(j.company).toBe("Verified Employer");
         expect(j.companyId ?? j.company_id ?? null).toBeNull();
@@ -282,7 +286,10 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     expect(openFreeIds, "the first five rows are open on page 1").toHaveLength(
       Math.min(OPEN_ROWS_PER_CATEGORY, Object.keys(f).length)
     );
-    const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked"];
+    // 21 Dec: applyUrl joins the allowance. It is the employer's own destination, which is identity by another name -
+    // a guest's row has none, and an open Free row now does (openRowHydrate.ts). It is allowed on the open rows only,
+    // by the same rule as company and its domain, and nowhere else.
+    const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked", "applyUrl"];
     for (const id of ALL) {
       const allow = openFreeIds.includes(id) ? OPEN_KEYS : [];
       expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
@@ -327,6 +334,10 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
         }
         continue;
       }
+      // 21 Dec: an open row's apply destination comes from the route that opened it, and only the recommended route
+      // selects it so far, so a row open on one route and masked on the other may differ on applyUrl alone. A row both
+      // routes open still has to agree, and every other key still has to agree on every row.
+      if (tier === "free" && k === "applyUrl" && openOnEither && !(openOnRecommended.includes(id) && openOnSearch.includes(id))) continue;
       expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
     }
   });
