@@ -85,6 +85,7 @@ import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from 
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
+import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 
@@ -2985,7 +2986,11 @@ async function getHandler(
       paginatedJobs = tailPageByCursor || cursorPageServed
         ? []
         : dbPaging
-          ? dbPageRows
+          // Row 1 (21 Dec): this branch served the database's order and scored the rows afterwards, so the page printed
+          // numbers its own order contradicted. Score the page rows the same way the wire formatter does and order by
+          // that number, exactly as the degraded pool branch above does - the cursor is unaffected because it mints
+          // from dbPageRows' last row, not from the served order.
+          ? orderByPrintedScore(dbPageRows, (row: any) => sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt))
           : cachedIds
             ? cappedJobs
             : poolWindowServed
