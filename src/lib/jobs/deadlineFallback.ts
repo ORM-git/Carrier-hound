@@ -105,7 +105,7 @@ export async function cheapDegradedResponse(
   // A snapshot of what the handler collected before the deadline fired, taken synchronously where the response is
   // built. Passed in rather than reached for, so this function stays free of the handler's internals - and so that
   // "read once, never wait" is visible at the call site rather than implied.
-  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean } = { server: [], stage: [], on: false },
   // The absolute moment this answer's own reads must be done by: the request deadline plus the fallback's allowance.
   // Stated as an instant rather than as "time left", because "time left" measured from the deadline that just fired is
   // zero on every expiry, which would silently stop the signed-in answer resolving the plan and the answers at all.
@@ -150,8 +150,25 @@ export async function cheapDegradedResponse(
         // `prebuilder` is pushed before any pool work, so it is always present here even when nothing else is known:
         // the fallback can say how long the pre-pool phase took, which is the one span between "request received" and
         // "the query work started" nobody has ever seen on an anonymous read.
+        //
+        // For a resolved reader this branch used to publish the deadline mark ALONE and drop the collected marks on the
+        // floor - so the one reader the instrument exists for got a deadline answer with nothing in it, which reads as
+        // a complete instrument that found nothing rather than as a truncated one. It now composes what was collected,
+        // and when nothing was, it says which of the two reasons applies: the identity never confirmed (so the marks
+        // were never switched on), or they were on and the deadline simply arrived before anything was measured.
         "Server-Timing": resolved.timingReader
-          ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`
+          ? [
+              `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
+              ...marks.server,
+              ...marks.stage,
+              ...(marks.server.length + marks.stage.length > 0
+                ? []
+                : marks.on
+                  ? [`marks;dur=0;desc="none collected before deadline"`]
+                  : marks.requested
+                    ? [`marks;dur=0;desc="unavailable: deadline before identity"`]
+                    : []),
+            ].join(", ")
           : marks.on
             ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage].join(", ")
             : `total;dur=${Math.round(elapsedMs)}`,

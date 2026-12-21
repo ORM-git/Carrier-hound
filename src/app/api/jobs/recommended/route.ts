@@ -261,7 +261,7 @@ async function getHandler(
   // is a snapshot: marks appended afterwards are post-deadline events no reader waited for, which is exactly why the
   // wrapper must read them synchronously and must never wait for or drain them. Waiting would turn a deadline into a
   // slow response, which is the thing this page exists to prevent.
-  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
@@ -453,6 +453,20 @@ async function getHandler(
     let timingReader = false;
     // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
     let eligibilityFilterPref: boolean | undefined;
+    // The marks decision belongs HERE, before auth and the prepool group, not after the pool work where it used to be.
+    // A signed-in request can spend its whole deadline in auth and the prepool reads; a decision taken at the end of
+    // the handler is a decision the expiry response never sees, so the deadline answer - the one this instrument was
+    // built for - came back with no marks at all. Reading the header and the flag up front lets the marks collected
+    // before the deadline be the marks the deadline answer carries.
+    //
+    // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
+    // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
+    marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    const marksRequested =
+      marks.requested &&
+      isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
+        RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
+      });
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -472,6 +486,9 @@ async function getHandler(
         }
         if (user) {
           isSignedIn = true;
+          // The identity is confirmed, so the marks the request asked for may be collected from here on. Everything
+          // after this point - prepool, the rungs, the pool shape - lands in the arrays the expiry path snapshots.
+          marks.on = marksRequested;
           signedInUserId = user.id;
           // The deadline answer needs the reader's identity to find the answers it cached (owner, 15 Dec).
           resolved.userId = user.id;
@@ -1676,11 +1693,12 @@ async function getHandler(
     // a query param because it does not land in logs or in a shared link, and a measuring client already controls its
     // headers. It reveals phase names and durations to whoever sends it, which is what a resolved reader already sees
     // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
-    const askedForMarks = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
-    const stageMarksOn = askedForMarks && isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
+    // Decided up front (see marksRequested above the auth block) and switched on only once the identity is confirmed.
+    // A guest keeps the one coarse total, and so does a request whose auth has not answered yet.
+    const askedForMarks = marksRequested;
+    const stageMarksOn = marks.on;
     // Recorded on the collector as well: the wrapper builds the expiry response and needs the same decision, and
     // recomputing it there would mean passing the request and the CF env into a function that should not have them.
-    marks.on = stageMarksOn;
     const stageMarks: string[] = marks.stage;
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
@@ -3909,7 +3927,7 @@ export async function GET(req: Request) {
         const abandoned: { value: boolean } = { value: false };
         // The marks collector lives here, in the wrapper's scope, and the handler fills it - so the expiry path can read
         // a snapshot of everything collected before the deadline fired without reaching into the handler.
-        const marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false };
+        const marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean } = { server: [], stage: [], on: false };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
           async () => ({ kind: "handler", res: await getHandler(req, timing, remainingMs, resolved, abandoned, marks) }),
           remainingMs,
