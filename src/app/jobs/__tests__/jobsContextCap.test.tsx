@@ -65,7 +65,7 @@ describe("context bootstrap (#1528, and 11 Dec: billing does not gate the first 
     // The other half: the page draws nothing billing owns while the tier is unknown. The row is on screen and its
     // company is still masked, because entitlement is decided by the server and the client has no answer yet.
     expect(screen.queryByText("Fixturecorp 1")).toBeNull();
-    expect(screen.getAllByText(/Verified Employer/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Company hidden/).length).toBeGreaterThan(0);
 
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 500));

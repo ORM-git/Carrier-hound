@@ -64,6 +64,6 @@ describe("a page that brought nothing stops the automatic chain", () => {
     }
     expect(h.calls.length).toBe(afterFirst);
     // And there is something to press.
-    expect(screen.queryByRole("button", { name: /Load More Verified Positions|Retry/ })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: /Load More Positions|Retry/ })).not.toBeNull();
   });
 });

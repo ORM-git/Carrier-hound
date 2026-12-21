@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Owner, 15 Dec, measured live at 390px on build 3ae257a91a66: the cookie notice is fixed to the bottom of the
-// viewport with z-50, and the "Load More Verified Positions" button sat underneath it - six taps landed on the
+// viewport with z-50, and the "Load More Positions" button sat underneath it - six taps landed on the
 // notice's overlay instead of the button, and the same taps worked the moment the notice was dismissed. The notice
 // stays exactly as it is (no consent gate, no redesign); the list's tail has to leave room for it, the way the
 // footer already does with the same --cm-cookie-notice-height variable.
@@ -45,7 +45,7 @@ describe("the load-more control clears the cookie notice", () => {
     window.history.replaceState(null, "", "/jobs");
     render(<JobsPage />);
     await flush();
-    const button = await screen.findByRole("button", { name: "Load More Verified Positions" }, { timeout: 10000 });
+    const button = await screen.findByRole("button", { name: "Load More Positions" }, { timeout: 10000 });
     // The block that holds the button is the page's last content: it carries the notice's measured height as bottom
     // padding, so the button sits above the fixed notice instead of underneath it.
     const block = button.parentElement as HTMLElement;

@@ -17,7 +17,7 @@ describe("mobile bottom inventory text (item 22)", () => {
       "{(isPhone ? !loadingMore : (loadMoreError || autoLoadPaused || tailWaitExpired || (!loadingMore && !loadingJobs && canLoadMore))) && ("
     );
     expect(page).not.toContain("remaining)`");
-    expect(page).not.toContain("`Load More Verified Positions (~");
+    expect(page).not.toContain("`Load More Positions (~");
   });
 
   it("tab counters and pagination state are untouched", () => {
