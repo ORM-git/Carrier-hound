@@ -185,7 +185,9 @@ export default function JobsProductTour({
     // The filter bar paints before the cards do. Taking the steps that exist at activation froze the tour at the
     // filters step alone ("1 OF 1" at phone width, measured live on 14 Dec: only tour-filters existed for the first
     // ~1s, the card anchors arrived afterwards and were never counted). So hold until the card anchors are in, then
-    // take the full set; after the wait, take whatever is there.
+    // take the full set; after the wait, take whatever is there - and the effect below keeps looking, because the wait
+    // is bounded and a slow page paints after it (live 21 Dec, buildId 7b2c499bc589: a guest on a degraded feed got
+    // "1 OF 1" and lost four steps).
     const settled = () => {
       const steps = getVisibleSteps();
       return { steps, complete: steps.length === TOUR_STEPS.length || steps.some((s) => s.id === "score") };
@@ -218,6 +220,40 @@ export default function JobsProductTour({
       clearInterval(timer);
     };
   }, [isActive, getVisibleSteps, onComplete]);
+
+  /**
+   * Steps whose anchors arrive after the tour has started join it (21 Dec 2026).
+   *
+   * The activation wait is a floor for starting, not a deadline for the page: on a slow feed the cards paint after it,
+   * and the tour used to stay on whatever had arrived - "1 OF 1", the filters step alone, on a guest demo carrying the
+   * degraded notice (buildId 7b2c499bc589, 21:11 IST). So the visible set is re-read while the tour is open and any
+   * step that has appeared is added, in the tour's own order, with the reader kept on the step they are reading.
+   *
+   * It only ever grows. A step whose anchor disappears mid-tour is not renumbered away here; updateTargetPosition
+   * already moves past a missing target, and dropping it from the list would change the count under the reader's feet.
+   */
+  const availableStepsRef = useRef<TourStepDefinition[]>([]);
+  useEffect(() => {
+    availableStepsRef.current = availableSteps;
+  }, [availableSteps]);
+
+  useEffect(() => {
+    // Nothing to grow until the tour has started: before that the activation wait owns when the tour opens.
+    if (!isActive || availableSteps.length === 0) return;
+    const timer = setInterval(() => {
+      const visible = getVisibleSteps();
+      const current = availableStepsRef.current;
+      if (visible.length === 0 || visible.length <= current.length) return;
+      const next = TOUR_STEPS.filter((step) => visible.some((v) => v.id === step.id));
+      if (next.length <= current.length) return;
+      // Keep the reader on the step they are reading when the list grows underneath them.
+      const reading = current[currentStepIndex];
+      const movedTo = reading ? next.findIndex((step) => step.id === reading.id) : -1;
+      setAvailableSteps(next);
+      if (movedTo >= 0 && movedTo !== currentStepIndex) setCurrentStepIndex(movedTo);
+    }, TOUR_ANCHOR_POLL_MS);
+    return () => clearInterval(timer);
+  }, [isActive, availableSteps.length, currentStepIndex, getVisibleSteps]);
 
   // One report per active step, including the first one on mount, so the caller's index always matches what the
   // reader is looking at.

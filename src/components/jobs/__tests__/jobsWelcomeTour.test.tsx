@@ -575,6 +575,25 @@ describe("Jobs welcome/tour: desktop integration contracts", () => {
     await waitFor(() => expect(screen.getByText(/1 of 5/)).toBeInTheDocument(), { timeout: 4000 });
   });
 
+  // Live, 21 Dec, buildId 7b2c499bc589 at 21:11 IST: a guest on the demo saw "QUICK TOUR - 1 OF 1", the filters step
+  // alone, while the feed was slow enough to carry the degraded notice. The activation wait is bounded, so when the
+  // cards paint after it the tour keeps only the anchors that existed at the deadline and the other four steps are gone
+  // for that reader. A 1 OF 1 tour teaches nothing, and it happens exactly when the feed is slow.
+  it("keeps all five steps when the cards paint after the wait, rather than truncating to the filter bar", async () => {
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
+    anchor("tour-filters");
+    // Past the activation wait: the old behaviour locked the tour to the filters step here.
+    await new Promise((r) => setTimeout(r, 2700));
+    anchor("tour-score");
+    anchor("tour-company");
+    anchor("tour-card-facts");
+    anchor("tour-job-details");
+    // The tour grows to the whole tour and the reader stays on the step they were reading: the filters step is the
+    // second of the five, so the card reads 2 of 5 rather than 1 of 1.
+    await waitFor(() => expect(screen.getByText(/2 of 5/)).toBeInTheDocument(), { timeout: 3000 });
+    expect(screen.getByText("Adjust Your Job Preferences")).toBeInTheDocument();
+  }, 12000);
+
   it("keyboard-only Escape exits the tour", () => {
     anchor("tour-filters");
     const onExit = vi.fn();
