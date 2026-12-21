@@ -67,7 +67,10 @@ describe("location on a contact line that also carries the email", () => {
 });
 
 describe("headline", () => {
-  it("is not taken from the Summary heading", () => {
+  it("is not taken from the Summary heading, and not from the summary sentence under it", () => {
+    // This cell used to assert the opposite - that the headline WAS "Analyst with five years of experience." - which
+    // is the duplication row 184 records: the same sentence in Target Headline and in Professional Summary. A section
+    // heading now ends the header block, so the headline is the role the resume states.
     const parsed = parseResumeText([
       "Ravi Kumar",
       "ravi.kumar@example.com",
@@ -76,7 +79,10 @@ describe("headline", () => {
       "Experience",
       "Data Analyst, Acme Corp  Jan 2020 - Present",
     ].join("\n"));
-    expect(parsed.profile.headline).toBe("Analyst with five years of experience.");
+    expect(parsed.profile.headline).not.toBe("Analyst with five years of experience.");
+    expect(parsed.profile.headline).not.toBe("Summary");
+    expect(parsed.profile.headline).toContain("Data Analyst");
+    expect(parsed.profile.summary).toBe("Analyst with five years of experience.");
   });
 });
 

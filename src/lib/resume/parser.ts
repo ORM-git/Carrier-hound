@@ -502,7 +502,7 @@ export function splitPositionLine(raw: string): PositionFields {
 }
 
 /** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
-const SECTION_HEADING_ONLY = /^(summary|profile|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
+const SECTION_HEADING_ONLY = /^(summary|professional summary|career summary|executive summary|profile|profile summary|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
 
 /**
  * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
@@ -538,6 +538,27 @@ const PHONE_PATTERNS: RegExp[] = [
   // North-American 3-3-4 grouping.
   /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
 ];
+
+/**
+ * A line from the contact block, never a role.
+ *
+ * Row 213, 20 Dec 2026: the review panel's Headline came back as "+91 98765 43210" - the phone number, read as a job
+ * title - on the same fixture whose skills line was read as a location (row 212). The name loop already refused a line
+ * with a five-digit run, but the headline loop refused only an email, a URL and a section heading, so the phone line
+ * under the email was taken as the role. The onboarding parser has refused contact lines since 11 Dec
+ * (`isHeadlineCandidate` in resumeProfile.ts); this is that rule on the Resume page's parser.
+ */
+const CONTACT_LABEL = /^\s*(?:contact|phone|mobile|tel|telephone|email|e-mail|address|whatsapp|linkedin)\b/i;
+
+function looksLikeContactLine(line: string): boolean {
+  if (CONTACT_LABEL.test(line)) return true;
+  // A phone in any of the shapes extractPhone reads, or any other long digit run: no role carries one.
+  if (/\d{6,}/.test(line)) return true;
+  // A line that is mostly a number, with the digits in short groups: "+91 98765 43210", "(555) 123-4567".
+  const digits = (line.match(/\d/g) || []).length;
+  const letters = (line.match(/[A-Za-z]/g) || []).length;
+  return digits >= 6 && digits > letters;
+}
 
 export function extractPhone(text: string): string {
   for (const pattern of PHONE_PATTERNS) {
@@ -653,11 +674,14 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   let headline = "";
   for (let i = 0; i < Math.min(5, lines.length); i++) {
     const line = lines[i];
+    // A section heading ends the header block: below it are body lines, and the first of them is not a role. Without
+    // this, refusing the phone line above only promoted the skills line to the headline on the same fixture.
+    if (name && (SECTION_HEADING_ONLY.test(line.trim()) || headingSection(line))) break;
     if (!line.includes("@") && !line.match(/\d{5,}/) && line.length < 50 && !name) {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line)) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line) && !looksLikeContactLine(line)) {
       headline = line.trim();
       break;
     }
@@ -952,8 +976,22 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     ? `Professional with background in ${confirmedSkills.slice(0, 5).join(", ")}. Focused on delivering measurable results and collaborating across teams.`
     : "";
 
-  const factualHeadline = headline && !SECTION_HEADING_ONLY.test(headline.trim())
-    ? headline
+  // Row 184, 20 Dec 2026: the profile showed one sentence in both "Target Headline / Title" and "Professional
+  // Summary" - on the review panel and again on /profile - so the page looked like two people had filled it in. The
+  // cause is the header-block rule above: the old loop skipped a section heading and took the line under it, so a
+  // resume whose summary sits under "PROFESSIONAL SUMMARY" had that sentence read as the headline as well. This guard
+  // holds the same line out of the headline wherever else the two could meet.
+  const headlineIsSummary = Boolean(
+    headline &&
+      extractedSummary &&
+      (extractedSummary === headline ||
+        extractedSummary.startsWith(headline) ||
+        headline.startsWith(extractedSummary))
+  );
+  const usableHeadline = headlineIsSummary ? "" : headline;
+
+  const factualHeadline = usableHeadline && !SECTION_HEADING_ONLY.test(usableHeadline.trim())
+    ? usableHeadline
     : experience.length > 0
     ? experience[0].role
     : confirmedSkills.length > 0
