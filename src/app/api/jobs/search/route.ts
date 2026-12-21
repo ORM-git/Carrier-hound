@@ -2412,16 +2412,48 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         log.warn("search session not opened; keyset cursor only", { error: sessionErr?.message || String(sessionErr) });
         sessionOpened = null;
       }
-    } else if (page === 1 && !cursorParam && sessionServed === null && !hasNextPage) {
-      // No session to rank over AND nothing leaves the page: rank the page itself. Nothing can become unreachable,
-      // because the page is the whole result set. A page a cursor continues is left in keyset order (22 Dec): ranking it
-      // moved a company's later rows to the END of the page, which is the row the reader saw at position 18 belonging at
-      // position 1 - and it made the page a set the cursor could not describe, because the cursor is one row of the
-      // served order and a page that is not that order leaves rows unreachable or repeated. Measured live on 17c12e6c:
-      // `location=Kohima` served 21 rows descending and then four rows dated 18:18, 17:13, 17:08 and 17:50 after one
-      // dated 17:06. The pool-ranked session path above is where company diversification belongs; it ranks the whole
-      // membership, not a page that a walk has to continue from.
+    } else if (page === 1 && !cursorParam && sessionServed === null) {
+      // No session to rank over (the result set fits in one page, or sessions are unavailable): rank the page itself.
+      // Nothing leaves the page, so nothing can become unreachable. This is the guest rule - at most 3 rows per company
+      // - and it stays unconditional (22 Dec): the re-rank is display only, and the cursor below is minted from the row
+      // the SORT ends on, not from the row the display ends on, so a diversified page still continues exactly where it
+      // should.
       rows = rankByCompany(rows as any[]);
+    }
+
+    // The cursor is the row the SORT ends on, not the row the display ends on (22 Dec). The page is displayed
+    // company-diversified (guest rule: at most 3 rows per company), so its last displayed row is not the last row of the
+    // keyset order the cursor describes - and a cursor that describes the display order re-serves or skips rows on the
+    // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
+    // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
+    // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
+    if (sessionServed === null && nextCursor && rows.length > 0) {
+      const verifiedFirst = matchLeadsWithVerified();
+      const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
+      const sortsBefore = (a: any, b: any) => {
+        if (verifiedFirst) {
+          const byVerified = verifiedRank(a.verified) - verifiedRank(b.verified);
+          if (byVerified !== 0) return byVerified < 0;
+        }
+        const at = cursorTs(a.posted_at) ?? null;
+        const bt = cursorTs(b.posted_at) ?? null;
+        if (at !== bt) {
+          if (at === null) return false;
+          if (bt === null) return true;
+          return at > bt;
+        }
+        return String(a.id) > String(b.id);
+      };
+      const sortLast: any = rows.reduce((best: any, r: any) => (sortsBefore(best, r) ? r : best));
+      // The POSITION comes from the sort-last row; the RUNG is the deepest rung the page reached, which is where the
+      // walk continues. They are different questions: a page can end (by the sort) on a strict row while the rungs it
+      // opened sit above it, and continuing at rung 0 there would walk the exhausted strict set again.
+      let sortLastTier = 0;
+      for (const r of rows) sortLastTier = Math.max(sortLastTier, tierProvenance?.get(String(r.id))?.tier ?? 0);
+      nextCursor = encodeCursor(cursorTs(sortLast.posted_at), sortLast.id, {
+        ...(cursorKeyOpts(sortLast) ?? {}),
+        ...(sortLastTier > 0 ? { rung: sortLastTier } : {}),
+      });
     }
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
