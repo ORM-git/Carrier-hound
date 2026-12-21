@@ -30,6 +30,13 @@ function captureClient() {
   return { client: { from: () => chain }, captured };
 }
 
+/**
+ * The client parameter recordIngestRun takes, named once. The stub implements the calls the function makes and nothing
+ * else, so it is narrowed to that contract at the boundary rather than typed loosely and used everywhere.
+ */
+const asRunsClient = (client: { from: () => any }) =>
+  client as unknown as Parameters<typeof recordIngestRun>[0];
+
 const MINUTE = 60_000;
 
 async function main() {
@@ -79,7 +86,10 @@ async function main() {
       totalFetched: 0, totalInserted: 0, totalUpdated: 0, totalSkipped: 0, totalFailed: 0,
       cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
     };
-    const wrote = await recordIngestRun(client, { ...summary, completedAt: '2026-12-21T21:50:00.000Z', durationSeconds: 6600 }, {
+    // The stub stands in for exactly the surface recordIngestRun uses - one from(), one update(), one insert() - and
+    // the cast names that contract instead of widening the stub to `any`: a stub typed loosely enough to accept
+    // anything stops being evidence about the shape the real code calls.
+    const wrote = await recordIngestRun(asRunsClient(client), { ...summary, completedAt: '2026-12-21T21:50:00.000Z', durationSeconds: 6600 }, {
       isDryRun: false, isShardedRun: true, isScheduledRun: true, forcedStatus: 'failed', errorNote: note,
     });
     const row = captured.updated ?? captured.inserted;
@@ -99,7 +109,7 @@ async function main() {
       totalFetched: 0, totalInserted: 0, totalUpdated: 0, totalSkipped: 0, totalFailed: 0,
       cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
     };
-    await recordIngestRun(client, { ...summary, completedAt: '2026-12-21T21:50:00.000Z', durationSeconds: 6600 }, {
+    await recordIngestRun(asRunsClient(client), { ...summary, completedAt: '2026-12-21T21:50:00.000Z', durationSeconds: 6600 }, {
       isDryRun: false, isShardedRun: true, isScheduledRun: true, forcedStatus: 'failed',
       errorNote: runWatchdogNote({ graceMinutes: 10, deadlineMinutes: 100, lastSourceId: null }),
     });
