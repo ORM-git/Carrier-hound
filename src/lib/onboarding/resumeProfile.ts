@@ -289,9 +289,16 @@ function unclosedBrackets(item: string): number {
  * "Languages: Java, Python" inside a skills block is split on its commas, so the label used to travel into the
  * profile attached to the first skill ("Languages: Java"). Only category words are stripped, so an item that
  * legitimately contains a colon keeps it.
+ *
+ * Row 61, 20 Dec 2026: the strip was conditional and the live profile showed it. "Frameworks & Libraries: React" and
+ * "Web: HTML5/CSS3" kept their labels while "Languages:" was stripped, and because the labelled item no longer matched
+ * the bare "React" beside it, the same skill appeared twice in the list. Two shapes were missing rather than the rule
+ * being wrong: a label naming two categories joined by "&", and the word "Web". Both are in the vocabulary now. The
+ * list still grows by observation - a shape seen in a real profile - and an item that merely contains a colon
+ * ("Node.js: Express") is untouched.
  */
 const SKILL_LABEL_PREFIX =
-  /^(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control)\s+)?(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?)\s*:\s*/i;
+  /^(?:(?:[A-Za-z][A-Za-z+/-]*\s*&\s*)?(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control|web|mobile|data)\s+)?)(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?|web)\s*:\s*/i;
 
 /** Product names that really do start with a lowercase letter and are followed by a capitalised word. */
 const MIXED_CASE_PREFIX =
