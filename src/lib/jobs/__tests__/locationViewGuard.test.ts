@@ -14,6 +14,13 @@ describe("a location filter refuses the view", () => {
     expect(locationFilterNeedsTheTable("jobs", "San Francisco")).toBe(false);
   });
 
+  it("does not refuse a remote term - it never touches the column the view leaves empty", () => {
+    // Recorded on the anon branch: category=ai + location=remote returns its row from jobs_public. "remote" resolves
+    // to the caller's own remote clause, which is a real column on the view.
+    expect(locationFilterNeedsTheTable("jobs_public", "remote")).toBe(false);
+    expect(locationFilterNeedsTheTable("jobs_public", "Worldwide")).toBe(false);
+  });
+
   it("does not refuse when no location was asked for", () => {
     // "All" is the filter bar's empty state, not a term: it must not turn a guest's normal read into a 503.
     for (const empty of ["", "   ", null, undefined, "all", "All"]) {
