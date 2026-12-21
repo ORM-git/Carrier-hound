@@ -58,6 +58,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingestion-safety.ts", command: "npx tsx scripts/test-ingestion-safety.ts", classification: "offline" },
   { name: "scripts/test-ingest-regressions.ts", command: "npx tsx scripts/test-ingest-regressions.ts", classification: "offline" },
   { name: "scripts/test-cleanup-scope-gate.ts", command: "npx tsx scripts/test-cleanup-scope-gate.ts", classification: "offline" },
+  { name: "scripts/test-backfill-scoring-inputs-mode-gate.ts", command: "npx tsx scripts/test-backfill-scoring-inputs-mode-gate.ts", classification: "offline" },
   { name: "scripts/test-ingest-insert-batch.ts", command: "npx tsx scripts/test-ingest-insert-batch.ts", classification: "offline" },
   { name: "scripts/test-ingest-write-gate.ts", command: "npx tsx scripts/test-ingest-write-gate.ts", classification: "offline" },
   { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
