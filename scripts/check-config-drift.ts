@@ -87,11 +87,61 @@ function loadBaseline(): Baseline {
   return JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Baseline;
 }
 
+/**
+ * Which pins a regeneration would drop, and which of those it must refuse to drop.
+ *
+ * `--update` used to pin whatever it could see and say nothing about what it could not. Run in a partial checkout
+ * (a sparse clone, a filtered export) it silently shrank the baseline: on 22 Dec it dropped netlify.toml,
+ * next.config.mjs and package.json, and the next real checkout reported all three as drift in an unrelated PR. The
+ * silence was the defect - a dropped pin has to be named, and a pin for a file that is still here, or still
+ * covered, must stop the write instead of disappearing.
+ */
+export function classifyPinRemovals(
+  previous: Record<string, string>,
+  covered: readonly string[],
+  present: Record<string, string>,
+  exists: (file: string) => boolean,
+  dirExists: (dir: string) => boolean = () => true
+): { removed: string[]; refused: string[] } {
+  const coveredSet = new Set<string>(covered);
+  const presentSet = new Set(Object.keys(present));
+  const removed: string[] = [];
+  const refused: string[] = [];
+  for (const file of Object.keys(previous)) {
+    if (presentSet.has(file)) continue;
+    if (exists(file)) {
+      refused.push(`${file}: the file exists in this tree, so its pin must not be dropped`);
+    } else if (!dirExists(path.posix.dirname(file))) {
+      // A whole directory is missing: that is a partial checkout, not a deletion, and a workflow list built by
+      // scanning a directory cannot tell the difference on its own.
+      refused.push(`${file}: its directory is not in this tree, so the file cannot be read - a partial checkout`);
+    } else if (coveredSet.has(file)) {
+      refused.push(`${file}: still covered but missing from this tree - a partial checkout, or remove it from the covered list`);
+    } else {
+      removed.push(`${file}: no longer covered and not in the tree`);
+    }
+  }
+  return { removed, refused };
+}
+
 function writeBaseline(): void {
   const hashes = computeHashes();
   // Keep the order the baseline already has, and append anything new. Sorting the whole file would turn a one-file
   // addition into a diff that moves every line, which is how a real hash change hides in a reorder.
   const previous = existsSync(BASELINE_PATH) ? loadBaseline().files : {};
+  const { removed, refused } = classifyPinRemovals(
+    previous,
+    coveredFiles(),
+    hashes,
+    (f) => existsSync(path.join(REPO_ROOT, f)),
+    (d) => existsSync(path.join(REPO_ROOT, d))
+  );
+  if (refused.length > 0) {
+    for (const reason of refused) console.error(`REFUSED: ${reason}`);
+    console.error("Baseline not written. Fix the tree or the covered list, then run --update again.");
+    process.exit(3);
+  }
+  for (const reason of removed) console.log(`Dropped pin: ${reason}`);
   const ordered: Record<string, string> = {};
   for (const file of Object.keys(previous)) {
     if (file in hashes) ordered[file] = hashes[file];
