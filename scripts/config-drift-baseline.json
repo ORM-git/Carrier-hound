@@ -21,7 +21,7 @@
     ".github/workflows/category-ai-dry-run.yml": "1588fe163ea4b76e30a67f9762bd1b135f7d0e657a01acbe0a0a90f28a6b1f6c",
     ".github/workflows/category-backfill.yml": "d4c47bf23b23aa214b85c4ce1d540f939b23187f3f0929965736691c274e49d5",
     ".github/workflows/company-industry-backfill.yml": "0ebf1791dce88ff5717e8f786d52a6befd32ffb394ff175d4d2f5e318fe17956",
-    ".github/workflows/company-logo-repair.yml": "ecfede04e2de3c14456d3253ae1b4d975adba1f1621212f9360142e1f5ff2f4e",
+    ".github/workflows/company-logo-repair.yml": "5e108c7cd4ddaafa4fd3e80c9ecd9a8037d8dbc134ab43105d16ba8734c51e01",
     ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "f81ad80feb4465619ada4a682d5618c281942f8a30ed8612aa9ba1300254c36c",
