@@ -1810,9 +1810,7 @@ async function getHandler(
     // around a test: a harness installs the symbol before calling the handler and removes it afterwards, and with it
     // absent this runs the real setTimeout/clearTimeout.
     const QUERY_BUDGET_RACE = Symbol.for("careermonke.queryBudgetRace");
-    const raceWithBudget = async <T>(work: Promise<T>, ms: number, onTimeout: T): Promise<T> => {
-      const hook = (globalThis as any)[QUERY_BUDGET_RACE];
-      if (typeof hook === "function") return hook(work, ms, onTimeout) as Promise<T>;
+    const plainRace = async <T>(work: Promise<T>, ms: number, onTimeout: T): Promise<T> => {
       let fire: () => void = () => {};
       const timeout = new Promise<T>((resolve) => { fire = () => resolve(onTimeout); });
       const handle = setTimeout(fire, ms);
@@ -1822,7 +1820,12 @@ async function getHandler(
         clearTimeout(handle);
       }
     };
-    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal): Promise<{ kind: "ok"; result: any } | { kind: "timeout" }> => {
+    const raceWithBudget = async <T>(work: Promise<T>, ms: number, onTimeout: T): Promise<T> => {
+      const hook = (globalThis as any)[QUERY_BUDGET_RACE];
+      if (typeof hook === "function") return hook(work, ms, onTimeout) as Promise<T>;
+      return plainRace(work, ms, onTimeout);
+    };
+    const withQueryBudget = async (q: any, capMs?: number, deadline = tierDeadline, outerSignal?: AbortSignal, softOnTimeout = false): Promise<{ kind: "ok"; result: any; settledLate?: boolean } | { kind: "timeout" }> => {
       const remaining = deadline - Date.now();
       if (remaining < CONTINUATION_QUERY_FLOOR_MS) return { kind: "timeout" };
       const budget = capMs !== undefined ? Math.min(remaining, capMs) : remaining;
@@ -1845,20 +1848,47 @@ async function getHandler(
         const withAbort = controller && typeof (q as any)?.abortSignal === "function" ? (q as any).abortSignal(controller.signal) : q;
         const query = Promise.resolve(withAbort);
         query.catch(() => undefined); // a late rejection after the budget wins must not surface unhandled
-        const outcome: { kind: "ok"; result: any } | { kind: "timeout" } = await raceWithBudget(
-          query.then((result: any) => ({ kind: "ok" as const, result })),
+        const asOk = (result: any, settledLate = false): { kind: "ok"; result: any; settledLate?: boolean } =>
+          settledLate ? { kind: "ok", result, settledLate: true } : { kind: "ok", result };
+        let outcome: { kind: "ok"; result: any; settledLate?: boolean } | { kind: "timeout" } = await raceWithBudget(
+          query.then((result: any) => asOk(result)),
           budget,
           { kind: "timeout" } as const,
         );
-        if (outcome.kind === "timeout") {
-          try { controller?.abort(); } catch { /* an abort that throws has nothing left to cancel */ }
+        // THE CAP IS A SOFT DEADLINE (21 Dec). It used to be the moment the read died: on timeout the request was
+        // aborted and the rows it was about to return were thrown away, so a read that measured 3,506ms against a
+        // 3,500ms cap answered with ONE row where the same query serves 25 - and the abandoned read had already paid
+        // for itself. Now the cap only stops the answer WAITING on it: the same live read is given a grace, the part
+        // of the fallback reserve this request can still afford, and a read that settles inside it is served and
+        // marked settled-late. Aborting is what happens when the grace runs out, which is the only case where the
+        // rows are genuinely lost.
+        //
+        // The grace runs on the plain race, not through the test seam: the seam exists to decide which budgeted read
+        // expired, and a second hook call per rung would change that contract for every cell that counts the rungs.
+        if (outcome.kind === "timeout" && softOnTimeout) {
+          const graceMs = Math.min(FALLBACK_RESERVE_MS, responseDeadline - Date.now());
+          if (graceMs > 0) {
+            const late = await plainRace(
+              query.then((result: any) => asOk(result, true)),
+              graceMs,
+              { kind: "timeout" } as const,
+            );
+            if (late.kind === "ok") outcome = late;
+          }
+          if (outcome.kind === "timeout") {
+            try { controller?.abort(); } catch { /* an abort that throws has nothing left to cancel */ }
+          }
         }
         // One pair per rung, named by the order it ran. `abandoned` is stated rather than inferred: a read the budget
         // gave up on and a read that answered slowly look identical in a duration, and they are different bugs.
         if (stageMarksOn) {
           const rungNo = ++rungsSeen;
           stageMarks.push(`rung${rungNo};dur=${Date.now() - askedAt}`);
-          stageMarks.push(`rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : "settled"};dur=0`);
+          // Three states, because a read that answered late is neither the read that answered nor the one that was
+          // thrown away, and the difference is the whole point of the grace.
+          stageMarks.push(
+            `rung${rungNo}${outcome.kind === "timeout" ? "abandoned" : outcome.settledLate ? "settledlate" : "settled"};dur=0`,
+          );
         }
         return outcome;
       } finally {
@@ -2021,7 +2051,7 @@ async function getHandler(
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
+        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS, undefined, undefined, true);
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;
