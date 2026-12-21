@@ -214,7 +214,7 @@ describe("orderSliceByVisitAge", () => {
     expect(orderSliceByVisitAge(slice, new Map()).map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
   });
 
-  it("reads the window as three visits per shard", () => {
+  it("reads the window as ten visits per shard", () => {
     // Raised from 36 on 22 Dec: three visits per shard covered ~72 h against a ~24 h cycle and a queue that needs
     // several cycles, so 71% of shard 11's "never-visited" sources had been visited before the window. The number is
     // pinned deliberately - a shorter window here would quietly turn served sources back into backlog.
