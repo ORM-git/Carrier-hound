@@ -394,6 +394,13 @@ export function getJobAgeInHours(dateStr?: string): number | null {
  * - When no applicant-count data exists: posted under 6 hours old.
  */
 export function isEarlyApplicant(job: {
+  /**
+   * CM arrival (jobs.first_seen_at), the same clock the card's own age label reads. Row 10: the pill was measuring the
+   * employer's posting date, which the greenhouse adapter re-writes on every re-crawl (scripts/adapters/greenhouse.ts),
+   * so a card could read "Posted 15 days ago" and "Early applicant" at once - measured live as 43 of 75 cards, some on
+   * postings the same card called 15 and 23 days old. Arrival is the clock that cannot be re-dated.
+   */
+  firstSeenAt?: string | null;
   postedAt?: string;
   date?: string;
   applicantCount?: number | null;
@@ -404,7 +411,10 @@ export function isEarlyApplicant(job: {
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  const dateStr = job.postedAt || job.date;
+  // Arrival first, the card's own clock; posted_at only for a caller that has no arrival time (a fixture, a preview
+  // row). Owner decision 9 Dec, the same rule the age label already follows: the card never dates a job by the
+  // employer's posting time.
+  const dateStr = job.firstSeenAt || job.postedAt || job.date;
   const ageHours = getJobAgeInHours(dateStr);
   if (ageHours === null || ageHours < 0) return false;
 
@@ -527,10 +537,25 @@ async function readErrorField(res: Response): Promise<string | null> {
 }
 
 /**
+ * Which degraded serves raise the notice above the list (20 Dec).
+ *
+ * Every reason here serves rows that are not the reader's ranked list, and every one of them was silent on a card:
+ * the deadline fallback because it never ranked, the pool fallbacks because their marking was removed from the card
+ * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
+ * is a page-level statement about the list itself.
+ */
+const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+
+function raisesDegradedNotice(reason: unknown): boolean {
+  return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
+}
+
+/**
  * The server's own statement of which serve a degraded answer was (`x-cm-degraded-source`, owner 17 Dec). Only the two
  * values the route writes are accepted: anything else - an older answer that predates the header, a proxy that dropped
  * it - is null, which the report treats as "not stated" rather than as either answer.
  */
+
 export function degradedSourceFromHeader(raw: string | null | undefined): "cache" | "fresh" | null {
   return raw === "cache" || raw === "fresh" ? raw : null;
 }
@@ -988,6 +1013,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // answer whose reason arrives as anything but a string is what produced "degraded answer carried 25 rows:
           // unnamed" on real readers' pages (Sentry CAREERMONKE-9), and an unnamed event cannot be acted on.
           const degradedHeader = recRes.headers.get("x-cm-degraded");
+          // The reason, resolved once: the body's name when it has one, else the server's own header. The notice gate
+          // below and the field the page reads must agree, and a body that says only `degraded: true` is a real shape
+          // (Sentry CAREERMONKE-9: "degraded answer carried 25 rows: unnamed").
+          const degradedReasonName = typeof json.degraded === "string" ? json.degraded : degradedHeader || null;
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
@@ -1016,7 +1045,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             isDegraded: degraded,
             ...(degraded
               ? {
-                  degradedReason: typeof json.degraded === "string" ? json.degraded : degradedHeader || null,
+                  degradedReason: degradedReasonName,
                   // The marks ride along with the state they explain, and only with it.
                   serverTiming: recRes.headers.get("server-timing"),
                   // And the server's own statement of which serve this was, which survives for a reader whose answer
@@ -1024,9 +1053,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   degradedSource: degradedSourceFromHeader(recRes.headers.get("x-cm-degraded-source")),
                 }
               : {}),
-            // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
-            // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
-            ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
+            // One signal for every fallback that serves rows (restated 20 Dec, live read on build 2475223960ae).
+            // Owner, 14 Dec split this: the deadline fallback raised the notice, and a pool fallback was left to mark
+            // its own rows. Owner, 15 Dec then took every marking off the card ("nothing is written on a card to say a
+            // filter gave way - no pill, no label, no tooltip"), so since that day a pool-timeout answer has carried no
+            // signal to the reader at all: the response says x-cm-degraded, the page says everything is fine, and the
+            // list is the relaxed pool rather than the ranked one (route.ts: relaxedFallbackPool covers pool-timeout and
+            // pool-timeout-fallback). Measured: a live pool-timeout answer, 25 rows, five open, no notice rendered. The
+            // notice is now the one surface, and the sentence stays the fallback's own (FeedDegradedNotice).
+            ...(degraded && rows.length > 0 && raisesDegradedNotice(degradedReasonName) ? { widerSet: true } : {}),
             // The windowed pool serves the reader's filters over a shorter time range. Which range is a fact the answer
             // carries and the page did not use: without it a narrowed page reads as a short one.
             ...(typeof json.windowDays === "number" && json.windowDays > 0

@@ -362,7 +362,12 @@ export default function ResumePage() {
                   <thead>
                     <tr className="h-[49px] border-b border-[#E2E8F0] text-[13px] font-semibold text-[#0F172A] bg-white">
                       <th className="py-3 px-3 sm:px-6 font-semibold">Resume</th>
-                      <th className="py-3 px-4 font-semibold hidden md:table-cell">Target Job Title</th>
+                      {/* The role the resume itself states. This column said "Target Job Title" and printed the
+                          summary sentence, because there is no target-title field to read: CandidateProfile carries a
+                          headline, a summary, skills, experience, education and certifications, and nothing else. Live,
+                          20 Dec 2026, the cell read "Backend engineer with four years building Python services and data
+                          pipelines." under that heading. A target title would need a field first. */}
+                      <th className="py-3 px-4 font-semibold hidden md:table-cell">Current Role</th>
                       <th className="py-3 px-4 font-semibold hidden lg:table-cell">Last Modified</th>
                       <th className="py-3 px-4 font-semibold hidden sm:table-cell">Created</th>
                       <th className="py-3 px-3 sm:px-6 text-right font-semibold">
@@ -426,10 +431,10 @@ export default function ResumePage() {
                         </div>
                       </td>
 
-                      {/* Column 2: Target Job Title */}
+                      {/* Column 2: Current Role - the most recent role the resume states, never the summary. */}
                       <td className="py-2.5 px-4 align-middle hidden md:table-cell text-[13px] text-[#475569]">
                         <span className="truncate block max-w-[180px]">
-                          {candidate.headline || candidate.experience?.[0]?.role || "—"}
+                          {candidate.experience?.[0]?.role || "—"}
                         </span>
                       </td>
 

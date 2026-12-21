@@ -16,6 +16,7 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
@@ -41,7 +42,7 @@ import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/obs
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
-import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
+import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -197,8 +198,17 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
-// their profile, not between two page loads.
-const ANSWERS_CACHE_TTL_SECONDS = 60;
+// their profile, not between two page loads - which is why this is hours and not the one minute it started as: a minute
+// meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
+const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
+/**
+ * What the answers cache write may spend when the handler lost the deadline race (20 Dec).
+ *
+ * A late handler's own block budget is already spent, so `retryRoom()` is 0 and the write would be skipped - which is
+ * the case the write exists for. A cache put is a single platform call, not a database round trip; 400ms is generous
+ * for it and it costs the reader nothing, because the response has already gone out.
+ */
+const ANSWERS_LATE_WRITE_MS = 400;
 /**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
@@ -375,6 +385,14 @@ async function getHandler(
     // Long enough for a warm read, short enough that a stalled one cannot hold the feed. Decoration reads (display
     // answers, preferences, resume profile) simply arrive empty; entitlement fails closed.
     const PREPOOL_READ_BUDGET_MS = prepoolReadBudgetMs(cfEnv);
+    // The retry block's ceilings (20 Dec). The retries below exist because a missed budget is common, and a reader
+    // without preferences gets a worse feed - so they stay. What they may not do is run unbounded: they are four
+    // sequential reads in front of the pool query, on the signed-in path only, and that is the shape that turns a
+    // 750ms guest read into a 6.8s signed-in one. Each retry gets RETRY_READ_BUDGET_MS, the block as a whole gets
+    // RETRY_BLOCK_BUDGET_MS, and a miss proceeds with what it has - the same discipline the group above already uses.
+    // Both are env-overridable for a measurement, with floors so a misconfigured value cannot make every retry miss.
+    const RETRY_READ_BUDGET_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BUDGET_MS", cfEnv) || "600", 10) || 600);
+    const RETRY_BLOCK_BUDGET_MS = Math.max(300, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BLOCK_BUDGET_MS", cfEnv) || "1200", 10) || 1200);
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
@@ -399,6 +417,14 @@ async function getHandler(
     let prepoolDoorAMs: number | null = null;
     let prepoolDoorBMs: number | null = null;
     const handlerStart = Date.now();
+    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
+    // deadline fired. Nothing else about these arrays changes.
+    //
+    // Declared HERE, not next to the pool deadlines where it used to live (20 Dec): the signed-in block below pushes a
+    // mark, and a `const` declared further down the same function is in its temporal dead zone at that point. A push
+    // there threw a ReferenceError that the block's own catch swallowed, so the request answered 200 with a silently
+    // degraded page and the mark never appeared - the failure mode this declaration position removes.
+    const serverTiming: string[] = marks.server;
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
     // account - and anyone else gets one coarse total. Owner, 16 Dec.
@@ -408,6 +434,10 @@ async function getHandler(
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
+      // Which part of this block was running when something threw. A missed budget and a thrown exception are
+      // different events: the reads above already answer a miss with their fallback, so anything that reaches the
+      // catch is a bug, and the log line has to say where it happened (20 Dec).
+      let signedInStage = "auth";
       try {
         const authStart = Date.now();
         const { data: { user } } = await supabaseAdmin.auth.getUser(token);
@@ -437,6 +467,7 @@ async function getHandler(
           // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
+          signedInStage = "prepool";
           const readsStart = Date.now();
           // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
           // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
@@ -482,22 +513,41 @@ async function getHandler(
           // minute had personalized:true and 10 of 10 scored at the same value - the only difference was this read
           // missing its budget, and nothing retried it. A reader who is already waiting on a slow pool must not also
           // lose the answers that give their cards a number.
+          // The block's clock starts here, not at the request's start: the group above has already spent its own
+          // budget, and this is what the retries and the answers read may spend on top of it.
+          signedInStage = "answers";
+          const retryBlockStart = Date.now();
+          const retryBlockDeadline = retryBlockStart + RETRY_BLOCK_BUDGET_MS;
+          const retryRoom = () => Math.max(0, Math.min(RETRY_READ_BUDGET_MS, retryBlockDeadline - Date.now()));
           if (!prefsResult.data) {
-            const retriedPrefs = await supabaseAdmin
-              .from("user_preferences")
-              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
-              .eq("user_id", user.id)
-              .maybeSingle();
+            const retriedPrefs = await settleWithin<{ data: any; error: any }>(
+              supabaseAdmin
+                .from("user_preferences")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              retryRoom(),
+              { data: null, error: null }
+            );
             if (retriedPrefs?.data) prefsResult = retriedPrefs;
           }
           if (!resumeProfile && isOnboardingStep2EnabledServer(cfEnv)) {
-            resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
+            resumeProfile = await settleWithin(
+              loadResumeProfileForRanking(supabaseAdmin, user.id),
+              retryRoom(),
+              null
+            );
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
           const loadedDisplayAnswers = prefsResult.data
-            ? await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile })
+            ? await settleWithin(
+                loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile }),
+                retryRoom(),
+                null
+              )
             : null;
+
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
           entitlementUnknown = entitlement === null;
@@ -534,9 +584,26 @@ async function getHandler(
           // and in a one-minute cache for the next request, whose own reads may be the thing that ran out of time. A
           // reader's answers change when they edit their profile, not between two page loads.
           resolved.answers = loadedDisplayAnswers;
-          if (loadedDisplayAnswers && !abandoned.value) {
-            await writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS);
+          if (loadedDisplayAnswers) {
+            // The answers cache is the ONE write a handler that lost the deadline race must still make (20 Dec). Every
+            // other cache on this route is gated on `!abandoned` because a late handler must not write a page a healthy
+            // reader will be served from - but this entry is not a page. It is the reader's own scoring input, nobody
+            // else is ever served it, and it is the only source the deadline fallback can score from: where the
+            // fallback runs, this handler's answers were cut off, so a write gated on `!abandoned` is exactly the case
+            // that never warms it. Measured live: 0 of 25 rows scored on a cold degraded read while the same reader
+            // scored 25 of 25 on a read whose entry was warm.
+            // `retryRoom()` is spent by the time a late handler arrives here, so a late write gets its own ceiling.
+            const writeBudgetMs = abandoned.value ? ANSWERS_LATE_WRITE_MS : retryRoom();
+            await settleWithin(
+              writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
+              writeBudgetMs,
+              null
+            );
           }
+          // What the answers cost: from the block's start to the last read that builds them. `prepoolreads` covers the
+          // group above; nothing covered the retries and the display answers, which is the span the 20 Dec budget work
+          // is about. It starts at `retryBlockStart`, the same instant the block's own ceiling is measured from.
+          serverTiming.push(`answers;dur=${Date.now() - retryBlockStart}`);
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
@@ -568,8 +635,20 @@ async function getHandler(
           // no boost (and nothing derived from hidden skills reorders the feed).
           dbAnswers.preferredSkills = isPro ? (displayAnswers?.preferredSkills ?? []) : [];
         }
-      } catch (authErr) {
-        log.warn("Auth check failed in /api/jobs/recommended", { error: authErr });
+      } catch (signedInErr) {
+        // This catch used to say "Auth check failed" whatever had failed, and log the error as `{ error: err }` -
+        // which the logger's context walk serialises to `{}` for an Error, because `message` and `stack` are not
+        // enumerable (row 245). A thrown bug therefore produced a 200, a differently ordered page, and a log line
+        // naming a stage that had not failed. Name the stage that was running and the error's own fields, so the next
+        // silent degradation leaves a trace that can be read.
+        const thrown = signedInErr instanceof Error
+          ? {
+              name: signedInErr.name,
+              message: signedInErr.message,
+              stack: (signedInErr.stack || "").split("\n").slice(1).map((line) => line.trim()).filter(Boolean).slice(0, 3).join(" | "),
+            }
+          : { name: typeof signedInErr, message: String(signedInErr) };
+        log.warn("Signed-in block threw in /api/jobs/recommended", { stage: signedInStage, error: thrown });
       }
     }
 
@@ -687,14 +766,6 @@ async function getHandler(
     // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
     // backfill is still filling the column, and the per-row fallback below is what makes a partial corpus safe.
     const leanScoringInputsOn = /^(1|true|on|yes)$/i.test((getRuntimeEnv("RECOMMENDED_LEAN_SCORING_INPUTS", cfEnv) || "").trim());
-    const selectColsBase = hasServiceKey
-      ? "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code" +
-        (hasResume
-          ? leanScoringInputsOn
-            ? ", scoring_inputs, skills" // the derived inputs, not the text they were derived from
-            : ", description, skills"
-          : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
@@ -715,7 +786,14 @@ async function getHandler(
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag does not gate this: with it off the filter still runs, and never answers a 503 - owner, 14 Dec.)
     const needsSkillsForExclusion = excludedSkillKeys.length > 0;
-    const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
+    const selectCols = poolSelectColumns({
+      hasServiceKey,
+      hasResume,
+      leanScoringInputsOn,
+      isPro,
+      hasPreferredSkills: (answers.preferredSkills?.length ?? 0) > 0,
+      needsSkillsForExclusion,
+    });
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
     // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
@@ -1499,9 +1577,6 @@ async function getHandler(
     const queryDeadline = cappedBy(Date.now() + TOTAL_QUERY_BUDGET_MS, CHEAP_FALLBACK_BUDGET_MS);
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
-    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
-    // deadline fired. Nothing else about these arrays changes.
-    const serverTiming: string[] = marks.server;
     /**
      * The header value: the full split for a resolved reader, one coarse number for anyone else.
      *
@@ -1540,12 +1615,35 @@ async function getHandler(
     const markStage = (name: string, fromMs: number) => {
       if (stageMarksOn) stageMarks.push(`${name};dur=${Math.round(Date.now() - fromMs)}`);
     };
+    /**
+     * What a pool read brought back, on the mark for that read (20 Dec, main: "what is the strict pool read actually
+     * waiting on, if not the query?"). The SQL is 44-115ms and the phase costs 1,800ms; nothing in the response said how
+     * many rows or bytes the read moved, so transfer against JS was an inference wearing a number.
+     *
+     * Cost when the header is absent: nothing. The whole body is behind stageMarksOn, which is false unless the caller
+     * sent `x-cm-timing: full` AND the flag is on, so a reader's request does not even allocate the string. When it IS
+     * on, the stringify is timed and published as the mark's own dur, so the instrument's cost is visible in the same
+     * header it is measuring and can be subtracted rather than assumed small.
+     */
+    const markPoolShape = (name: string, outcome: { kind: string; result?: any }) => {
+      if (!stageMarksOn) return;
+      const data = Array.isArray(outcome?.result?.data) ? outcome.result.data : null;
+      const rows = data ? data.length : 0;
+      const shapeStart = Date.now();
+      let bytes = 0;
+      if (data) { try { bytes = JSON.stringify(data).length; } catch { bytes = -1; } }
+      stageMarks.push(`${name}shape;dur=${Date.now() - shapeStart};desc="rows=${rows},bytes=${bytes},kind=${outcome?.kind ?? "unknown"}"`);
+    };
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
     const timingHeaderValue = (builderMs: number) =>
       timingReader
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ")
+        // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
+        // with them - never reached the path they were built to measure: a signed-in request that asked for
+        // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
+        // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : [])].join(", ")
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks].join(", ")
           : `total;dur=${Math.round(builderMs)}`;
@@ -1819,6 +1917,7 @@ async function getHandler(
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
     serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    markPoolShape("pool", poolOutcome);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
@@ -1911,6 +2010,7 @@ async function getHandler(
         poolOutcome = outcome;
         // A hedge overlaps strict wait; its duration must not be added to the strict read's duration.
         serverTiming.push(`plainPool;dur=${duration}${plainPoolHedge ? ';desc="hedged with strict"' : ""}`);
+        markPoolShape("plainPool", poolOutcome);
       } finally {
         plainPoolHedge?.cancel();
       }
@@ -2898,7 +2998,7 @@ async function getHandler(
         // Rows the reader asked for, appended after the page like the tail's rows: re-sorting them into tier 0 would
         // let a score move a row across a page boundary, and a row served twice is worse than a row served in recency
         // order. Nothing on these rows is marked, because nothing about them relaxed.
-        paginatedJobs = [...paginatedJobs, ...strictContinuationRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, strictContinuationRows)];
         totalCount = Math.max(totalCount, from + paginatedJobs.length + (strictContinuationHasNext ? 1 : 0));
       }
       if (tailActive) {
@@ -2908,7 +3008,7 @@ async function getHandler(
         tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
           roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
         });
-        paginatedJobs = [...paginatedJobs, ...tailPageRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)];
       }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
@@ -3087,8 +3187,17 @@ async function getHandler(
     // the first five rows of the reader's own page are open, the rest masked, and the five belong to the category they
     // asked for. This replaces the single open card of 16 Dec; the gate above it is unchanged (signed in, not Pro,
     // page 1), so no query parameter, header or client flag can widen it, and a Pro reader still gets everything.
+    // Live, 20 Dec 2026: a degraded page served 25 cards and not one of them was open. The picker was handed
+    // `paginatedJobs.filter(row => row.comp_masked !== true)`, and on this path every row arrives already masked, so the
+    // candidate list was empty and the window had nothing to open. The deadline fallback had already been fixed for the
+    // same reason (it calls the picker itself); this branch is the pool-degraded one, which is the page a reader sees
+    // when the ranked read times out, and it is the one they see most often.
+    //
+    // The rows here are the raw page: the mask is applied below, per row, in formattedJobs. So the picker can decide the
+    // window from them, and the open branch reads the row's own company, place and pay. A row with nothing to show still
+    // prints nothing rather than inventing a value.
     const openRowIds: string[] = openRowIdsForPage(
-      [...paginatedJobs].filter((row: any) => row.comp_masked !== true),
+      [...paginatedJobs],
       {
         enabled: openCardForFreeReader,
         page,
@@ -3165,6 +3274,31 @@ async function getHandler(
       };
     };
 
+    /**
+     * Rows appended after the page, minus the ones the page already holds.
+     *
+     * Live, 20 Dec 2026, degraded read: cards 1 and 2 were the same posting on every visible field - title, employer,
+     * place, score, age, salary, seniority. The continuation and tail appends below were written knowing "a row served
+     * twice is worse than a row served in recency order", but nothing checked: a row that the page's own read already
+     * held came back in the continuation set and was appended a second time. On the ranked path the two copies usually
+     * differ (one open, one masked, different scores) or fold into one card; on a degraded page every row is masked and
+     * identical, so the pair renders as two identical cards at the top.
+     *
+     * Identity is the id, and nothing else: two genuinely different postings that happen to share a title are not this
+     * function's business - the client fold decides those, and it deliberately keeps masked rows apart.
+     */
+    function notAlreadyOnPage(page: any[], appended: any[]): any[] {
+      const seen = new Set(page.map((row) => String(row?.id ?? "")));
+      const out: any[] = [];
+      for (const row of appended) {
+        const id = String(row?.id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push(row);
+      }
+      return out;
+    }
+
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
@@ -3172,6 +3306,11 @@ async function getHandler(
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
+        // One computation, three fields (20 Dec): `matchScore` and `scoreBasis` used to call sharedDisplayScore
+        // separately for the same row, so a row could ship a number with a basis that says it has none. Two calls for
+        // one value can disagree; one call cannot. `scoreRevision` keeps its own call because it hashes the inputs the
+        // score was computed from, not the score.
+        const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
@@ -3208,8 +3347,8 @@ async function getHandler(
           // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
-          matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
-          scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
+          matchScore: servedRowScore,
+          scoreBasis: scoreBasisOf(servedRowScore),
           scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
@@ -3218,6 +3357,8 @@ async function getHandler(
       }
 
       // Guest / Free masked format — ZERO paid data leakage
+      // Same one-computation rule as the Pro shape above, and this is the shape a Free reader's cards read.
+      const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
@@ -3246,8 +3387,8 @@ async function getHandler(
         // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
         // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
-        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
+        matchScore: maskedRowScore,
+        scoreBasis: scoreBasisOf(maskedRowScore),
         scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),

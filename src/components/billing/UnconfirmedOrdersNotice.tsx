@@ -39,6 +39,8 @@ const formatStamp = (value: string) =>
 export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
   const [orders, setOrders] = useState<UnconfirmedOrder[]>([]);
   const [checking, setChecking] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -73,6 +75,45 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
     };
   }, [userId, revision]);
 
+  /**
+   * Retire an order the reader started and walked away from (live, 20 Dec 2026: the notice told them not to pay again
+   * and gave them nothing to do about it). `expired` is what the route writes - the order was never charged, so it is
+   * retired, not failed. The list is re-read afterwards rather than spliced, so the notice always shows what the
+   * database holds.
+   */
+  async function cancelOrder(id: string) {
+    if (cancelling) return;
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      const supabase = createClient();
+      const {data: {session}} = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        setCancelError('Sign in again to cancel this order.');
+        return;
+      }
+      const res = await fetch('/api/billing/orders/cancel', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`},
+        body: JSON.stringify({orderId: id}),
+      });
+      if (!res.ok) {
+        const out = await res.json().catch(() => ({}));
+        setCancelError(
+          res.status === 404
+            ? 'That order is already closed.'
+            : out?.error || 'Could not cancel that order. Try again in a moment.'
+        );
+        return;
+      }
+      setRevision((x) => x + 1);
+    } catch {
+      setCancelError('Could not cancel that order. Try again in a moment.');
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   if (orders.length === 0) return null;
   const newest = orders[0];
   const item = newest.plan_code
@@ -89,11 +130,19 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
       data-testid="pricing-unconfirmed-order"
       className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800 space-y-3 break-words"
     >
-      <h2 className="font-bold">A payment from an earlier checkout is not confirmed</h2>
-      <p>Do not pay again while we check this one. Access is added only after a payment is confirmed.</p>
+      <h2 className="font-bold">A payment from an earlier checkout is still being checked</h2>
+      {/* Live, 20 Dec 2026: the line here was "Do not pay again while we check this one", printed directly above
+          three enabled Buy buttons. A page that tells a reader not to pay and then lets them pay is warning about
+          something it does not prevent, and the reader is left to guess which half is true. The 20 Dec call stands -
+          an old order is often dead and stranding a reader who wants to pay is worse than a refundable duplicate -
+          so the notice states the facts and leaves the choice, instead of issuing a command the page contradicts. */}
+      <p>
+        A checkout you started {formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a
+        payment is confirmed. Paying again now would charge you a second time - a duplicate is refundable, so the
+        choice is yours.
+      </p>
       <p className="text-xs break-all">
-        Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)} ·
-        started {formatStamp(newest.created_at)}
+        Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)}
       </p>
       {stale ? (
         <p>
@@ -120,7 +169,20 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
           {checking ? 'Checking...' : 'Check again'}
         </button>
         <a className="underline" href="/settings?tab=billing">Payment history</a>
+        <button
+          type="button"
+          disabled={cancelling || checking}
+          onClick={() => cancelOrder(newest.id)}
+          className="underline disabled:opacity-50"
+        >
+          {cancelling ? 'Cancelling...' : 'Cancel this order'}
+        </button>
       </div>
+      {cancelError ? (
+        <p role="alert" className="text-xs font-semibold text-amber-800">
+          {cancelError}
+        </p>
+      ) : null}
     </section>
   );
 }

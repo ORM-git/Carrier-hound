@@ -92,11 +92,28 @@ describe("the line above a page the server narrowed to a time window", () => {
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 1 day\b/i);
   });
 
-  it("says both things when a wider pool was also narrowed: wider filters AND a shorter window", () => {
-    render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} />);
+  it("says both things when the cheap wider pool was also narrowed: wider filters AND a shorter window", () => {
+    // Restated 20 Dec: this case is the cheap corpus-wide fallback (pool-timeout-fallback), which is the one that
+    // really did give the filters up. The plain pool keeps them and says so in its own words - see the cell below.
+    render(<FeedDegradedNotice reason="pool-timeout-fallback" windowDays={7} />);
 
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
+  });
+
+  it("the plain pool says the list is not ranked, never that the filters gave way", () => {
+    // Main, 20 Dec: the plain pool carries the reader's unchanged filters (route.ts), so the only thing missing is the
+    // ranking. "Wider than your filters" would be false here, and no notice has ever rendered for this reason, so this
+    // sentence is new rather than a rewrite of a pinned one.
+    const onRetry = vi.fn();
+    render(<FeedDegradedNotice reason="pool-timeout" windowDays={7} onRetry={onRetry} />);
+
+    expect(screen.getByTestId("feed-degraded-pool").textContent).toMatch(/isn.t ranked right now/i);
+    expect(screen.getByTestId("feed-degraded-pool").textContent).toMatch(/order may look off/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
+    fireEvent.click(screen.getByTestId("feed-degraded-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
   it("claims no window on a page the server never narrowed", () => {

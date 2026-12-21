@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchJsonShared } from "@/lib/jobs/sharedJsonFetch";
 
 export type CategoryOption = { id: string; label: string; count: number };
@@ -22,6 +22,16 @@ type CatalogState = {
   degraded: boolean;
   /** The count was a truncated scan, so it is a floor rather than a total. */
   approximate: boolean;
+  /**
+   * Ask again, after the surface has told the reader the list could not be read.
+   *
+   * Owner's screenshot, 20 Dec: a first /demo load showed "Categories are unavailable right now." on the funnel's
+   * first interactive step, with nothing to press. The route answers that shape when its count read fails - a moment,
+   * not a fact - and the hook retried once, 700ms later, and then stopped for the rest of the session. A dead end on
+   * the first step of the funnel is worse than a list that is briefly wrong, so the reader gets the one action that
+   * costs nothing: ask again.
+   */
+  retry: () => void;
 };
 
 /**
@@ -42,7 +52,11 @@ type CatalogState = {
 export function useCategoryCatalog(filters: { countryCode?: string | null; jobType?: string | null } = {}): CatalogState {
   const countryCode = (filters.countryCode || "").trim();
   const jobType = (filters.jobType || "").trim();
-  const [state, setState] = useState<CatalogState>({ options: [], loading: true, degraded: false, approximate: false });
+  const [state, setState] = useState<Omit<CatalogState, "retry">>({ options: [], loading: true, degraded: false, approximate: false });
+  // Bumped by retry(). It is part of the fetch key below, so an explicit retry is never swallowed by the "same
+  // filters, same request" guard the effect uses to avoid refetching on every render.
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // null, not "": an unfiltered first run has an empty query string, and an empty-string sentinel would make that
   // first fetch look like a repeat and never happen.
   const lastKey = useRef<string | null>(null);
@@ -54,7 +68,7 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
     const params = new URLSearchParams();
     if (countryCode) params.set("countryCode", countryCode);
     if (jobType) params.set("jobType", jobType);
-    const key = params.toString();
+    const key = `${params.toString()}|${attempt}`;
     if (key === lastKey.current) return;
     lastKey.current = key;
 
@@ -135,7 +149,7 @@ export function useCategoryCatalog(filters: { countryCode?: string | null; jobTy
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [countryCode, jobType]);
+  }, [countryCode, jobType, attempt]);
 
-  return useMemo(() => state, [state]);
+  return useMemo(() => ({ ...state, retry }), [state, retry]);
 }

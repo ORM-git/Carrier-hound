@@ -414,6 +414,58 @@ describe("Pricing Page Plan Purchase Flow (NEXT_PUBLIC_BILLING_ENABLED)", () => 
       expect(planButtons.every((btn) => !btn.disabled)).toBe(true);
     });
 
+    /* Money, 20 Dec. The synchronous lock (checkoutLockRef) exists for the window before React re-renders: two
+       clicks that land in the same tick both reach the handler, because the render that would disable the button has
+       not happened yet. The cell above clicks, awaits a microtask, then clicks again - by then the render has landed
+       and the second click is dropped by the disabled attribute, not by the lock. This one keeps both clicks inside a
+       single act so nothing re-renders in between, and it reds when the lock is not taken. */
+    it("starts exactly one checkout when two clicks land in the same tick, before any re-render", async () => {
+      process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+      mockHandleProCheckout.mockImplementation(() => new Promise(() => {}));
+      mockGetSession.mockResolvedValue({
+        data: { session: { user: { id: "burst-user", email: "candidate@gmail.com" } } },
+      });
+
+      await mountPage();
+
+      const weeklyBtn = container?.querySelector("button[data-plan-code='weekly']") as HTMLButtonElement;
+      expect(weeklyBtn.disabled).toBe(false);
+
+      await act(async () => {
+        weeklyBtn.click();
+        weeklyBtn.click();
+      });
+
+      expect(mockHandleProCheckout).toHaveBeenCalledTimes(1);
+    });
+
+    /* Money, 20 Dec. The recheck reads the account's pending-payment key at click time, so it also catches a payment
+       started in another tab after this page finished recovering: the button is enabled and the click really runs.
+       Reds when the recheck is not taken, because the second checkout starts. */
+    it("refuses a new checkout when the account already has a payment awaiting confirmation", async () => {
+      process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+      mockGetSession.mockResolvedValue({
+        data: { session: { user: { id: "two-tab-user", email: "candidate@gmail.com" } } },
+      });
+
+      await mountPage();
+
+      const weeklyBtn = container?.querySelector("button[data-plan-code='weekly']") as HTMLButtonElement;
+      expect(weeklyBtn.disabled).toBe(false);
+
+      // Another tab started a payment after this page hydrated.
+      sessionStorage.setItem(
+        "cm_pending_payment:two-tab-user",
+        JSON.stringify({ orderId: "order_other_tab", paymentId: "pay_other_tab" })
+      );
+
+      await act(async () => {
+        weeklyBtn.click();
+      });
+
+      expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    });
+
     it("clears in-flight disabled state when checkout triggers onError", async () => {
       let capturedOptions: any = null;
       mockHandleProCheckout.mockImplementation((opts: any) => {

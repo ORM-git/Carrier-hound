@@ -6,13 +6,13 @@ import {
   cleanText,
   cleanAndTruncateDescription,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 function parseXmlTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
@@ -71,7 +71,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const locParts = [city, country].filter(Boolean);
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
-        const jobType = detectJobType(title);
+        const jobType = sourceEmploymentType(title, undefined);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);

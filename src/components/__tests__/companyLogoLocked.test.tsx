@@ -31,7 +31,7 @@ describe("CompanyLogo locked silhouette (item 14)", () => {
     // billing answer is neither Pro nor Free, so the plan-gated slots are silent - proFieldsVisible is now the
     // definitive Pro answer and planUnknown marks the window. Pinning the old `isPro || !isProDefinitive` would
     // fail that correct refactor; pinning the derivation instead keeps a page that hands the card a constant out.
-    expect(page).toMatch(/const planUnknown = !isProDefinitive \|\| entitlementUnknown;/);
+    expect(page).toMatch(/const planUnknown = [^;]*!isProDefinitive[^;]*entitlementUnknown[^;]*;/);
     expect(page).toMatch(/const proFieldsVisible = isPro && !planUnknown;/);
     expect(page).toMatch(/<JobCardContent\b[\s\S]*?isPro=\{proFieldsVisible\}/);
     expect(page).not.toMatch(/<JobCardContent\b[\s\S]*?isPro=\{(?:true|false)\}/);

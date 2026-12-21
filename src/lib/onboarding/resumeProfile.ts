@@ -16,7 +16,7 @@
 import type { CandidateProfile } from "@/lib/resume/types";
 import { parseResumeText } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
-import { resolveLocation } from "@/lib/geo/cities";
+import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
 
 export interface OnboardingResumeEducation {
   degree: string;
@@ -423,13 +423,9 @@ const LOCATION_SHAPE = /^[A-Z][A-Za-zÀ-ɏ .'-]{1,40}(?:,\s*[A-Z][A-Za-zÀ-ɏ .'
  * costs them jobs they never see. (CM bug checklist row 34, 11 Dec 2026.)
  */
 export function placeName(value: unknown): string | null {
-  const cleaned = cleanField(value, PROFILE_LIMITS.locationChars);
-  if (!cleaned) return null;
-  const segments = cleaned.split(",").map((s) => s.trim()).filter(Boolean);
-  if (segments.length === 0) return null;
-  if (resolveLocation(segments[0], null, null, null).type === "city") return cleaned;
-  if (segments.length === 1 && resolveLocation(segments[0], null, null, null).type === "country") return cleaned;
-  return null;
+  // The rule lives in one place now (row 34, 20 Dec): the Resume page's parser needs the same check, and it cannot
+  // import this module without a cycle. Re-exported here so every existing caller keeps working.
+  return sharedPlaceName(value);
 }
 
 /** Location ("City, Region[, Country]") near the top and the headline right above it. */
@@ -509,6 +505,49 @@ export function rolesFromHeadline(headline: string | null | undefined): string[]
     .filter((p) => p.length >= 3 && p.length <= 60 && /[a-z]/i.test(p) && !/^(ex|former|open to)\b/i.test(p));
 }
 
+/**
+ * The education list on its way into the database, cleaned the way the parse cleans it.
+ *
+ * The onboarding parse has run its education entries through this rule since the field was added: a placeholder
+ * degree is not an entry, an institution that is a placeholder is no institution, the year is the four digits and
+ * nothing else, and the list is capped. The two raw writers - the Resume page's save and /api/resume/profile -
+ * stored whatever they were given, so the same reader could hold two shapes of the same fact depending on which
+ * surface saved them (divergence cell, 20 Dec). The onboarding behaviour is the reference here, not an invention.
+ */
+export function cleanEducationEntry<T extends Record<string, any>>(entry: T): T {
+  return {
+    ...entry,
+    degree: cleanField(entry.degree, PROFILE_LIMITS.eduChars),
+    institution: PLACEHOLDER.test(String(entry.institution || "")) ? "" : cleanField(entry.institution, PROFILE_LIMITS.eduChars),
+    year: (String(entry.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
+  } as T;
+}
+
+/**
+ * The same rule as a reader: every entry cleaned, placeholder degrees dropped, capped - and the fields this rule does
+ * not own (an entry's id, a field of study the reader typed) carried through untouched.
+ *
+ * Added 20 Dec for row 215's third pair. The ranker has always cleaned education through `finalize`, and since the
+ * writers clean too, the reader was the last path showing "University / College" to a person as their school. Reading
+ * is not a reason to keep a different rule; it is the reason to use this one, which is why the extra fields survive.
+ */
+export function educationForRead<T extends Record<string, any>>(input: unknown): T[] {
+  const list = Array.isArray(input) ? input : [];
+  return list
+    .filter((e): e is T => Boolean(e) && typeof e === "object")
+    .map((e) => cleanEducationEntry(e))
+    .filter((e) => e.degree && !PLACEHOLDER.test(String(e.degree)))
+    .slice(0, PROFILE_LIMITS.education);
+}
+
+export function educationForStorage(input: unknown): OnboardingResumeEducation[] {
+  return educationForRead<Record<string, any>>(input).map((e) => ({
+    degree: String(e.degree),
+    institution: String(e.institution || ""),
+    year: String(e.year || ""),
+  }));
+}
+
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
@@ -517,14 +556,7 @@ function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
       typeof p.yearsOfExperience === "number" && Number.isFinite(p.yearsOfExperience)
         ? Math.min(PROFILE_LIMITS.maxYears, Math.max(0, Math.round(p.yearsOfExperience * 10) / 10))
         : null,
-    education: p.education
-      .map((e) => ({
-        degree: cleanField(e.degree, PROFILE_LIMITS.eduChars),
-        institution: PLACEHOLDER.test(e.institution || "") ? "" : cleanField(e.institution, PROFILE_LIMITS.eduChars),
-        year: (String(e.year || "").match(/\b(?:19|20)\d{2}\b/) || [""])[0],
-      }))
-      .filter((e) => e.degree && !PLACEHOLDER.test(e.degree))
-      .slice(0, PROFILE_LIMITS.education),
+    education: educationForStorage(p.education),
     location: placeName(p.location),
     preferredRoles: uniqueCaseless(p.preferredRoles.map((r) => cleanField(r, 80)), PROFILE_LIMITS.preferredRoles),
   };

@@ -3,7 +3,7 @@
 import { resolveFeedCountry } from "@/lib/jobs/feedCountry";
 import { shouldShowUpgradeOnTap } from "@/lib/jobs/tapEntitlement";
 import { isTextFieldEventTarget } from "@/lib/dom/closestEventTarget";
-import { readFeedSnapshot } from "@/lib/jobs/feedBackRestore";
+import { readFeedSnapshot, saveFeedSnapshot } from "@/lib/jobs/feedBackRestore";
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef, Suspense, startTransition } from "react";
 import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
@@ -13,6 +13,7 @@ import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, 
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
+import { clearedDateWindowPatch } from "@/lib/jobs/dateWindowSave";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
@@ -35,7 +36,6 @@ import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
-import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -233,28 +233,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
   };
 }
 
-function isPostedUnder24Hours(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const s = dateStr.trim().toLowerCase();
-  if (s === "today" || s === "just now" || s.includes("minute") || s.includes("sec")) {
-    return true;
-  }
-  const hourMatch = s.match(/^(\d+)\s*(?:h|hour|hours)(?:\s*ago)?$/);
-  if (hourMatch) {
-    const h = parseInt(hourMatch[1], 10);
-    return h >= 0 && h < 24;
-  }
-  const dayMatch = s.match(/^(\d+)\s*(?:d|day|days)(?:\s*ago)?$/);
-  if (dayMatch) {
-    const d = parseInt(dayMatch[1], 10);
-    return d < 1;
-  }
-  const timestamp = Date.parse(dateStr);
-  if (isNaN(timestamp)) return false;
-  const diffMs = Date.now() - timestamp;
-  return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
-}
-
 function getTagColorClass(text: string): string {
   let hash = 0;
   for (let i = 0; i < text.length; i++) {
@@ -322,6 +300,16 @@ function getJobMatchScore(job: LiveJob, candidate: CandidateProfile | null, isPr
 
 /** How long the bootstrap waits before re-reading a session the browser is still holding. */
 const AUTH_GATE_RETRY_MS = 800;
+
+/**
+ * How long the top bar stays unresolved while the browser holds a session the page cannot read yet.
+ *
+ * The read answers null on a cold load while the cookie restore is still in flight, and the retry above only buys 800ms;
+ * after that the page used to declare the session resolved with a null user and paint "Log in / Get started" over a live
+ * session until the auth event landed (CM item 3, 20 Dec 2026, seen at 1.6s on 6d14ee70). This bounds the wait so a
+ * stale cookie can never leave the bar with no way in: past it the bar settles as a guest.
+ */
+const AUTH_PENDING_GRACE_MS = 5000;
 
 /**
  * True when the browser still holds a Supabase session, even if the client could not read it this instant.
@@ -537,18 +525,11 @@ function JobsPageInner() {
   // the feed reports as entitlementUnknown - the Pro furniture is not rendered, and neither is a lock: a lock that
   // unlocks is the same wrong claim in the other direction. planUnknown marks that window and the plan-gated slots
   // stay empty until a real answer arrives.
-  // The reader's tier for the funnel, resolved here because the page owns both answers: the session and the plan.
-  // A guest is a guest whatever the plan read says; a signed-in reader whose plan read failed is "unknown", never
-  // "free" - the same rule planUnknown follows, so the funnel cannot count an unanswered read as a Free reader.
-  const categoryTier: CategoryTier = !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
-  const planUnknown = !isProDefinitive || entitlementUnknown;
-  const proFieldsVisible = isPro && !planUnknown;
   // Owner, 15 Dec: "koi b job me tap kare to paywall aana chahiye" and "ye wala page kisi bhi keemat me aur dikhna
   // nahi chahiye free walon ko, strictly". The job detail page is Pro's, at every entry point - a card tap, a search
   // result, the similar-jobs rail, a saved row, the post-pricing return card, and a deep link carrying ?id=. One
   // predicate decides it, so no path can quietly keep the old behaviour: the detail renders only for a Pro reader
   // whose plan is known. While the plan is still unknown nothing is decided either way and the page waits.
-  const canOpenJobDetail = isPro && !planUnknown;
   /** Marks a guest's demo as taken, so it runs once per browser and a return visit lands in the one-open state. */
   const GUEST_DEMO_DONE_KEY = "cm.demo.tourDone.v1";
 
@@ -556,11 +537,52 @@ function JobsPageInner() {
   // so there is no server list to refuse - what has to hold is that a non-Pro reader never sees the hidden view, whether
   // they opened /jobs?hidden=true directly or the chip set it. proFieldsVisible keeps a Pro reader's view while billing
   // is still unknown; the effect below closes it the moment billing says Free, and the existing sync then strips the param.
-  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
   const [accessContextReady, setAccessContextReady] = useState(false);
   // The session answer lands first and is enough to know the request is not a guest call; the rest of the context
   // (the resume profile, the preferences) is what the request carries, and it is bounded by FEED_BOOTSTRAP_GATE_MS.
   const [sessionResolved, setSessionResolved] = useState(false);
+  // Whether the grace above has run out. A stored session keeps the bar's auth controls unresolved until either the
+  // session arrives or this says the wait is over.
+  const [authPendingGraceOver, setAuthPendingGraceOver] = useState(false);
+  // The bootstrap below runs inside a promise and cannot read this state safely, so the timer records it twice: once
+  // for the render, once for that closure.
+  const authGraceOverRef = useRef(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      authGraceOverRef.current = true;
+      setAuthPendingGraceOver(true);
+    }, AUTH_PENDING_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  /**
+   * A stored session the page has not read yet is not a guest (Row A, main, 20 Dec 2026).
+   *
+   * A cold load can answer null while the browser still holds a session, and the retry only buys 800ms; after that the
+   * page used to open the feed with no Authorization header - so the route answered as a guest and the first page
+   * printed "Not scored yet" - and to let the billing read answer for a guest, which drew every Pro filter locked. The
+   * header was the first surface to pay for this (guestPaintWithStoredSession); this is the same state, applied to the
+   * tier, the plan claim and the feed gate, so all of them are driven by one answer instead of by `!user`.
+   *
+   * Bounded by the same grace as the header: past it the page settles as a guest, because a hung auth read must not
+   * leave the reader on a skeleton for ever.
+   */
+  const authUnresolved = sessionResolved && !user && hasStoredSession() && !authPendingGraceOver;
+  // The reader's tier for the funnel, resolved here because the page owns both answers: the session and the plan.
+  // A guest is a guest whatever the plan read says; a reader whose session or plan read has not answered is "unknown",
+  // never "free" - the same rule planUnknown follows, so the funnel cannot count an unanswered read as a Free reader.
+  const categoryTier: CategoryTier = authUnresolved ? "unknown" : !user ? "guest" : !isProDefinitive ? "unknown" : isPro ? "paid" : "free";
+  // Unknown is not Free, and an unread session is not Free either: the plan claim waits for the session that will
+  // carry it, so the Pro furniture and the locks both stay off until it lands or the grace runs out.
+  const planUnknown = !isProDefinitive || entitlementUnknown || authUnresolved;
+  const proFieldsVisible = isPro && !planUnknown;
+  // Both depend on the plan claim above, so they sit below it rather than above the session state it now needs.
+  const canOpenJobDetail = isPro && !planUnknown;
+  const effectiveViewHiddenJobs = viewHiddenJobs && !isPhone && proFieldsVisible;
+  // The grace ending opens the feed for a session that never arrived: bounded, and the same bound the header uses.
+  useEffect(() => {
+    if (!authPendingGraceOver || user) return;
+    setAccessContextReady(true);
+  }, [authPendingGraceOver, user]);
   const [feedGateOpen, setFeedGateOpen] = useState(false);
   const [candidate, setCandidate] = useState<CandidateProfile | null>(null);
   // Where the viewer's resume stands, so the detail shows an honest state instead of a score (candidate stays null unless confirmed).
@@ -862,21 +884,27 @@ function JobsPageInner() {
   const lastSearchEventRef = useRef<string | null>(null);
   useEffect(() => {
     const query = debouncedSearch.trim();
-    if (!query || totalCount === null) return;
+    // Wait for the answer: `totalCount` used to be the gate, but it starts at 0 and stays 0 when the server's total is
+    // an estimate, so every event fired before (or without) a response and reported zero results for searches that
+    // plainly had rows (measured in PostHog, 18-20 Dec: 15 events, all result_count 0).
+    if (!query || loadingJobs) return;
     const surface = (demoPathname ?? "").startsWith("/demo") ? "demo" : "jobs";
     const fired = `${query}\u0000${sortBy}\u0000${surface}`;
     if (lastSearchEventRef.current === fired) return;
     lastSearchEventRef.current = fired;
+    // The rows this search actually got. A degraded answer with no rows is a failed read, not an empty result: the
+    // count is unknown there, and an unknown count is left out rather than sent as zero, which a funnel would average.
+    const rowsReturned = liveJobs.length;
+    const countKnown = !(isDegraded && rowsReturned === 0);
     phCapture("search_performed", {
       query,
       query_length: query.length,
-      result_count: totalCount,
-      has_results: totalCount > 0,
+      ...(countKnown ? { result_count: rowsReturned, has_results: rowsReturned > 0 } : {}),
       surface,
       sort: sortBy,
-      $insert_id: `search:${user?.id ?? "anon"}:${query}:${totalCount}`,
+      $insert_id: `search:${user?.id ?? "anon"}:${query}:${countKnown ? rowsReturned : "unknown"}`,
     });
-  }, [debouncedSearch, totalCount, sortBy, demoPathname, user?.id]);
+  }, [debouncedSearch, loadingJobs, liveJobs, sortBy, demoPathname, user?.id]);
   const demoFirstCommitRef = useRef(true);
   useEffect(() => {
     const { demo: onDemoRoute, entry } = resolveDemoArrival({
@@ -1077,6 +1105,7 @@ function JobsPageInner() {
     phase: postDemo === "tour" ? "tour" : null,
     enabled: postDemo === "tour" && postDemoIds.length > 0,
     ids: postDemoIds,
+    userId: user?.id,
   });
 
   // If the demo's own read cannot answer - the account already had it, the flag is off, the token expired - the reader
@@ -1084,9 +1113,11 @@ function JobsPageInner() {
   // the only other first-visit surface there is.
   useEffect(() => {
     if (postDemo !== "tour") return;
-    if (postDemoFeed.status !== "unavailable" && postDemoFeed.status !== "error") return;
-    setPostDemo(null);
-    resolvePostDemoDecision("none");
+    if (postDemoFeed.status === "unavailable" || postDemoFeed.status === "error") {
+      setPostDemo(null);
+      resolvePostDemoDecision("none");
+      return;
+    }
   }, [postDemo, postDemoFeed.status, resolvePostDemoDecision]);
   const postDemoCheckedRef = useRef(false);
 
@@ -1603,7 +1634,9 @@ function JobsPageInner() {
           // A reader whose session is still on disk is not a reader without a resume: leaving the state at
           // "loading" keeps the card from claiming they never uploaded one.
           if (!hasStoredSession()) setResumeState("none");
-          setAccessContextReady(true);
+          // A stored session keeps the feed waiting: a request sent now would carry no bearer, and the route would
+          // answer it as a guest. The grace effect above opens the gate if the session never arrives.
+          if (!hasStoredSession() || authGraceOverRef.current) setAccessContextReady(true);
           // The billing answer still decorates the page for a guest - the Pro badge and the paid filter boxes -
           // it just must not gate the feed. Awaited by nothing, so a slow read costs the card nothing.
           void getProAccessStatus(undefined)
@@ -1997,6 +2030,12 @@ function JobsPageInner() {
     return () => clearTimeout(timer);
   }, [accessContextReady, sessionResolved, feedGateOpen]);
 
+  // Owner, 20 Dec 2026: "back to jobs me tap hoga to /jobs me jahan tap kiya tha wahan aana chahiye". The feed saves
+  // itself on the way out - one cleanup rather than a call at every exit - and the back control's link carries
+  // resume=1, which is what says the next arrival is a return (a Link is a push, so the tagged entry is gone).
+  // Declared above the feed effect on purpose: cleanups run in declaration order, and the feed's own cleanup clears
+  // the refs this one reads.
+
   // Fetch live active jobs from Supabase whenever search, category, filters, sorting, or profile updates
   useEffect(() => {
     // Wait for the initial auth/account context before the first page-1 request. Firing as a
@@ -2139,16 +2178,24 @@ function JobsPageInner() {
     }
 
     // Row 69: Back from a card tap returns to the saved list and scroll offset instead of reloading page 1.
-    const restored = readFeedSnapshot(queryKey);
+    // The Back to jobs control links here with ?resume=1: this arrival is the reader coming back to this list. One
+    // arrival, one restore - the marker is dropped from the address, so a reload is a reload.
+    const returning = new URLSearchParams(location.search).has("resume");
+    const restored = readFeedSnapshot(queryKey, returning);
+    // Only once a restore has actually happened: the first run of this effect can compute a different query key from the
+    // one the departure saved (identity and preferences have not resolved yet), and a marker spent there leaves the
+    // later run that would have matched with nothing to match on.
+    if (restored && returning)
+      history.replaceState(history.state, "", location.pathname + location.search.replace(/[?&]resume=1/, ""));
     if (restored) {
       chainGenRef.current++;
       feedAttemptRef.current += 1; // a restored snapshot supersedes any attempt still in flight
       pendingRefillRef.current = false;
       autoLoadArmedRef.current = false;
-      reachedPageRef.current = restored.loadedPage;
-      loadedPageRef.current = restored.loadedPage;
-      refillTargetRef.current = restored.loadedPage;
-      hasNextPageRef.current = restored.hasNextPage;
+      reachedPageRef.current = restored.p;
+      loadedPageRef.current = restored.p;
+      refillTargetRef.current = restored.p;
+      hasNextPageRef.current = restored.n;
       cursorRef.current = null;
       lastGoodCursorRef.current = null;
       emptyEndStreakRef.current = { cursor: null, count: 0 };
@@ -2156,16 +2203,16 @@ function JobsPageInner() {
       seenCursorsRef.current = new Set();
       seenJobIdsRef.current = new Set();
       scrollAnchorRef.current = null;
-      liveJobsRef.current = restored.rows;
-      restoreScrollYRef.current = restored.scrollY;
+      liveJobsRef.current = restored.r;
+      restoreScrollYRef.current = restored.s;
       setLoadMoreError(false);
       setAutoLoadPaused(false);
       setLoadingMore(false);
-      setPage(restored.loadedPage);
-      setLiveJobs(restored.rows);
-      setTotalCount(restored.totalCount);
-      setTotalCountScope(restored.totalCountScope);
-      setHasNextPage(restored.hasNextPage);
+      setPage(restored.p);
+      setLiveJobs(restored.r);
+
+
+      setHasNextPage(restored.n);
       setLoadingJobs(false);
       return;
     }
@@ -3155,10 +3202,15 @@ function JobsPageInner() {
    * reader's own ranked order. The notice says that instead of claiming a failure that did not occur, and keeps the
    * retry, which is the one thing that can still produce the reader's order.
    */
+  /* Owner walk, 20 Dec: the sentence above the list must not claim the page could not be ranked while the page is
+     showing numbers. A deadline answer scores the rows it can and leaves the rest unscored when its answers arrive
+     part-way, so `every` printed "could not be ranked in time" over a page with 48 of 73 cards scored. One scored row
+     is enough to make the ranking-failure sentence false; what is true for the whole page is that the order is not the
+     reader's ranked order, which is what the notice says instead. */
   const deadlineAnswerScored =
     noticeReason === "deadline-fallback" &&
     displayedJobs.length > 0 &&
-    displayedJobs.every((job) => typeof job.matchScore === "number");
+    displayedJobs.some((job) => typeof job.matchScore === "number");
   /* A salary floor is a comparison, and a row with no salary has nothing to compare: the card prints "Unlisted" in
      the salary slot (src/lib/jobs/jobFacts.ts) and the floor keeps it rather than hiding it (owner decision recorded
      in src/lib/salary/minFilter.ts: unknown is not too low, and 82.5% of active rows carry no salary at all).
@@ -3583,6 +3635,15 @@ function JobsPageInner() {
   // bare /jobs. Built from the live URL for the same reason the filter path is: the search is the state.
   const feedUrlWithId = useCallback((jobId: string) => {
     if (typeof window === "undefined") return `/jobs?id=${encodeURIComponent(jobId)}`;
+    // Save the list here, at the tap: it is the last moment the reader's offset is still theirs (by unmount the router
+    // has scrolled the window to the top) and the last moment the query key is the one the rows on screen answer.
+    saveFeedSnapshot({
+      q: lastQueryKeyRef.current,
+      r: liveJobsRef.current,
+      p: loadedPageRef.current,
+      n: hasNextPageRef.current,
+      s: window.scrollY,
+    });
     // Always a /jobs URL: the demo's cards are tapped on /demo, and the way back from a payment is the feed, never
     // the demo route. The reader's own search params are what travel.
     const params = new URLSearchParams(window.location.search);
@@ -3655,6 +3716,16 @@ function JobsPageInner() {
       // tapped as the destination behind onboarding - paying for a card still opens that card, once the resume is in.
       if (demo && demoPhase === "tour") {
         endDemoTour();
+        /* Owner, 18 Dec 2026 (app chat), on the demo's open cards: "not signed in -> sign in; signed up -> pricing".
+           A guest was taken to the marked pricing visit instead, so the first thing the product asked of someone with
+           no account was for money (read live 20 Dec: /pricing?next=%2Fjobs%3Fcategory%3Dengineering%26id%3D...).
+           The guest door is the funnel's single one, the same expression the tour's last step and the line under the
+           cards use, so the three controls cannot drift apart again. A reader with an account keeps the pricing visit
+           that carries the tapped job behind onboarding. */
+        if (!user) {
+          router.push(demoExitHref({ category: demoCategory, signedIn: false }));
+          return;
+        }
         router.push(
           `/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
         );
@@ -4152,15 +4223,53 @@ function JobsPageInner() {
       setSelectedWorkModel(patch.workModel);
       setRemoteOnly(isRemoteOnlyWorkModel(patch.workModel));
     }
-    if (patch.datePosted !== undefined) setSelectedDatePosted(patch.datePosted);
+    if (patch.datePosted !== undefined) {
+      setSelectedDatePosted(patch.datePosted);
+      // Owner, 20 Dec 2026 (via main): the bar wins. "Any time" clears the window stored in the reader's preferences,
+      // because the feed applies that stored window server-side - clearing only the bar would leave the list filtered.
+      if (user && preferences) {
+        const next = clearedDateWindowPatch(preferences, patch.datePosted);
+        if (next) {
+          saveUserPreferences(next, user.id)
+            .then(() => setPreferences(next))
+            .catch(() => toast.error("Could not clear your saved date filter."));
+        }
+      }
+    }
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
+    if (patch.salaryMin !== undefined) persistSalaryFloor(String(patch.salaryMin));
     if (patch.sourceType !== undefined) setSelectedSourceType(patch.sourceType);
     if (patch.company !== undefined) setSelectedCompany(patch.company);
     if (patch.hidden !== undefined) setViewHiddenJobs(patch.hidden);
     if (patch.sort !== undefined) setSortBy(patch.sort);
     setPage(1);
   };
+
+  /**
+   * The salary floor a reader sets on this screen is theirs, so it is saved (owner, 20 Dec 2026, via main: "save the
+   * salary floor from the jobs screen too", because a reload forgot it and the reader had to type it again).
+   *
+   * Only an explicit change on this screen writes. A restore from the saved row or from a URL param is not a change,
+   * and saving one would let a shared `?salaryMin=...` link overwrite the floor the reader set somewhere else - the
+   * opposite of what he asked for.
+   *
+   * The save SPREADS the loaded preferences on purpose: `saveUserPreferences` is a full-row upsert
+   * (src/lib/auth/session.ts:888 - `roles: prefs.roles || []`, `locations: prefs.locations || []`, and so on), so a
+   * save carrying only the floor would erase the reader's roles, locations, categories, experience level, job types
+   * and work auth. Every save site on this page spreads the loaded row for the same reason.
+   *
+   * Debounced because the floor control can fire per keystroke; the last value wins and a half-typed number is never
+   * written.
+   */
+  const persistSalaryFloor = useCallback((rawMin: string) => {
+    if (!user) return;
+    // Loaded on the interaction, never with the route: the save, its debounce and the patch builder all live in the
+    // module (CI, 20 Dec: chunk 7303 was 593 bytes over with that code in the first-load route chunk).
+    void import("@/lib/jobs/salaryFloorSave")
+      .then((m) => m.saveSalaryFloorLater({ preferences, rawMin, currency: salaryFloorCurrency, userId: user.id, onSaved: setPreferences }))
+      .catch(() => toast.error("Could not save your salary floor."));
+  }, [user, preferences, salaryFloorCurrency]);
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
@@ -4175,6 +4284,7 @@ function JobsPageInner() {
     setSelectedDatePosted(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
+    persistSalaryFloor(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     setSelectedSourceType(updated.sourceType || "");
     setSelectedCompany(updated.company || "");
     // Sheets without list controls (desktop drawers) leave these undefined: keep the current lists.
@@ -4376,8 +4486,12 @@ function JobsPageInner() {
           searchPlaceholder={isPro ? "Search by title or company" : "Search by title"}
           user={user}
           // A null user before the session read settles is "not known yet", not a guest: the bar must not paint
-          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec).
-          authResolved={sessionResolved}
+          // "Log in / Get started" over a live session and swap it a second later (audit, 13 Dec). The same is true
+          // AFTER the first answer: the read can come back null while the browser still holds a session, and the page
+          // then declared itself resolved and painted the guest pair anyway (CM item 3, 20 Dec 2026 - on screen at
+          // 1.6s with the cookie present, then swapped to the account chip). While a stored session is unread the bar
+          // stays unresolved, bounded by AUTH_PENDING_GRACE_MS so a stale cookie cannot hide the way in.
+          authResolved={sessionResolved && !(hasStoredSession() && !user && !authPendingGraceOver)}
           // Undefined while the plan is unread: the bar's own tri-state then suppresses the "Upgrade to Pro" promo
           // and the plan pill, so a reader we cannot place is not told they are on Free. Live check 14 Dec showed
           // the promo rendering on /jobs while the entitlement read was stalled.
@@ -4825,7 +4939,13 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
-                      {(noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
+                      {/* The notice describes the feed's answer, so it belongs where that answer is what the reader
+                          is looking at. Live, 20 Dec 2026: with the Saved tab open it read "This list shows the newest
+                          jobs rather than your ranked matches" over the reader's own saved jobs - a false sentence
+                          about a list that is neither ranked nor the newest rows - and its Try again refetched the
+                          feed rather than the saved list. The saved, liked and applied tabs are built from the
+                          reader's tracker records, not from this response. */}
+                      {activeTab === "recommended" && (noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
                            substitution; the error block above is for a degraded answer that carried no rows.
@@ -4861,10 +4981,12 @@ function JobsPageInner() {
                         const postDemoScore = postDemo === "tour" && typeof job.matchScore === "number" ? job.matchScore : null;
                         const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
                         const matchScore = demoScore ?? postDemoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
+                        // The pill reads the same clock as the label beside it (first_seen_at). It used to gate on
+                        // posted_at as well, so a re-dated row carried the label's arrival age and a posting-time badge
+                        // at once (row 10). isEarlyApplicant bounds the age itself.
+                        const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const formattedJobType = formatJobType(job.type);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the

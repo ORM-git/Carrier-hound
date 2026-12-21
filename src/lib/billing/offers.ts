@@ -189,14 +189,24 @@ export type OpenOfferOrder = { ok: true; exists: boolean; order: OpenOfferOrderR
  * abandoned checkout never locks the plan and a checkout the user is still paying is never invalidated.
  * A read error (for example the offer_id column is not applied yet) fails closed.
  */
-export async function findOpenOfferOrder(supabaseAdmin: any, offerId: string, planCode: string): Promise<OpenOfferOrder> {
-  const { data, error } = await supabaseAdmin
+export async function findOpenOfferOrder(
+  supabaseAdmin: any,
+  offerId: string,
+  planCode: string,
+  userId?: string
+): Promise<OpenOfferOrder> {
+  // Live, 20 Dec 2026: this lookup was not scoped to the reader, and the unique index behind it
+  // (payment_orders_one_open_order_per_offer_plan) keyed on (offer_id, plan_code) without user_id. One reader's open
+  // offer order could therefore answer for another reader on the same offer and plan - a 409 OFFER_ORDER_PENDING for
+  // someone who never placed that order, which is the opposite of the 20 Dec call (do not block buying). The reader
+  // is now part of both the lookup and the index (migration 20261220a).
+  let query = supabaseAdmin
     .from("payment_orders")
     .select("provider_order_id, amount_paise, currency, mode, status")
     .eq("offer_id", offerId)
-    .eq("plan_code", planCode)
-    .in("status", ["created", "paid"])
-    .limit(1);
+    .eq("plan_code", planCode);
+  if (userId) query = query.eq("user_id", userId);
+  const { data, error } = await query.in("status", ["created", "paid"]).limit(1);
   if (error) return { ok: false };
   const row = Array.isArray(data) ? data[0] : data;
   return { ok: true, exists: Boolean(row), order: row ? (row as OpenOfferOrderRow) : null };

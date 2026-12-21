@@ -125,6 +125,47 @@ describe("the schedule copy cannot drift from the workflow files", () => {
   });
 });
 
+/**
+ * Row 201 (20 Dec 2026): the schedule exists in three copies and only two were ever compared. The workflow files and
+ * DECLARED_FIRES are pinned to each other above; wrangler.toml's `crons` - the list that decides which minutes the
+ * worker is even woken on - was read by nothing. The class is silent by construction: a declared fire with no tick
+ * produces no error, no log and no run, which is how the :20 python fire sat declared and unreachable until the keeper
+ * found it by hand. This is that drift test one file further out, in both directions.
+ */
+describe("the wrangler tick cannot drift from the declared fires", () => {
+  const wranglerPath = path.resolve(__dirname, "../wrangler.toml");
+  const wrangler = readFileSync(wranglerPath, "utf8");
+  // crons = ["17,20,30 * * * *"] - one or more quoted cron expressions; the minute field is what a tick is.
+  const cronArray = /^\s*crons\s*=\s*\[([\s\S]*?)\]/m.exec(wrangler)?.[1] ?? "";
+  const cronExprs = Array.from(cronArray.matchAll(/"([^"]+)"/g)).map((m) => m[1]);
+  const tickMinutes = new Set<number>();
+  for (const expr of cronExprs) {
+    for (const part of expr.trim().split(/\s+/)[0].split(",")) {
+      // A range or a step (*/5, 0-30) is not a minute this test can read. Fail loudly rather than count nothing:
+      // silently reading zero minutes out of a stepped field is how the tick list would look correct while untested.
+      expect(part, `unreadable minute field in wrangler.toml crons: "${expr}"`).toMatch(/^\d{1,2}$/);
+      tickMinutes.add(Number(part));
+    }
+  }
+  const fireMinutes = new Set(DECLARED_FIRES.map((f) => f.minute));
+
+  it("reads a tick list and a fire list, or it asserts nothing", () => {
+    expect(cronExprs.length, "no crons array in wrangler.toml").toBeGreaterThan(0);
+    expect(tickMinutes.size).toBeGreaterThan(0);
+    expect(fireMinutes.size).toBeGreaterThan(0);
+  });
+
+  it("every declared fire has a tick", () => {
+    const missing = Array.from(fireMinutes).filter((m) => !tickMinutes.has(m)).sort((a, b) => a - b);
+    expect(missing, `declared fires with no tick: :${missing.join(", :")} - they can never run`).toEqual([]);
+  });
+
+  it("every tick serves a declared fire", () => {
+    const orphan = Array.from(tickMinutes).filter((m) => !fireMinutes.has(m)).sort((a, b) => a - b);
+    expect(orphan, `ticks matching no declared fire: :${orphan.join(", :")}`).toEqual([]);
+  });
+});
+
 describe("idempotency", () => {
   const full: DeclaredFire = {
     workflow: "ingest.yml",

@@ -84,3 +84,26 @@ describe("a country name and a country code build the same predicate", () => {
     expect(res.status).toBe(200);
   });
 });
+
+// Measured live on build d382e31b, 20 Dec 2026: `/api/jobs/search?countryCode=US` returned rows from EG, IL, IN and
+// US - the same page the request with no country at all returns - while `?country_code=US` returned US only, and
+// `/api/jobs/recommended` answered US-only for either spelling. One name meant a country filter, the other meant
+// none, and nothing said so. The sibling parameters on that line already take both spellings; country did not.
+//
+// The assertion is on the predicate the route emits, not on a row: an empty predicate is the defect itself, so a
+// cell that only counted rows would pass on a fixture that happens to contain US jobs.
+describe("countryCode is a name this route answers, not one it ignores", () => {
+  it("builds the same country predicate for countryCode=US as for country_code=US", async () => {
+    await search(new Request("https://x.test/api/jobs/search?country_code=US&pageSize=5"));
+    const snake = countryPredicate();
+    expect(snake).not.toBe("");
+
+    seen.eqs = []; seen.ors = [];
+
+    await search(new Request("https://x.test/api/jobs/search?countryCode=US&pageSize=5"));
+    const camel = countryPredicate();
+
+    expect(camel).not.toBe("");
+    expect(camel).toBe(snake);
+  });
+});

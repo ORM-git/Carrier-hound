@@ -66,4 +66,26 @@ describe("a cold first load whose count read failed", () => {
     expect(reads.calls).toBe(2);
     expect(screen.getByTestId("job-function-empty").textContent).toMatch(/Categories are unavailable right now/);
   });
+
+  it("gives the reader a way out of the unavailable state, and it lists the categories", async () => {
+    // Owner's screenshot, 20 Dec: "Categories are unavailable right now." on the funnel's first step, with nothing to
+    // press. Two degraded answers are a moment, not a fact, so the surface offers the one action that costs nothing.
+    reads.bodies = [DEGRADED, DEGRADED, { categories: NINETEEN, degraded: false, approximate: false }];
+    render(<JobFunctionPicker value="" onChange={() => {}} />);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(screen.getByTestId("job-function-empty").textContent).toMatch(/unavailable/);
+
+    const retry = screen.getByTestId("job-function-categories-retry");
+    await act(async () => {
+      retry.click();
+      await vi.advanceTimersByTimeAsync(100);
+    });
+
+    expect(reads.calls).toBe(3);
+    expect(screen.getByRole("option", { name: /Category 0/ })).toBeTruthy();
+    expect(screen.queryByTestId("job-function-empty")).toBeNull();
+  });
 });

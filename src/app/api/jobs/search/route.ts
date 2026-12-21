@@ -1,3 +1,4 @@
+import { withholdsSalary } from "@/lib/jobs/salaryWithhold";
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow } from "@/lib/jobs/locationFilter";
@@ -197,7 +198,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const locationParam = searchParams.get("location") || "";
-    const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || "";
+    // `countryCode` is a name this route used to ignore. The recommended route reads it first
+    // (recommended/route.ts:689), so a caller that talks to both feed routes spells it that way here too - and on this
+    // route that spelling meant no country filter at all. Measured live on d382e31b: search?countryCode=US returned
+    // rows from EG, IL, IN and US, identical to the no-parameter answer, while search?country_code=US returned US only
+    // and the recommended route answered US-only for either spelling. Every sibling parameter on this line already
+    // takes both spellings (salaryMin/salary_min, sourceType/source_type, exp/experience); country was the one that did
+    // not. The order is unchanged for the two names that already worked, so nothing that parses today parses
+    // differently - `countryCode` is appended where it previously matched nothing.
+    const countryCodeParam = searchParams.get("country_code") || searchParams.get("country") || searchParams.get("countryCode") || "";
     const levelParam = searchParams.get("level") || "";
     const jobTypeParam = searchParams.get("jobType") || "";
     const dateParam = searchParams.get("datePosted") || searchParams.get("date") || "";
@@ -521,6 +530,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         jobRow.companies?.domain ||
         null;
 
+      const withholdPay = withholdsSalary({ isInactive, isPro, userId });
+
       const formatted = {
         id: jobRow.id,
         title: jobRow.title || "Untitled Position",
@@ -548,9 +559,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         directSource: Boolean(jobRow.verified),
         applyUrl: isInactive || !isPro ? "" : (jobRow.apply_url || ""),
         applyDestination: classifyApplyDestination(isInactive || !isPro ? "" : (jobRow.apply_url || "")),
-        salary: isInactive || (!isPro && !userId) ? "" : (displaySalary || originalSalary || ""),
-        salary_display: isInactive || (!isPro && !userId) ? null : displaySalary,
-        salary_original: isInactive || (!isPro && !userId) ? null : originalSalary,
+        // One derivation for all three fields (see salaryWithhold.ts): a guest or an inactive row withholds the pay,
+        // and salary, salary_display and salary_original must agree about it.
+        salary: withholdPay ? "" : (displaySalary || originalSalary || ""),
+        salary_display: withholdPay ? null : displaySalary,
+        salary_original: withholdPay ? null : originalSalary,
         description: isInactive || !isPro ? "" : (jobRow.description || ""),
         // The card's experience chip: one derivation, from the full text the server just read.
         experience: experienceFact(jobRow),
@@ -2440,6 +2453,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
 
       // Guest / Free preview format — ZERO paid data leakage
+      const withholdPay = withholdsSalary({ isPro, userId });
+
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
@@ -2447,9 +2462,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.created_at),
-        salary: userId ? (displaySalary || originalSalary || "") : "",
-        salary_display: userId ? displaySalary : null,
-        salary_original: userId ? originalSalary : null,
+        // The same rule as the single-job branch, from the same function. This builder is only reached when isPro is
+        // false, so the condition reduces to "no user": !isPro is already true here. It is written the long way anyway,
+        // so the two branches cannot disagree if that ever stops being true.
+        salary: withholdPay ? "" : (displaySalary || originalSalary || ""),
+        salary_display: withholdPay ? null : displaySalary,
+        salary_original: withholdPay ? null : originalSalary,
         category: row.category || "other",
         role_category: resolvedRoleCategory,
         company_category: null,

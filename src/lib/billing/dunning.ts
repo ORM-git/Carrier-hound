@@ -20,7 +20,7 @@ export interface DunningEventPayload {
  */
 export async function processFailedRenewalDunning(payload: DunningEventPayload) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://szakevhxhwpeskidvtfs.supabase.co";
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) return;
 
   const supabase = createClient(url, key);

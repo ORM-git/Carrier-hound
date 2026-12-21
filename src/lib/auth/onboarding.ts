@@ -377,18 +377,23 @@ export async function markAccountOnboardingCompleted(
  * the reader had replaced the file. The earlier fix made the file honest; this closes the facts.
  *
  * Three limits, each deliberate:
- * - Only the columns the parse actually carries are written (skills, location, education_json). A profile the reader
- *   curated by hand keeps its headline, summary and experience, because a parse has none of those to offer and
- *   replacing them with blanks is a worse bug than the one this closes.
+ * - An EXISTING row keeps the half a reader curated by hand. It gets the facts a fresh parse can improve (skills,
+ *   location, education) and keeps its own name, headline, summary and roles.
+ * - A FIRST resume has nothing curated to protect, so it gets the whole fact set the parse carries - the same facts
+ *   the Resume page's Confirm & save writes. This is the half that was missing (20 Dec): the sync copied skills and
+ *   education but dropped `experience_json`, so /profile drew "Work Experience 0" for a resume that named its roles,
+ *   and the scorer - which reads job titles out of `experience_json` - ranked the reader with no titles at all.
  * - Only when the parse is strictly NEWER than the confirmed row. A tie skips: equal timestamps mean the two stores
  *   were written in the same second, there is no evidence which is the newer truth, and picking a side on a coin flip
  *   is how a fix becomes intermittent.
  * - Never at upload. A reader who replaces the file and never finishes has not committed the new facts, so their old
  *   ones stand. Do not move this into the parse route.
  *
- * Both timestamps are read back from the rows, not from the client's clock: the parse's `updated_at` is written by the
- * parse route and the confirmed row's `updated_at` is what the confirming write left (the touch trigger only replaces
- * it when the writer did not set one), so this compares two stored values rather than two client guesses.
+ * The parse's timestamp is `parsed_at`, the column the RPC writes with now(). This function used to read `updated_at`
+ * from that table, which it has never had - PostgREST answered 42703, the first guard below returned "skipped-no-parse"
+ * on every call for every account, and nothing was logged on that path. The confirmed row's `updated_at` is real: it is
+ * what the confirming write left (the touch trigger only replaces it when the writer did not set one). So this compares
+ * two stored values rather than two client guesses, and only the parse side changed its column name.
  */
 export type ParsedFactsSyncResult =
   | "updated"
@@ -404,13 +409,13 @@ export async function syncParsedResumeFactsAtCommit(
 
   const { data: parseRow, error: parseError } = await supabase
     .from("onboarding_resume_profiles")
-    .select("parse_status, profile, updated_at")
+    .select("parse_status, profile, parsed_at")
     .eq("user_id", userId)
     .maybeSingle();
   if (parseError || !parseRow || parseRow.parse_status !== "parsed" || !parseRow.profile) return "skipped-no-parse";
 
   const parsed: any = parseRow.profile;
-  const parseAt = Date.parse(String(parseRow.updated_at || ""));
+  const parseAt = Date.parse(String(parseRow.parsed_at || ""));
   if (!Number.isFinite(parseAt)) return "skipped-no-parse";
 
   const { data: confirmed, error: confirmedError } = await supabase
@@ -429,9 +434,18 @@ export async function syncParsedResumeFactsAtCommit(
   if (Array.isArray(parsed.skills)) row.skills = parsed.skills;
   if (typeof parsed.location === "string" && parsed.location.trim()) row.location = parsed.location.trim();
   if (Array.isArray(parsed.education)) row.education_json = parsed.education;
-  // A first resume creates the row, so it needs the confirmation stamp the profile read requires. An existing row
-  // keeps its own - the reader confirmed it once and this is not a second confirmation.
-  if (!confirmed) row.confirmed_at = new Date(parseAt).toISOString();
+  if (!confirmed) {
+    // A first resume creates the row, so it needs the confirmation stamp the profile read requires. An existing row
+    // keeps its own - the reader confirmed it once and this is not a second confirmation.
+    row.confirmed_at = new Date(parseAt).toISOString();
+    // ...and, having nothing curated to protect, the whole fact set the parse carries. `raw_resume_text` stays out on
+    // purpose: the onboarding store is built to hold no raw text, and this copies from it.
+    if (Array.isArray(parsed.experience)) row.experience_json = parsed.experience;
+    for (const key of ["name", "headline", "summary"] as const) {
+      const value = parsed[key];
+      if (typeof value === "string" && value.trim()) row[key] = value.trim();
+    }
+  }
   if (Object.keys(row).length <= 2) return "skipped-no-parse";
 
   const { error: writeError } = await supabase.from("candidate_profiles").upsert(row, { onConflict: "user_id" });

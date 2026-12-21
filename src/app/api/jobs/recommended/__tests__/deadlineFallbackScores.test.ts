@@ -1,0 +1,155 @@
+/**
+ * The deadline fallback's numbers carry the tag that lets a card print them.
+ *
+ * Live, 20 Dec, from the verify lane: a `deadline-fallback` answer carried a non-null `matchScore` on all 25 rows and
+ * the page drew 25 cards reading "NOT SCORED YET". The gate that withheld them is right - a Free reader's card prints a
+ * server number only when the row's revision carries the ".f." audience segment (`displayScore.ts`, `jobMatchScore`),
+ * because a score built from paid inputs must not reach a Free reader. The fallback was incomplete: it built the number
+ * and never stamped the tag the gate reads, so every row it served was a number the page then refused to draw.
+ *
+ * These cases pin both halves: the fallback stamps the lane it actually scored in, and the gate still withholds a
+ * Pro-input score from a Free reader.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+
+function jobRows(n = 6) {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `job-${i + 1}`,
+    title: `Engineer ${i + 1}`,
+    company: `Company ${i + 1}`,
+    company_id: `co_${i + 1}`,
+    category: "engineering",
+    remote: false,
+    remote_scope: "onsite",
+    job_type: "full-time",
+    location: `City ${i + 1}, India`,
+    country_code: "IN",
+    country: "IN",
+    salary_min: 100000 + i,
+    salary_max: 120000 + i,
+    currency: "INR",
+    salary_period: "year",
+    salary_text: "100k - 120k",
+    source_type: "direct",
+    source: "direct",
+    status: "active",
+    is_active: true,
+    posted_at: new Date().toISOString(),
+    created_at: new Date().toISOString(),
+    skills: ["React", "TypeScript"],
+    description: "Build things with React and TypeScript.",
+  }));
+}
+
+function fakeClient(rows: any[]) {
+  const builder: any = {};
+  const read = () => Promise.resolve({ data: rows, count: rows.length, error: null });
+  for (const method of ["select", "eq", "in", "or", "order", "range", "limit", "is", "not", "gte", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
+    builder[method] = () => builder;
+  }
+  builder.maybeSingle = read;
+  builder.single = read;
+  builder.then = (onF: any, onR: any) => read().then(onF, onR);
+  builder.catch = () => builder;
+  return { from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
+}
+
+const ANSWERS = {
+  roles: ["Engineer"],
+  experienceLevel: "senior",
+  resumeProfile: {
+    skills: ["JavaScript", "TypeScript"],
+    yearsOfExperience: 1.5,
+    preferredRoles: ["Engineer"],
+    jobTitles: ["Engineer"],
+    seniority: null,
+  },
+};
+
+async function fallback(resolved: any, rows = jobRows()) {
+  (globalThis as any).__mockSupabaseClient = fakeClient(rows);
+  const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
+  const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
+  const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+    headers: { Authorization: "Bearer test-token" },
+  });
+  const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, resolved, { server: [], stage: [], on: false }, Date.now() + 3000);
+  return { res, body: await res.json() };
+}
+
+beforeEach(() => {
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+  process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
+});
+
+afterEach(() => {
+  delete (globalThis as any).__mockSupabaseClient;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  delete process.env.LOCK_LOCATION_SALARY_ENABLED;
+});
+
+describe("a fallback page carries numbers a Free reader's card may print", () => {
+  it("stamps the Free lane on every scored row, so the card's gate lets the number through", async () => {
+    const { cardMatchScore } = await import("@/lib/matcher/displayScore");
+    const { displayMatchScore } = await import("@/lib/matcher/scoring");
+    const { res, body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    // The response names where its answers came from, so the next diagnosis is a read rather than an inference: the
+    // handler had already resolved them for this request.
+    expect(res.headers.get("x-cm-answers-source")).toBe("resolved");
+    const scored = body.jobs.filter((j: any) => typeof j.matchScore === "number");
+    expect(scored.length, "the fallback scored nothing, so this case would prove nothing").toBeGreaterThan(0);
+
+    for (const row of scored) {
+      expect(typeof row.scoreRevision).toBe("string");
+      expect(row.scoreRevision).toContain(".f.");
+      // The bug, stated as the reader sees it: the same gate the card calls, over the same row.
+      // The card prints the display value of the row's score, so that is what the gate must return - a number, not null.
+      expect(cardMatchScore(row, null, false, true), `row ${row.id} carries a number the card withholds`).toBe(displayMatchScore(row, null));
+    }
+  });
+
+  it("stamps the Pro lane when it scored in the Pro shape, and the gate still withholds it from a Free reader", async () => {
+    // The gate is the point of this case: it must keep withholding a Pro-input score from a Free reader. If someone
+    // loosens `jobMatchScore`, this reds - which is the failure mode that would make the fix above unsafe.
+    const { cardMatchScore } = await import("@/lib/matcher/displayScore");
+    const { displayMatchScore } = await import("@/lib/matcher/scoring");
+    const { body } = await fallback({ isPro: true, userId: "u-1", answers: ANSWERS });
+    const scored = body.jobs.filter((j: any) => typeof j.matchScore === "number");
+    expect(scored.length).toBeGreaterThan(0);
+
+    for (const row of scored) {
+      expect(row.scoreRevision).toContain(".p.");
+      expect(cardMatchScore(row, null, false, true)).toBeNull();
+      // The same row prints for a Pro reader: the number is real, the audience is what differs.
+      expect(cardMatchScore(row, null, true, true)).toBe(displayMatchScore(row, null));
+    }
+  });
+
+  it("names the source of its answers, so an unscored page can say which of the three missed", async () => {
+    // Four state words and nothing else: where the answers came from, or that there were none. Before this the only
+    // witness was a worker-tail log line, and a cold cache, a reader with no resume and a reader with no answers all
+    // looked the same in the payload.
+    const resolvedRead = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    expect(resolvedRead.res.headers.get("x-cm-answers-source")).toBe("resolved");
+
+    // A request whose pre-pool group never finished, with no user to read answers for: nothing to read, nothing cached.
+    const nothing = await fallback({ isPro: false });
+    expect(nothing.res.headers.get("x-cm-answers-source")).toBe("none");
+    expect(nothing.body.jobs.every((j: any) => j.matchScore === null)).toBe(true);
+  });
+
+  it("says whether the row was scored, so the placeholder and the number agree", async () => {
+    const { scoreIsComputed } = await import("@/lib/jobs/scoreBasis");
+    const { body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS });
+    for (const row of body.jobs) {
+      if (typeof row.matchScore === "number") {
+        expect(scoreIsComputed(row.matchScore, row.scoreBasis)).toBe(true);
+        expect(row.scoreBasis === "computed" || row.scoreBasis === "computed-zero").toBe(true);
+      } else {
+        expect(row.scoreBasis).toBe("not-computed");
+      }
+    }
+  });
+});

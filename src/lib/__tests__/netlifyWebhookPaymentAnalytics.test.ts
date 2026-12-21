@@ -212,6 +212,184 @@ describe("Netlify webhook: payment_completed is a server-side billing fact", () 
     });
   });
 
+  /* Money, 20 Dec. The expensive shape: a charge the provider took, whose grant fails, answered as success. If the
+     handler returns 200 here, Razorpay treats the delivery as done and never retries, the reader has paid and been
+     granted nothing, and nothing anywhere says so. Mutation showed all 57 webhook cells still passed with this branch
+     removed - the failure fell through to `fulfilled: true`. These assertions are about what the reader and the record
+     end up with, not about which branch ran. */
+  it("does not tell the provider a charge succeeded when the grant failed", async () => {
+    const order = {
+      id: "po_g",
+      provider: "razorpay",
+      mode: "live",
+      user_id: "u_grant",
+      status: "created",
+      plan_code: "pro_monthly",
+      amount_paise: 79900,
+      currency: "INR",
+      provider_order_id: "sub_live_g",
+      metadata: {},
+    };
+    const { client } = mockDb(order, { success: false, error: "fulfilment rpc failed" });
+    const handler = createHandler({ getSupabaseAdmin: () => client, verifyUserNotBanned: async () => ({ isBlocked: false }) });
+
+    const { raw, sig } = signed({
+      event: "subscription.charged",
+      payload: { subscription: { entity: { id: "sub_live_g" } }, payment: { entity: { id: "pay_sub_g", amount: 79900, currency: "INR" } } },
+    });
+    const res = await handler({ httpMethod: "POST", headers: { "x-razorpay-signature": sig, "x-razorpay-event-id": "evt_g1" }, body: raw });
+    const body = JSON.parse(res.body);
+
+    // The provider must not be told this delivery succeeded, or it will never retry a charge the reader paid for.
+    expect(res.statusCode).not.toBe(200);
+    expect(body.fulfilled).not.toBe(true);
+    expect(body.received).not.toBe(true);
+    // The failure is recorded somewhere a person can find it.
+    expect(recordFailedEvent).toHaveBeenCalledTimes(1);
+    // And no billing fact claims a completed payment for a grant that did not happen.
+    expect(captureCalls).toHaveLength(0);
+  });
+
+  /* Money, 20 Dec. Redelivery is the normal case, not the edge case: Razorpay retries a delivery whenever it does not
+     see a 2xx in time, and a timeout on a delivery that actually succeeded is routine. For lifecycle events
+     (cancelled, halted, paused, resumed) the webhook_events receipt is the only thing that stops the retry being
+     applied twice, and mutation showed all 57 webhook cells still passed with that short-circuit removed - nothing in
+     the suite delivered the same event id twice. This one does, and asserts one lifecycle write for one event. */
+  it("applies a redelivered lifecycle event once", async () => {
+    const order = {
+      id: "po_d",
+      provider: "razorpay",
+      mode: "live",
+      user_id: "u_dup",
+      status: "created",
+      plan_code: "pro_monthly",
+      amount_paise: 79900,
+      currency: "INR",
+      provider_order_id: "sub_live_d",
+      metadata: {},
+    };
+    const delivered = new Set<string>();
+    const rpc = vi.fn(async () => ({ data: { success: true }, error: null }));
+    const from = (table: string) => {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        maybeSingle: async () => ({
+          data:
+            table === "payment_orders"
+              ? order
+              : table === "webhook_events" && delivered.has("evt_dup_1")
+                ? { event_id: "evt_dup_1" }
+                : null,
+          error: null,
+        }),
+        update: () => chain,
+        upsert: async (row: any) => {
+          if (table === "webhook_events") delivered.add(row?.event_id ?? "evt_dup_1");
+          return { error: null };
+        },
+        insert: async (row: any) => {
+          if (table === "webhook_events") delivered.add(row?.event_id ?? "evt_dup_1");
+          return { error: null };
+        },
+        then: (resolve: any) => resolve({ data: null, error: null }),
+      };
+      return chain;
+    };
+    const handler = createHandler({
+      getSupabaseAdmin: () => ({ from, rpc }),
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+    });
+
+    const { raw, sig } = signed({
+      event: "subscription.cancelled",
+      payload: { subscription: { entity: { id: "sub_live_d" } } },
+    });
+    const headers = { "x-razorpay-signature": sig, "x-razorpay-event-id": "evt_dup_1" };
+
+    const first = await handler({ httpMethod: "POST", headers, body: raw });
+    expect(first.statusCode).toBe(200);
+    expect(rpc).toHaveBeenCalledTimes(1);
+
+    const second = await handler({ httpMethod: "POST", headers, body: raw });
+    expect(second.statusCode).toBe(200);
+    expect(JSON.parse(second.body).alreadyProcessed).toBe(true);
+    // One lifecycle write for one cancellation, however many times it is delivered.
+    expect(rpc).toHaveBeenCalledTimes(1);
+  });
+
+  /* Money, 20 Dec. A retried charge must be counted once. The RPC answers already_processed for a payment it has
+     already granted, and the route uses that to skip the billing capture - the line whose own comment says "must not
+     be counted twice". Replacing that condition with `if (true)` left 33 cells green across the payment suites, so
+     this cell is the only thing that holds it. Reds when the capture stops consulting already_processed. */
+  it("counts a retried charge once, not twice", async () => {
+    const order = {
+      id: "po_r",
+      provider: "razorpay",
+      mode: "live",
+      user_id: "u_retry",
+      status: "created",
+      plan_code: "pro_monthly",
+      amount_paise: 79900,
+      currency: "INR",
+      provider_order_id: "sub_live_r",
+      metadata: {},
+    };
+    const { client } = mockDb(order, { success: true, is_pro: true, already_processed: true });
+    const handler = createHandler({ getSupabaseAdmin: () => client, verifyUserNotBanned: async () => ({ isBlocked: false }) });
+
+    const { raw, sig } = signed({
+      event: "subscription.charged",
+      payload: { subscription: { entity: { id: "sub_live_r" } }, payment: { entity: { id: "pay_sub_r", amount: 79900, currency: "INR" } } },
+    });
+    const res = await handler({ httpMethod: "POST", headers: { "x-razorpay-signature": sig, "x-razorpay-event-id": "evt_r1" }, body: raw });
+
+    expect(res.statusCode).toBe(200);
+    expect(captureCalls).toHaveLength(0);
+  });
+
+  /* Access, 20 Dec. The subscription lookup before a grant used to drop its error: on a DB blip subRow was null, so
+     the provider, mode and banned-user refusals were all skipped and the handler walked on to the grant. This asserts
+     the route fails closed instead - no grant attempted, and the provider told this delivery did not succeed, so a
+     retry is possible once the database is back. Reds against the code that dropped the error. */
+  it("refuses to grant when the subscription lookup itself fails", async () => {
+    const rpc = vi.fn(async () => ({ data: { success: true, is_pro: true }, error: null }));
+    const from = (table: string) => {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => chain,
+        limit: () => chain,
+        maybeSingle: async () =>
+          table === "subscriptions"
+            ? { data: null, error: { message: "connection reset" } }
+            : { data: null, error: null },
+        update: () => chain,
+        upsert: async () => ({ error: null }),
+        insert: async () => ({ error: null }),
+        then: (resolve: any) => resolve({ data: null, error: null }),
+      };
+      return chain;
+    };
+    const handler = createHandler({
+      getSupabaseAdmin: () => ({ from, rpc }),
+      verifyUserNotBanned: async () => ({ isBlocked: false }),
+    });
+
+    const { raw, sig } = signed({
+      event: "subscription.charged",
+      payload: { subscription: { entity: { id: "sub_live_le" } }, payment: { entity: { id: "pay_sub_le", amount: 79900, currency: "INR" } } },
+    });
+    const res = await handler({ httpMethod: "POST", headers: { "x-razorpay-signature": sig, "x-razorpay-event-id": "evt_le1" }, body: raw });
+    const body = JSON.parse(res.body);
+
+    expect(res.statusCode).not.toBe(200);
+    expect(body.fulfilled).not.toBe(true);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
   it("fires payment_failed with a reason code and no person properties", async () => {
     const order = {
       id: "po_f",

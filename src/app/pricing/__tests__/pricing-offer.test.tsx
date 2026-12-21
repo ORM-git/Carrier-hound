@@ -31,6 +31,7 @@ vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => nu
 vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 import PricingPage from "../page";
+import PricingOffer from "@/components/billing/PricingOffer";
 
 const reducedMotion = { matches: true, media: "(prefers-reduced-motion: reduce)", addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false };
 
@@ -1208,5 +1209,52 @@ describe("the offer sheets when they are closed", () => {
     // A scrim with nothing on it is a full-viewport blocker: this is the shape that swallowed Buy Monthly.
     expect(scrim.className).not.toContain("show");
     expect(getComputedStyle(scrim).pointerEvents).not.toBe("auto");
+  });
+});
+
+/* Money-adjacent, 20 Dec. A reader who already holds a plan must not be offered a discount on it: the sheet exists to
+   sell a first plan, and showing it to a subscriber reads as a site that does not know who is looking at it. The
+   refusal is `ownsPlanRef` inside openChoice; mutation showed 47/47 cells still passed with it removed. */
+describe("the drawer stays shut for a reader who already holds a plan", () => {
+  let root: Root | null = null;
+  let container: HTMLElement;
+
+  const mount = async (ownsPlan: boolean) => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(createElement(PricingOffer, { authReady: true, accessToken: null, ownsPlan }));
+      await Promise.resolve();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+  };
+
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
+    window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
+    (Element.prototype as any).scrollIntoView = vi.fn();
+  });
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    root = null;
+    container.remove();
+    vi.useRealTimers();
+  });
+
+  it("opens for a reader with no plan, so the next cell is not passing for want of a sheet", async () => {
+    await mount(false);
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
+  it("does not open for a reader who already holds a plan", async () => {
+    await mount(true);
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
   });
 });

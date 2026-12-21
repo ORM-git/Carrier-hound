@@ -12,10 +12,12 @@ import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
 import { applyLocationPoolFilter, locationAdmitsRow } from "@/lib/jobs/locationFilter";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
+import { scoreInputRevision } from "@/lib/matcher/scoring";
+import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { NextResponse } from "next/server";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { createLogger } from "@/lib/observability/logger";
-import { edgeCacheKey, readEdgePayload } from "@/lib/cache/edgePayloadCache";
+import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { eligibilityIndexedFilter } from "@/lib/jobs/eligibilityPredicate";
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
@@ -53,6 +55,21 @@ export const CHEAP_READ_MS = 2000;
  * late: past the budget the page is composed without scores rather than not composed at all.
  */
 export const DEGRADED_ANSWERS_READ_MS = 400;
+
+/**
+ * How long the answers a degraded read had to fetch are kept for the next one (20 Dec).
+ *
+ * It was 60 seconds, and that number is the bug the owner photographed: the handler writes this blob only after its
+ * own reads succeed, and when reads are slow for longer than a minute the blob is never there - so the deadline answer
+ * scores nothing, every card says "Not scored yet", and it stays that way for as long as the slowness lasts. Measured
+ * on the Free feed, 20 Dec: two consecutive loads, both `deadline-fallback`, 25 rows, 0 scored.
+ *
+ * Hours, not minutes, because the thing being cached is the reader's onboarding answers and resume profile, which
+ * change when they edit their profile and not between two page loads - the same reasoning the one-minute value stated
+ * for itself. The handler still overwrites this key on every successful resolution, so an edit is picked up on the
+ * next load that gets that far; this TTL only decides how long a stale copy may rescue a page that did not.
+ */
+export const FEED_ANSWERS_CACHE_TTL_SECONDS = 6 * 60 * 60;
 /**
  * What the deadline answer may spend once the deadline itself has fired: the plan, the answers, and the one cheap read.
  *
@@ -99,12 +116,20 @@ export async function cheapDegradedResponse(
   // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
   // instead of claiming Free.
   const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
+  // Which of the three sources the answers came from, as one of four state words. Published as a header (20 Dec): the
+  // only witness used to be a worker-tail log line, and every diagnosis of "why is this page unscored" tonight was
+  // inference from numbers that could not distinguish a cold cache from a reader with no resume. Declared here because
+  // the response helper below reads it, and set where the answers are resolved.
+  let answersSourceWord: "resolved" | "resolved-empty" | "cache" | "read" | "none" = "none";
   const answer = (body: any, status: number, reason: string, relaxedHeader: string = "none") => {
     timing.finish(status);
     const response = NextResponse.json(body, {
       status,
       headers: {
         "x-cm-degraded": reason,
+        // Four state words, nothing about the reader and nothing a caller could act on: where the answers this page was
+        // scored with came from, or that there were none.
+        "x-cm-answers-source": answersSourceWord,
         // Always present, and `none` only when this answer really did keep every filter the reader set. It used to be
         // hardcoded `none` under a comment saying a degraded page has relaxed nothing, while the read below ignored
         // location, country, level, job type, work model, salary floor, experience and date: the one answer that
@@ -198,9 +223,23 @@ export async function cheapDegradedResponse(
     // expensive column, which is why the row count below is cut when this path has answers to score with.
     const proCols = "id, title, company, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, apply_url, logo_url, posted_at, created_at, first_seen_at, category, country, country_code, skills, description";
     // Only the columns a masked card reads: no description, no skills, no apply_url, no company identity.
+    //
+    // `company` joins that list for the one reader whose page will open rows, because those rows print it. The open
+    // branch below reads `row.company`; until 20 Dec the query never fetched it, so all five open rows fell back to
+    // the same three words a masked row prints. Live that evening: a signed-in Free reader's deadline page carried
+    // five open rows and every one of its 25 cards read "Verified Employer", so the page looked entirely masked - the
+    // open rows differed only in their place and their empty pay slot. A guest's read stays exactly as narrow as it
+    // was, because a guest's page has no open row to name.
+    //
+    // This widens no response either way: the masked branch hardcodes "Verified Employer" whatever the row carries,
+    // so only a row this page has already decided to open can name an employer, and the picker opens five.
+    const opensRows = signedIn && deadlineIsPro === false;
+    const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
     const cols = proShape
       ? proCols
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
+      : opensRows
+        ? `${maskedCols}, company`
+        : maskedCols;
     // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
     // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
     // excluded and the deadline answer served rows with no relation to it. The exclusion is applied to the rows in hand,
@@ -217,8 +256,45 @@ export async function cheapDegradedResponse(
     // thing that ran out of time. A bounded read of the two rows the handler reads is cheaper than a page of cards
     // with no number on them, and it cannot hang this answer: it gets DEGRADED_ANSWERS_READ_MS, then the page is
     // composed without it. Owner, 16 Dec: no card reaches a reader who can be scored without a score.
+    /* Which source answered, and why none did (20 Dec). Every measurement of this page today was inference: the
+       numbers said the answers leg could not have spent its budget, and nothing in the response said which of the
+       three sources it came from. One line on this path only, durations and source names, nothing about the reader. */
+    const answersSource = answersResolved
+      ? (scoreAnswers ? "resolved" : "resolved-empty")
+      : scoreAnswers
+        ? "cache"
+        : "none";
+    answersSourceWord = answersSource;
     if (!scoreAnswers && !answersResolved && resolved?.userId && hasServiceKey) {
       scoreAnswers = await withinBudget(loadDisplayScoreAnswers(admin, resolved.userId, cfEnv), Math.min(DEGRADED_ANSWERS_READ_MS, fallbackRoomMs()));
+      if (scoreAnswers) answersSourceWord = "read";
+      // Write back what this answer had to fetch (20 Dec): a degraded read that pays for the answers leaves them for
+      // the next one, so a slow minute cannot empty the cache and take every number with it.
+      if (scoreAnswers && resolved.userId) {
+        try {
+          await writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${resolved.userId}`), scoreAnswers, FEED_ANSWERS_CACHE_TTL_SECONDS);
+        } catch {
+          // A cache write never changes this response.
+        }
+      }
+    }
+    try {
+      baseLog.warn("[deadline-fallback] answers", {
+        source: scoreAnswers ? (answersSource === "none" ? "read" : answersSource) : "none",
+        reason: scoreAnswers
+          ? undefined
+          : !resolved?.userId
+            ? "no_user"
+            : !hasServiceKey
+              ? "no_service_key"
+              : answersResolved
+                ? "resolved_empty"
+                : "cache_miss_and_read_miss",
+        hasServiceKey,
+        scored: Boolean(scoreAnswers),
+      });
+    } catch {
+      // Telemetry never changes the response.
     }
     // The one reference instant for this answer, the same rule the handler follows: every score and revision below is
     // computed at it, never at a fresh Date.now() per row.
@@ -320,9 +396,24 @@ export async function cheapDegradedResponse(
     // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
     // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
     const servedRows = rows.slice(0, rowLimit);
-    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: signedIn && deadlineIsPro === false, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
+    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
     const jobs = servedRows.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
+      // The number AND the label that lets a card print it, computed once for both row shapes (20 Dec). This path built
+      // `matchScore` and left off `scoreRevision`, which is the tag the card's gate reads: a Free reader's card prints a
+      // server number only when the revision carries the ".f." audience segment (displayScore.ts, `jobMatchScore`), so
+      // every row of a fallback page was a number the page then refused to draw - live, a deadline-fallback answer
+      // carried matchScore on all 25 rows and rendered 25 "Not scored yet" cards. The gate is right; this path was
+      // incomplete. Stamped with `proShape`, not `false`: when the entitlement read is unknown this path does not know
+      // the reader is Free, and a ".f" tag on a Pro row would mislabel the lane in the cache even though a Pro card
+      // ignores the tag. `scoreBasis` rides along because the card's placeholder reads it, so the number and the copy
+      // cannot disagree about whether a row was scored.
+      const rowScore = scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null;
+      const scoreFields = {
+        matchScore: rowScore,
+        scoreRevision: rowScore === null ? null : scoreInputRevision(row, proShape, scoredAt, scoreAnswers),
+        scoreBasis: scoreBasisOf(rowScore),
+      };
       const salaryText = formatSalaryUnlessUnknown(row.salary_min, row.salary_max, row.currency, row.salary_period) || row.salary_text || "";
       return withLockedFields(proShape ? {
       id: row.id,
@@ -349,7 +440,7 @@ export async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: row.logo_url ?? null,
       logo_url: row.logo_url ?? null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
+      ...scoreFields,
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
@@ -375,7 +466,7 @@ export async function cheapDegradedResponse(
       firstSeenAt: row.first_seen_at ?? null,
       logoUrl: null,
       logo_url: null,
-      matchScore: scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null,
+      ...scoreFields,
       }, lockOn, proShape || isOpen);
     });
     // A page that carries rows must not look like the end of the list. This answer has no total (unknown, never a

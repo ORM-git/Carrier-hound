@@ -649,6 +649,29 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       expect(anonymousTiming, `anonymous header: ${anonymousTiming}`).toMatch(/^total;dur=\d+$/);
     });
 
+    it("a resolved reader that asks for the stage marks gets them, pool shape included", async () => {
+      // The marks were built to answer "what is the strict pool read waiting on" on the signed-in path, and the header
+      // that carries them was assembled from a different set for a resolved reader, so `poolshape` was unreachable
+      // there. This is the case that reddens if the two sets drift apart again.
+      const asked = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+          headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" },
+        })
+      );
+      const askedTiming = asked.headers.get("Server-Timing") || "";
+      expect(askedTiming, `a signed-in read must name its phases: ${askedTiming}`).toContain("prebuilder;dur=");
+      expect(askedTiming, `the pool shape must reach a signed-in read: ${askedTiming}`).toMatch(
+        /poolshape;dur=\d+;desc="rows=\d+,bytes=\d+,kind=/
+      );
+
+      // Still opt-in: a resolved reader that does not ask keeps the coarse set it had.
+      const plain = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-free-with-answers"));
+      const plainTiming = plain.headers.get("Server-Timing") || "";
+      expect(plainTiming).not.toContain("poolshape");
+      expect(plainTiming).not.toContain("prebuilder");
+      expect(plainTiming).toContain("builder;dur=");
+    });
+
     it("stage marks are off by default and name the real waits when the flag is on", async () => {
       // 18 Dec (owner): the endpoint takes 6-8s while the statement it runs takes 53ms, and the breakdown needed to
       // find the rest is invisible from outside. These marks are that breakdown. The numbers are elapsed time measured
@@ -700,6 +723,33 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // gave up on and a read that answered slowly look identical in a duration and are different bugs.
         expect(onTiming).toMatch(/rung1(settled|abandoned);dur=0/);
         expect(onTiming.startsWith("total;dur=")).toBe(true);
+      } finally {
+        delete process.env.RECOMMENDED_STAGE_MARKS;
+      }
+    });
+
+    it("the pool mark carries the rows and bytes it brought back, and costs nothing without the header", async () => {
+      // 20 Dec (main): the strict pool phase costs 1,800ms while the same statement executes in 44-115ms, and nothing
+      // in the response said how many rows or bytes the read moved - so "transfer or JS" was an inference. The mark now
+      // carries both, and its own dur is the cost of measuring them, so the instrument can be subtracted rather than
+      // assumed cheap.
+      process.env.RECOMMENDED_STAGE_MARKS = "1";
+      try {
+        const on = await recommendedRoute(
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+        );
+        const timing = on.headers.get("Server-Timing") || "";
+        const shape = timing.match(/poolshape;dur=\d+;desc="rows=(\d+),bytes=(\d+),kind=(\w+)"/);
+        expect(shape, `the pool mark must carry its shape: ${timing}`).not.toBeNull();
+        expect(Number(shape![1]), "a healthy read brings rows back").toBeGreaterThan(0);
+        expect(Number(shape![2]), "and the rows have bytes").toBeGreaterThan(0);
+
+        // The reader's path: no header, so no mark and no stringify at all.
+        const off = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+        const bare = off.headers.get("Server-Timing") || "";
+        expect(bare, `an anonymous read stays one number: ${bare}`).toMatch(/^total;dur=\d+$/);
+        expect(bare).not.toContain("poolshape");
+        expect(bare).not.toContain("bytes=");
       } finally {
         delete process.env.RECOMMENDED_STAGE_MARKS;
       }
@@ -6167,4 +6217,249 @@ describe("the ranked pool reads 500 rows, not 1000", () => {
     const largest = Math.max(...poolReads.map((q) => q.rows));
     expect(largest, "the pool must read 500 rows, not 1000").toBeLessThanOrEqual(500);
   });
+});
+
+// The answers retries' ceilings (owner, 20 Dec, via main: "put a budget on them... bound them instead").
+// --------------------------------------------------------------------------------------------------------
+// The retries exist because a missed budget is common and a reader without preferences gets a worse feed. What they
+// may not do is run unbounded: they are four sequential reads in front of the pool query, on the signed-in path only,
+// which is the shape that turns a 750ms guest read into a 6.8s signed-in one. These cases pin the three things main
+// named: a retry over its budget cannot push the request past the block's ceiling, the read still completes with the
+// answers it has, and a retry that answers inside its budget is still used.
+describe("the answers retries are bounded, and a miss proceeds with what it has", () => {
+  // A stalled read, per table and per attempt: the group's read and the retry are two reads of the same table, and
+  // several of these cases need one to hang and the other to answer.
+  const stall = (shouldStall: (table: string, seen: number) => boolean) => {
+    const seen = new Map<string, number>();
+    state.hangWhen = (table: string) => {
+      const n = (seen.get(table) ?? 0) + 1;
+      seen.set(table, n);
+      return shouldStall(table, n);
+    };
+  };
+  const resumeTables = (table: string) => table === "onboarding_resume_uploads" || table === "candidate_profiles";
+
+  afterEach(() => {
+    delete process.env.RECOMMENDED_PREPOOL_BUDGET_MS;
+    delete process.env.RECOMMENDED_RETRY_BUDGET_MS;
+    delete process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS;
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    delete (state.tables as any).candidate_profiles;
+  });
+
+  it("a retry that overruns its budget cannot hold the request past the block's ceiling", async () => {
+    // The group's budget is 200ms (its floor), each retry 600ms, the block 300ms. Every read the block can issue is
+    // stalled, so with only the per-retry ceilings the request would spend 200 + 600 + 600 = 1400ms before the pool
+    // even starts; the block's own ceiling is what stops it at 300ms past its own start.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    process.env.RECOMMENDED_RETRY_BUDGET_MS = "600";
+    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "300";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    stall((table) => table === "user_preferences" || resumeTables(table));
+
+    const started = Date.now();
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-ceiling", "tok-free-with-answers")
+    );
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // The group's 200ms and the block's 300ms both really were spent, or this would be measuring a fast path.
+    expect(elapsed, `the stalled reads did not run: ${elapsed}ms`).toBeGreaterThan(300);
+    // 200 (group) + 300 (block) plus the healthy pool and scoring on this fixture; the per-retry-ceilings-only shape
+    // is 1400+ on the same fixture, which is the arm the mutation check runs.
+    expect(elapsed, `the retry block ran past its ceiling: ${elapsed}ms`).toBeLessThan(1100);
+  }, 25000);
+
+  it("a retry that answers inside its budget is still used", async () => {
+    // The group's preferences read stalls, the retry answers. The row is what makes the feed personalized - the flag
+    // the route reports and the relevance pre-filter it applies - so both are the retry's work arriving: the served
+    // page must be the one a healthy read serves. The third arm is the control that keeps this from being a tautology:
+    // with the row absent the page is the unpersonalized one, so the comparison above can fail.
+    // No resume here on purpose: with one, `personalized` is true from the resume alone and could not tell the two
+    // arms apart.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    const page = async (cb: string) => {
+      const res = await recommendedRoute(
+        // No countryCode on the URL: a request-named country counts as an answer, and the control arm below could
+        // not then tell "the row arrived" from "the query string named a country".
+        req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=${cb}`, "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.jobs.length).toBeGreaterThan(0);
+      return { personalized: body.personalized, ids: body.jobs.map((j: any) => j.id) };
+    };
+
+    stall(() => false);
+    const healthy = await page("retry-baseline");
+    expect(healthy.personalized).toBe(true);
+
+    stall((table, seen) => table === "user_preferences" && seen === 1);
+    const retried = await page("retry-used");
+    expect(retried, "the retry's answers did not reach the ranking").toEqual(healthy);
+
+    // Control: the same reader with no preferences at all.
+    stall((table) => table === "user_preferences");
+    const unanswered = await page("retry-control");
+    expect(unanswered.personalized, "the control arm matches the healthy page, so this comparison proves nothing").toBe(false);
+  }, 25000);
+
+  it("a retry that misses leaves the read with what it has rather than waiting", async () => {
+    // The preferences arrive; the resume never does. The page must still be served, from the answers that did arrive,
+    // and it must be served inside the block's ceiling - the miss costs the scores, not the page.
+    process.env.RECOMMENDED_PREPOOL_BUDGET_MS = "200";
+    process.env.RECOMMENDED_RETRY_BUDGET_MS = "400";
+    process.env.RECOMMENDED_RETRY_BLOCK_BUDGET_MS = "500";
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    (state.tables as any).candidate_profiles = [
+      {
+        user_id: "u_free_answers",
+        confirmed_at: "2026-11-20T00:00:00Z",
+        headline: "Frontend Developer",
+        location: "Bengaluru",
+        skills: ["React", "TypeScript"],
+        experience_json: [{ role: "Frontend Developer", startDate: "2020-01", endDate: "2024-01" }],
+        education_json: [],
+      },
+    ];
+    stall((table) => resumeTables(table));
+
+    const started = Date.now();
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&countryCode=US&_cb=retry-partial", "tok-free-with-answers")
+    );
+    const elapsed = Date.now() - started;
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // The resume never arrived, so there is no number to compute - and the page says that instead of failing.
+    for (const job of body.jobs) {
+      expect(job.matchScore).toBeNull();
+    }
+    expect(elapsed, `the missed resume retry held the read: ${elapsed}ms`).toBeLessThan(1200);
+  }, 25000);
+});
+
+// A throw inside the signed-in block (20 Dec, row 244).
+// ---------------------------------------------------------------------------------------------------
+// The block's catch used to say "Auth check failed" whatever had failed and log the error as `{ error: err }`, which
+// the logger's context walk serialises to `{}` for an Error. A thrown bug therefore answered 200 with a differently
+// ordered page and left a line naming a stage that had not failed. Two cells: the throw is logged as itself, with the
+// stage that was running, and the mark the block pushes now lands in the header instead of throwing a TDZ error.
+describe("a throw inside the signed-in block is reported as what it is", () => {
+  it("logs the stage that was running and the error's own fields, and still answers", async () => {
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        // A read that throws rather than answering: the shape of a programming error inside the block, not a budget
+        // that missed (those answer with a fallback and never reach the catch).
+        if (table === "user_preferences") throw new TypeError("column roles does not exist");
+        return db.from(table);
+      },
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=throw-in-block", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      const records = warn.mock.calls
+        .map((call) => String(call[0]))
+        .filter((line) => line.startsWith("{"))
+        .map((line) => JSON.parse(line));
+      const hit = records.find((r) => r.msg === "Signed-in block threw in /api/jobs/recommended");
+      expect(hit, "the throw left no trace in the log").toBeTruthy();
+      expect(hit.stage, "the log line must name the stage that threw").toBe("prepool");
+      expect(hit.error.name).toBe("TypeError");
+      expect(hit.error.message).toBe("column roles does not exist");
+      expect(typeof hit.error.stack).toBe("string");
+      expect(hit.error.stack).toContain("route.test.ts");
+    } finally {
+      warn.mockRestore();
+      delete (globalThis as any).__mockSupabaseClient;
+    }
+  }, 25000);
+
+  it("publishes the answers span to a resolved reader instead of throwing a dead-zone error", async () => {
+    // `serverTiming` is declared above the block, so the mark lands. While it was declared below, this push threw a
+    // ReferenceError into the catch above: the header lost the mark and the page silently degraded.
+    const res = await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=answers-mark", "tok-free-with-answers")
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing, `the answers mark is missing from the header: ${timing}`).toContain("answers;dur=");
+  }, 25000);
+});
+
+// The answers a lost deadline race still owes the next read (20 Dec).
+// ---------------------------------------------------------------------------------------------------
+// The deadline fallback can only score from answers that are already resolved or already cached. Where the fallback
+// runs, the handler's own answers were cut off - so a cache write gated on `!abandoned` is exactly the case that never
+// warms it, and a cold degraded read is unscored by construction. These cells pin the write a late handler must still
+// make, and the header that says which source answered.
+describe("the answers a handler resolves after its deadline still warm the cache", () => {
+  it("writes the answers entry even though the response has already gone out", async () => {
+    const store = new Map<string, Response>();
+    const puts: string[] = [];
+    (globalThis as any).caches = {
+      default: {
+        match: async (req: Request) => store.get(req.url)?.clone(),
+        put: async (req: Request, res: Response) => {
+          puts.push(req.url);
+          store.set(req.url, res.clone());
+        },
+      },
+    };
+    // The reader's preferences answer AFTER the handler's own deadline, which is the shape of every slow minute: the
+    // fallback answers first, then this read lands and the handler finishes with the answers it could not wait for.
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    const delayed = (builder: any): any =>
+      new Proxy(builder, {
+        get(target, prop) {
+          if (prop === "maybeSingle" || prop === "single") {
+            return async () => {
+              // Past the handler's own deadline (500ms response ceiling, 300ms assembly margin, so 200ms), so the
+              // wrapper answers with the fallback first and this handler finishes afterwards.
+              await new Promise((resolve) => setTimeout(resolve, 900));
+              return (target as any)[prop as string]();
+            };
+          }
+          const value = (target as any)[prop];
+          if (typeof value !== "function") return value;
+          return (...args: any[]) => {
+            const out = value.apply(target, args);
+            return out && typeof out.then === "function" ? delayed(out) : out;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => (table === "user_preferences" ? delayed(db.from(table)) : db.from(table)),
+    };
+    process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
+    try {
+      const res = await recommendedRoute(
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=late-answers", "tok-free-with-answers")
+      );
+      expect(res.status).toBe(200);
+      // It really is the fallback answer, or this would be measuring the normal path's write.
+      expect((await res.clone().json()).degraded).toBe("deadline-fallback");
+      // Let the handler finish the work the deadline cut it off from.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const answersWrites = puts.filter((url) => url.includes("feedanswers"));
+      expect(answersWrites.length, `the late handler wrote no answers entry: ${puts.join(", ")}`).toBeGreaterThan(0);
+    } finally {
+      delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      delete (globalThis as any).__mockSupabaseClient;
+      delete (globalThis as any).caches;
+    }
+  }, 25000);
 });

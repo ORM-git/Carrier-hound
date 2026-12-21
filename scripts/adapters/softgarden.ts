@@ -2,7 +2,8 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
-import { cleanText, stripHtml, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Softgarden career sites (https://{tenant}.softgarden.io/) are server-rendered Wicket pages. The root redirects to
 // /{lang}/vacancies, which lists every vacancy on one page (the pager is client-side, so one GET per board):
@@ -91,7 +92,7 @@ export class SoftgardenAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(j.title, ''),
+        job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
         description: '',
         apply_url: url,

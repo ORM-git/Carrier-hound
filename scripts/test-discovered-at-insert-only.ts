@@ -244,8 +244,10 @@ function cli() {
       r.count.lookup === 2 && r.count.insert === 0 && r.count.upsert === 0 && r.count.update === 60 && r.count.retry === 0, r.count);
     check(`${sc.name}: last_seen_at advanced, active/status set, dated posted_at written`,
       r.existingRows.every((x: any) => x.last_seen_at > OLD_SEEN && x.is_active === true && x.status === 'active' && x.posted_at === DATED_ISO));
-    // Proves the in-flight counter sees overlap: 60 updates run in chunks of exactly UPDATE_CHUNK.
-    check(`${sc.name}: updates run ${UPDATE_CHUNK} at a time (counter observes overlap)`, r.out.maxInFlight === UPDATE_CHUNK, r.out.maxInFlight);
+    // The counter still has to see the writes; what changed is how many are in flight. The write gate serialises every
+    // `jobs` write, so the chunk's five updates queue instead of running together - this cell used to pin the overlap
+    // itself, and it is rewritten rather than loosened because the overlap is the behaviour that was removed.
+    check(`${sc.name}: updates run one at a time (the write gate serialises them)`, r.out.maxInFlight === 1, r.out.maxInFlight);
 
     sc = { name: 'S2 legacy+verified, 25 existing + 35 new, dated', verified: true, canonical: false, existing: 25, dated: true };
     r = run(sc);

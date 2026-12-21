@@ -15,6 +15,10 @@ export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
   'recruiting.paylocity.com': 2000,
   'www.comeet.com': 2000,
   'api.manatal.com': 2000,
+  // 20 Dec 2026: 494 rippling boards and 6,401 active rows had not been refreshed since 17 Dec, and the two runs that
+  // recorded blocks blocked different boards with no overlap - a fixed blocklist names the same boards every time, a
+  // rotating set is throttling. Slower per-process floor, on top of the cool-off below.
+  'ats.rippling.com': 2500,
 };
 export function minIntervalForHost(hostname: string, requestedMs?: number): number {
   return Math.max(requestedMs || MIN_DOMAIN_INTERVAL_MS, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
@@ -22,6 +26,43 @@ export function minIntervalForHost(hostname: string, requestedMs?: number): numb
 
 // Track timestamp of last request per domain (keyed on registrable domain)
 export const lastRequestByDomain = new Map<string, number>();
+
+/**
+ * Hosts that answered a bot challenge, and the instant we may talk to them again (20 Dec).
+ *
+ * A rotating set of blocked boards is throttling, not a dead source: on 20 Dec rippling answered 403 to 17 boards in
+ * one run and 27 in another with no overlap, while 494 boards went unrefreshed. Retrying the next board after a
+ * challenge is what turns a soft rate limit into a hard one, so once a host challenges us this process stops asking
+ * it - the remaining boards on that host are recorded as blocked without a request, and the run moves on.
+ *
+ * Per process on purpose: a new run starts with a clean slate, so the cool-off cannot become a permanent exclusion
+ * list by accident.
+ */
+export const HOST_BLOCK_COOLDOWN_MS = 15 * 60_000;
+/** The cool-off is keyed on the registrable domain: a rate limit on rippling.com applies to ats. and api. alike. */
+function coolOffKey(hostname: string): string {
+  const host = (hostname || "").toLowerCase();
+  return getRegistrableDomain(host) || host;
+}
+export const hostBlockedUntil = new Map<string, { until: number; kind: BlockKind }>();
+
+export function noteHostBlock(hostname: string, now: number = Date.now(), cooldownMs: number = HOST_BLOCK_COOLDOWN_MS, kind: BlockKind = 'declared'): void {
+  const host = coolOffKey(hostname);
+  const until = now + cooldownMs;
+  const existing = hostBlockedUntil.get(host);
+  if (!existing || existing.until < until) hostBlockedUntil.set(host, { until, kind });
+}
+
+export function hostBlockRemainingMs(hostname: string, now: number = Date.now()): number {
+  const entry = hostBlockedUntil.get(coolOffKey(hostname));
+  if (!entry) return 0;
+  return Math.max(0, entry.until - now);
+}
+
+/** Test and run-reset helper: forget every cool-off. */
+export function clearHostBlocks(): void {
+  hostBlockedUntil.clear();
+}
 
 // Cache robots.txt disallow rules per registrable domain
 export const robotsCache = new Map<string, string[]>();
@@ -868,6 +909,24 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
     ...rest
   } = options;
 
+  // Before robots.txt, because that check is itself a request to the host we are backing off from. Keyed on the
+  // registrable domain, not the hostname: rippling serves boards from ats.rippling.com and posting bodies from
+  // api.rippling.com, and a rate limit does not care which of the two we knock on next.
+  const coolOffUrl = new URL(url);
+  const coolOffDomain = getRegistrableDomain(coolOffUrl.hostname) || coolOffUrl.hostname;
+  const hostCooldown = hostBlockRemainingMs(coolOffDomain);
+  if (hostCooldown > 0) {
+    const entry = hostBlockedUntil.get(coolOffDomain.toLowerCase());
+    const err: any = new Error(
+      `${coolOffUrl.hostname} answered a challenge; not asking ${coolOffDomain} again for another ${Math.ceil(hostCooldown / 1000)}s`
+    );
+    err.challenge = true;
+    err.blockKind = entry?.kind ?? 'declared';
+    err.nonRetryable = true;
+    err.hostCoolingDown = true;
+    throw err;
+  }
+
   if (!skipRobotsCheck) {
     const allowed = await isAllowedByRobotsTxt(url);
     if (!allowed) {
@@ -917,6 +976,16 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
         // board answering 404, the first response said so in 0.2s and the retry ladder took 4.7s to say
         // the same thing.
         if (status >= 400 && status < 500 && status !== 408 && status !== 429 && status !== 403) err.nonRetryable = true;
+        err.httpStatus = status;
+        // A challenge is a block, not a failure: the caller classifies it so a working board is never counted dead.
+        const kind = blockKindOf(response);
+        if (kind) {
+          err.challenge = true;
+          err.blockKind = kind;
+          // Stop asking this host for the rest of the run: the next board's request would meet the same wall and
+          // push a soft rate limit into a hard one.
+          noteHostBlock(getRegistrableDomain(parsedUrl.hostname) || parsedUrl.hostname, Date.now(), HOST_BLOCK_COOLDOWN_MS, kind);
+        }
         throw err;
       }
 
@@ -941,6 +1010,38 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
 /**
  * Convenient wrapper to fetch and parse JSON with politeFetch.
  */
+/**
+ * True when a non-OK response is a bot challenge rather than the site being broken or gone.
+ *
+ * 20 Dec 2026: ats.rippling.com answered every board with a Cloudflare challenge (403, `Just a moment...`) and the
+ * ingest recorded it as a source failure on thirteen working boards. A challenge says the fetcher was turned away,
+ * not that the board is dead, so it must not count toward a board being disabled.
+ */
+export type BlockKind = 'declared' | 'inferred';
+
+/**
+ * How a challenge was recognised, not merely that it was.
+ *
+ * `declared` is the site telling us: Cloudflare's `cf-mitigated: challenge` header names the challenge outright.
+ * `inferred` is us guessing from a 403/503 behind a cloudflare server header, which is the broad reading that keeps a
+ * working board in rotation but can also be wrong about a board that really is gone. Keeping the two apart is what
+ * lets the report age them differently - an inferred block that persists is the one case worth a person's attention.
+ */
+export function blockKindOf(response: { status: number; headers?: { get(name: string): string | null } }): BlockKind | null {
+  if (response.status !== 403 && response.status !== 503) return null;
+  const headers = response.headers;
+  if (!headers || typeof headers.get !== 'function') return null;
+  const mitigated = headers.get('cf-mitigated');
+  if (mitigated && /challenge/i.test(mitigated)) return 'declared';
+  const server = (headers.get('server') || '').toLowerCase();
+  return server.includes('cloudflare') ? 'inferred' : null;
+}
+
+/** Kept for callers that only need the yes/no; the kind is what the report uses. */
+export function isBotChallenge(response: { status: number; headers?: { get(name: string): string | null } }): boolean {
+  return blockKindOf(response) !== null;
+}
+
 export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptions): Promise<T> {
   const res = await politeFetch(url, options);
   if (!rawCaptureActive()) return (await res.json()) as T; // snapshots off: unchanged path

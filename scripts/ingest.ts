@@ -12,6 +12,7 @@ import {
 } from '../src/lib/ingest/boardSelfHeal';
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
+import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -61,7 +62,7 @@ import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoring
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
-import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
+import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
@@ -1379,6 +1380,136 @@ export function recordSourceFailure(stats: SourceStats, err: unknown): void {
 }
 
 /**
+ * One source's row in the report.
+ *
+ * `error` is the message a source-level failure or block collected. It is carried into the report because a message
+ * that is recorded and never read is how thirteen blocked boards looked like thirteen dead ones for a day - and
+ * because a failure report without its reason is not a failure report.
+ */
+export function reportSourceRow(row: SourceStats) {
+  return {
+    source_id: row.sourceId,
+    name: row.sourceName,
+    type: row.type,
+    fetched: row.fetched,
+    written: row.inserted + row.updated,
+    unchanged: row.unchanged || 0,
+    skipped: row.skipped,
+    warnings: row.warnings || 0,
+    errors: row.failed,
+    // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
+    blocked: row.blocked || 0,
+    block_kind: row.blockKind ?? null,
+    error: row.error ?? null,
+    ...changedColumnReport(row.changedColumns),
+  };
+}
+
+/** True when the source was turned away by a bot challenge rather than failing on its own account. */
+export function isBlockedError(err: unknown): boolean {
+  return Boolean((err as { challenge?: boolean } | null)?.challenge);
+}
+
+/**
+ * A block is not a failure. The board stays in rotation, nothing is counted against it, and the message is kept so
+ * the report can say which board was blocked and why. Counting a challenge as a failure is how thirteen working
+ * boards would eventually be disabled because Cloudflare had a bad week.
+ */
+export function recordSourceBlocked(stats: SourceStats, err: unknown): void {
+  stats.blocked = 1;
+  // The kind is how the block was recognised: declared by the site, or inferred from a cloudflare-fronted 403/503.
+  const kind = (err as { blockKind?: 'declared' | 'inferred' } | null)?.blockKind;
+  stats.blockKind = kind === 'declared' ? 'declared' : 'inferred';
+  stats.error = err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Record what happened to a source, in one place, so "blocked" cannot quietly become "failed" again.
+ *
+ * A challenge is a block: no warning, no failed job, and nothing counted against the board. Everything else is a
+ * failure, unchanged. The catch in the run loop calls this and nothing else, so a cell can assert the decision
+ * without standing up a whole ingest run.
+ */
+export function recordSourceOutcome(stats: SourceStats, err: unknown): 'blocked' | 'failed' {
+  if (isBlockedError(err)) {
+    recordSourceBlocked(stats, err);
+    return 'blocked';
+  }
+  recordSourceFailure(stats, err);
+  return 'failed';
+}
+
+/**
+ * Whether this source counts toward the disable-after-three-consecutive-failures rule.
+ *
+ * A blocked board must not: the block is the outside world refusing us, and letting it count is how a working board
+ * gets deleted after a bad week at a CDN.
+ */
+export function shouldCountBoardFailure(stats: Pick<SourceStats, 'blocked'>): boolean {
+  return !stats.blocked;
+}
+
+/**
+ * The three ways a board can produce nothing, kept apart for the report.
+ *
+ * A block is the outside world refusing us; a failure is something going wrong; silence is a board that ran and had
+ * no rows. A row must land in exactly one of them - a blocked board appearing under Failed as well is the bug this
+ * exists to prevent.
+ */
+/** One board's block, as the next visit will read it back out of the run row. */
+export interface BlockedMemoryEntry {
+  name: string;
+  type: string;
+  kind: 'declared' | 'inferred';
+  message: string;
+  /** ISO instant the block was first seen, carried forward across visits while the block persists. */
+  firstSeen: string;
+}
+
+const LONG_BLOCK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Which blocked boards are long-blocked, which are inferred and persisting, and whether we had anything to compare to.
+ *
+ * `previous` is the block list from the last visit to this shard, or null when there is none - a first visit after a
+ * prune, or a shard that has not run since this landed. Null is not the same as empty: with no history the report says
+ * it had nothing to compare and claims nothing, rather than implying a board is newly blocked or not long-blocked.
+ *
+ * `inferredPersisting` is separate on purpose. A `declared` block is the site saying so; an `inferred` one is us
+ * guessing from a cloudflare-fronted 403, and a guess that survives several visits is the case worth a person's look.
+ */
+export function classifyBlocked(
+  rows: Array<{ name: string; type: string; blocked?: number; block_kind?: string | null; error?: string | null }>,
+  previous: BlockedMemoryEntry[] | null,
+  now: Date = new Date()
+): { current: BlockedMemoryEntry[]; long: BlockedMemoryEntry[]; inferredPersisting: BlockedMemoryEntry[]; noMemory: boolean } {
+  const priorByName = new Map((previous ?? []).map((entry) => [entry.name, entry]));
+  const current: BlockedMemoryEntry[] = rows
+    .filter((row) => (row.blocked || 0) > 0)
+    .map((row) => {
+      const kind = row.block_kind === 'declared' ? 'declared' : 'inferred';
+      const prior = priorByName.get(row.name);
+      return { name: row.name, type: row.type, kind, message: row.error || '', firstSeen: prior?.firstSeen ?? now.toISOString() };
+    });
+  const hasMemory = previous !== null;
+  const long = hasMemory ? current.filter((entry) => now.getTime() - Date.parse(entry.firstSeen) > LONG_BLOCK_MS) : [];
+  const inferredPersisting = hasMemory
+    ? current.filter((entry) => entry.kind === 'inferred' && priorByName.has(entry.name))
+    : [];
+  return { current, long, inferredPersisting, noMemory: !hasMemory };
+}
+
+export function partitionReportRows<T extends { fetched: number; blocked?: number; errors: number }>(
+  rows: T[]
+): { blocked: T[]; failed: T[]; silent: T[] } {
+  return {
+    blocked: rows.filter((row) => (row.blocked || 0) > 0),
+    failed: rows.filter((row) => (row.errors || 0) > 0 && !(row.blocked || 0)),
+    silent: rows.filter((row) => row.fetched === 0 && !(row.blocked || 0) && !(row.errors || 0)),
+  };
+}
+
+/**
  * True only when Postgres itself names the violated constraint as jobs_apply_url_unique:
  * the driver-provided constraint field when present, otherwise the quoted constraint name
  * anchored in the Postgres message. The details payload (row data) is never inspected: a 23505
@@ -1552,6 +1683,17 @@ export function countDetailBodies(
 const UPDATE_RETRY_DELAY_MS = 500;
 
 /**
+ * Count a statement the write gate deferred.
+ *
+ * Deferred is not failed: the statement never ran, so nothing about the source's data is in question and it must not
+ * spend the source's write-error budget. It is not silent either - the run summary says how many rows waited, because
+ * a shard that quietly defers is a shard whose sources stop refreshing without anyone seeing it.
+ */
+function countDeferred(stats: SourceStats, rows: number): void {
+  stats.deferredForGate = (stats.deferredForGate || 0) + rows;
+}
+
+/**
  * The heartbeat is the one write that runs for almost every row on every run, so its retry is bounded twice:
  * per call (this ladder) and per run (HEARTBEAT_MAX_RETRIES_PER_RUN).
  *
@@ -1661,8 +1803,14 @@ export async function upsertLegacyTypedJobs(
     else typed.push(item);
   }
   if (!typed.length) return fallback;
-  const { data, error } = await supabase.from('jobs')
-    .upsert(typed, { onConflict: 'source,source_job_id' }).select('id, source_job_id');
+  const gated = await jobsWrite(
+    () => supabase.from('jobs').upsert(typed, { onConflict: 'source,source_job_id' }).select('id, source_job_id'),
+    { rows: typed.length }
+  );
+  // A deferred bulk upsert hands the batch back: the caller's identity path is gated too, so those rows are written
+  // when the gate frees or deferred there and counted. Writing them here, outside the gate, is the thing it prevents.
+  if (gated.status === 'deferred') return fallback;
+  const { data, error } = gated.value;
   if (error) return fallback;
   return { written: typed.length, rows: data ?? [], remainingIndexes };
 }
@@ -1763,9 +1911,18 @@ export async function touchUnchangedLastSeen(
   const touchedAt = fetchInstant ?? new Date().toISOString();
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
+    // Both halves, one inside the other: the run's write gate (#2954) decides whether a statement may run at all and
+    // counts the rows it deferred, and row 46's forward-only guard stays on the statement itself, so the heartbeat
+    // still never moves last_seen_at backward. Taking either side alone loses the other: the branch's bare doTouch()
+    // drops the gate, and main's unguarded update lets an old run stamp a row fresher than a newer one.
     const doTouch = () =>
       supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk).lt('last_seen_at', touchedAt);
-    let { error } = await doTouch();
+    const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
+    if (firstTouch.status === 'deferred') {
+      countDeferred(stats, chunk.length);
+      continue;
+    }
+    let { error } = firstTouch.value;
     // A slow statement and a row another writer held are both retried, inside the ladder and the run's budget:
     // a heartbeat that is slow is not a heartbeat that failed, and neither is one that lost a lock race.
     let attempts = 1;
@@ -1777,9 +1934,18 @@ export async function touchUnchangedLastSeen(
       }
       heartbeatRetryBudget.remaining--;
       await new Promise((r) => setTimeout(r, retryDelayFor(error, attempt, retryDelayMs)));
-      ({ error } = await doTouch());
+      const retriedTouch = await jobsWrite(doTouch, { rows: chunk.length });
+      if (retriedTouch.status === 'deferred') {
+        // Not a failure: the chunk never ran. Counted as deferred rows and skipped, not charged to the budget.
+        countDeferred(stats, chunk.length);
+        attempts = -1;
+        error = null;
+        break;
+      }
+      ({ error } = retriedTouch.value);
       attempts++;
     }
+    if (attempts === -1) continue;
     if (error) {
       // The rows are counted as un-heartbeaten, but the budget is judged on statements: one contended chunk is one
       // failure, not fifty. Charging the rows is what turned a lock race into a failed shard.
@@ -1829,7 +1995,13 @@ async function fillMissingScoringInputs(
       category: original.category ?? undefined,
     });
     if (!write.scoring_inputs) continue;
-    const { error } = await supabase.from('jobs').update({ scoring_inputs: write.scoring_inputs }).eq('id', c.id);
+    const filled = await jobsWrite(
+      () => supabase.from('jobs').update({ scoring_inputs: write.scoring_inputs }).eq('id', c.id),
+      { rows: 1 }
+    );
+    // A deferred fill is not lost: the value is derived from the stored body, and the next visit derives it again.
+    if (filled.status === 'deferred') continue;
+    const { error } = filled.value;
     if (error) console.error(`   scoring_inputs fill failed for ${c.id}: ${error.message}`);
   }
 }
@@ -1863,7 +2035,12 @@ export async function insertNewJobs(
               .from('jobs')
               .insert(toInsert)
               .select('id, source_job_id, scoring_inputs');
-          let { data: insertedRows, error: insErr } = await doInsert();
+          const firstInsert = await jobsWrite(doInsert, { rows: toInsert.length });
+          if (firstInsert.status === 'deferred') {
+            countDeferred(stats, toInsert.length);
+            return;
+          }
+          let { data: insertedRows, error: insErr } = firstInsert.value;
           // One retry before the row-by-row fallback, for the same reason the update path retries: a statement
           // timeout on a batch of N rows otherwise falls straight into the fallback, where every row that also
           // times out is counted, so one transient statement can spend N rows of a budget sized at 1 percent
@@ -1871,7 +2048,12 @@ export async function insertNewJobs(
           // out too, the fallback is doing exactly what it is for: isolating the rows that really are bad.
           if (insErr && isRetryableWriteError(insErr)) {
             await new Promise((r) => setTimeout(r, retryDelayFor(insErr, 0, retryDelayMs)));
-            ({ data: insertedRows, error: insErr } = await doInsert());
+            const retriedInsert = await jobsWrite(doInsert, { rows: toInsert.length });
+            if (retriedInsert.status === 'deferred') {
+              countDeferred(stats, toInsert.length);
+              return;
+            }
+            ({ data: insertedRows, error: insErr } = retriedInsert.value);
           }
 
           if (!insErr && insertedRows) {
@@ -1892,7 +2074,11 @@ export async function insertNewJobs(
                 .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
 
               if (descBatch.length > 0) {
-                await supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' });
+                const descWrite = await jobsWrite(
+                  () => supabase.from('job_descriptions').upsert(descBatch, { onConflict: 'job_id' }),
+                  { rows: descBatch.length }
+                );
+                if (descWrite.status === 'deferred') countDeferred(stats, descBatch.length);
                 // A row can be written with its body already in hand and still carry no value - the batch write only
                 // derives from the in-memory row, and an insert that reached this branch through the retry or the
                 // fallback may not have. Derive for those rows alone; a row with a value is skipped without work.
@@ -1909,23 +2095,38 @@ export async function insertNewJobs(
           } else {
             // Fallback: process row-by-row if a batch item conflicts
             for (const singleItem of toInsert) {
-              const { data: singleRow, error: singleErr } = await supabase
-                .from('jobs')
-                .insert([singleItem])
-                .select('id, source_job_id, scoring_inputs')
-                .maybeSingle();
+              const single = await jobsWrite(
+                () => supabase
+                  .from('jobs')
+                  .insert([singleItem])
+                  .select('id, source_job_id, scoring_inputs')
+                  .maybeSingle(),
+                { rows: 1 }
+              );
+              if (single.status === 'deferred') {
+                countDeferred(stats, 1);
+                continue;
+              }
+              const { data: singleRow, error: singleErr } = single.value;
 
               if (!singleErr && singleRow) {
                 stats.inserted++;
                 if (hasJobDescriptionsTable) {
                   const original = batchChunk.find((b) => b.source_job_id === singleRow.source_job_id);
-                  if (original?.description) {
-                    await supabase.from('job_descriptions').upsert({
-                      job_id: singleRow.id,
-                      description_text: original.description,
-                      updated_at: new Date().toISOString(),
-                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
-                    });
+                  // Held in a local: the narrowing has to survive into the gated closure, where a property read off
+                  // `original` is no longer narrowed to a string.
+                  const singleBody = original?.description;
+                  if (original && singleBody) {
+                    const singleDesc = await jobsWrite(
+                      () => supabase.from('job_descriptions').upsert({
+                        job_id: singleRow.id,
+                        description_text: singleBody,
+                        updated_at: new Date().toISOString(),
+                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id),
+                      }),
+                      { rows: 1 }
+                    );
+                    if (singleDesc.status === 'deferred') countDeferred(stats, 1);
                     await fillMissingScoringInputs(supabase, [
                       { id: singleRow.id as string, existing: (singleRow as any).scoring_inputs, original },
                     ]);
@@ -2019,12 +2220,22 @@ export async function updateExistingJobs(
             .lt('last_seen_at', seenAt)
             .select('id');
 
-        let { error: updErr, data: updData } = await doUpdate();
+        const firstUpdate = await jobsWrite(doUpdate, { rows: 1 });
+        if (firstUpdate.status === 'deferred') {
+          countDeferred(stats, 1);
+          return;
+        }
+        let { error: updErr, data: updData } = firstUpdate.value;
         if (updErr) {
           // The retry waits past the error it is retrying: a lock timeout means another writer held the row for
           // the role's whole 5s lock window, so 500ms later is inside the same hold.
           await new Promise((r) => setTimeout(r, retryDelayFor(updErr, 0, retryDelayMs)));
-          ({ error: updErr, data: updData } = await doUpdate());
+          const retriedUpdate = await jobsWrite(doUpdate, { rows: 1 });
+          if (retriedUpdate.status === 'deferred') {
+            countDeferred(stats, 1);
+            return;
+          }
+          ({ error: updErr, data: updData } = retriedUpdate.value);
         }
 
         // The guard filtered the write: another run refreshed this row after this one fetched it, so its content is
@@ -2082,16 +2293,27 @@ export async function updateExistingJobs(
       // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
       const byJobId = new Map<string, (typeof descRows)[number]>();
       for (const row of descRows) byJobId.set(row.job_id, row);
-      const { error: descErr } = (await supabase
-        .from('job_descriptions')
-        .upsert(Array.from(byJobId.values()), { onConflict: 'job_id' })) ?? { error: null };
+      const descWrite = await jobsWrite(
+        () => supabase.from('job_descriptions').upsert(Array.from(byJobId.values()), { onConflict: 'job_id' }),
+        { rows: byJobId.size }
+      );
+      if (descWrite.status === 'deferred') {
+        countDeferred(stats, byJobId.size);
+        continue;
+      }
+      const { error: descErr } = descWrite.value ?? { error: null };
       if (descErr) console.warn(`   ⚠️ job_descriptions batch upsert failed (non-fatal): ${descErr.message || descErr}`);
     }
     // Rare by construction - the body at least doubled - so this stays a per-row write rather than a new batch shape.
     // A row whose new body states nothing keeps the value it has: overwriting it would trade a stale value for a
     // wrong one.
     for (const row of rescoreRows) {
-      const { error: rescoreErr } = await supabase.from('jobs').update({ scoring_inputs: row.scoring_inputs }).eq('id', row.id);
+      const rescored = await jobsWrite(
+        () => supabase.from('jobs').update({ scoring_inputs: row.scoring_inputs }).eq('id', row.id),
+        { rows: 1 }
+      );
+      if (rescored.status === 'deferred') continue;
+      const { error: rescoreErr } = rescored.value;
       if (rescoreErr) {
         console.warn(`   ⚠️ scoring_inputs re-derive failed for ${row.id} (non-fatal): ${rescoreErr.message || rescoreErr}`);
       }
@@ -2140,6 +2362,14 @@ export interface ShardProgress {
   complete: boolean;
   /** How the next visit chooses its order: the fixed config order, or never-attempted-first then longest-wait-first. */
   order?: 'config' | 'visit_age';
+  /**
+   * Boards this visit found blocked, with how the block was recognised and when it was first seen.
+   *
+   * This is the memory the next visit for this shard compares against: a block is "long" when the board was blocked at
+   * the previous visit too and first_seen is more than a day old. It rides in the run row rather than a new column, so
+   * nothing about the schema changes.
+   */
+  blocked?: BlockedMemoryEntry[];
   /** Never-visited sources this visit promoted to the front, and the ones it deferred to a later rotation. */
   unvisited_promoted?: number;
   unvisited_deferred?: number;
@@ -2295,6 +2525,80 @@ export async function heartbeatIngestRun(
 }
 
 /**
+/**
+ * The coverage a run writes, with the boards it lost at the top of it (20 Dec).
+ *
+ * The blocked boards used to ride only inside `shard_progress`, and `board_health` only when the self-heal AND
+ * board-record paths were both on. A run that lost 27 boards and a run that lost none therefore wrote the same
+ * coverage, and the difference had to be reconstructed from a shard list. This writes them whenever there are any,
+ * from the shard's own memory when it has one and from the run's source rows when it does not - no flag, no path,
+ * nothing to be off.
+ */
+export function runCoverageRecord(input: {
+  coverage: Record<string, any>;
+  shardProgress?: ShardProgress | null;
+  sources: readonly SourceStats[];
+}): Record<string, any> {
+  const fromShard = input.shardProgress?.blocked ?? [];
+  const blockedEntries = fromShard.length > 0
+    ? fromShard
+    : classifyBlocked(input.sources.map(reportSourceRow), null).current;
+  return {
+    ...input.coverage,
+    ...(input.shardProgress ? { shard_progress: input.shardProgress } : {}),
+    ...(blockedEntries.length > 0 ? { blocked: blockedEntries } : {}),
+  };
+}
+
+/**
+ * The run's own account of why its status is what it is (20 Dec).
+ *
+ * `status` alone could not answer that. It says `warning` when ANY of four conditions held - failed sources, source
+ * warnings, a schema-detection error, a degraded feature - and none of the four were stored on the row, so eleven of
+ * twelve runs on 20 Dec read `warning` and the word could not tell a clean run from one that had lost 27 boards. This
+ * is the two counts and the reasons, carried in the row's JSONB so no column and no migration is needed.
+ */
+export interface RunRecordSummary {
+  /** Sources that recorded a failure this run (`summary.totalFailed`). */
+  failed: number;
+  /** Source-level warnings (`summary.totalWarnings`). */
+  warnings: number;
+  /** Boards turned away by a bot challenge or a declared block, counted from the rows rather than guessed. */
+  blocked: number;
+  /** Which conditions made the status `warning`; empty on a clean run. */
+  warning_reasons: string[];
+  schema_detection_error: string | null;
+  degraded_features: Record<string, string>;
+  write_error_budget_exceeded: boolean;
+}
+
+export function runRecordSummary(
+  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded'>,
+  degraded: { schemaDetectionError?: string | null; degradedFeatures?: Map<string, string> | null } = {}
+): RunRecordSummary {
+  const failed = Number(summary.totalFailed) || 0;
+  const warnings = Number(summary.totalWarnings) || 0;
+  const blocked = summary.sources.reduce((acc, row) => acc + (row.blocked || 0), 0);
+  const schemaError = degraded.schemaDetectionError ?? null;
+  const features: Record<string, string> = {};
+  for (const [feature, reason] of degraded.degradedFeatures ?? []) features[feature] = reason;
+  const warningReasons: string[] = [];
+  if (failed > 0) warningReasons.push(`${failed} source(s) failed`);
+  if (warnings > 0) warningReasons.push(`${warnings} source warning(s)`);
+  if (schemaError) warningReasons.push(`schema detection failed: ${schemaError}`);
+  for (const feature of Object.keys(features)) warningReasons.push(`${feature}: ${features[feature]}`);
+  return {
+    failed,
+    warnings,
+    blocked,
+    warning_reasons: warningReasons,
+    schema_detection_error: schemaError,
+    degraded_features: features,
+    write_error_budget_exceeded: Boolean(summary.writeErrorBudgetExceeded),
+  };
+}
+
+/**
  * Write this run's row into ingest_runs.
  *
  * Called on the normal path, and from the process-level catch through the failure recorder that main()
@@ -2324,7 +2628,7 @@ export async function recordIngestRun(
         cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
       ),
     });
-    const coverageWithProgress = opts.shardProgress ? { ...coverageData, shard_progress: opts.shardProgress } : coverageData;
+    const coverageWithProgress = runCoverageRecord({ coverage: coverageData, shardProgress: opts.shardProgress, sources: summary.sources });
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -2345,6 +2649,9 @@ export async function recordIngestRun(
         // Coverage of the AI pass, beside the source coverage it qualifies: rows the model covered and rows
         // that stayed on rules. Present only when the pass was built.
         ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
+        // Why this row's status is what it is. `status` alone cannot distinguish a clean warning from one that lost
+        // boards; this is the two counts and the reasons, in the same JSONB so no column is needed.
+        summary: runRecordSummary(summary, { schemaDetectionError, degradedFeatures }),
       },
       status: opts.forcedStatus
         ? 'failed'
@@ -2448,7 +2755,7 @@ export function changedColumnReport(
  * The workflow uploads reports/ingest-report.* as an artifact; until this existed the upload step found no files on
  * two consecutive fires and every coverage claim had to be read out of a job log that expires in 90 days.
  */
-export function writeIngestReport(summary: IngestionRunSummary, shardProgress: ShardProgress, dir = process.cwd()): string | null {
+export function writeIngestReport(summary: IngestionRunSummary, shardProgress: ShardProgress, dir = process.cwd(), previousBlocked: BlockedMemoryEntry[] | null = null): string | null {
   try {
     const reportsDir = path.join(dir, 'reports');
     fs.mkdirSync(reportsDir, { recursive: true });
@@ -2472,19 +2779,13 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         errors: summary.totalFailed,
       },
       coverage: shardProgress,
-      sources: summary.sources.map((row) => ({
-        source_id: row.sourceId,
-        name: row.sourceName,
-        type: row.type,
-        fetched: row.fetched,
-        written: row.inserted + row.updated,
-        unchanged: row.unchanged || 0,
-        skipped: row.skipped,
-        warnings: row.warnings || 0,
-        errors: row.failed,
-        ...changedColumnReport(row.changedColumns),
-      })),
+      sources: summary.sources.map(reportSourceRow),
     };
+    // Three ways a board can produce nothing, kept apart on purpose. A block is the outside world refusing us; a
+    // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
+    // a block as a failure is how thirteen working Rippling boards would have looked dead for a day.
+    const { blocked: blockedRows, failed: failedRows, silent: zeroRows } = partitionReportRows(report.sources);
+    const blockedNow = classifyBlocked(report.sources, previousBlocked);
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
     const md = [
@@ -2496,9 +2797,36 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- next visit starts at source index: ${shardProgress.next_index}`,
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
-      '| source | type | fetched | written | unchanged | skipped | warnings | errors |',
-      '| --- | --- | --- | --- | --- | --- | --- | --- |',
-      ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} |`),
+      `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
+      `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
+      '',
+      '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
+      '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+      ...report.sources.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} | ${row.unchanged} | ${row.skipped} | ${row.warnings} | ${row.errors} | ${row.blocked} |`),
+      ...(blockedRows.length
+        ? ['', '## Blocked (bot challenge - kept in rotation, not a failure)', '',
+           blockedNow.noMemory
+             ? 'No previous visit to this shard to compare against: nothing is claimed here about how long these have been blocked.'
+             : '`declared` is the site saying so (`cf-mitigated: challenge`); `inferred` is a 403/503 behind a cloudflare server header, which is a guess.',
+           '', '| source | type | kind | message |', '| --- | --- | --- | --- |',
+           ...blockedNow.current.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.kind} | ${(entry.message || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(blockedNow.long.length
+        ? ['', '## Blocked long (more than a day, seen at the previous visit too)', '', '| source | type | kind | first seen |', '| --- | --- | --- | --- |',
+           ...blockedNow.long.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.kind} | ${entry.firstSeen} |`)]
+        : []),
+      ...(blockedNow.inferredPersisting.length
+        ? ['', '## Blocked, inferred and persisting (the guess may be wrong - worth a look)', '', '| source | type | first seen |', '| --- | --- | --- |',
+           ...blockedNow.inferredPersisting.map((entry) => `| ${entry.name} | ${entry.type} | ${entry.firstSeen} |`)]
+        : []),
+      ...(failedRows.length
+        ? ['', '## Failed (an error, not a block)', '', '| source | type | message |', '| --- | --- | --- |',
+           ...failedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(zeroRows.length
+        ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
+           ...zeroRows.map((row) => `| ${row.name} | ${row.type} | ${row.fetched} | ${row.written} |`)]
+        : []),
       '',
     ];
     fs.writeFileSync(path.join(reportsDir, 'ingest-report.md'), md.join('\n'));
@@ -2647,7 +2975,13 @@ async function main() {
 
   // Shard partitioning: balanced modulo partition across total shards
   if (TOTAL_SHARDS && TOTAL_SHARDS > 1 && SHARD_INDEX !== null && SHARD_INDEX >= 0 && SHARD_INDEX < TOTAL_SHARDS) {
-    sources = sources.filter((_, idx) => idx % TOTAL_SHARDS === SHARD_INDEX);
+    // The slice is chosen by the source's own id, not by its position in this list: the list above has just been
+    // re-ordered by a rotation phase taken from the run number, and a config edit shifts every index after it, so a
+    // positional cut re-dealt the catalogue between fires. Measured on 20 Dec: twelve full shard runs wrote 14,716
+    // source keys for only 10,931 distinct sources, so about 3,800 writes in one cycle were a source another shard had
+    // already written while other sources went unvisited. partitionSources is where that rule lives, and it is tested
+    // as the partition rather than as a string in this file.
+    sources = partitionSources(sources, SHARD_INDEX, TOTAL_SHARDS);
   }
 
   if (OFFSET > 0 || (MAX_SOURCES_LIMIT && MAX_SOURCES_LIMIT > 0)) {
@@ -3282,10 +3616,14 @@ async function main() {
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
                   if (descFill.length > 0) {
-                    const { error: fillErr } = await supabase
-                      .from('job_descriptions')
-                      .upsert(descFill, { onConflict: 'job_id', ignoreDuplicates: true });
-                    if (fillErr) console.warn(`   [Description Fill] ${source.name}: ${fillErr.message}`);
+                    const fillWrite = await jobsWrite(
+                      () => supabase
+                        .from('job_descriptions')
+                        .upsert(descFill, { onConflict: 'job_id', ignoreDuplicates: true }),
+                      { rows: descFill.length }
+                    );
+                    if (fillWrite.status === 'deferred') countDeferred(stats, descFill.length);
+                    else if (fillWrite.value?.error) console.warn(`   [Description Fill] ${source.name}: ${fillWrite.value.error.message}`);
                   }
                 }
 
@@ -3358,7 +3696,10 @@ async function main() {
         }
       }
     } catch (err: any) {
-      recordSourceFailure(stats, err);
+      // A challenge is a block, not a failure: the board stays in rotation and is reported as blocked.
+      if (recordSourceOutcome(stats, err) === 'blocked') {
+        console.warn(`   [Source Blocked] ${source.name} (${source.type}): the site answered a bot challenge, not a failure. The board stays in rotation and is not counted against. ${err.message}`);
+      }
       // Row 78: a failed run is evidence too (page_error), and shields jobs from expiry.
       if (supabase && !isDryRun) {
         await recordSourceEvidence(supabase, {
@@ -3371,7 +3712,8 @@ async function main() {
 
 
       // Track consecutive board failures
-      if (isAtsSource(source.type) && supabase && !isDryRun) {
+      // A blocked board is not a failing board: it must not creep toward the disable-after-three-failures rule.
+      if (shouldCountBoardFailure(stats) && isAtsSource(source.type) && supabase && !isDryRun) {
         try {
           const { data: boardRow } = await supabase
             .from('company_boards')
@@ -3437,7 +3779,9 @@ async function main() {
       );
     }
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);
+    summary.totalBlocked = (summary.totalBlocked || 0) + (stats.blocked || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
+    summary.totalDeferredForGate = (summary.totalDeferredForGate || 0) + (stats.deferredForGate || 0);
   }
 
   // Run sources with concurrency worker pool
@@ -3514,6 +3858,29 @@ async function main() {
   // With the visit order on, the next visit does not resume at an index: it takes the never-attempted sources first and
   // then the longest wait, so recording a position here would describe a resume that will not happen.
   const nextIndex = orderedByVisitAge ? 0 : sourcesLeft > 0 ? resumeAt + resumeIndexForSlice(workIds, attemptedIds) : 0;
+  // The previous visit to this shard is the only memory a block has. Read it from the run rows rather than a new
+  // column: null means there is nothing to compare against, which is different from "nothing was blocked".
+  let previousBlocked: BlockedMemoryEntry[] | null = null;
+  if (supabase && SHARD_INDEX !== null) {
+    try {
+      const { data: priorRuns } = await supabase
+        .from('ingest_runs')
+        .select('started_at, per_source_counts')
+        .order('started_at', { ascending: false })
+        .limit(30);
+      const prior = (priorRuns || []).find((row: any) => {
+        const cov = row?.per_source_counts?.coverage;
+        return cov && cov.shard_id === SHARD_INDEX && Date.parse(row.started_at) < startTime;
+      });
+      if (prior) {
+        const list = (prior as any)?.per_source_counts?.coverage?.blocked;
+        previousBlocked = Array.isArray(list) ? (list as BlockedMemoryEntry[]) : [];
+      }
+    } catch {
+      previousBlocked = null;
+    }
+  }
+
   const shardProgress: ShardProgress = {
     shard_id: SHARD_INDEX,
     slice_size: sliceIds.length,
@@ -3529,6 +3896,9 @@ async function main() {
     jobs_written: summary.totalInserted + summary.totalUpdated,
     stopped_by: sourcesLeft > 0 ? stoppedBy : null,
     complete: sourcesLeft === 0,
+    // What the next visit for this shard will compare against: the boards blocked now, with their kind and the instant
+    // the block was first seen, carried forward from the previous visit when the block persists.
+    blocked: classifyBlocked(summary.sources.map(reportSourceRow), previousBlocked).current,
   };
 
   await recordIngestRun(supabase, summary, {
@@ -3593,6 +3963,14 @@ async function main() {
   // The rules-only share is part of the summary whether the pass ran or not: a shortfall in coverage must
   // never read as full coverage.
   if (aiEnrichmentRunner) summary.aiEnrichment = aiEnrichmentRunner.summary();
+  // The gate's own counters, read once here: they are process-wide, so they also cover the writes whose helper had no
+  // source stats to charge (the late-body scoring fill).
+  summary.writeGate = {
+    statements: jobsWriteGate.statements,
+    deferredStatements: jobsWriteGate.deferredStatements,
+    deferredRows: jobsWriteGate.deferredRows,
+    maxInFlight: jobsWriteGate.maxInFlight,
+  };
 
   // Print Summary Table
   console.log(`\n======================================================`);
@@ -3618,6 +3996,12 @@ async function main() {
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
+  // The gate is reported even when it deferred nothing: a run that serialised its writes and a run that did not used
+  // to print the same summary, which is how the contention stayed invisible.
+  console.log(`Write Gate:       ${summary.writeGate?.statements ?? 0} statement(s) ran one at a time (max in flight ${summary.writeGate?.maxInFlight ?? 0})`);
+  if ((summary.writeGate?.deferredStatements ?? 0) > 0) {
+    console.warn(`   \u23f3 [Write Gate] ${summary.writeGate!.deferredStatements} write statement(s) carrying ${summary.writeGate!.deferredRows} row(s) were deferred: the writer ahead held the gate past the wait bound. Those rows are left for the next visit and are not counted as errors.`);
+  }
   if (!isSkipCleanup && supabase) {
     console.log(`Expired Marked:   ${summary.cleanup.markedExpired}`);
     console.log(`Purged Deleted:   ${summary.cleanup.permanentlyDeleted}`);
@@ -3633,7 +4017,7 @@ async function main() {
   console.log(`======================================================\n`);
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
-  writeIngestReport(summary, shardProgress);
+  writeIngestReport(summary, shardProgress, process.cwd(), previousBlocked);
 
   // The same rule on the main path: cleanup runs here too, and a stage that failed means the run did not do its job.
   const cleanupFailures = (summary.cleanup as any)?.failures ?? [];

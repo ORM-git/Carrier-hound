@@ -1,4 +1,5 @@
 import { detectJobType, slugify } from './utils/sanitizer';
+import { isBotChallenge, blockKindOf } from './utils/polite-fetch';
 import { extractSkillsFromJob } from '../src/lib/matcher/scoring';
 import { resolveCurrency } from '../src/lib/jobs/currencyClaim';
 import { NormalizedJob } from './types';
@@ -11,6 +12,13 @@ import {
   parseTimeoutMs,
   fetchWithTimeout,
   recordSourceFailure,
+  recordSourceBlocked,
+  isBlockedError,
+  recordSourceOutcome,
+  shouldCountBoardFailure,
+  partitionReportRows,
+  classifyBlocked,
+  reportSourceRow,
   recordInsertFailure,
   isFullRunForExpiry,
   shouldFailShard,
@@ -369,6 +377,141 @@ async function runRegressionTests() {
     adapterErrStats.warnings === 1 && adapterErrStats.failed === 0 && adapterErrStats.error === 'ATS 503',
     'Adapter error records 1 warning and 0 failed jobs'
   );
+
+  // The decision itself: a challenge must come out 'blocked', an ordinary error 'failed'. Recording a block as a
+  // failure reds this, which is the exact regression the change exists to prevent.
+  const outcomeBlocked = freshStats();
+  const outcomeFailed = freshStats();
+  const blockErr: any = new Error('HTTP error 403 (Forbidden)');
+  blockErr.challenge = true;
+  assert(recordSourceOutcome(outcomeBlocked, blockErr) === 'blocked', 'the outcome for a challenge is blocked, not failed');
+  assert(outcomeBlocked.blocked === 1 && outcomeBlocked.warnings === undefined && outcomeBlocked.failed === 0,
+    'a blocked board records no warning and no failed job');
+  assert(recordSourceOutcome(outcomeFailed, new Error('ATS 503')) === 'failed', 'the outcome for an ordinary error is failed');
+  assert(outcomeFailed.warnings === 1 && outcomeFailed.blocked === undefined, 'a failed board records a warning and is not blocked');
+
+  // The disable-after-three rule must not count a block.
+  assert(shouldCountBoardFailure({ blocked: 1 }) === false, 'a blocked board does not count toward the disable rule');
+  assert(shouldCountBoardFailure({ blocked: undefined }) === true, 'a failed board still counts toward the disable rule');
+  assert(shouldCountBoardFailure(outcomeFailed) === true, 'a source that failed counts; the guard is not blanket-off');
+
+  // The report partition: a blocked row must appear under Blocked and NOT under Failed, with its message.
+  const rows = [
+    { name: 'blocked-board', type: 'rippling', fetched: 0, written: 0, errors: 0, blocked: 1, error: 'HTTP error 403 (Forbidden)' },
+    { name: 'failed-board', type: 'greenhouse', fetched: 0, written: 0, errors: 1, blocked: 0, error: 'boom' },
+    { name: 'silent-board', type: 'lever', fetched: 0, written: 0, errors: 0, blocked: 0, error: null },
+    { name: 'busy-board', type: 'ashby', fetched: 12, written: 3, errors: 0, blocked: 0, error: null },
+  ] as any[];
+  const parts = partitionReportRows(rows);
+  assert(parts.blocked.length === 1 && parts.blocked[0].name === 'blocked-board', 'the blocked board appears under Blocked');
+  assert(!parts.failed.some((r: any) => r.name === 'blocked-board'), 'the blocked board does NOT also appear under Failed');
+  assert(parts.failed.length === 1 && parts.failed[0].name === 'failed-board', 'the failing board appears under Failed');
+  assert(parts.silent.length === 1 && parts.silent[0].name === 'silent-board', 'the silent board appears under Attempted-and-returned-nothing');
+  assert(parts.silent[0].type === 'lever', 'the silent row carries its type');
+  assert(parts.blocked[0].error === 'HTTP error 403 (Forbidden)', 'the blocked row carries the message the report prints');
+
+  // The guard itself: a row that is blocked AND carries errors must land only under Blocked. Without this cell the
+  // guard could be deleted and every other cell still passed, because a plain blocked row has errors 0.
+  const mixed = partitionReportRows([
+    { name: 'both', type: 'rippling', fetched: 0, written: 0, errors: 3, blocked: 1, error: 'HTTP error 403 (Forbidden)' },
+    { name: 'plain-failure', type: 'greenhouse', fetched: 0, written: 0, errors: 1, blocked: 0, error: 'boom' },
+  ] as any[]);
+  assert(mixed.blocked.length === 1 && mixed.failed.length === 1, `one blocked and one failed row partition to 1 and 1, not 1 and 2 (got ${mixed.blocked.length} and ${mixed.failed.length})`);
+  assert(mixed.failed.every((r: any) => r.name !== 'both'), 'a row that is both blocked and erroring is not counted as a failure');
+
+  // A message that is recorded and not surfaced is how a failure report loses its reason: the row itself must carry it.
+  const failedRow = reportSourceRow({ ...freshStats(), failed: 0, error: 'coverage probe timed out' } as any);
+  assert(failedRow.error === 'coverage probe timed out', 'a source failure carries its message into the report row');
+  const blockedRow = reportSourceRow({ ...freshStats(), blocked: 1, error: 'HTTP error 403 (Forbidden)' } as any);
+  assert(blockedRow.error === 'HTTP error 403 (Forbidden)' && blockedRow.blocked === 1, 'a blocked row carries its message and its state');
+  assert(blockedRow.errors === 0, 'a blocked row is not an error row');
+  const cleanRow = reportSourceRow({ ...freshStats() } as any);
+  assert(cleanRow.error === null, 'a source with nothing to say reports null, not an empty string');
+
+  // ---- block kind and the cross-visit memory (blocked_since, B: no schema change) ----
+  // Every row below is built the way a run builds one: recordSourceBlocked on real stats, then reportSourceRow. No
+  // hand-assembled row that no code path produces.
+  const hdrK = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });
+  assert(blockKindOf({ status: 403, headers: hdrK({ 'cf-mitigated': 'challenge' }) }) === 'declared', 'a declared challenge is declared');
+  assert(blockKindOf({ status: 403, headers: hdrK({ server: 'cloudflare' }) }) === 'inferred', 'a bare cloudflare 403 is inferred');
+  assert(blockKindOf({ status: 404, headers: hdrK({ server: 'cloudflare' }) }) === null, 'a 404 is not a block of either kind');
+  assert(blockKindOf({ status: 403, headers: hdrK({ server: 'nginx' }) }) === null, 'another server 403 is not a block');
+
+  const declaredStats = freshStats();
+  const declaredErr: any = new Error('HTTP error 403 (Forbidden)');
+  declaredErr.challenge = true;
+  declaredErr.blockKind = 'declared';
+  recordSourceOutcome(declaredStats, declaredErr);
+  assert(declaredStats.blockKind === 'declared', 'the block kind is carried from the error onto the stats');
+  const inferredStats = freshStats();
+  const inferredErr: any = new Error('HTTP error 403 (Forbidden)');
+  inferredErr.challenge = true;
+  recordSourceOutcome(inferredStats, inferredErr);
+  assert(inferredStats.blockKind === 'inferred', 'a challenge with no declared kind is inferred, never left blank');
+
+  const declaredRow: any = { ...reportSourceRow(declaredStats), name: 'Iconic' };
+  const inferredRow: any = { ...reportSourceRow(inferredStats), name: 'Vouch' };
+
+  // No previous visit: the block is listed, and nothing is claimed about how long it has been going.
+  const firstVisit = classifyBlocked([declaredRow], null, new Date('2026-12-20T10:00:00Z'));
+  assert(firstVisit.noMemory === true, 'a first visit says it had nothing to compare against');
+  assert(firstVisit.current.length === 1 && firstVisit.long.length === 0 && firstVisit.inferredPersisting.length === 0,
+    'a first visit lists the block and claims neither long nor persisting');
+
+  // Declared, seen two days ago and blocked again: long, but not the inferred-and-persisting case.
+  const twoDaysAgo = '2026-12-18T10:00:00Z';
+  const declaredLong = classifyBlocked([declaredRow], [{ name: 'Iconic', type: 'rippling', kind: 'declared', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(declaredLong.noMemory === false, 'a previous visit is memory, not silence');
+  assert(declaredLong.long.length === 1 && declaredLong.long[0].name === 'Iconic', 'a declared block seen two days ago is long-blocked');
+  assert(declaredLong.inferredPersisting.length === 0, 'a declared block is not the inferred-and-persisting case');
+  assert(declaredLong.long[0].firstSeen === twoDaysAgo, 'first seen is carried forward, not reset to now');
+
+  // Inferred, persisting: both sections, because a guess that survives a visit is the one worth a look.
+  const inferredLong = classifyBlocked([inferredRow], [{ name: 'Vouch', type: 'rippling', kind: 'inferred', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(inferredLong.long.length === 1, 'an inferred block that persists is also long-blocked');
+  assert(inferredLong.inferredPersisting.length === 1 && inferredLong.inferredPersisting[0].name === 'Vouch',
+    'an inferred block that persists is named separately as the case where the guess may be wrong');
+
+  // Blocked for the first time this visit, with memory present: listed, not long, not persisting.
+  const freshBlock = classifyBlocked([declaredRow], [], new Date('2026-12-20T10:00:00Z'));
+  assert(freshBlock.noMemory === false && freshBlock.current.length === 1 && freshBlock.long.length === 0 && freshBlock.inferredPersisting.length === 0,
+    'a newly blocked board is listed and claimed as neither long nor persisting');
+
+  // Inferred for the first time this visit, with memory present: the state inferredPersisting exists for, and the one
+  // the cell above cannot reach because it builds a declared block. The board was not in the previous visit, so there
+  // is nothing to persist: listing it here would call a first sighting a guess that survived several of them.
+  const freshInferred = classifyBlocked([inferredRow], [], new Date('2026-12-20T10:00:00Z'));
+  assert(freshInferred.noMemory === false && freshInferred.current.length === 1 && freshInferred.long.length === 0,
+    'an inferred block seen for the first time is listed, and is not long-blocked on its first sighting');
+  assert(freshInferred.inferredPersisting.length === 0,
+    'an inferred block the previous visit never saw is new, not inferred-and-persisting');
+
+  // Recovered: nothing blocked this visit, so nothing is reported even though the previous visit had one.
+  const recovered = classifyBlocked([], [{ name: 'Iconic', type: 'rippling', kind: 'declared', message: 'x', firstSeen: twoDaysAgo }], new Date('2026-12-20T10:00:00Z'));
+  assert(recovered.current.length === 0 && recovered.long.length === 0 && recovered.inferredPersisting.length === 0,
+    'a board that recovered drops out of every blocked section');
+
+  // isBotChallenge is what polite-fetch uses to tag the error: reverting that file must red these.
+  const hdr = (h: Record<string, string>) => ({ get: (k: string) => h[k.toLowerCase()] ?? null });
+  assert(isBotChallenge({ status: 403, headers: hdr({ 'cf-mitigated': 'challenge' }) }) === true, 'cf-mitigated: challenge on a 403 is a challenge');
+  assert(isBotChallenge({ status: 403, headers: hdr({ server: 'cloudflare' }) }) === true, 'a cloudflare 403 with no cf-mitigated is a challenge');
+  assert(isBotChallenge({ status: 403, headers: hdr({ server: 'nginx' }) }) === false, 'a plain 403 from another server is not a challenge');
+  assert(isBotChallenge({ status: 404, headers: hdr({ server: 'cloudflare' }) }) === false, 'a 404 through cloudflare is not a challenge');
+  assert(isBotChallenge({ status: 503, headers: hdr({ 'cf-mitigated': 'challenge' }) }) === true, 'a challenged 503 is a challenge');
+
+  // A bot challenge is a BLOCK, not a failure: the board stays in rotation and nothing is counted against it.
+  const blockedStats = freshStats();
+  const challengeErr: any = new Error('HTTP error 403 (Forbidden) for https://ats.rippling.com/api/v2/board/x/jobs');
+  challengeErr.httpStatus = 403;
+  challengeErr.challenge = true;
+  assert(isBlockedError(challengeErr), 'a challenge-tagged error is recognised as a block');
+  assert(!isBlockedError(new Error('ATS 503')), 'an ordinary error is not a block');
+  recordSourceBlocked(blockedStats, challengeErr);
+  assert(
+    blockedStats.blocked === 1 && blockedStats.warnings === undefined && blockedStats.failed === 0,
+    'a block records 1 blocked, no warning and no failed job - so it cannot creep toward the disable-after-3 rule'
+  );
+  assert(/403/.test(blockedStats.error || ''), 'a block keeps its message, because a message nothing reads is how 13 boards looked dead');
 
   // Real write path: updateExistingJobs against a fake Supabase client with permanent and transient update failures
   const attempts: Record<string, number> = {};

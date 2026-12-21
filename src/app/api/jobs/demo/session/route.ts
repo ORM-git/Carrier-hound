@@ -16,6 +16,7 @@ import {
 } from "@/lib/demo/demoWindow";
 import { demoFunnelEnabled, demoSigningSecret } from "@/lib/demo/demoFlag";
 import { createLogger } from "@/lib/observability/logger";
+import { withResponseDeadline } from "@/lib/api/responseDeadline";
 
 // Edge routes are never prerendered, so no `dynamic` export (it is rejected by the static-export CI build).
 export const runtime = "edge";
@@ -38,6 +39,49 @@ const log = createLogger({ context: { route: "/api/jobs/demo/session" } });
  * should ever meet the mint guard.
  */
 const DEMO_SESSION_RATE_LIMIT = { maxRequests: 60, windowSeconds: 3600 };
+
+/**
+ * How long the mint may wait on the rate-limit store, and how long the whole mint may take.
+ *
+ * Measured live on 20 Dec 2026: a guest load's `/api/jobs/demo/session` call hung for 25,555ms, the page showed "The
+ * demo could not load just now" with nothing on it, and pressing Try again answered in 747ms. Thirteen mints measured
+ * afterwards ran 0.80-1.41s. The call that hung is the shared rate-limit RPC, and nothing in front of it had a
+ * timeout - not this route, not the demo page, and supabase-js sets none of its own - so a stuck connection could run
+ * past every budget the app does set (the 15s statement timeout, the 20s radar fetch) and hold the funnel's first
+ * screen open until the platform killed it.
+ *
+ * 2000ms is the store's budget: the healthy mint is 0.85s, so a store that has not answered in two seconds is stuck
+ * rather than slow, and the mint carries on with the in-memory limiter `checkSharedRateLimit` already falls back to
+ * when the store fails fast. 3000ms is the whole request: above the store's budget and the healthy path, and short
+ * enough that the guest sees the page's own retry state ("The demo could not load just now. Try again in a moment.")
+ * rather than a spinner. Both decisions fail toward the demo, because the demo is the funnel's first screen and a
+ * rate-limit store outage is not a reason to withhold it - the guard this route carries is a cost guard, and the
+ * in-memory limiter still applies it.
+ */
+const DEMO_RATE_LIMIT_BUDGET_MS = 2000;
+const DEMO_MINT_DEADLINE_MS = 3000;
+
+/**
+ * The mint's stage timings, for the route's `Server-Timing`.
+ *
+ * Added because the 25.5s hang on 20 Dec 2026 could not be attributed from outside: the route answered nothing for the
+ * whole call, so there was no header to read and no way to tell the rate-limit store from the auth lookup from the
+ * mint. One mark per stage, written whether the stage succeeds or throws, so the next occurrence names its own cause
+ * instead of costing another evening of measurements.
+ *
+ * Names are short on purpose: `rl` the shared rate limit (store plus the in-memory fallback when it times out), `auth`
+ * the reader's lookup, `mint` the token, `total` the whole request. The page reads none of it; it is for a live check.
+ */
+type MintTimings = { marks: string[] };
+
+async function timed<T>(timings: MintTimings, name: string, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    timings.marks.push(`${name};dur=${Date.now() - started}`);
+  }
+}
 
 /** Off is a 404, not a 403: while the funnel is dark the route does not exist, which is what the client falls back on. */
 const NOT_FOUND = { error: "not_found" };
@@ -284,7 +328,7 @@ async function pickTen(
  * 400 {error:"bad_category"} for input this route will not query with, 404 {error:"no_demo_jobs"} when the category
  * has nothing active behind it, 503 {error:"not_configured"} when the signing secret is missing.
  */
-export async function POST(request: Request) {
+async function mintSession(request: Request, timings: MintTimings): Promise<Response> {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -318,18 +362,38 @@ export async function POST(request: Request) {
   }
 
   const clientIp = getClientIpFromRequest(request);
-  const limit = await checkSharedRateLimit(
-    `demo-session:ip:${clientIp}`,
-    DEMO_SESSION_RATE_LIMIT.maxRequests,
-    DEMO_SESSION_RATE_LIMIT.windowSeconds,
-    () =>
-      checkRateLimit(
-        clientIp,
-        searchRateLimitStore,
-        DEMO_SESSION_RATE_LIMIT.maxRequests,
-        DEMO_SESSION_RATE_LIMIT.windowSeconds * 1000
-      )
-  );
+  const localLimit = () =>
+    checkRateLimit(
+      clientIp,
+      searchRateLimitStore,
+      DEMO_SESSION_RATE_LIMIT.maxRequests,
+      DEMO_SESSION_RATE_LIMIT.windowSeconds * 1000
+    );
+  // A store that never answers is the one failure the route's own fallback cannot reach: `checkSharedRateLimit` waits
+  // on the RPC, so its in-memory branch only runs once that RPC settles. The budget makes it settle, and the expiry
+  // answer is the fallback's answer - the same limiter, applied locally - rather than an unconditional allow.
+  const limit = await timed(timings, "rl", async () => {
+    const sharedLimit = await withResponseDeadline<
+      Awaited<ReturnType<typeof checkSharedRateLimit>> | null
+    >(
+      () =>
+        checkSharedRateLimit(
+          `demo-session:ip:${clientIp}`,
+          DEMO_SESSION_RATE_LIMIT.maxRequests,
+          DEMO_SESSION_RATE_LIMIT.windowSeconds,
+          localLimit
+        ),
+      DEMO_RATE_LIMIT_BUDGET_MS,
+      (elapsedMs) => {
+        log.warn("demo session: rate-limit store did not answer in budget; using the in-memory limiter", {
+          budgetMs: DEMO_RATE_LIMIT_BUDGET_MS,
+          elapsedMs,
+        });
+        return null;
+      }
+    );
+    return sharedLimit ?? (await localLimit());
+  });
   if (!limit.allowed) {
     log.info("demo session: mint rate limited", { retryAfter: limit.retryAfter });
     return NextResponse.json(
@@ -344,7 +408,7 @@ export async function POST(request: Request) {
   // demo is the signed-in reader's, and it is theirs once: the account records it when the tour finishes
   // (/api/demo/post-onboarding), and a recorded account gets no second window. The fifteen-minute token is the whole
   // window, so the paywall resumes on its own.
-  const reader = await signedInUser(request, supabaseAdmin);
+  const reader = await timed(timings, "auth", () => signedInUser(request, supabaseAdmin));
   if (reader) {
     // Owner, 16 Dec 2026: one account runs this tour twice - the dummy one before payment, the real one after the
     // resume - so "already demoed" has to ask about the tour being asked for, not about tours in general. Reading it
@@ -393,7 +457,7 @@ export async function POST(request: Request) {
       demoTourStateFromMetadata({ ...(reader.metadata || {}), [DEMO_TOUR_STARTED_KEY]: startedAt }),
       scoreMode
     );
-    const token = await mintDemoSession({
+    const token = await timed(timings, "mint", () => mintDemoSession({
       ids: picked.ids,
       category: "",
       secret,
@@ -401,7 +465,7 @@ export async function POST(request: Request) {
       // Never more open cards than the session has rows: a short pool still shows its own cards open rather than
       // failing the mint on a window wider than itself.
       openCards: tourLive ? Math.min(DEMO_OPEN_CARD_COUNT, picked.ids.length) : 1,
-    });
+    }));
     log.info("demo session: signed-in mint", {
       requested: Array.isArray(body?.ids) ? (body.ids as unknown[]).length : 0,
       ignoredClientIds: Array.isArray(body?.ids) && body.ids.length > 0,
@@ -428,7 +492,7 @@ export async function POST(request: Request) {
   const ids = sampleRows.map((row) => row.id);
 
   // A guest has no resume of their own, so their tour is the placeholder one, always.
-  const token = await mintDemoSession({
+  const token = await timed(timings, "mint", () => mintDemoSession({
     ids,
     category: category ?? "",
     secret,
@@ -439,6 +503,49 @@ export async function POST(request: Request) {
     // A category whose sample holds fewer rows than the open-card count still mints: the boundary is capped at the
     // number of ids the session actually names, so a one-row category opens its one card instead of refusing.
     openCards: Math.min(DEMO_GUEST_OPEN_IDS, ids.length),
-  });
+  }));
+  // 20 Dec, live on buildId befaeff2ba88: the constant moved to five and the committed sample carried three rows per
+  // category, so every guest still saw three open cards while the suite stayed green - the cap above is silent by
+  // design, and that silence is what let the fix land without an outcome. A sample short of the open-card count is a
+  // data fact worth a log line and a name: regenerate with scripts/generate-demo-sample.mjs.
+  if (ids.length < DEMO_GUEST_OPEN_IDS) {
+    log.warn("demo session: sample shorter than the open-card count", {
+      category: category ?? "",
+      rows: ids.length,
+      openCards: DEMO_GUEST_OPEN_IDS,
+    });
+  }
   return json({ token, ids });
+}
+
+/**
+ * The mint, bounded.
+ *
+ * Everything in `mintSession` is an await on a network this route does not control: the shared rate limit, the
+ * reader's auth lookup, and the signed-in pool read. Any one of them can hang, and a hang is not a slow answer - the
+ * caller gets nothing at all. That is the state a guest saw on 20 Dec 2026: no error, no demo, 25.5 seconds of
+ * nothing. `withResponseDeadline` answers when the budget runs out instead of leaving the request unsettled.
+ *
+ * Expiry answers 503 with `retryable`, which the demo page already renders as its retry line rather than an empty
+ * tour, and the losing branch is left to finish detached (the helper's contract), so a late write is never lost.
+ */
+export async function POST(request: Request) {
+  const started = Date.now();
+  const timings: MintTimings = { marks: [] };
+  const response = await withResponseDeadline<Response>(
+    () => mintSession(request, timings),
+    DEMO_MINT_DEADLINE_MS,
+    (elapsedMs) => {
+      log.error("demo session: mint deadline exceeded", {
+        budgetMs: DEMO_MINT_DEADLINE_MS,
+        elapsedMs,
+      });
+      return json({ error: "demo_slow", retryable: true }, 503);
+    }
+  );
+  // Written last, and on every answer including the deadline's, so a hung request still says how long it took: `total`
+  // is the request's own duration, never a stage's.
+  const headers = new Headers(response.headers);
+  headers.set("server-timing", [...timings.marks, `total;dur=${Date.now() - started}`].join(", "));
+  return new Response(response.body, { status: response.status, headers });
 }

@@ -95,9 +95,13 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
     await mountPage();
 
-    expect(container!.textContent).toContain("A payment from an earlier checkout is not confirmed");
+    expect(container!.textContent).toContain("A payment from an earlier checkout is still being checked");
     expect(container!.textContent).toContain("order_unconfirmed_1");
-    expect(container!.textContent).toContain("Do not pay again while we check this one");
+    // The notice states the facts rather than commanding the reader (live, 20 Dec: it said "Do not pay again" above
+    // three enabled Buy buttons). Buying stays open, so the sentence may not tell them what to do.
+    expect(container!.textContent).toContain("has not been confirmed yet");
+    expect(container!.textContent).toContain("a duplicate is refundable, so the choice is yours");
+    expect(container!.textContent).not.toContain("Do not pay again");
     // Above the plans: the notice precedes the first plan card in the document.
     // Read the DOM order directly rather than scanning the rendered HTML string - the repo-wide
     // XSS sink audit rejects any use of the raw HTML property outside the JSON-LD component,

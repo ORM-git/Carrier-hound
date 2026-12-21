@@ -1,14 +1,17 @@
 /**
  * Where an apply link GOES, decided from the URL alone (checklist #37). The job's source / provider is
  * deliberately not an input: an aggregator-sourced job can link to an employer board, and an ATS-sourced
- * job's destination is proven by its URL, not by its source field. Pure; not wired into any product path.
+ * job's destination is proven by its URL, not by its source field. Pure, and on the product path: JobCardContent
+ * and JobDetailView both call it, so everything this module imports lands in the signed-in route's first-load
+ * chunk. This line used to read "Pure; not wired into any product path" - true when it was written, false from the
+ * moment the card started using it, and that is how a 65 KB registry JSON rode into the card's chunk unnoticed.
  *
  * - employer_board: exact ATS board host + first path segment equal to a registry token for that ATS.
  * - aggregator_platform: host equals, or is a dot-boundary subdomain of, an aggregator we ingest.
  * - unknown: everything else, incl. unknown tokens on shared ATS hosts, non-http(s), credentials,
  *   unparseable input. Unknown is never assumed employer.
  */
-import registry from "../../../data/ats-company-registry.json";
+import { ATS_BOARD_TOKENS } from "./atsBoardTokens";
 
 export type ApplyDestinationKind = "employer_board" | "aggregator_platform" | "unknown";
 
@@ -41,11 +44,10 @@ const ATS_BOARD_HOSTS: Record<string, string> = {
   "jobs.ashbyhq.com": "ashby",
 };
 
-const REGISTRY_TOKENS = new Set(
-  (registry as Array<{ ats?: string; token?: string }>)
-    .filter((e) => e.ats && e.token)
-    .map((e) => `${e.ats}:${e.token!.toLowerCase()}`),
-);
+// Same set the registry file used to be read for, from a 5 KB string instead of a 65 KB JSON: this module is
+// imported by the job card, so the registry used to ride in the route's first-load chunk for two fields of it.
+// data/ats-company-registry.json stays the source of truth; atsBoardTokenDrift.test.ts fails if the two disagree.
+const REGISTRY_TOKENS = new Set(ATS_BOARD_TOKENS.split(","));
 
 export function classifyApplyDestination(applyUrl: string | null | undefined): ApplyDestination {
   let url: URL;
