@@ -2376,6 +2376,25 @@ async function getHandler(
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
     const eligibility = applyEligibilityFilter(applyLocationRows(applySkillExclusion(rawPoolRows)), eligibilityCountries, { filterEnabled: isEligibilityActive });
     let rawJobs = eligibility.eligibleJobs;
+    // Last resort (owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed"). When this is a
+    // degraded answer and the reader's own filters have emptied the pool, the rows we already read are still rows.
+    // Serve them with the LOCATION filter and the SKILL exclusions given way and the eligibility bound kept - that
+    // bound is the one rung that never opens, so a reader who picked India still gets no US rows because the pool was
+    // slow. No new query, nothing here runs on a healthy page, and the degraded marker below already says the list is
+    // wider because the answer was slow.
+    let lastResortWidened = false;
+    if (rawJobs.length === 0 && degradedReason && (rawPoolRows?.length ?? 0) > 0) {
+      const widened = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      if (widened.length > 0) {
+        rawJobs = widened;
+        lastResortWidened = true;
+        serverTiming.push(`lastresort;dur=0;desc="widened"`);
+        log.warn("Degraded answer emptied by the reader's own filters; serving the rows already read, widened", {
+          rows: widened.length,
+          poolRows: rawPoolRows?.length ?? 0,
+        });
+      }
+    }
     const appliedEligibility = eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
@@ -3931,7 +3950,12 @@ async function getHandler(
     }, { headers: {
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
-      "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
+      // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
+      // it is named when the reader had one. Skill exclusions are not a rung and are not named; the x-cm-degraded
+      // marker is what says this answer is a slow one either way.
+      "x-cm-relaxed": lastResortWidened
+        ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none")
+        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
       // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
       // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
