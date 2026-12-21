@@ -123,14 +123,19 @@ jobs:
           if [ "$EVENT_NAME" = "schedule" ]; then
             SOURCE="${{ matrix.source }}"
           fi
-          # Per-source limits, sized from the measured drain rate so a fire finishes inside the job timeout:
-          # paylocity 0.49 rows/s (2 s floor), bamboohr 0.66, careerplug 0.39, oracle ~1.0. One map rather than
-          # one number, so a changed backlog is a one-line edit.
+          # Per-source limits, derived from what each source actually reached before the 120-minute wall rather
+          # than from a rate estimate. Measured on two fires - 21 Dec run #8 and 20 Dec run #7 - as rows written
+          # per source inside the 120-minute job: oracle 3,066 (#8; #7 died on the robots 403 before fetching),
+          # careerplug 2,198 (#8) and 2,351 (#7), paylocity 1,771 (#8) and 2,275 (#7), bamboohr 1,991 (#8) and
+          # 3,151 (#7). Each limit is about three quarters of the SLOWER of that source's two fires, so the limit
+          # lands before the wall instead of at it: 3,066/2,198/1,771/1,991 -> 2,300/1,650/1,330/1,500. Taking the
+          # slower fire rather than the mean is deliberate - the failure mode is a job cancelled at the wall with
+          # no summary, and the slower fire is the one that says where the wall is.
           case "${SOURCE}" in
-            oracle) DEFAULT_LIMIT=4000 ;;
-            careerplug) DEFAULT_LIMIT=2000 ;;
-            paylocity) DEFAULT_LIMIT=2700 ;;
-            bamboohr) DEFAULT_LIMIT=3500 ;;
+            oracle) DEFAULT_LIMIT=2300 ;;
+            careerplug) DEFAULT_LIMIT=1650 ;;
+            paylocity) DEFAULT_LIMIT=1330 ;;
+            bamboohr) DEFAULT_LIMIT=1500 ;;
             *) DEFAULT_LIMIT=1000 ;;
           esac
           LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
@@ -141,5 +146,14 @@ jobs:
           echo "mode=${MODE} source=${SOURCE} limit=${LIMIT}"
           # The script prints a per-source line and a final JSON summary; both go to the log, and the summary
           # goes to the job summary so the per-fire trend is readable without opening a log.
+          # The summary line must reach the job summary even when the script exits non-zero. Under
+          # `set -euo pipefail` it did not: a non-zero left side of the pipe ended the step before the tail ran,
+          # so on exit 3, 4 and 6 - and 6 is the stopped-out-of-time fire this step exists to report - the
+          # numbers stayed in the log and never reached the summary that is supposed to make the trend readable
+          # without opening one. Capture the code, copy the line, then leave with the code.
+          set +e
           npx tsx scripts/backfill-source-descriptions.ts ${ARGS} | tee /tmp/backfill.log
+          rc=${PIPESTATUS[0]}
+          set -e
           tail -n 1 /tmp/backfill.log >> "$GITHUB_STEP_SUMMARY"
+          exit $rc

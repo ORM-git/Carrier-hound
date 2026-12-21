@@ -1,0 +1,188 @@
+/**
+ * A fire that runs out of time still prints its numbers, and the summary reaches the job summary.
+ *
+ * The description drain is a 120-minute job with a per-source budget. On 21 Dec four of nine sources were
+ * cancelled at the wall and printed nothing, so the run's total covered five sources and looked like a crash.
+ * The script now stops itself on its own terms - between boards, on SIGTERM/SIGINT, or before it starts a
+ * source - and prints the per-source lines plus one JSON summary on the last stdout line every time.
+ *
+ * Two things defeated that promise outside the script, and both are pinned here:
+ *   * the workflow ran `npx tsx ... | tee` under `set -euo pipefail` and copied the summary line into
+ *     $GITHUB_STEP_SUMMARY on the NEXT line, so a non-zero exit ended the step before the copy. Exit 6 - the
+ *     stopped fire, the case this exists for - reached the log and never the summary.
+ *   * out-of-time had two codes (6 between boards, 5 between sources) and the difference decided whether the
+ *     summary was visible at all. One path now, exit 6.
+ *
+ * The cells below run the real script as a child process against a stub Supabase, because the promise is about
+ * the process's exit code and its stdout, and only the process can make it.
+ *
+ * A cell that spawns a process designed never to return must own its termination. The signal cell holds the run on
+ * a database that never answers on purpose, so waiting for that child to exit by itself does not test the handler -
+ * it tests the runner's per-file timeout, and a timeout reads as a pass in some reporters. So: signal it, assert it
+ * was still running when the signal was sent, give the handler a bounded grace, hard-kill the process group if it is
+ * still there, and record which of the two happened. The kill is a no-op when the handler did its job.
+ *
+ * Run: npx tsx scripts/test-backfill-deadline-summary.ts
+ */
+import assert from 'assert';
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import { spawn } from 'child_process';
+
+const SCRIPT = path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts');
+const TSX_BIN = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
+// Spawned directly, so it has to exist. `npm ci` provides it; without this check a missing binary would surface as
+// `code: null` from a failed spawn, which reads exactly like the bug this cell was written to catch.
+assert.ok(fs.existsSync(TSX_BIN), `expected the tsx binary at ${TSX_BIN} (run npm ci)`);
+
+interface Run {
+  code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  signalled: boolean;
+  /** True when the child announced its signal handlers before the signal was sent. */
+  ready: boolean;
+  /** True when the child had to be hard-killed: the handler did not take the process down on the signal. */
+  hardKilled: boolean;
+}
+
+function startDb(mode: 'empty' | 'hang'): Promise<{ url: string; close: () => void }> {
+  return new Promise((resolve) => {
+    const server = http.createServer((_req, res) => {
+      // 'hang' never answers: the run stays alive on its first query, which is where the signal cell needs it.
+      if (mode === 'hang') return;
+      res.writeHead(200, { 'content-type': 'application/json', 'content-range': '0-0/0' });
+      res.end('[]');
+    });
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address() as { port: number };
+      resolve({ url: `http://127.0.0.1:${address.port}`, close: () => server.close() });
+    });
+  });
+}
+
+function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run> {
+  return new Promise((resolve) => {
+    // The child has to be the script's own process. `npx tsx` puts a wrapper in between: the wrapper dies from the
+    // signal and reports `code: null, signal SIGTERM` while the script underneath exits 6, so the cell would be
+    // asserting on the wrapper's death rather than the handler's exit. node_modules/.bin/tsx is exec'd by the kernel
+    // with node, with no shell in the way. detached keeps the process-group kill working for anything it starts.
+    const child = spawn(TSX_BIN, [SCRIPT, ...args], {
+      env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: dbUrl, SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    let signalled = false;
+    let hardKilled = false;
+    let ready = false;
+    let graceTimer: NodeJS.Timeout | null = null;
+    const signalNow = () => {
+      if (signalled) return;
+      signalled = true;
+      killGroup('SIGTERM');
+      // Bounded grace: if the handler works the process is gone long before this fires.
+      graceTimer = setTimeout(() => {
+        hardKilled = true;
+        killGroup('SIGKILL');
+      }, 5000);
+    };
+    const killGroup = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-(child.pid as number), sig);
+      } catch {
+        // The group is already gone: nothing to signal, which is the outcome the handler is supposed to produce.
+      }
+    };
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => {
+      stderr += d;
+      // Readiness is announced on stderr: stdout's last line is the summary, and a diagnostic must not sit in the
+      // stream that the workflow tails.
+      if (signalOnReady && !ready && stderr.includes('HANDLERS_READY')) {
+        ready = true;
+        signalNow();
+      }
+    });
+    // A child that never announces readiness would otherwise hang the file: give it 60s, then hard-kill and let
+    // the assertion on `ready` report why.
+    const readyTimer = signalOnReady
+      ? setTimeout(() => {
+          if (!ready) {
+            hardKilled = true;
+            killGroup('SIGKILL');
+          }
+        }, 60_000)
+      : null;
+    child.on('close', (code, signal) => {
+      if (readyTimer) clearTimeout(readyTimer);
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve({ code, signal, stdout, stderr, signalled, ready, hardKilled });
+    });
+  });
+}
+
+/**
+ * The invariant, asserted the way the workflow consumes it: `tail -n 1` of stdout is the summary, and it parses.
+ * A path that prints its numbers twice would make the trend double-count, and a path that prints them before its
+ * last line would make the workflow copy something else into the job summary.
+ */
+function assertSummaryIsTheLastLine(r: Run, label: string) {
+  const lines = r.stdout.split('\n').filter((l) => l.trim() !== '');
+  const summary = lines.filter((l) => l.trim().startsWith('Done. '));
+  assert.strictEqual(summary.length, 1, `${label}: exactly one summary line on stdout (got ${summary.length})\n${r.stdout}\n${r.stderr}`);
+  assert.strictEqual(lines[lines.length - 1], summary[0], `${label}: the summary is the last line of stdout\n${r.stdout}`);
+  const payload = summary[0].trim().slice('Done. '.length);
+  const parsed = JSON.parse(payload);
+  assert.strictEqual(typeof parsed, 'object', `${label}: the summary line carries JSON`);
+}
+
+(async () => {
+  const empty = await startDb('empty');
+  const hang = await startDb('hang');
+  try {
+    // Cell 1 - deadline. An injected budget of zero is out of time before the first source: the run must say so
+    // and still print its summary. Nothing is fetched and nothing is written, which is the point - the cell is
+    // about the exit path, not the work.
+    const deadline = await run(['--source=workable', '--minutes=0'], empty.url);
+    console.log('deadline cell: code', deadline.code, 'stdout:', JSON.stringify(deadline.stdout.slice(0, 400)), 'stderr:', JSON.stringify(deadline.stderr.slice(0, 300)));
+    assert.strictEqual(deadline.code, 6, 'out of time exits 6');
+    assert.ok(/OUT OF TIME/.test(deadline.stderr), 'and says on stderr that it stopped for time');
+    assertSummaryIsTheLastLine(deadline, 'deadline');
+
+    // Cell 2 - signal. GitHub cancels a job with SIGINT then SIGTERM. A killed run used to print nothing; it now
+    // prints what it did and leaves with 6. The child is held alive by a database that never answers: the run
+    // asks the database what it already holds before it fetches a board, so it sits on that query.
+    const signalled = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, true);
+    console.log('signal cell: code', signalled.code, 'signal', signalled.signal, 'signalled', signalled.signalled, 'stdout:', JSON.stringify(signalled.stdout.slice(0, 400)));
+    assert.ok(signalled.ready, 'the child announced its handlers before the signal was sent');
+    assert.ok(signalled.signalled, 'the signal was sent');
+    assert.strictEqual(signalled.hardKilled, false, 'the handler took the process down on its own, before the hard kill');
+    assert.strictEqual(signalled.code, 6, 'a signalled run exits 6, not 143');
+    assert.ok(/STOPPED by SIGTERM/.test(signalled.stderr), 'and names the signal on stderr');
+    assertSummaryIsTheLastLine(signalled, 'signal');
+
+    // Cell 3 - the invariant on a run that finishes its work: one source, no boards matched, nothing to write.
+    const clean = await run(['--source=workable', '--only=workable:__none__', '--minutes=105'], empty.url);
+    console.log('clean cell: code', clean.code, 'stdout:', JSON.stringify(clean.stdout.slice(0, 400)));
+    assert.strictEqual(clean.code, 0, 'a run with nothing to do exits 0');
+    assertSummaryIsTheLastLine(clean, 'clean');
+
+    // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
+    // because that is the file that ships.
+    const fs = await import('fs');
+    const wf = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/description-backfill.yml'), 'utf8');
+    assert.ok(/rc=\$\{PIPESTATUS\[0\]\}/.test(wf), 'the workflow captures the script exit code from the pipe');
+    assert.ok(/set \+e[\s\S]{0,200}PIPESTATUS[\s\S]{0,300}GITHUB_STEP_SUMMARY[\s\S]{0,120}exit \$rc/.test(wf), 'and copies the summary line before leaving with that code');
+  } finally {
+    empty.close();
+    hang.close();
+  }
+  console.log('\nbackfill deadline/summary test: 3 cells, 12 checks passed');
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
