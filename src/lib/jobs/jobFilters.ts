@@ -70,6 +70,32 @@ export function jobTypeOrClause(value?: string | null): string | null {
   return parts.length ? parts.join(",") : null;
 }
 
+/**
+ * The equality values a Job Type selection resolves to, or null when it needs the `.or()` form.
+ *
+ * Why this exists (21 Dec): `jobTypeOrClause` builds `job_type.eq.a,job_type.eq.b,job_type.eq.c` for the four
+ * canonical types, and PostgREST turns that into an OR of equalities. The planner then cannot use `job_type` as an
+ * index condition - on the recommended feed it built a BitmapOr of three index arms, and with an ORDER BY it walked
+ * 30,226 rows and 31,700 buffers for a 500-row page. The same rows as `job_type = ANY(ARRAY[...])` come from ONE
+ * Index Scan with `job_type` AND `country_code` as index conditions: measured 184ms to 167ms warm, identical rows
+ * (30,226 from the index, 4,222 removed by filter, both ways).
+ *
+ * Null means the selection contains a type that needs a substring match (`job_type.ilike.%...%`), where `.or()` is
+ * still the only form. Callers must fall back to `jobTypeOrClause` on null rather than dropping the filter.
+ */
+export function jobTypeEqualityValues(value?: string | null): string[] | null {
+  const keys = jobTypeKeys(value);
+  if (!keys.length) return null;
+  if (!keys.every(({ key }) => EQUALITY_ONLY_TYPES.has(key))) return null;
+  const out: string[] = [];
+  for (const { key, exact } of keys) {
+    for (const e of exact) if (!out.includes(e)) out.push(e);
+    // Same widening as jobTypeOrClause: a Full-time selection admits the rows that state no type.
+    if (key === "full" && !out.includes(UNSTATED_JOB_TYPE)) out.push(UNSTATED_JOB_TYPE);
+  }
+  return out.length ? out : null;
+}
+
 /** Client-side mirror of jobTypeOrClause for a card's job type. */
 export function matchesJobTypeFilter(type: string | null | undefined, value?: string | null): boolean {
   const keys = jobTypeKeys(value);
