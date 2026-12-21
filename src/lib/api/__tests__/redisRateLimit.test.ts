@@ -6,10 +6,10 @@ import {
 } from "../redisRateLimit";
 import type { RedisAdapter } from "@/lib/cache/redis";
 
-type EvalFn = (script: string, keys: string[], args: Array<string | number>) => Promise<unknown>;
+type ScriptFn = (script: string, keys: string[], args: Array<string | number>) => Promise<unknown>;
 
-function store(evalImpl: EvalFn, enabled = true): Pick<RedisAdapter, "eval" | "isEnabled"> {
-  return { eval: vi.fn(evalImpl), isEnabled: () => enabled };
+function store(scriptImpl: ScriptFn, enabled = true): Pick<RedisAdapter, "runScript" | "isEnabled"> {
+  return { runScript: vi.fn(scriptImpl), isEnabled: () => enabled };
 }
 
 const base = { key: "rl:demo-session:ip:1.2.3.4", maxRequests: 60, windowSeconds: 3600 };
@@ -18,12 +18,12 @@ describe("checkRedisRateLimit", () => {
   // First, because it is the failure that would be silent: a counter with no expiry blocks that IP for ever and
   // nothing anywhere reports it.
   it("sets the TTL in the same atomic call as the increment", async () => {
-    const evalImpl = vi.fn(async () => [1, 3600]);
-    const result = await checkRedisRateLimit({ ...base, adapter: store(evalImpl) });
+    const scriptImpl = vi.fn(async () => [1, 3600]);
+    const result = await checkRedisRateLimit({ ...base, adapter: store(scriptImpl) });
 
     expect(result?.allowed).toBe(true);
-    expect(evalImpl).toHaveBeenCalledTimes(1);
-    const [script, keys, args] = evalImpl.mock.calls[0] as unknown as [string, string[], Array<string | number>];
+    expect(scriptImpl).toHaveBeenCalledTimes(1);
+    const [script, keys, args] = scriptImpl.mock.calls[0] as unknown as [string, string[], Array<string | number>];
     expect(script).toBe(REDIS_RATE_LIMIT_SCRIPT);
     expect(script).toContain("INCR");
     expect(script).toContain("EXPIRE");
@@ -48,10 +48,10 @@ describe("checkRedisRateLimit", () => {
   });
 
   it("answers null when the adapter is not configured, so the caller keeps its own limiter", async () => {
-    const evalImpl = vi.fn(async () => [1, 3600]);
-    const result = await checkRedisRateLimit({ ...base, adapter: store(evalImpl, false) });
+    const scriptImpl = vi.fn(async () => [1, 3600]);
+    const result = await checkRedisRateLimit({ ...base, adapter: store(scriptImpl, false) });
     expect(result).toBeNull();
-    expect(evalImpl).not.toHaveBeenCalled();
+    expect(scriptImpl).not.toHaveBeenCalled();
   });
 
   it("answers null on a failed call rather than throwing into the route", async () => {
