@@ -175,11 +175,11 @@ export default function RoleTitlesPage({ params }: PageProps) {
                 Live {guide.roleName} Job Snapshot
               </h3>
               <p className="text-[#4B5563] text-sm">
-                Recent verified openings.
+                Recent openings.
               </p>
               <JobPreview
                 title={`Live ${guide.roleName} Openings`}
-                subtitle="Verified, active openings"
+                subtitle="Active openings"
                 jobs={roleJobs}
                 limit={4}
               />
@@ -385,10 +385,10 @@ export default function RoleTitlesPage({ params }: PageProps) {
           <div className="bg-[#2563EB] text-white rounded-2xl p-8 sm:p-12 text-center relative overflow-hidden shadow-lg">
             <div className="max-w-2xl mx-auto space-y-5 relative z-10">
               <h2 className="text-2xl sm:text-4xl font-bold tracking-tight">
-                Ready to find verified {guide.roleName} positions?
+                Ready to find {guide.roleName} positions?
               </h2>
               <p className="text-white/90 text-sm sm:text-base leading-relaxed">
-                Skip 500-applicant queues on public boards. Access verified direct employer openings right now.
+                Skip 500-applicant queues on public boards. Access direct employer openings right now.
               </p>
               <div className="pt-2">
                 <Link

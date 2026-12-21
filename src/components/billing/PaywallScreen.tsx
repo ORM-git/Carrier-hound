@@ -22,8 +22,8 @@ export type PaywallFeature = [label: string, detail: string];
 
 /** The three every paywall has shown so far. A surface with its own list passes one. */
 export const PAYWALL_FEATURES: PaywallFeature[] = [
-  ["Full job details", "Verified employer names, salaries, remote scope and direct apply links."],
-  ["Compatibility scores", "Instant fit percentages from your verified skills and experience."],
+  ["Full job details", "Employer names, salaries, remote scope and direct apply links."],
+  ["Compatibility scores", "Instant fit percentages from the skills and experience you told us."],
   ["Your top 10 jobs", "The 10 highest-matching roles across the full live dataset."],
 ];
 

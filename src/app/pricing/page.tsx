@@ -34,7 +34,7 @@ const JOB_LISTING_FEATURES = [
   "Fewer applicants per role, so you stand out",
   "Better odds of hearing back for interviews",
   "Send your application straight to the people hiring",
-  "Every listing checked to be a genuine opening",
+  "Listings link to the employer's own posting",
   "Filters for role, location and job type",
   "Salary data where available",
 ];
@@ -655,7 +655,7 @@ export default function PricingPage() {
           Plans and pricing
         </h1>
         <p className="mt-2 md:mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-          <span className="">Full access to verified jobs you won't find on regular job boards.</span>{" "}
+          <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>

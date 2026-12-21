@@ -57,7 +57,7 @@ describe("a retry after a 503 must be able to succeed", () => {
     await flush(20);
     await idle();
 
-    const retry = screen.queryByRole("button", { name: /Retry|Load More Verified Positions/ });
+    const retry = screen.queryByRole("button", { name: /Retry|Load More Positions/ });
     expect(retry, "an error must leave a control that can ask again").not.toBeNull();
     const before = cards();
     const callsBefore = h.calls.length;
@@ -94,7 +94,7 @@ describe("a retry after a 503 must be able to succeed", () => {
 
     expect(screen.queryByText(/Couldn't load more jobs/i)).toBeNull();
     expect(cards()).toBeGreaterThan(0);
-    const control = screen.queryByRole("button", { name: /Retry|Load More Verified Positions/ });
+    const control = screen.queryByRole("button", { name: /Retry|Load More Positions/ });
     expect(control, "a slow pool leaves a way forward").not.toBeNull();
     const before = cards();
     fireEvent.click(control!);
@@ -125,7 +125,7 @@ describe("a retry after a 503 must be able to succeed", () => {
     await flush(20);
     await idle();
 
-    const control = screen.queryByRole("button", { name: /Retry|Load More Verified Positions/ });
+    const control = screen.queryByRole("button", { name: /Retry|Load More Positions/ });
     expect(control).not.toBeNull();
     fireEvent.click(control!);
     await flush(5);

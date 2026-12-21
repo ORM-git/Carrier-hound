@@ -66,7 +66,7 @@ describe("a demo-unlocked card", () => {
   it("shows the real company, an open logo, the real place and the real pay for a guest", () => {
     card({ demoUnlocked: true });
     expect(screen.getAllByText("Acme Corp").length).toBeGreaterThan(0);
-    expect(screen.queryByText("Verified Employer")).toBeNull();
+    expect(screen.queryByText("Company hidden")).toBeNull();
     expect(screen.getAllByTestId("company-logo").every((el) => el.getAttribute("data-locked") === "no")).toBe(true);
     expect(screen.getAllByText(/Mumbai/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/₹18-24L/).length).toBeGreaterThan(0);
@@ -116,7 +116,7 @@ describe("the demo guest's score", () => {
     // And it opens the score slot only: the employer is still the blurred label, the logo still locked, the place and
     // the pay still placeholders.
     expect(screen.queryByText("Acme Corp")).toBeNull();
-    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Company hidden").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("company-logo").every((el) => el.getAttribute("data-locked") === "yes")).toBe(true);
     expect(screen.getAllByLabelText("Location locked").length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("Salary locked").length).toBeGreaterThan(0);
@@ -126,7 +126,7 @@ describe("the demo guest's score", () => {
 describe("a card without the demo flag", () => {
   it("renders exactly as it does today: verified-employer label, locked logo, locked place and pay", () => {
     card();
-    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Company hidden").length).toBeGreaterThan(0);
     expect(screen.getAllByTestId("company-logo").every((el) => el.getAttribute("data-locked") === "yes")).toBe(true);
     expect(screen.getAllByLabelText("Location locked").length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText("Salary locked").length).toBeGreaterThan(0);
@@ -134,7 +134,7 @@ describe("a card without the demo flag", () => {
 
   it("a Pro card is unaffected by the flag's absence", () => {
     card({ isPro: true, signedIn: true });
-    expect(screen.queryByText("Verified Employer")).toBeNull();
+    expect(screen.queryByText("Company hidden")).toBeNull();
     expect(screen.queryByLabelText("Location locked")).toBeNull();
   });
 });

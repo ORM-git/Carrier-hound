@@ -199,7 +199,7 @@ describe("the demo's entry", () => {
     expect(screen.getAllByText(/78/).length).toBeGreaterThan(0);
     // And still masked: the employer is the blurred label, not the row's own company name.
     expect(screen.queryByText("Demo Company 1")).toBeNull();
-    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Company hidden").length).toBeGreaterThan(0);
   });
 });
 

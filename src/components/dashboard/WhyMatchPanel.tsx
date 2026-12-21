@@ -741,7 +741,7 @@ export default function WhyMatchPanel({
             <div className="w-full pt-2.5 border-t border-white/15 mt-3 space-y-1 text-[11px] text-emerald-100/90 text-left pl-1">
               <div className="flex items-center gap-1.5 truncate">
                 <span className="text-[#34D399] font-bold">✓</span>
-                <span className="truncate">{job.remote ? "Remote Eligible" : "Verified Direct"}</span>
+                <span className="truncate">{job.remote ? "Remote Eligible" : "Direct"}</span>
               </div>
               <div className="flex items-center gap-1.5 truncate">
                 <span className="text-[#34D399] font-bold">✓</span>

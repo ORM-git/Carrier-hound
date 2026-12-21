@@ -29,7 +29,7 @@ export interface GuideArticle {
       title: string;
       items: string[];
     };
-    sourceNote: string;
+    sourceNote?: string;
   };
   features: {
     title: string;
@@ -54,7 +54,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
     slug: "flexjobs-alternative-review",
     label: "OUR ANALYSIS",
     title: "Why High-Intent Job Seekers Are Moving Beyond Traditional Paid Boards in 2026",
-    lede: "A structural breakdown of closed subscription portals versus modern direct employer job discovery, evaluating listing freshness, application friction, and verified offer conversion rates.",
+    lede: "A structural breakdown of closed subscription portals versus modern direct employer job discovery, evaluating listing freshness, application friction, and offer conversion rates.",
     updatedDate: "Updated September 2026",
     verdict: {
       label: "THE VERDICT",
@@ -75,7 +75,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "You prefer curated career coaching resources bundled with membership",
         ],
       },
-      sourceNote: "Data based on an audit of 1,200 remote listings sampled across Q1-Q3 2026.",
     },
     features: [
       {
@@ -119,7 +118,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
         },
         {
           feature: "Salary Transparency",
-          yourBrand: "Pre-filtered verified ranges",
+          yourBrand: "Pre-filtered ranges",
           traditional: "Self-reported estimates",
           notes: "Vague or hidden ranges",
         },
@@ -139,7 +138,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
         id: "how-direct-tracking-works",
         h2: "The Shift: From Gatekeepers to Direct Discovery",
         paragraphs: [
-          "CareerMonke helps you find verified, active openings.",
+          "CareerMonke helps you find active openings.",
           "When an opening is removed or marked filled on the employer's internal board, it is removed from active listings. This eliminates the widespread frustration of spending hours tailoring cover letters for defunct positions.",
         ],
       },
@@ -147,7 +146,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
     faqs: [
       {
         question: "How does CareerMonke discover positions that aren't on public portals?",
-        answer: "We focus on verified, active openings. Most companies open these listings internally days before paying for syndication on LinkedIn or Indeed.",
+        answer: "We focus on active openings. Most companies open these listings internally days before paying for syndication on LinkedIn or Indeed.",
       },
       {
         question: "Is there any subscription fee to search through the jobs?",
@@ -184,7 +183,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "You have exhausted all direct pipeline approaches",
         ],
       },
-      sourceNote: "Survey analysis of 340 Series A through Series D tech companies.",
     },
     features: [
       {
@@ -245,7 +243,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
       },
       {
         question: "How frequently is the stealth feed refreshed?",
-        answer: "Our system refreshes job listings regularly across verified company domains.",
+        answer: "Our system refreshes job listings across company domains.",
       },
     ],
   },
@@ -274,7 +272,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "The company name is anonymized by an offshore recruiting agency",
         ],
       },
-      sourceNote: "Verified against 2,400 tech requisitions audited in 2026.",
     },
     features: [
       {
@@ -282,11 +279,11 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
         description: "We make sure listings are active and accepting applications.",
       },
       {
-        title: "Timestamp Verification",
+        title: "Timestamps",
         description: "True creation date rather than artificially refreshed aggregator repost dates.",
       },
       {
-        title: "Verified Entity Matching",
+        title: "Entity Matching",
         description: "Direct linking to corporate filings and active venture backing.",
       },
       {
@@ -296,7 +293,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
     ],
     comparisonTable: {
       title: "Real Requisition vs. Ghost Requisition",
-      headers: ["Criterion", "Verified Active Role", "Ghost / Phantom Role"],
+      headers: ["Criterion", "Active Role", "Ghost / Phantom Role"],
       rows: [
         {
           feature: "Posting Status",

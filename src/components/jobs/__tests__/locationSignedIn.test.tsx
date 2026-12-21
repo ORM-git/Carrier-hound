@@ -33,7 +33,7 @@ it('card: only Pro sees the real location; guest and Free get a blurred placehol
 });
 it('card: company stays masked for non-Pro while location is blurred', () => {
   card(job, false, false, 2);
-  expect(screen.getAllByText('Verified Employer').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Company hidden').length).toBeGreaterThan(0);
   expect(screen.queryByText('Fixture')).toBeNull();
   expect(screen.queryByText('Austin, TX')).toBeNull();
 });

@@ -21,7 +21,7 @@ import JobsPage from "@/app/jobs/page";
 const jobs = (ids: number[]) => ids.map((i) => fixtureJob(i));
 const cards = () => document.querySelectorAll("[data-job-id]").length;
 const idle = () => waitFor(() => expect(screen.queryByText("Loading Positions...")).toBeNull(), { timeout: 10000 });
-const loadMore = () => screen.queryByRole("button", { name: /Load More Verified Positions|Retry/ });
+const loadMore = () => screen.queryByRole("button", { name: /Load More Positions|Retry/ });
 
 vi.setConfig({ testTimeout: 60000 });
 beforeAll(() => {

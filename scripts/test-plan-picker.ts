@@ -115,7 +115,7 @@ async function runPlanPickerSuite() {
   // Page header
   assert.ok(serverHtml.includes("Plans and pricing"), "Must render page title 'Plans and pricing'");
   assert.ok(
-    serverHtml.includes("Full access to verified jobs you won&#x27;t find on regular job boards."),
+    serverHtml.includes("Full access to jobs you won&#x27;t find on regular job boards."),
     "Must render job-listing subtitle"
   );
 
@@ -137,7 +137,7 @@ async function runPlanPickerSuite() {
     "Fewer applicants per role, so you stand out",
     "Better odds of hearing back for interviews",
     "Send your application straight to the people hiring",
-    "Every listing checked to be a genuine opening",
+    "Listings link to the employer&#x27;s own posting",
     "Filters for role, location and job type",
     "Salary data where available",
   ]) {

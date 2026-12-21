@@ -35,7 +35,7 @@ const titles = () => screen.queryAllByRole("heading", { level: 2 }).map((el) => 
 const uniqueTitles = () => Array.from(new Set(titles()));
 const names = (ids: number[]) => ids.map((i) => `Fixture Analyst ${i}`);
 const pagesRequested = () => h.calls.map((c) => c.page);
-const loadMoreButton = () => screen.queryByRole("button", { name: /Load More Verified Positions|Retry|Loading Positions/ });
+const loadMoreButton = () => screen.queryByRole("button", { name: /Load More Positions|Retry|Loading Positions/ });
 /** Full pages of 25 in server order, always reporting more. */
 const endless = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true);
 const cursorPage = (ids: number[], nextCursor: string | null, hasNextPage = true): GetJobsResult => ({ jobs: jobs(ids), totalCount: 500, hasNextPage, nextCursor });
@@ -260,7 +260,7 @@ describe("three-page warm-up and bounded look-ahead", () => {
   });
 
   it.each([
-    ["repeats a consumed cursor", "c1", "Load More Verified Positions"],
+    ["repeats a consumed cursor", "c1", "Load More Positions"],
     ["drops the cursor while reporting more", null, "Retry"],
   ])("pauses safely when the server %s instead of looping", async (_name, badCursor, label) => {
     h.transport = async ({ page: p }) => (p === 1 ? cursorPage(range(1, 25), "c1") : cursorPage(range(26, 30), badCursor));
@@ -617,11 +617,11 @@ describe("visible first-page end and idle continuation recovery", () => {
     const stats=trackConcurrency(async ({page:p}) => p===4 ? p4.promise : page(jobs(range((p-1)*25+1,p*25)), true));
     await mount();
     expect(pagesRequested()).toEqual([1,2,3]);
-    const more=screen.getByRole("button",{name:"Load More Verified Positions"});
+    const more=screen.getByRole("button",{name:"Load More Positions"});
     fireEvent.click(more);
     await flush();
     expect(pagesRequested()).toEqual([1,2,3,4]);
-    expect(screen.queryByRole("button",{name:"Load More Verified Positions"})).toBeNull();
+    expect(screen.queryByRole("button",{name:"Load More Positions"})).toBeNull();
     expect(screen.getByText("Loading Positions...")).toBeTruthy();
     await act(async()=>p4.resolve(page(jobs(range(76,100)),false)));
     await idle();

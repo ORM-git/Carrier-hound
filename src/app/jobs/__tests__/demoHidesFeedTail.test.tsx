@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Main, 19 Dec, from the live walk on 81668d3a: signed out on /demo?category=sales, "Load More Verified Positions" was
+// Main, 19 Dec, from the live walk on 81668d3a: signed out on /demo?category=sales, "Load More Positions" was
 // the only control at the bottom, called /api/jobs/recommended, got 25 rows back and appended none of them - a dead
 // button with a "Loading more jobs..." line that never resolved. The demo has its own tail and its own endpoint, so the
 // feed's tail is hidden for the whole demo funnel and only the tail that works is shown.

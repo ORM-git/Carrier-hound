@@ -14,6 +14,7 @@ import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 
 export interface JobCardContentProps {
@@ -191,7 +192,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // objected to. The blurred placeholder is the treatment the demo's own masked rows already use, so the two surfaces
   // read the same, and the value still never reaches the DOM because it was never in the payload.
   const maskedRow = job.comp_masked === true;
-  const identityVisible = !maskedRow && (isPro || demoUnlocked === true || serverOpenedRow);
+  // The server's mask sentinel is not a company name: it is the value jobs_public substitutes when it withholds the
+  // employer. Treating it as an identity is how a Free reader's card came to print "Verified Employer" as if it were a
+  // check (row 191). Owner, 20 Dec 20:18, on the recommendation to drop the badge: remove it, reword the pricing line.
+  const companyIsMaskSentinel = job.company === MASKED_COMPANY_PLACEHOLDER;
+  const identityVisible = !maskedRow && !companyIsMaskSentinel && (isPro || demoUnlocked === true || serverOpenedRow);
   const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   // The place cell draws whenever the reader may read it, and always when they may not: a withheld place is a
@@ -364,7 +369,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         now truncates and the pills keep their width. */}
                                     <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 h-5">
                                       <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!identityVisible ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        <span className="truncate">{(identityVisible && job.company) || "Verified Employer"}</span>
+                                        <span className="truncate">{(identityVisible && job.company) || "Company hidden"}</span>
                                       </span>
                                       {companyPills.length > 0 && (
                                         <div className="inline-flex items-center gap-1.5 min-w-0 shrink-0" data-testid="job-card-category-pills">
@@ -712,7 +717,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   <div className="min-w-0 flex-1" data-tour={index === 0 ? "tour-company" : undefined}>
                                     <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
                                       <span className={`inline-flex items-center h-5 leading-none ${!identityVisible ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
-                                        {(identityVisible && (mobilePreviewCompany || job.company)) || "Verified Employer"}
+                                        {(identityVisible && (mobilePreviewCompany || job.company)) || "Company hidden"}
                                       </span>
                                     </div>
                                     {job.category ? (

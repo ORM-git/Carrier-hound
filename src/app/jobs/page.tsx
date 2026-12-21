@@ -2675,7 +2675,7 @@ function JobsPageInner() {
           cursorRef.current = continuation.cursor;
           if (added.length > 0 && !res.nextCursor && !res.hasNextPage) {
             // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: the feed ended honestly at 417 cards -
-            // hasNextPage false, no cursor - and the tail still offered "Load More Verified Positions". A control that
+            // hasNextPage false, no cursor - and the tail still offered "Load More Positions". A control that
             // offers a way forward that does not exist is the same lie as a page promising more with no cursor.
             //
             // A page that SERVED rows and answered "no next page, no cursor" is the end: nothing was swallowed, so the
@@ -3249,7 +3249,7 @@ function JobsPageInner() {
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
   // The demo has its own tail (demo-corpus-tail) and its own endpoint. The feed's tail is hidden for the whole demo
-  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Verified Positions" was the only
+  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Positions" was the only
   // control on the page, called /api/jobs/recommended, got 25 rows back and appended none of them - a dead button with a
   // "Loading more jobs..." line under it. Two controls that do different things at the bottom of one list is a bug
   // waiting to be reported again, so the demo shows only the tail that works.
@@ -4913,7 +4913,7 @@ function JobsPageInner() {
                           ? emptyStateAdviceText
                           : savedNarrowingActive
                           ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
-                          : "We refresh verified career site postings regularly. Try checking back shortly."}
+                          : "Career site postings refresh on a schedule. Try checking back shortly."}
                       </p>
                       {(hasActiveFilters || savedNarrowingActive) && (
                         <div className="pt-2">
@@ -5195,7 +5195,7 @@ function JobsPageInner() {
                               disabled={loadingMore}
                               className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer disabled:opacity-60 min-h-[44px]"
                             >
-                              {loadMoreError ? "Retry" : "Load More Verified Positions"}
+                              {loadMoreError ? "Retry" : "Load More Positions"}
                             </button>
                           )}
                         </div>

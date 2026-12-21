@@ -601,7 +601,7 @@ export default function JobRadarGlobe({
         const cards: RadarJobCard[] = (data as any[]).map((row: any) => ({
           id: row.id,
           title: row.title || "Engineering Role",
-          company: row.company || "Verified Company",
+          company: row.company || "Company hidden",
           location: row.location || "Remote",
           countryCode: row.countryCode,
           remoteScope: row.remoteScope || "unknown",
@@ -2446,7 +2446,7 @@ export default function JobRadarGlobe({
                         <button
                           type="button"
                           onClick={handleLockedClick}
-                          title="Unlock verified compensation with Pro"
+                          title="Unlock compensation with Pro"
                           className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#2563EB]/10 border border-[#2563EB]/30 text-xs font-mono cursor-pointer hover:bg-[#2563EB]/20 transition-all text-blue-300"
                         >
                           <span className="filter blur-[3.5px] select-none text-blue-200">

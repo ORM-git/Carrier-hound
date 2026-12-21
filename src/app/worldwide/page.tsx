@@ -4,13 +4,13 @@ import { getWorldwideCompanies } from "@/lib/api/worldwide";
 
 export const metadata: Metadata = {
   title: "Worldwide Companies | Career Monke",
-  description: "Browse verified employers hiring remote roles worldwide with verified employer jobs.",
+  description: "Browse employers hiring remote roles worldwide.",
   alternates: {
     canonical: "/worldwide",
   },
   openGraph: {
     title: "Worldwide Companies | Career Monke",
-    description: "Browse verified employers hiring remote roles worldwide with verified employer jobs.",
+    description: "Browse employers hiring remote roles worldwide.",
     url: "https://careermonke.com/worldwide",
   },
 };

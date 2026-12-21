@@ -36,7 +36,7 @@ async function runTests() {
     'id="features"',
     "Features worth going bananas for",
     'id="demos"',
-    "Verified jobs only",
+    "Direct from employers",
     "Personalized AI job matches",
     'id="scan"',
     'id="scanDemo"',
@@ -65,7 +65,7 @@ async function runTests() {
   const pairs: Array<[string, string]> = [
     ["Personalized AI job matches", "Get matched to roles you&apos;re actually qualified for, with early alerts and zero fake listings."],
     ["Find jobs globally &amp; locally", "Spin the globe, zoom into any city, and tap to see every live open role there."],
-    ["Verified jobs only", "Verified employers and live listings, loaded fresh so you get hired faster."],
+    ["Direct from employers", "Listings link to the employer's own posting, so you apply where the job lives."],
   ];
   let at = -1;
   for (const [h, sub] of pairs) {

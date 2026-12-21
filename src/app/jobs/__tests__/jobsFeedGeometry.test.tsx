@@ -328,7 +328,7 @@ describe("zero visible jobs: an empty continuation start never hides recovery", 
   it.each([
     ["a thrown request", () => Promise.reject(new Error("network down")), "Retry"],
     ["a degraded response", async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null, isDegraded: true, error: "degraded" }) as GetJobsResult, "Retry"],
-    ["a stalled cursor", async () => empty("c1"), "Load More Verified Positions"],
+    ["a stalled cursor", async () => empty("c1"), "Load More Positions"],
   ])("followed by %s shows a usable recovery control", async (_name, after, label) => {
     h.transport = async ({ page: p }) => (p === 1 ? empty("c1") : after());
     await mount();
