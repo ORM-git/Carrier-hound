@@ -152,7 +152,7 @@ async function readEvidenceWindow(
 
 type DeadTargetScan = {
   dead: DeadTarget[];
-  probed: { failing: number; known: number; probed: number; dead: number; alive: number; unknown: number };
+  probed: { failing: number; known: number; probed: number; dead: number; alive: number; blocked: number; unknown: number; couldNotLook: number };
   candidates: DeadTarget[];
   /** False when the window held no fetch evidence at all: then nothing can be called recovered. */
   evidence: boolean;
@@ -171,7 +171,7 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
   const candidates = findDeadEnabledTargets(failures, targets);
   const empty: DeadTargetScan = {
     dead: [],
-    probed: { failing: 0, known: 0, probed: 0, dead: 0, alive: 0, unknown: 0 },
+    probed: { failing: 0, known: 0, probed: 0, dead: 0, alive: 0, blocked: 0, unknown: 0, couldNotLook: 0 },
     candidates: [],
     evidence: failures.length > 0,
   };
@@ -195,15 +195,34 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
   // Only a gone board is dead. A timeout, a 5xx, a 429 or no answer at all is not evidence of
   // death, and calling a slow board dead is worse than no guard: it pages about a working source.
   const probed = await probeTargets(toProbe.map((c) => ({ id: c.id, type: c.source, target: c.board })));
-  const counts = { failing: failing.length, known: knownFailing, probed: toProbe.length, dead: 0, alive: 0, unknown: 0 };
-  for (const r of probed) counts[r.outcome] += 1;
+  // "Could not look" is its own count (21 Dec). 60 of 62 new targets were reported as "unknown or unprobed" because their
+  // type has no probe endpoint - the probe never asked, so the line read as 62 problems when two were real. A gate that
+  // reports what it did not look at in the same breath as what it found teaches its reader to skip both.
+  const counts = { failing: failing.length, known: knownFailing, probed: toProbe.length, dead: 0, alive: 0, blocked: 0, unknown: 0, couldNotLook: 0 };
+  for (const r of probed) {
+    if (r.outcome === "unknown" && r.url === null) counts.couldNotLook += 1;
+    else counts[r.outcome] += 1;
+  }
+  const unprobeableTypes = Array.from(
+    new Set(probed.filter((r) => r.outcome === "unknown" && r.url === null).map((r) => String(r.subject.type).toLowerCase()))
+  ).sort();
   console.log(
     `[DEAD-TARGETS] ${counts.failing} failing enabled target(s): ${counts.known} already in the baseline (not probed), ` +
-      `${counts.probed} new. Of the new: ${counts.dead} gone (404/410), ${counts.alive} answered, ${counts.unknown} unknown or unprobed.`
+      `${counts.probed} new. Of the new: ${counts.dead} gone (404/410) - the only thing that fails this gate - ` +
+      `${counts.alive} answered, ${counts.blocked} blocked by a challenge (403/429), ` +
+      `${counts.unknown} tried and inconclusive, ${counts.couldNotLook} could not be looked at` +
+      (unprobeableTypes.length ? ` (no probe endpoint for ${unprobeableTypes.join(", ")})` : "") +
+      `.`
   );
   // Keep unknown targets visible without calling them dead. Use only registry IDs and probe metadata,
   // never response bodies. An ID lets an operator check the real adapter endpoint before retiring a target.
   for (const r of probed) {
+    if (r.outcome === "blocked") {
+      // A challenge is not a death sentence and not a clean bill of health. Named separately so the Rippling 403s stop
+      // reading as "new failures" beside the blocked-boards gate, which already reports the same fact.
+      console.log(`[DEAD-TARGET-BLOCKED] ${JSON.stringify({ id: r.subject.id, result: r.status === null ? "no_http_status" : `http_${r.status}` })}`);
+      continue;
+    }
     if (r.outcome !== "unknown") continue;
     const result = r.url === null ? "no_probe_endpoint" : r.status === null ? "no_http_status" : `http_${r.status}`;
     console.log(`[DEAD-TARGET-UNKNOWN] ${JSON.stringify({ id: r.subject.id, result })}`);
