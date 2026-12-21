@@ -81,7 +81,10 @@ async function main() {
   const supabase = client();
   const startedAt = Date.now();
   const deadlineAt = startedAt + MINUTES * 60_000;
-  const stats = { boards: 0, offered: 0, fetched: 0, filled: 0, unchanged: 0, failed: 0, skipped_for_rate: 0 };
+  // `attempted` and `beyond_cap` are separate on purpose: a class row the per-board cap never reached was not
+  // tried, which is not the same as coming back thin. On eofd-cx_1001 the difference is thousands of rows, and a
+  // report that merges the two would read as "the source has nothing" when the truth is "we never asked".
+  const stats = { boards: 0, offered: 0, attempted: 0, beyond_cap: 0, fetched: 0, filled: 0, unchanged: 0, failed: 0, skipped_for_rate: 0 };
   const replacements: Array<{ board: string; id: string; oldLength: number; oldHash: string; newLength: number }> = [];
 
   const emitSummary = (reason: string | null) => {
@@ -167,6 +170,15 @@ async function main() {
     stats.fetched += jobs.length;
 
     const bySourceJobId = new Map<string, any>(jobs.map((j: any) => [String(j.source_job_id), j]));
+    const attempted = thin.filter(
+      (row) => bySourceJobId.has(row.source_job_id) || bySourceJobId.has(row.source_job_id.split('-').pop() as string)
+    ).length;
+    stats.attempted += attempted;
+    stats.beyond_cap += thin.length - attempted;
+    console.log(
+      `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${thin.length - attempted} not returned ` +
+        `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
+    );
     for (const row of thin) {
       const job: any = bySourceJobId.get(row.source_job_id) || bySourceJobId.get(row.source_job_id.split('-').pop() as string);
       const body = String(job?.description || '').trim();
@@ -208,7 +220,7 @@ async function main() {
         process.exit(7);
       }
     }
-    console.log(`--- ${source.target}: ${thin.length} offered, ${stats.filled} filled so far`);
+    console.log(`--- ${source.target}: ${thin.length} offered, ${attempted} attempted, ${stats.filled} filled so far`);
   }
 
   emitSummary(null);
