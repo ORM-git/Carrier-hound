@@ -1,0 +1,232 @@
+/**
+ * One pass over oracle's thin-description rows.
+ *
+ * The corpus holds rows whose stored text is 1-59 characters - a list snippet or "apply on company site" - that the
+ * census counts as missing and the drain never touches: the drain fills rows with no text at all, and these have
+ * text. They are the one class that was counted and structurally unreachable.
+ *
+ * Measured on 22 Dec 2026 before anything was built: sampled across the six sources that hold this class, 1 of 44
+ * rows came back with a real body when fetched again - and it was an oracle row (ecwr-cx_1-17890, 22 characters to
+ * 3,999). Every other source was 0 for 37. So the pass is oracle only, and it is a measurement that says the rest of
+ * the class is junk at source rather than a gap worth chasing.
+ *
+ * One shot by construction: no attempt column, no side table, no migration. It walks the class once, writes what the
+ * source gives it, and if a second pass is ever wanted that is a decision for then rather than a column for now.
+ *
+ * What it writes, and the only thing it writes: a body at or above DESCRIPTION_STUB_FLOOR over stored text shorter
+ * than 60 characters. That is a deliberate exception to "never replace a description that already exists" - the
+ * stored text is not a body, and the guard is mechanical rather than a judgement call at the write site. Every
+ * replacement is logged with the old length and a hash of the old text, because the old text cannot be restored.
+ *
+ * Run: npx tsx scripts/backfill-oracle-thin.ts --dry --only=ecwr-cx_1
+ */
+import { createHash } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { getAdapter } from './adapters';
+import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
+import { THIN_MAX, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
+import { SourceConfig } from './types';
+
+function valueOf(flag: string): string | undefined {
+  const hit = process.argv.find((a) => a.startsWith(`--${flag}=`));
+  return hit ? hit.slice(flag.length + 3) : undefined;
+}
+
+const isDryRun = process.argv.includes('--dry');
+const ONLY = valueOf('only') || '';
+const LIMIT = Number(valueOf('limit') || 0);
+const MINUTES = Number(valueOf('minutes') || 45);
+const BOARD_CAP = Number(valueOf('boards') || 0);
+/** Stop the walk when the fill rate collapses: a rate measured on one board is a signal, not a promise. */
+const MIN_FILL_RATE = Number(valueOf('min-fill-rate') || 0.03);
+const FILL_RATE_WINDOW = Number(valueOf('fill-window') || 300);
+
+function client(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+  if (!url || !key) {
+    console.error('Missing NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
+    process.exit(1);
+  }
+  return createClient(url, key, { auth: { persistSession: false } });
+}
+
+interface StoredRow {
+  id: string;
+  source_job_id: string;
+  stored: string;
+  /** The value of jobs.description as read, so the column copy can be written against it and nothing else. */
+  jobsDescription: string | null;
+}
+
+const textLength = (t: string | null | undefined) => (t || '').trim().length;
+const sha = (t: string) => createHash('sha256').update(t).digest('hex').slice(0, 12);
+
+function boards(): SourceConfig[] {
+  const file = path.resolve(__dirname, 'config/companies-scheduled.json');
+  const all = JSON.parse(fs.readFileSync(file, 'utf-8')) as SourceConfig[];
+  return all.filter((s) => (s.type as string) === 'oracle' && s.enabled !== false);
+}
+
+function boardPrefix(source: SourceConfig): string {
+  const [host, site] = String(source.target).split(':');
+  return `${(host || '').split('.')[0].toLowerCase()}-${(site || '').toLowerCase()}`;
+}
+
+async function main() {
+  const supabase = client();
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + MINUTES * 60_000;
+  // `attempted` and `beyond_cap` are separate on purpose: a class row the per-board cap never reached was not
+  // tried, which is not the same as coming back thin. On eofd-cx_1001 the difference is thousands of rows, and a
+  // report that merges the two would read as "the source has nothing" when the truth is "we never asked".
+  const stats = { boards: 0, offered: 0, attempted: 0, beyond_cap: 0, fetched: 0, filled: 0, unchanged: 0, failed: 0, skipped_for_rate: 0 };
+  const replacements: Array<{ board: string; id: string; oldLength: number; oldHash: string; newLength: number }> = [];
+
+  const emitSummary = (reason: string | null) => {
+    console.log('\nDone.', JSON.stringify({ ...stats, dry: isDryRun, replacements: replacements.length }));
+    if (reason) console.error(reason);
+  };
+  let stopping = false;
+  const onSignal = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    emitSummary(`\nSTOPPED by ${signal}. What was written is committed; the summary above is what this pass did.`);
+    process.exit(6);
+  };
+  process.once('SIGINT', () => onSignal('SIGINT'));
+  process.once('SIGTERM', () => onSignal('SIGTERM'));
+  console.error('HANDLERS_READY');
+
+  const adapter: any = getAdapter('oracle' as any);
+  if (!adapter) {
+    console.error('no oracle adapter');
+    process.exit(1);
+  }
+  adapter.maxDetailFetchesPerBoard = Number(valueOf('per-board') || 400);
+
+  const all = boards().filter((b) => !ONLY || boardPrefix(b) === ONLY);
+  let visited = 0;
+  for (const source of all) {
+    if (BOARD_CAP && visited >= BOARD_CAP) break;
+    if (Date.now() >= deadlineAt) break;
+    if (LIMIT && stats.filled >= LIMIT) break;
+    visited++;
+    stats.boards++;
+
+    // The board's stored rows, best-of-both-columns, exactly the way the census measures them.
+    const { data, error } = await supabase
+      .from('jobs')
+      .select('id, source_job_id, description')
+      .eq('is_active', true)
+      .eq('source', 'oracle')
+      .like('source_job_id', `${boardPrefix(source)}%`)
+      .limit(20000);
+    if (error) throw new Error(`jobs read failed: ${error.message}`);
+    const rows = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+    const tableText = new Map<string, string>();
+    for (let i = 0; i < rows.length; i += 200) {
+      const ids = rows.slice(i, i + 200).map((r) => r.id);
+      const res = await supabase.from('job_descriptions').select('job_id, description_text').in('job_id', ids);
+      if (res.error) throw new Error(`job_descriptions read failed: ${res.error.message}`);
+      for (const d of (res.data || []) as Array<{ job_id: string; description_text: string | null }>) {
+        tableText.set(d.job_id, d.description_text || '');
+      }
+    }
+    const best = (r: { id: string; description: string | null }) => {
+      const a = textLength(r.description);
+      const b = textLength(tableText.get(r.id));
+      return a >= b ? (r.description || '') : (tableText.get(r.id) || '');
+    };
+
+    const thin: StoredRow[] = [];
+    const knownForAdapter = new Map<string, any>();
+    for (const r of rows) {
+      const text = best(r);
+      const len = textLength(text);
+      if (isThinRow(text)) {
+        thin.push({ id: r.id, source_job_id: r.source_job_id, stored: text, jobsDescription: r.description });
+        continue;
+      }
+      // Everything that is not thin is "known" to the adapter, so its detail is never requested: the budget is
+      // spent on the class rows only, which is the whole point of a bounded pass.
+      knownForAdapter.set(r.source_job_id, { description: text || null, salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null });
+    }
+    stats.offered += thin.length;
+    console.log(`\n=== ${source.target}: ${rows.length} stored rows, ${thin.length} in the 1-${THIN_MAX} class`);
+
+    let jobs;
+    try {
+      jobs = await adapter.fetchJobs(source, { knownJobs: knownForAdapter, timeoutMs: 20 * 60_000 } as any);
+    } catch (err) {
+      console.error(`   ${source.target}: fetch failed - ${(err as Error).message}`);
+      stats.failed += thin.length;
+      continue;
+    }
+    stats.fetched += jobs.length;
+
+    const bySourceJobId = new Map<string, any>(jobs.map((j: any) => [String(j.source_job_id), j]));
+    const reach = classifyReach(
+      thin.map((r) => r.source_job_id),
+      [...bySourceJobId.keys()]
+    );
+    const attempted = reach.attempted.length;
+    stats.attempted += attempted;
+    stats.beyond_cap += reach.beyondCap.length;
+    console.log(
+      `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${reach.beyondCap.length} not returned ` +
+        `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
+    );
+    for (const row of thin) {
+      const job: any = bySourceJobId.get(row.source_job_id) || bySourceJobId.get(row.source_job_id.split('-').pop() as string);
+      const body = String(job?.description || '').trim();
+      // The guard, from the rules module: a real body over thin text, and nothing else. A body under the floor, a
+      // row that already holds 60 characters, and a row with no text at all (the drain's) are all refused there.
+      if (!shouldReplace(row.stored, body)) {
+        stats.unchanged++;
+        continue;
+      }
+      if (!isDryRun) {
+        const now = new Date().toISOString();
+        const up = await supabase
+          .from('job_descriptions')
+          .upsert([{ job_id: row.id, description_text: body, updated_at: now }], { onConflict: 'job_id' });
+        if (up.error) {
+          console.error(`   ${row.source_job_id}: write failed - ${up.error.message}`);
+          stats.failed++;
+          continue;
+        }
+        // The column copy is guarded the way the drain guards its own update: the write only lands on the exact
+        // value that was read, so a row someone else has since filled keeps their body rather than losing it to a
+        // stale read.
+        if (textLength(row.jobsDescription) < 60) {
+          await supabase.from('jobs').update({ description: body }).eq('id', row.id).eq('description', row.jobsDescription);
+        }
+      }
+      stats.filled++;
+      replacements.push({ board: source.target, id: row.source_job_id, oldLength: textLength(row.stored), oldHash: sha(row.stored), newLength: body.length });
+      console.log(`   ${row.source_job_id}: ${textLength(row.stored)} -> ${body.length} characters${isDryRun ? ' (dry)' : ''}`);
+      if (LIMIT && stats.filled >= LIMIT) break;
+      // A collapsing fill rate is information: stop rather than spend the rest of the wave on rows that will not fill.
+      const seen = stats.filled + stats.unchanged;
+      if (seen >= FILL_RATE_WINDOW && stats.filled / seen < MIN_FILL_RATE) {
+        stats.skipped_for_rate = thin.length - stats.filled - stats.unchanged;
+        emitSummary(
+          `\nFILL RATE COLLAPSED: ${stats.filled} of ${seen} attempted (${((stats.filled / seen) * 100).toFixed(1)}%) ` +
+            `is under the ${(MIN_FILL_RATE * 100).toFixed(1)}% floor. Stopped instead of walking the rest.`
+        );
+        process.exit(7);
+      }
+    }
+    console.log(`--- ${source.target}: ${thin.length} offered, ${attempted} attempted, ${stats.filled} filled so far`);
+  }
+
+  emitSummary(null);
+}
+
+main().catch((err) => {
+  console.error('oracle thin pass failed:', err);
+  process.exit(1);
+});

@@ -69,6 +69,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/inbound-poll-cron.yml` | Inbound Reply Poll |
 | `.github/workflows/license-guard.yml` | OSS License Guard |
 | `.github/workflows/oracle-descriptions-backfill.yml` | Oracle description backfill |
+| `.github/workflows/oracle-thin-once.yml` | Oracle thin-description pass, dispatch-only and dry-only (no apply path, no cron) |
 | `.github/workflows/postgrest-fixture-record.yml` | PostgREST fixture re-record (manual, reviewed as a diff) |
 | `.github/workflows/python-ingest.yml` | Python Job Ingestion (every 6 hours) |
 | `.github/workflows/radar-refresh-cron.yml` | Radar Aggregate Refresh |
