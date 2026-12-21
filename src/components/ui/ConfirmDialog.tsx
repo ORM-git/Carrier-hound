@@ -63,7 +63,12 @@ export default function ConfirmDialog({
   return (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4"
-      onClick={onCancel}
+      // A click on the backdrop itself cancels; a click inside the panel must not. Deciding that on the target
+      // removes the stopPropagation listener from the panel, which is a non-interactive element and had no business
+      // carrying a mouse listener (jsx-a11y/no-noninteractive-element-interactions).
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onCancel();
+      }}
       data-testid={testId ? `${testId}-backdrop` : undefined}
     >
       <div
@@ -73,7 +78,6 @@ export default function ConfirmDialog({
         aria-describedby={messageId}
         data-testid={testId}
         className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
-        onClick={(event) => event.stopPropagation()}
       >
         <h2 id={titleId} className="text-base font-bold text-slate-900">
           {title}
