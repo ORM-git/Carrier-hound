@@ -21,7 +21,7 @@ import {
 import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
-import { evaluateBlockedBoards, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
@@ -232,6 +232,41 @@ async function main() {
   // never seen while its own 48-hour rule said it was inside the window. See sourceHealthRuns.ts for the read.
   const data = await fetchIngestRunsInWindow(client, since);
 
+  // The cron jobs write their own outcome and nothing read it (21 Dec): a failed retention run did nothing at all - no
+  // exit code, no job name, no alert. Read in the same window, and read the client's error rather than throwing it:
+  // an unreadable table has to come back as `unknown` with its reason, never as a pass.
+  const cronRead = await client
+    .from("cron_run_logs")
+    .select("job_type,status,started_at,completed_at,error_message")
+    .gte("started_at", since)
+    .order("started_at", { ascending: false })
+    .limit(500);
+  // One row anywhere, so "predates the window" can be said with a date instead of a shrug. Sparse table: a handful of
+  // rows per fire, so 500 in a seven-day window is the whole window, not a sample.
+  // The newest rows anywhere, so "this job has not run in the window" can be said with a date. Sparse table: four jobs
+  // per fire, so 200 rows reach back several weeks.
+  const cronRecent = await client
+    .from("cron_run_logs")
+    .select("job_type,started_at")
+    .order("started_at", { ascending: false })
+    .limit(200);
+  const knownJobTypes = new Map<string, string>();
+  for (const row of (cronRecent.data ?? []) as any[]) {
+    const job = String(row?.job_type ?? "").trim();
+    const at = String(row?.started_at ?? "");
+    if (!job || !at) continue;
+    if (!knownJobTypes.has(job)) knownJobTypes.set(job, at);
+  }
+  const cronRuns = evaluateCronRuns(cronRead.data as any, {
+    now: new Date().toISOString(),
+    windowStart: since,
+    readError: cronRead.error ? String(cronRead.error.message ?? cronRead.error) : null,
+    newestAnywhere: knownJobTypes.size
+      ? [...knownJobTypes.values()].sort().slice(-1)[0]
+      : null,
+    knownJobTypes: [...knownJobTypes.entries()].map(([jobType, newestAt]) => ({ jobType, newestAt })),
+  });
+
   // A run that is in flight has finished_at null, so the window above (which filters on finished_at) cannot see it: an
   // empty window during a run would read as "no data" when the truth is "the run is happening". Ask for in-flight rows
   // directly and let that be the verdict when nothing has completed yet.
@@ -292,6 +327,7 @@ async function main() {
       successGaps,
       radarFreshness,
       blockedBoards,
+      cronRuns,
     })
   );
 
@@ -302,6 +338,7 @@ async function main() {
     successGaps,
     radarFreshness,
     blockedBoards,
+    cronRuns,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.

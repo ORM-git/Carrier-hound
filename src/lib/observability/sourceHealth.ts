@@ -922,6 +922,11 @@ export interface CronRunReading {
   jobTypesRead: number;
   /** Newest row seen at all, inside the window or not, so "predates the window" can be said with a date. */
   newestAt: string | null;
+  /**
+   * Job types known to exist whose newest row is older than the window. A job that has not run in the window is not a
+   * success: it is a question the window cannot answer, and it says so instead of reading green.
+   */
+  missingJobTypes: { jobType: string; newestAt: string }[];
   reason?: string;
 }
 
@@ -931,7 +936,14 @@ export interface CronRunReading {
  */
 export function evaluateCronRuns(
   rows: readonly CronRunRow[] | null | undefined,
-  opts: { now: string; windowStart: string; readError?: string | null; newestAnywhere?: string | null }
+  opts: {
+    now: string;
+    windowStart: string;
+    readError?: string | null;
+    newestAnywhere?: string | null;
+    /** Job types seen anywhere, with the newest row of each: the set the window is expected to cover. */
+    knownJobTypes?: readonly { jobType: string; newestAt: string }[];
+  }
 ): CronRunReading {
   const nowMs = Date.parse(opts.now);
   const startMs = Date.parse(opts.windowStart);
@@ -942,6 +954,7 @@ export function evaluateCronRuns(
       olderFailures: [],
       jobTypesRead: 0,
       newestAt: opts.newestAnywhere ?? null,
+      missingJobTypes: [],
       reason: `cron_run_logs could not be read: ${opts.readError}`,
     };
   }
@@ -957,6 +970,7 @@ export function evaluateCronRuns(
       olderFailures: [],
       jobTypesRead: 0,
       newestAt: newest,
+      missingJobTypes: [],
       reason: newest
         ? `no cron_run_logs row started inside the window; the newest row anywhere started ${newest}`
         : "no cron_run_logs row in the window and none anywhere: nothing has recorded a cron run",
@@ -988,12 +1002,34 @@ export function evaluateCronRuns(
     }
   }
   const newestInWindow = inWindow.reduce((a, b) => (stamp(b) > stamp(a) ? b : a));
+  // A job that has not run in the window cannot be judged by it. The set comes from the caller's read of the newest row
+  // per job type anywhere in the table, not from a hand-maintained list of job names: a list would be a gate that stops
+  // covering the job nobody remembered to add to it.
+  const missingJobTypes = (opts.knownJobTypes ?? [])
+    .filter((known) => !byJob.has(known.jobType))
+    .map((known) => ({ jobType: known.jobType, newestAt: known.newestAt }))
+    .sort((a, b) => a.jobType.localeCompare(b.jobType));
+  const sortedFailures = failures.sort((a, b) => a.jobType.localeCompare(b.jobType));
+  if (sortedFailures.length === 0 && missingJobTypes.length > 0) {
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+      jobTypesRead: byJob.size,
+      newestAt: new Date(stamp(newestInWindow)).toISOString(),
+      missingJobTypes,
+      reason:
+        `no row in the window for ${missingJobTypes.map((m) => `${m.jobType} (newest ${m.newestAt})`).join(", ")}` +
+        `; ${byJob.size} job type(s) did run`,
+    };
+  }
   return {
-    status: failures.length > 0 ? "failed" : "ok",
-    failures: failures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    status: sortedFailures.length > 0 ? "failed" : "ok",
+    failures: sortedFailures,
     olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
     jobTypesRead: byJob.size,
     newestAt: new Date(stamp(newestInWindow)).toISOString(),
+    missingJobTypes,
   };
 }
 
