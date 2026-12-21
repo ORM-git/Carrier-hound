@@ -870,6 +870,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // shared deadline. The route caps the strict wait, serves the plain pool, and marks the
       // response degraded - it never returns a 5xx for a slow query.
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      // This cell covers the plain-pool path, which a capped read still takes when the cap is below the skip
+      // threshold. Pinned so the cell keeps testing that branch now that the cap is derived from the tier budget.
+      process.env.RECOMMENDED_STRICT_CAP_MS = "400";
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
       let jobsQueries = 0;
@@ -935,6 +938,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         }
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete process.env.RECOMMENDED_STRICT_CAP_MS;
         delete (globalThis as any).__mockSupabaseClient;
       }
     }, 15000);
@@ -951,6 +955,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // filter is present (QA, 13 Dec: this test passed with main's route file swapped in, with the exception terms
       // emptied and with the relevance clause nulled). The clause is the only thing the mock can answer honestly.
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      // This cell is about the QUERY the fallback issues, not about the cap, and a longer strict wait changes how much
+      // of a 2,000ms budget is left for the continuation read that fills the page. Pinned so it keeps testing the
+      // clause rather than the ladder's arithmetic.
+      process.env.RECOMMENDED_STRICT_CAP_MS = "400";
       const { createClient } = await import("@supabase/supabase-js");
       const db: any = (createClient as any)();
       // One read makes up the strict pool for this request, and it hangs, so it never reaches the database. The only
@@ -1068,6 +1076,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.degraded).toBe("pool-timeout");
       } finally {
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+        delete process.env.RECOMMENDED_STRICT_CAP_MS;
         delete (globalThis as any).__mockSupabaseClient;
       }
     }, 15000);
