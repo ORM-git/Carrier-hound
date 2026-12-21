@@ -16,16 +16,28 @@ function check(name: string, cond: boolean) {
 
 const emitter = fs.readFileSync("src/lib/analytics/funnel.ts", "utf8");
 const route = fs.readFileSync("src/app/api/track/route.ts", "utf8");
-const migration = fs.readFileSync("supabase/migrations/20261106e_funnel_events.sql", "utf8");
 
-const STAGES = [
-  "signup_started",
-  "signup_completed",
-  "onboarding_started",
-  "onboarding_completed",
-  "apply_started",
-  "apply_completed",
-];
+// The stages come from the emitter's own list, not from a copy of it. A hardcoded copy here passes while the emitter
+// carries a seventh stage nobody checked - which is what happened on 21 Dec, when onboarding_resume_upload was added
+// to the emitter and the route and this file went on checking six names.
+const listBlock = emitter.match(/export const FUNNEL_EVENTS = \[([\s\S]*?)\] as const;/);
+if (!listBlock) {
+  console.log("FAIL the emitter's FUNNEL_EVENTS list could not be read");
+  process.exit(1);
+}
+const STAGES = [...listBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+
+// The constraint is pinned by the newest migration that redefines it, not by the table's original one: a later
+// migration widens the CHECK by dropping and re-adding it, so the original file stops being the authority.
+const MIGRATIONS_DIR = "supabase/migrations";
+const funnelMigrations = fs
+  .readdirSync(MIGRATIONS_DIR)
+  .filter((f) => f.endsWith(".sql") && /funnel_events/.test(f))
+  .sort();
+const migrationFile = funnelMigrations[funnelMigrations.length - 1];
+const migration = fs.readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
+check("the stage list is read from the emitter, not hardcoded", STAGES.length >= 6);
+check(`the constraint is read from ${migrationFile}, which defines it`, migration.includes("funnel_events_event_check"));
 
 // 1. allowlist parity: every stage present in all three artifacts
 for (const s of STAGES) {
