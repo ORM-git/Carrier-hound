@@ -146,5 +146,14 @@ jobs:
           echo "mode=${MODE} source=${SOURCE} limit=${LIMIT}"
           # The script prints a per-source line and a final JSON summary; both go to the log, and the summary
           # goes to the job summary so the per-fire trend is readable without opening a log.
+          # The summary line must reach the job summary even when the script exits non-zero. Under
+          # `set -euo pipefail` it did not: a non-zero left side of the pipe ended the step before the tail ran,
+          # so on exit 3, 4 and 6 - and 6 is the stopped-out-of-time fire this step exists to report - the
+          # numbers stayed in the log and never reached the summary that is supposed to make the trend readable
+          # without opening one. Capture the code, copy the line, then leave with the code.
+          set +e
           npx tsx scripts/backfill-source-descriptions.ts ${ARGS} | tee /tmp/backfill.log
+          rc=${PIPESTATUS[0]}
+          set -e
           tail -n 1 /tmp/backfill.log >> "$GITHUB_STEP_SUMMARY"
+          exit $rc

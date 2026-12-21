@@ -408,7 +408,6 @@ async function main() {
   const budgetMinutes = Number(valueOf('minutes') || 105);
   const startedAt = Date.now();
   const deadlineAt = startedAt + budgetMinutes * 60_000;
-  const pendingSources: string[] = [];
   let deadlineHit = false;
 
   /**
@@ -441,8 +440,10 @@ async function main() {
 
   for (const type of sourcesToRun) {
     if (Date.now() - startedAt >= budgetMinutes * 60_000) {
-      pendingSources.push(type);
-      continue;
+      // Out of time before this source started. Same state as the check between boards: one out-of-time path,
+      // one exit code, and the reason on stderr says which of the two it was.
+      deadlineHit = true;
+      break;
     }
     const only = valueOf('only');
     const onlySet = only ? new Set(only.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
@@ -587,23 +588,20 @@ async function main() {
   if (deadlineHit) {
     // Every source that has stats has already printed its line above, so this emits the JSON and the reason
     // only - one line per source in the log, not two.
+    //
+    // One out-of-time path, one exit code. This used to be two: exit 6 when the budget ran out between boards
+    // and exit 5 when it ran out between sources. Nothing read the difference, and it made the case the
+    // workflow most needs to see - a fire that stopped early - depend on which side of a source boundary the
+    // clock landed. Both are "stopped, out of time" and both are 6.
+    const attempted = Object.keys(summary).length;
+    const where = attempted > 0 ? 'between boards inside a source' : 'before the first source';
+    const left = attempted > 0 ? '' : ` Nothing was attempted: ${sourcesToRun.join(', ')} wait for the next fire.`;
     emitSummary(
-      `\nOUT OF TIME inside a source after ${budgetMinutes} minutes: stopped between boards, not killed. ` +
-        `Everything written is committed and the numbers above are this fire's; re-run to continue from here.`,
+      `\nOUT OF TIME after ${budgetMinutes} minutes: stopped ${where}, not killed.` +
+        ` Everything written is committed and the numbers above are this fire's; re-run to continue from here.${left}`,
       false
     );
     process.exit(6);
-  }
-
-  if (pendingSources.length > 0) {
-    // A job that runs into the 120-minute hard kill loses its summary and looks like a crash. Stop between
-    // sources instead, say what is left, and let the next fire resume: every batch is already committed.
-    emitSummary(
-      `\nOUT OF TIME after ${sourcesToRun.length - pendingSources.length} of ${sourcesToRun.length} sources: ` +
-        `${pendingSources.join(', ')} not attempted. Nothing was rolled back; re-run to continue.`,
-      false
-    );
-    process.exit(5);
   }
 
   const totals = Object.values(summary).reduce(
