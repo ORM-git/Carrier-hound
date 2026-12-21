@@ -6,6 +6,7 @@
  * function here lets the route and its tests import it directly without making it a route export.
  */
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
+import { viewerTierOf } from "@/lib/jobs/viewerHeader";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
@@ -157,6 +158,10 @@ export async function cheapDegradedResponse(
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
     response.headers.set("Cache-Control", "private, no-store");
+    // The same witness the route publishes, on the answer a reader gets when the route ran out of time. Here it is
+    // read from the request itself: a bearer that arrived but could not be resolved answers "unknown", which is the
+    // state that reads on screen exactly like a guest page and was misdiagnosed as one.
+    response.headers.set("x-cm-viewer", viewerTierOf({ signedIn, isPro: resolved.isPro }));
     return response;
   };
   // The same rule on this path (decided 16 Dec): for a signed-in reader this answer must know the plan before it

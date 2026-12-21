@@ -6501,3 +6501,28 @@ describe("the answers a handler resolves after its deadline still warm the cache
     }
   }, 25000);
 });
+
+// Owner report, 21 Dec 2026: a guest answer and an unscored signed-in answer are the same pixels - 25 masked rows,
+// no number, no notice - and the ambiguity cost three wrong conclusions in a day. The route knows which one it
+// answered; these cells pin that it says so on every answer, in the one header a lane can read.
+describe("the answer says who it was for", () => {
+  it("a guest answer says guest", async () => {
+    // `req`'s default token is a signed-in one, so a guest has to say so explicitly - the same trap that made a
+    // lane read a signed-in answer as a guest one all day.
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", ""));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-viewer")).toBe("guest");
+  });
+
+  it("a signed-in Free answer says free", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-viewer")).toBe("free");
+  });
+
+  it("a signed-in Pro answer says pro", async () => {
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-viewer")).toBe("pro");
+  });
+});
