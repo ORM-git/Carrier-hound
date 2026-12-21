@@ -396,8 +396,29 @@ export async function cheapDegradedResponse(
     // day, a signed-in Free reader's fallback page carried no open card at all, because this path had no open-row
     // logic; the rule and the count now come from the shared helper, so no copy of "five" lives here.
     const servedRows = rows.slice(0, rowLimit);
-    const openRowSet = new Set(openRowIdsForPage(servedRows, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
-    const jobs = servedRows.map((row: any) => {
+    // Row 1 (21 Dec): this answer is a fallback, not a licence to print numbers in an order that contradicts them.
+    // Measured on the served build 89b0218ad7aa as a Free reader: the first page read 80, 73, 66, 49, 49, 80, 80, 80...
+    // because this path kept the cheap read's posted_at order and only decorated it with scores. The disclosure says the
+    // ranking is weaker; it does not make a page whose 49 sits above its 80s honest. Same rows, no second scoring pass:
+    // score the window once and order it by the number each card will print, recency breaking ties and the read order
+    // breaking those. The cursor below still mints from `rows`, the read's last row, so the walk continues where the
+    // read ended rather than where this page's order ended.
+    const scoreByRow = new Map<any, number | null>();
+    const scoreOf = (row: any): number | null => {
+      if (!scoreByRow.has(row)) scoreByRow.set(row, scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null);
+      return scoreByRow.get(row) ?? null;
+    };
+    const windowScored = servedRows.map((row: any, index: number) => ({ row, index, score: scoreOf(row) }));
+    windowScored.sort((a, b) => {
+      if (a.score !== b.score) return (b.score ?? -1) - (a.score ?? -1);
+      const ap = a.row.posted_at ?? "";
+      const bp = b.row.posted_at ?? "";
+      if (ap !== bp) return ap < bp ? 1 : -1;
+      return a.index - b.index;
+    });
+    const servedOrdered = windowScored.map((entry) => entry.row);
+    const openRowSet = new Set(openRowIdsForPage(servedOrdered, { enabled: opensRows, page: 1, roleKey: (row: any) => cardKey({ id: String(row.id), company: row.company ?? null, companyGroupId: row.company_id ? String(row.company_id) : (row.companyGroupId ? String(row.companyGroupId) : null), title: row.title ?? null }) }));
+    const jobs = servedOrdered.map((row: any) => {
       const isOpen = openRowSet.has(String(row.id));
       // The number AND the label that lets a card print it, computed once for both row shapes (20 Dec). This path built
       // `matchScore` and left off `scoreRevision`, which is the tag the card's gate reads: a Free reader's card prints a
@@ -408,7 +429,7 @@ export async function cheapDegradedResponse(
       // the reader is Free, and a ".f" tag on a Pro row would mislabel the lane in the cache even though a Pro card
       // ignores the tag. `scoreBasis` rides along because the card's placeholder reads it, so the number and the copy
       // cannot disagree about whether a row was scored.
-      const rowScore = scoreAnswers ? sharedDisplayScore(row, scoreAnswers, proShape, scoredAt) : null;
+      const rowScore = scoreOf(row);
       const scoreFields = {
         matchScore: rowScore,
         scoreRevision: rowScore === null ? null : scoreInputRevision(row, proShape, scoredAt, scoreAnswers),
