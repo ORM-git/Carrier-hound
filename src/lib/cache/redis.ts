@@ -28,6 +28,14 @@ export interface RedisAdapter {
   del(key: string): Promise<boolean>;
   /** Atomic increment; returns the new value, or null when disabled/failed. */
   incr(key: string): Promise<number | null>;
+  /**
+   * EVAL: run a Lua script atomically over `keys` with `args`, and return its reply.
+   *
+   * Added for the demo mint's rate limit (src/lib/api/redisRateLimit.ts): the increment and the expiry that bounds it
+   * have to be one round trip, because a counter written without its TTL blocks that key for ever. Null when the
+   * adapter is disabled or the call fails, the same fail-open contract as every other method here.
+   */
+  eval(script: string, keys: string[], args: Array<string | number>): Promise<unknown>;
   /** True when a real backend is configured (not when it is merely reachable). */
   isEnabled(): boolean;
 }
@@ -55,6 +63,7 @@ class NoopRedis implements RedisAdapter {
   async set(): Promise<boolean> { return false; }
   async del(): Promise<boolean> { return false; }
   async incr(): Promise<number | null> { return null; }
+  async eval(): Promise<unknown> { return null; }
   isEnabled(): boolean { return false; }
 }
 
@@ -123,6 +132,12 @@ class UpstashRestRedis implements RedisAdapter {
     if (typeof r === "string" && !/^-?\d+$/.test(r)) return null;
     const n = typeof r === "string" ? Number(r) : r;
     return typeof n === "number" && Number.isSafeInteger(n) ? n : null;
+  }
+
+  async eval(script: string, keys: string[], args: Array<string | number>): Promise<unknown> {
+    // Upstash's REST shape: EVAL <script> <numkeys> <key...> <arg...>, one path segment each. A script is a few
+    // hundred characters, well inside the URL bound, and the adapter's own encoder handles the quotes and newlines.
+    return this.call(["EVAL", script, keys.length, ...keys, ...args]);
   }
 }
 
