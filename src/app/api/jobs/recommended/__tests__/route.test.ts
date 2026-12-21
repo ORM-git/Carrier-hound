@@ -1592,6 +1592,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       return () => { delete (globalThis as any).__mockSupabaseClient; };
     };
 
+    // The clamp (21 Dec) made the query budget expire 300ms BEFORE the request deadline, by construction, so a hanging
+    // POOL can no longer reach the deadline answer - it answers pool-timeout first, which is the new behaviour and has
+    // its own cell. A cell about the DEADLINE ANSWER has to stall a stage the query budget does not cover. There is
+    // exactly one such stage in production: the edge-cache read before the pool (route.ts:1923, `readEdgePayload`),
+    // which carries no budget and no abort of its own. In Node there is no Cache API, so that read is a no-op and these
+    // cells could never reach it; this stubs `caches.default` so the read runs and never settles, which is the state a
+    // slow shared cache puts the route in for real.
+    const hangEdgeCacheRead = async () => {
+      const previous = (globalThis as any).caches;
+      (globalThis as any).caches = {
+        default: {
+          match: () => new Promise(() => {}),
+          put: async () => {},
+        },
+      };
+      return () => {
+        if (previous === undefined) delete (globalThis as any).caches;
+        else (globalThis as any).caches = previous;
+      };
+    };
+
     it("a degraded answer on a later page still serves that page, never an empty page that claims the end", async () => {
       // Measured live 13 Dec (issue #2148): `page=2&pageSize=50` answered 200 with `x-cm-degraded: pool-timeout-fallback`,
       // zero rows and `hasNextPage: false` while thousands of rows sat behind it. The fallbacks fetch one page from the
@@ -1715,7 +1736,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The deadline path, not the pool-timeout one: the strict pool hangs, the response deadline fires, and the cheap
       // recent read answers. That read is the one with its own location filter.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=remote", "tok-user-no-answers")
@@ -1991,7 +2012,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The lock is on in production, so the five-open rule is tested with it on: the open rows keep their values and
       // carry comp_masked false, and the masked shape carries the marker. Flag off, the payload is untouched by design.
       process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
@@ -2023,13 +2044,39 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a hanging pool answers pool-timeout with the rows it has, before the deadline - not the deadline page", async () => {
+      // The clamp (21 Dec): the query budget is the request's deadline minus the assembly margin, so it expires FIRST by
+      // construction. What a reader sees when the pool hangs changed with it - before, a cheap page of masked cards at
+      // the deadline; after, a pool-timeout answer carrying whatever rows the fallback found. This cell is the ordering:
+      // a hanging pool must be answered by the budget, not by the wrapper, and the answer must carry rows rather than an
+      // empty list. Raise the budget above the deadline again and this goes red, because the answer becomes the
+      // deadline page and the header starts carrying deadline;dur.
+      process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "1500";
+      const restore = await hangFirstJobsQueries(1);
+      try {
+        const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
+        expect(res.status).toBe(200);
+        // The pool's own budget expiry, then the fallback that fills the page: either reason is the budget's answer,
+        // and neither is the deadline page. The header and the body name the same thing.
+        const reason = res.headers.get("x-cm-degraded");
+        expect(reason === "pool-timeout" || reason === "pool-timeout-fallback").toBe(true);
+        expect(res.headers.get("Server-Timing") || "").not.toContain("deadline;dur");
+        const body = await res.json();
+        expect(body.degraded).toBe(reason);
+        expect(body.jobs.length).toBeGreaterThan(0);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
+      }
+    }, 20000);
+
     it("an unverifiable cursor on the deadline answer mints one from the rows it served", async () => {
       // Owner, 16 Dec: the other half of the same lie. A short deadline page (19, 20, 23 rows against 25) said
       // hasNextPage true and carried no cursor, because Boolean(jobs.length) was standing in for "there is more" when the
       // incoming cursor did not verify. A promise with nothing to ask with is the state a reader cannot act on, and it is
       // the same pair as the full page of repeats with no cursor on the ranked path.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=not-a-real-cursor", "tok-user-no-answers")
@@ -2055,7 +2102,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const firstBody = await first.json();
       expect(firstBody.nextCursor).toBeTruthy();
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`)
@@ -2075,7 +2122,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // cards with no apply link, and the page then dropped the rows it could not prove matched. The deadline answer
       // knows what this request already resolved about the reader, so a resolved Pro reader gets the Pro columns.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers")
@@ -2108,7 +2155,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }];
       process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=deadline-scores", "tok-pro-with-answers")
@@ -2157,16 +2204,15 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
             };
           },
         });
-      let jobQueries = 0;
       (globalThis as any).__mockSupabaseClient = {
         ...db,
         from: (table: string) => {
           const builder = db.from(table);
           if (table === "subscriptions") return hang(builder);
-          if ((table === "jobs" || table === "jobs_public") && jobQueries++ < 1) return hang(builder);
           return builder;
         },
       };
+      const restoreCache = await hangEdgeCacheRead();
       process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       try {
@@ -2180,6 +2226,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.jobs.filter((job: any) => typeof job.matchScore === "number").length).toBe(25);
       } finally {
         delete (globalThis as any).__mockSupabaseClient;
+        restoreCache();
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
         delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
       }
@@ -2207,7 +2254,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       state.tables.jobs = [...ny, ...sf];
       state.tables.jobs_public = state.tables.jobs;
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&country_code=US&jobType=full-time", "tok-user-no-answers")
@@ -2252,7 +2299,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The lock is on in production - a guest answer carries comp_masked: true - so the contract is tested with it on.
       process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      let restore = await hangFirstJobsQueries(1);
+      let restore = await hangEdgeCacheRead();
       try {
         const freeRes = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&country_code=US&_cb=mask-free", "tok-user-no-answers")
@@ -2280,7 +2327,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
         // The hang is per request: this request's first jobs read has to be the one that does not answer.
         restore();
-        restore = await hangFirstJobsQueries(1);
+        restore = await hangEdgeCacheRead();
         const proRes = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=marketing&location=San%20Francisco&country_code=US&_cb=mask-pro", "tok-pro-with-answers")
         );
@@ -2319,7 +2366,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       state.tables.jobs = [...excludedRows, ...cleanRows];
       state.tables.jobs_public = state.tables.jobs;
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const excluded = encodeURIComponent(JSON.stringify(["terraform"]));
         const res = await recommendedRoute(
@@ -2355,7 +2402,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       state.tables.jobs = [...mansfield, ...sf];
       state.tables.jobs_public = state.tables.jobs;
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=San%20Francisco", "tok-pro-with-answers")
@@ -2418,7 +2465,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
       // The same page with the whole handler outliving its deadline: the cheap read answers, and the walk must not move.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       let fallback: any;
       try {
         fallback = await (await recommendedRoute(req(url(2, cursor), "tok-user-no-answers"))).json();
@@ -2622,7 +2669,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         { at: "2026-12-01T00:00:00.000Z", id: "00000000-0000-4000-8000-000000000abc" },
         process.env.SUPABASE_SERVICE_ROLE_KEY || null,
       );
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req(`http://localhost/api/jobs/recommended?page=1&pageSize=5&cursor=${encodeURIComponent(cursor)}`, "tok-user-no-answers")
@@ -2670,7 +2717,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       const unsigned = encodeFeedTailCursor(position);
       const signed = await signFeedTailCursor(position, secret);
       const ask = async (cursor: string | null) => {
-        const restore = await hangFirstJobsQueries(1);
+        const restore = await hangEdgeCacheRead();
         try {
           const url = `http://localhost/api/jobs/recommended?page=1&pageSize=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
           const res = await recommendedRoute(req(url, "tok-user-no-answers"));
@@ -2698,7 +2745,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The other half of the same rule: with no session there is no entitlement to be unknown about, so the answer
       // keeps saying Free. Without this, "never call anyone Free" would pass while making the field meaningless.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5"));
         expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
@@ -2716,7 +2763,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // reader's page had nothing to continue from and the feed simply stopped - the end-of-list the owner keeps
       // reporting, just without the sentence. Rows in hand are enough to anchor the next request.
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
-      const restore = await hangFirstJobsQueries(1);
+      const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
@@ -5829,36 +5876,18 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
     process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "500";
     const { createClient } = await import("@supabase/supabase-js");
     const db: any = (createClient as any)();
-    let jobsQueries = 0;
-    const delayed = (b: any, ms: number): any =>
-      new Proxy(b, {
-        get(t, p) {
-          if (p === "then") {
-            return (onF: any, onR: any) =>
-              new Promise((res2: any, rej2: any) =>
-                setTimeout(() => {
-                  try {
-                    Promise.resolve((t as any).then(onF, onR)).then(res2, rej2);
-                  } catch (e) {
-                    rej2(e);
-                  }
-                }, ms)
-              );
-          }
-          const v = (t as any)[p];
-          if (typeof v !== "function") return v;
-          return (...args: any[]) => {
-            const r = v.apply(t, args);
-            return r && typeof r.then === "function" ? delayed(r, ms) : r;
-          };
-        },
-      });
-    (globalThis as any).__mockSupabaseClient = {
-      ...db,
-      from: (table: string) => {
-        const builder = db.from(table);
-        if ((table === "jobs" || table === "jobs_public") && jobsQueries++ === 0) return delayed(builder, 1500);
-        return builder;
+    (globalThis as any).__mockSupabaseClient = { ...db, from: (table: string) => db.from(table) };
+    // The stall is the CACHE read, not the jobs read (21 Dec, the clamp): the query budget now expires before the
+    // deadline, so a slow jobs query answers pool-timeout and never reaches the deadline page. The cache read is the
+    // one stage outside that budget, and stalling it keeps this cell's meaning exactly - the deadline answers at
+    // ~0.5s, the abandoned handler resumes at ~1.5s and walks on to the write the guard must refuse.
+    const recordingCache = (globalThis as any).caches.default;
+    let firstMatch = true;
+    (globalThis as any).caches.default = {
+      ...recordingCache,
+      match: async (r: Request) => {
+        if (firstMatch) { firstMatch = false; await new Promise((res) => setTimeout(res, 1500)); }
+        return recordingCache.match(r);
       },
     };
     try {

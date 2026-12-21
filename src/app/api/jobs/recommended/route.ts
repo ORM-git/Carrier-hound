@@ -1517,8 +1517,20 @@ async function getHandler(
     // times in series and the client aborted at ~14-20s. Every pool query (strict included) gets only
     // the time left in this budget; on expiry we serve what was fetched, or the plain pool, with
     // x-cm-degraded: pool-timeout - never a 5xx for a slow query.
+    // The clamp (21 Dec). This was a typed 8,000 against a 6,500 deadline, so the query timer could never fire before
+    // the wrapper answered for it: measured on build 7eb675f77fb2, a Free read spent 6,092ms of a 6,500 deadline and
+    // fell back to the deadline answer holding rows it had already found. The budget is now the request's own deadline
+    // minus the assembly margin this handler already reserves (300ms, line 223), so it expires while there is still
+    // time to answer with what it has, and an override of the deadline moves it with it. A configured
+    // RECOMMENDED_QUERY_BUDGET_MS is clamped DOWN to that ceiling rather than honoured: an override that outlives the
+    // deadline is the same defect from a different origin. Tests that set it lower than the ceiling are unaffected -
+    // that is how the timeout paths are reached.
     // Env override is for tests (slow-mock budget assertions); prod never sets it.
-    const TOTAL_QUERY_BUDGET_MS = Math.max(500, parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+    const QUERY_BUDGET_CEILING_MS = Math.max(500, deadlineMs - RESPONSE_ASSEMBLY_MARGIN_MS);
+    const TOTAL_QUERY_BUDGET_MS = Math.max(500, Math.min(
+      parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000,
+      QUERY_BUDGET_CEILING_MS,
+    ));
     // Reserve the tail of the budget for the windowed last resort. Without it the tiers can spend the whole budget
     // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
     // when one cheap recent-slice query would have filled the page.
@@ -1546,6 +1558,12 @@ async function getHandler(
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
+    // The strict cap (21 Dec). It now applies to EVERY strict read, the filtered-db-paging path included: that path
+    // used to be raced against nothing at all (`dbPaging ? undefined : STRICT_SLOW_MS`), so a filtered request - the
+    // class a reader produces the moment they touch the filter bar - was bounded only by the 6,500ms deadline. Measured
+    // on a reader's SF query: 3 of 12 reads carried no `pool` and no `poolcache` mark at all, which can only mean the
+    // pool was still in flight when the deadline fired; the nine that answered settled at 3.4s. Every read either has
+    // a bound or is the bound.
     // The strict cap (21 Dec). It was 1,800, chosen on 15 Dec when the arms ran 758-1,262ms; on 21 Dec the same arms
     // run 2,570-3,345ms and a filtered read on this table completes at up to 3,400ms, so 1,800 was abandoning reads
     // that were about to answer, and the ladder then paid the arms plus a second full read - four to five seconds of
@@ -1919,7 +1937,7 @@ async function getHandler(
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;
