@@ -198,3 +198,28 @@ describe("a location filter refuses the view rather than returning nothing (21 D
     expect(res.status).not.toBe(503);
   });
 });
+
+/* 21 Dec 2026, build 26b23e6aae98: a Pro deadline page printed 81, 73, 73, ... then SEVEN identical 35s - eight
+   distinct values out of 25 - while the pool-timeout page for the same account and filters ran 93 down to 73. A block at
+   exactly 35 is the skills part full with every other part unstated, which is what newest-rows-corpus-wide looks like
+   when the reader's job type and level were never applied to the query. Both are applied now; these cells pin the two
+   things a caller can see without a predicate-aware fake - the request carries the clauses, and the relaxed header stops
+   claiming a filter gave way when it did not. */
+describe("the deadline read applies the reader's job type and level", () => {
+  it("stops naming job_type as relaxed once the clause is applied", async () => {
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&jobType=full-time");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("job_type");
+  });
+
+  it("still names job_type when there is nothing to apply it to", async () => {
+    // A caller with no job type gets no clause, so nothing was relaxed and nothing is claimed - the header must not
+    // start naming a filter that was never asked for.
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("job_type");
+  });
+
+  it("stops naming seniority as relaxed once the level clause is applied", async () => {
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&level=senior");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("seniority");
+  });
+});

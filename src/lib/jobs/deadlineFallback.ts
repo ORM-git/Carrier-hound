@@ -13,6 +13,8 @@ import { wireJobType } from "@/lib/jobs/formatJobType";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
 import { applyLocationPoolFilter, locationAdmitsRow } from "@/lib/jobs/locationFilter";
+import { jobTypeOrClause } from "@/lib/jobs/jobFilters";
+import { buildExperienceLevelOrClause } from "@/lib/jobs/experienceLevels";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
@@ -374,8 +376,15 @@ export async function cheapDegradedResponse(
     // carried here; the location and the reader's eligibility are (below). The salary floor is carried, never dropped -
     // a stated floor is not something this route gets to overrule.
     const droppedFilters: Relaxation[] = [];
-    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all") droppedFilters.push("job_type");
-    if (levelParam || experienceParam) droppedFilters.push("seniority");
+    // 21 Dec 2026: these two used to be dropped unconditionally, and that is what produced a deadline page of seven
+    // identical 35s - a score made only of the skills part, on newest-rows-corpus-wide, because the reader's job type and
+    // level were never applied. Measured on build 26b23e6aae98: 81, 73, 73, ... then seven flat 35s against the
+    // pool-timeout page's 93-to-73 spread for the same account and filters. They are applied below now, so the header
+    // only names them when a clause could not be built.
+    const deadlineJobTypeClause = jobTypeParam && jobTypeParam.toLowerCase() !== "all" ? jobTypeOrClause(jobTypeParam) : null;
+    const deadlineLevelClause = levelParam ? buildExperienceLevelOrClause(levelParam) : null;
+    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all" && !deadlineJobTypeClause) droppedFilters.push("job_type");
+    if ((levelParam || experienceParam) && !deadlineLevelClause) droppedFilters.push("seniority");
     if (workModelParam || remoteOnly) droppedFilters.push("work_model");
     if (dateParam) droppedFilters.push("date");
     // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
@@ -397,6 +406,8 @@ export async function cheapDegradedResponse(
       // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
       // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
       if (locationParam) q = applyLocationPoolFilter(q, locationParam);
+      if (deadlineJobTypeClause) q = q.or(deadlineJobTypeClause);
+      if (deadlineLevelClause) q = q.or(deadlineLevelClause);
       if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
       if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
       const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
