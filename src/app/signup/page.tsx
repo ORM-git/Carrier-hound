@@ -54,6 +54,15 @@ export default function SignupPage() {
   const [emailSent, setEmailSent] = useState(false);
   // Owner order 6 Dec: signup is blocked until the user confirms they read the Terms and Privacy Policy.
   const [termsAccepted, setTermsAccepted] = useState(false);
+  /**
+   * Whether the reader has done anything that could earn the terms sentence.
+   *
+   * Main, 21 Dec 2026, on the live page: a red "Please tick the box..." was on screen at first paint, before anyone
+   * had typed or submitted, which reads as an error the reader caused on a page they had not touched yet. The
+   * sentence is still the reason the Create account button is dead, so it still appears - but only once the reader
+   * has started filling the form or has tried to submit without the tick, never on arrival.
+   */
+  const [termsHintEarned, setTermsHintEarned] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   // Set when /auth/callback sent the user here because their confirmation link was unusable:
   // they already signed up, so offer an email-only resend instead of a second signup.
@@ -126,6 +135,7 @@ export default function SignupPage() {
     e.preventDefault();
     const cleanEmail = email.trim();
     if (!termsAccepted) {
+      setTermsHintEarned(true);
       setError(TERMS_REQUIRED_MESSAGE);
       return;
     }
@@ -249,6 +259,7 @@ export default function SignupPage() {
   // Real Supabase Google OAuth
   const handleGoogle = async () => {
     if (!termsAccepted) {
+      setTermsHintEarned(true);
       setError(TERMS_REQUIRED_MESSAGE);
       return;
     }
@@ -291,7 +302,7 @@ export default function SignupPage() {
   /* Live walk, 18 Dec: at 390 the button was disabled with nothing on screen saying why. The old gate needed BOTH
      fields filled before it explained itself, so the state a reader actually lands in - empty form, unticked box,
      dead button - said nothing. The reason is now shown for as long as it is the reason. */
-  const showTermsHint = !termsAccepted;
+  const showTermsHint = !termsAccepted && termsHintEarned;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between relative overflow-x-hidden">
@@ -407,6 +418,7 @@ export default function SignupPage() {
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
+                      setTermsHintEarned(true);
                       if (error) setError("");
                     }}
                     placeholder="Email"
@@ -459,6 +471,7 @@ export default function SignupPage() {
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
+                      setTermsHintEarned(true);
                       if (error) setError("");
                     }}
                     placeholder="Email"
@@ -472,6 +485,7 @@ export default function SignupPage() {
                     value={password}
                     onChange={(v) => {
                       setPassword(v);
+                      setTermsHintEarned(true);
                       if (error) setError("");
                     }}
                     autoComplete="new-password"
@@ -521,7 +535,7 @@ export default function SignupPage() {
                 <button
                   type="submit"
                   disabled={loading || googleLoading || !termsAccepted}
-                  aria-describedby={!termsAccepted ? "signup-terms-hint" : undefined}
+                  aria-describedby={showTermsHint ? "signup-terms-hint" : undefined}
                   className="au-go"
                 >
                   {loading ? (

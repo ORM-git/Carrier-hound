@@ -77,15 +77,30 @@ describe("the consent the server receives follows the checkbox", () => {
 // scripts/test-auth-presentation.ts). What was missing is the reason: a disabled button says nothing, so the same
 // sentence the handler already uses is shown next to the checkbox as soon as the tick is the only thing missing.
 describe("the reason the button cannot be pressed yet", () => {
-  /* Owner, 18 Dec 2026 (live walk at 390): the button was disabled with nothing on screen saying why. The old rule
-     here - say nothing until both fields are filled - left the state a reader actually lands in unexplained, so the
-     reason is shown for as long as it is the reason. */
-  it("states the reason on an empty form, because the button is disabled there too", async () => {
+  /* Main, 21 Dec 2026, on the live page: the red sentence was on screen at first paint, before anyone had typed or
+     submitted. On a signup page that reads as an error the reader caused. It is now earned - by typing, or by a submit
+     attempt - and never shown on arrival. The button's rule is untouched: still disabled until the box is ticked. */
+  it("says nothing on first paint, and the button is still disabled there", async () => {
     render(<Signup />);
     await screen.findByTestId("signup-terms-checkbox");
-    const hint = screen.getByTestId("signup-terms-hint");
-    expect(hint.textContent).toContain("Please tick the box");
-    expect(screen.getByRole("button", { name: /create account/i }).getAttribute("aria-describedby")).toBe("signup-terms-hint");
+    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+    expect(screen.queryByText(/Please tick the box/i)).toBeNull();
+    const button = screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    // Nothing points a screen reader at a hint that is not there.
+    expect(button.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("appears after a submit attempt with the box unticked, and still blocks the submit", async () => {
+    render(<Signup />);
+    const email = screen.getByLabelText("Email");
+    fireEvent.change(email, { target: { value: "reader@example.test" } });
+    fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
+    // Submitting the form without the tick: the handler refuses and says why.
+    fireEvent.submit(screen.getByLabelText("Email").closest("form")!);
+    const hint = await screen.findByTestId("signup-terms-hint");
+    expect(hint.textContent).toContain("Please tick the box to confirm you have read the Terms & Conditions");
+    expect((screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("appears once the form is filled and the box is still unticked, and goes when it is ticked", async () => {
@@ -101,10 +116,10 @@ describe("the reason the button cannot be pressed yet", () => {
     expect((screen.getByRole("button", { name: /create account/i }) as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("does not depend on the fields being filled", async () => {
+  it("appears as soon as the reader starts typing, one field is enough", async () => {
     render(<Signup />);
-    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "reader@example.test" } });
-    // One field in: still the same reason, and still on screen.
+    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "r" } });
     expect(await screen.findByTestId("signup-terms-hint")).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText("Password (8+ characters)"), { target: { value: "long-enough-pw" } });
     expect(screen.getByTestId("signup-terms-hint")).toBeTruthy();
