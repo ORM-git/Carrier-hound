@@ -129,7 +129,11 @@ export const runtime = "edge";
  * The pool is a cap, not an ending: a page past it continues on the strict filters by keyset, so a smaller pool moves
  * where that continuation starts, it does not remove rows from the feed.
  */
-const RECOMMENDED_POOL_SIZE = 500;
+// MEASUREMENT ONLY (21 Dec 2026): 240 instead of the shipped 500, so the perf lane can read a preview build whose pool
+// is the shrunk size and compare what it costs in jobs served against the live baseline. This branch must be CLOSED, not
+// merged - the real mechanism is the RECOMMENDED_POOL_ROWS env knob in #3101, which can only shrink this constant and
+// needs no code change at all.
+const RECOMMENDED_POOL_SIZE = 240;
 /**
  * The pool's row count for THIS request (21 Dec 2026). The constant above is the default and the ceiling: a deploy with
  * no env set behaves exactly as before, and the env can only ask for fewer rows, never more. Server-side only - there is
