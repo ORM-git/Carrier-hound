@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readdirSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
+import { readdirSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
@@ -103,6 +103,60 @@ describe("a data module lives in one directory", () => {
       );
       const dupes = duplicatesIn(root);
       expect(dupes).toEqual([join("guides", "categories.ts")]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+// The half a path rule cannot cover (21 Dec, from the lane that cut the copy fix). A widened path rule catches a
+// second copy under any data/guides directory; it does not catch a copy that lands somewhere else and REDEFINES the
+// data - src/legacy/guides/articles.ts, or the same export under a new name in a tidied folder. The guide copy lives
+// in one module and is imported from there; a second definition of it is the drift this whole file exists to stop,
+// whether or not it sits under a directory called data.
+
+const REDEFINED = /export\s+(?:const|let|var)\s+GUIDE_ARTICLES\b/;
+const SKIP = new Set(["node_modules", ".next", "out", "dist", "build", ".git", "coverage", ".turbo"]);
+
+/** Every module file in the repo, as a repo-relative path, skipping build output and dependencies. */
+function everyModule(root: string, base = ""): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(join(root, base || "."), { withFileTypes: true })) {
+    if (SKIP.has(entry.name)) continue;
+    const rel = base ? join(base, entry.name) : entry.name;
+    if (entry.isDirectory()) out.push(...everyModule(root, rel));
+    else if (MODULE.test(entry.name) || /\.(js|mjs|cjs)$/.test(entry.name)) out.push(rel);
+  }
+  return out;
+}
+
+describe("the guide copy is defined in one module", () => {
+  it("GUIDE_ARTICLES is exported from nowhere but src/data/guides/articles.ts", () => {
+    const offenders = everyModule(ROOT).filter((rel) => {
+      if (rel === join("src", "data", "guides", "articles.ts")) return false;
+      try {
+        return REDEFINED.test(readFileSync(join(ROOT, rel), "utf8"));
+      } catch {
+        return false;
+      }
+    });
+
+    expect(
+      offenders,
+      `GUIDE_ARTICLES is defined outside src/data/guides - the guide copy lives in src/data/guides/articles.ts and is imported from there: ${offenders.join(", ")}`,
+    ).toEqual([]);
+  });
+
+  it("the detector catches a redefinition anywhere, including outside data/", () => {
+    // The shape it must see: the same export in a folder nobody would call data.
+    const root = mkdtempSync(join(tmpdir(), "guide-redef-"));
+    try {
+      mkdirSync(join(root, "src", "legacy", "guides"), { recursive: true });
+      // Built by concatenation so this guard file does not itself match the pattern it enforces: the first run of
+      // this cell failed on its own fixture, which is the detector working, on the wrong file.
+      writeFileSync(join(root, "src", "legacy", "guides", "articles.ts"), "export const " + "GUIDE_ARTICLES" + " = [];\n");
+      const offenders = everyModule(root).filter((rel) => REDEFINED.test(readFileSync(join(root, rel), "utf8")));
+      expect(offenders).toEqual([join("src", "legacy", "guides", "articles.ts")]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
