@@ -2,29 +2,38 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockUpdate = vi.fn();
 const mockEq = vi.fn();
+const mockSelect = vi.fn();
 const mockInsert = vi.fn();
 const mockFrom = vi.fn();
+const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 
 vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({ from: mockFrom }),
 }));
 
 vi.mock("@/lib/observability/logger", () => ({
-  createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
+  createLogger: () => logger,
 }));
 
 import { processFailedRenewalDunning } from "../dunning";
 
+const successLogged = () =>
+  logger.info.mock.calls.some((c) => String(c[0]).includes("placed in 7-day grace period"));
+
 describe("failed renewal dunning", () => {
   beforeEach(() => {
     mockUpdate.mockReset().mockReturnValue({ eq: mockEq });
-    mockEq.mockReset().mockResolvedValue({ error: null });
+    mockEq.mockReset().mockReturnValue({ select: mockSelect });
+    mockSelect.mockReset().mockResolvedValue({ data: [{ id: "sub_row_1" }], error: null });
     mockInsert.mockReset().mockResolvedValue({ error: null });
     mockFrom.mockReset().mockImplementation((table: string) => {
       if (table === "subscriptions") return { update: mockUpdate };
       if (table === "dunning_logs") return { insert: mockInsert };
       throw new Error(`unexpected table ${table}`);
     });
+    logger.info.mockReset();
+    logger.warn.mockReset();
+    logger.error.mockReset();
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
   });
 
@@ -53,6 +62,7 @@ describe("failed renewal dunning", () => {
     expect(insert.event_type).toBe("payment_failed");
     expect(insert.dunning_email_queued).toBe(true);
     expect(insert.grace_period_expires_at).toBe(mockUpdate.mock.calls[0][0].grace_period_end);
+    expect(successLogged()).toBe(true);
   });
 
   it("does nothing when no key is configured at all", async () => {
@@ -87,10 +97,50 @@ describe("failed renewal dunning", () => {
   });
 
   it("swallows a storage failure instead of failing the webhook that called it", async () => {
-    mockEq.mockRejectedValue(new Error("network down"));
+    mockEq.mockReturnValue({ select: vi.fn().mockRejectedValue(new Error("network down")) });
 
     await expect(
       processFailedRenewalDunning({ userId: "user_1", provider: "razorpay" })
     ).resolves.toBeUndefined();
+  });
+
+  /* Row 243, the half that was still open: a write that returned an error, or changed no rows, still ended in
+     "placed in 7-day grace period, dunning email queued". Each case below reds if the error is read again as success. */
+  it("an error on the grace-period update is never logged as a granted grace period", async () => {
+    mockSelect.mockResolvedValue({ data: null, error: { message: "permission denied for table subscriptions" } });
+
+    await processFailedRenewalDunning({ userId: "user_1", provider: "razorpay" });
+
+    expect(successLogged()).toBe(false);
+    expect(logger.error).toHaveBeenCalled();
+    const audit = mockInsert.mock.calls[0][0];
+    expect(audit.dunning_email_queued).toBe(false);
+    expect(audit.metadata.grace_days_granted).toBe(0);
+    expect(audit.metadata.grace_grant_failure_reason).toContain("permission denied");
+  });
+
+  it("a zero-row update is a failure, not a silence: no grace period is claimed", async () => {
+    mockSelect.mockResolvedValue({ data: [], error: null });
+
+    await processFailedRenewalDunning({ userId: "user_1", provider: "razorpay" });
+
+    expect(successLogged()).toBe(false);
+    expect(logger.error).toHaveBeenCalled();
+    const audit = mockInsert.mock.calls[0][0];
+    expect(audit.dunning_email_queued).toBe(false);
+    expect(audit.metadata.grace_grant_failed).toBe(true);
+    expect(audit.metadata.grace_grant_failure_reason).toContain("no subscription row");
+  });
+
+  it("a failed email insert says the grace period landed and the email did not", async () => {
+    mockInsert.mockResolvedValue({ error: { message: "insert refused" } });
+
+    await processFailedRenewalDunning({ userId: "user_1", provider: "razorpay" });
+
+    expect(successLogged()).toBe(false);
+    expect(logger.error).toHaveBeenCalled();
+    const line = String(logger.error.mock.calls[0][0]);
+    expect(line).toContain("Grace period granted");
+    expect(line).toContain("NOT queued");
   });
 });
