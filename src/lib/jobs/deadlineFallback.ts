@@ -105,7 +105,7 @@ export async function cheapDegradedResponse(
   // A snapshot of what the handler collected before the deadline fired, taken synchronously where the response is
   // built. Passed in rather than reached for, so this function stays free of the handler's internals - and so that
   // "read once, never wait" is visible at the call site rather than implied.
-  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
   // The absolute moment this answer's own reads must be done by: the request deadline plus the fallback's allowance.
   // Stated as an instant rather than as "time left", because "time left" measured from the deadline that just fired is
   // zero on every expiry, which would silently stop the signed-in answer resolving the plan and the answers at all.
@@ -161,6 +161,7 @@ export async function cheapDegradedResponse(
               `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
               ...marks.server,
               ...marks.stage,
+              ...(marks.reasons ?? []),
               ...(marks.server.length + marks.stage.length > 0
                 ? []
                 : marks.on
@@ -170,8 +171,8 @@ export async function cheapDegradedResponse(
                     : []),
             ].join(", ")
           : marks.on
-            ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage].join(", ")
-            : `total;dur=${Math.round(elapsedMs)}`,
+            ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage, ...(marks.reasons ?? [])].join(", ")
+            : [`total;dur=${Math.round(elapsedMs)}`, ...(marks.reasons ?? [])].join(", "),
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
