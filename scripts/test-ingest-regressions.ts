@@ -20,6 +20,7 @@ import {
   classifyBlocked,
   reportSourceRow,
   recordInsertFailure,
+  recordWriteError,
   isFullRunForExpiry,
   shouldFailShard,
   writeErrorBudget,
@@ -427,6 +428,31 @@ async function runRegressionTests() {
   assert(blockedRow.errors === 0, 'a blocked row is not an error row');
   const cleanRow = reportSourceRow({ ...freshStats() } as any);
   assert(cleanRow.error === null, 'a source with nothing to say reports null, not an empty string');
+
+  // A row whose writes failed must carry the reason the writes failed, and it must not be smuggled into `error`: a
+  // report that said "300 errors" and nothing else is what sent us looking for a lock-timeout count that the artifact
+  // does not keep. Both shapes are pinned here - the message, and the empty-message case that must not become "".
+  const writeFailStats = { ...freshStats(), failed: 300 } as any;
+  recordWriteError(writeFailStats, new Error('canceling statement due to lock timeout'));
+  const writeFailRow = reportSourceRow(writeFailStats);
+  assert(writeFailRow.errors === 300, 'the failed-write count still reaches the report row');
+  assert(writeFailRow.error === null, 'a write failure does not masquerade as a source-level error');
+  assert(
+    writeFailRow.write_error_sample === 'canceling statement due to lock timeout',
+    `the write failure carries its own reason into the report (got ${String(writeFailRow.write_error_sample)})`
+  );
+  recordWriteError(writeFailStats, new Error('a later, louder failure'));
+  assert(
+    writeFailRow.write_error_sample === 'canceling statement due to lock timeout',
+    'the first write failure is kept, so a cascade cannot bury the cause'
+  );
+  const silentWriteStats = { ...freshStats(), failed: 1 } as any;
+  recordWriteError(silentWriteStats, {});
+  assert(
+    reportSourceRow(silentWriteStats).write_error_sample === 'write failed with no message',
+    'an empty message is reported as a known-empty message, not as null and not as an empty string'
+  );
+  assert(reportSourceRow({ ...freshStats() } as any).write_error_sample === null, 'a clean source reports null for the sample');
 
   // ---- block kind and the cross-visit memory (blocked_since, B: no schema change) ----
   // Every row below is built the way a run builds one: recordSourceBlocked on real stats, then reportSourceRow. No
