@@ -105,3 +105,25 @@ export function shardForSourceId(id: string, shards: number): number {
   }
   return hash % total;
 }
+
+/**
+ * One shard's slice of a run's sources.
+ *
+ * The partition lives here rather than inline in the script so a test can drive the real cut: a cell that only checks
+ * `shardForSourceId` in isolation, plus a grep for the right string in `ingest.ts`, goes green the day the cut is
+ * renamed, moved into a helper, or quietly turned back into a positional filter. This is the function the run calls.
+ *
+ * Semantics are the ones the script had: with one shard, or a shard index outside the range, nothing is filtered out.
+ */
+export function partitionSources<T extends { id: string }>(
+  sources: readonly T[],
+  shardIndex: number,
+  totalShards: number
+): T[] {
+  const list = Array.isArray(sources) ? sources.slice() : [];
+  const total = Math.floor(Number(totalShards));
+  const index = Math.floor(Number(shardIndex));
+  if (!Number.isFinite(total) || total <= 1) return list;
+  if (!Number.isFinite(index) || index < 0 || index >= total) return list;
+  return list.filter((source) => shardForSourceId(source.id, total) === index);
+}

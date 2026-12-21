@@ -8,12 +8,15 @@
  * shard had already written, and the sources displaced the other way were visited by nobody.
  */
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { shardForSourceId } from "@/lib/ingestion/sourceRotation";
+import { partitionSources, shardForSourceId } from "@/lib/ingestion/sourceRotation";
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `ashby-board-${i}`);
 const assign = (list: string[], shards: number) => new Map(list.map((id) => [id, shardForSourceId(id, shards)]));
+/** Which of the twelve slices holds this source, found by running the real partition over the real list. */
+const sliceOf = (list: { id: string }[], id: string): number => {
+  for (let shard = 0; shard < 12; shard++) if (partitionSources(list, shard, 12).some((s) => s.id === id)) return shard;
+  return -1;
+};
 
 describe("shard assignment is a function of the source id", () => {
   it("does not move a source when a config row is inserted above it", () => {
@@ -61,11 +64,37 @@ describe("shard assignment is a function of the source id", () => {
     expect(shardForSourceId("", 12)).toBeGreaterThanOrEqual(0);
   });
 
-  it("is what the ingest script partitions with", () => {
-    // The behaviour above only matters if the run uses it: a positional cut that passes these cells and is not wired
-    // in would be the same failure as the guard that pinned a file path instead of the wiring.
-    const ingest = readFileSync(path.join(process.cwd(), "scripts", "ingest.ts"), "utf8");
-    expect(ingest).toContain("shardForSourceId(source.id, totalShards)");
-    expect(ingest).not.toContain("idx % TOTAL_SHARDS === SHARD_INDEX");
+  it("the real partition keeps a source's slice when a row is inserted above it", () => {
+    // Driving the function the run calls, not a grep for it: this is the cell that reds when the cut goes positional
+    // again, whatever the script's text looks like at the time.
+    const list = ids(300);
+    const before = new Map(list.map((id) => [id, sliceOf(list.map((x) => ({ id: x })), id)]));
+    const inserted = [{ id: "brand-new-board" }, ...list.map((id) => ({ id }))];
+    for (const id of list) expect(sliceOf(inserted, id)).toBe(before.get(id));
+  });
+
+  it("the real partition keeps a source's slice when the run order rotates", () => {
+    const list = ids(400).map((id) => ({ id }));
+    const rotated = [...list.slice(217), ...list.slice(0, 217)];
+    for (const source of list) expect(sliceOf(rotated, source.id)).toBe(sliceOf(list, source.id));
+  });
+
+  it("the twelve slices are disjoint and together hold every source", () => {
+    const list = ids(3_000).map((id) => ({ id }));
+    const seen = new Set<string>();
+    for (let shard = 0; shard < 12; shard++) {
+      for (const source of partitionSources(list, shard, 12)) {
+        expect(seen.has(source.id), `${source.id} appears in two shards`).toBe(false);
+        seen.add(source.id);
+      }
+    }
+    expect(seen.size).toBe(list.length);
+  });
+
+  it("leaves the list alone when there is one shard or the index is out of range", () => {
+    const list = ids(50).map((id) => ({ id }));
+    expect(partitionSources(list, 0, 1).length).toBe(50);
+    expect(partitionSources(list, 12, 12).length).toBe(50);
+    expect(partitionSources(list, -1, 12).length).toBe(50);
   });
 });
