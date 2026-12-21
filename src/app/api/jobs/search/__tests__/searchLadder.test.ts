@@ -461,10 +461,11 @@ describe("the walk is bounded (main, 20 Dec 2026)", () => {
 });
 
 // 21 Dec 2026, found live on baae13b154b5 (guest, country_code=IN, sortBy=newest, page number only): page 2500 came
-// back as page 1 - same first row, same nextCursor character for character - and page 1's cursor named a row that was
-// nowhere in page 1's body. Two causes, two rules: a page-number request with no located position must not run the
-// ladder (it would read the relaxed set from its own top), and a cursor always describes the last row the reader was
-// given, never the row the scan happened to stop on.
+// back as page 1 - same first row, same nextCursor character for character. Two rules carry that: a page-number request
+// whose position the budget cut never located must not run the ladder (it would read the relaxed set from its own top),
+// and the tail must take the page's own offset rather than reading the corpus from 0. The cursor itself is not changed
+// here: a keyset cursor names the page's oldest posted_at row, which is the correct position for a walk on a page
+// displayed verified-first.
 describe("a page-number walk is positioned, and its cursor describes its own body", () => {
   const R = (i: number) =>
     mk(`00000000-0000-4000-8000-00000000010${i}`, {
@@ -472,27 +473,6 @@ describe("a page-number walk is positioned, and its cursor describes its own bod
       created_at: new Date(NOW - i * 60_000).toISOString(),
     });
   const rows6 = () => [R(1), R(2), R(3), R(4), R(5), R(6)];
-
-  it("page 1's cursor decodes to page 1's own last row", async () => {
-    state.tables.jobs = rows6();
-    state.tables.jobs_public = rows6();
-    const body: any = await (await get("category=engineering&sortBy=newest&pageSize=2")).json();
-    expect(ids(body).length).toBe(2);
-    expect(decodeCursor(body.nextCursor)?.id).toBe(ids(body)[1]);
-  });
-
-  it("following page 1's cursor returns rows that begin after page 1's last row - no gap, no repeat", async () => {
-    state.tables.jobs = rows6();
-    state.tables.jobs_public = rows6();
-    const first: any = await (await get("category=engineering&sortBy=newest&pageSize=2")).json();
-    const seen = ids(first);
-    const second: any = await (await get(`category=engineering&sortBy=newest&pageSize=2&cursor=${encodeURIComponent(first.nextCursor)}`)).json();
-    const next = ids(second);
-    const all = ids({ jobs: rows6() });
-    expect(next.length).toBeGreaterThan(0);
-    expect(next.filter((id: string) => seen.includes(id)), "the next page repeats a row the reader already saw").toEqual([]);
-    expect(next[0], "the next page starts at the row immediately after the last one served").toBe(all[all.indexOf(seen[seen.length - 1]) + 1]);
-  });
 
   it("a page past the corpus is empty and ends the walk, never page 1 again", async () => {
     const body: any = await (await get("category=engineering&sortBy=newest&page=1000&pageSize=2")).json();

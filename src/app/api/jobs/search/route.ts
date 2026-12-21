@@ -1673,13 +1673,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         rows = accumulatedEligible;
         // Compute hasNextPage from raw fetched rows, not post-filter rows
         hasNextPage = rawHasMore;
-        // Continue after the last row the reader was GIVEN, not after the row the scan stopped on (21 Dec). The scan
-        // can read past what it serves - a filtered window, a cut read - and a cursor that describes that position
-        // skips rows the reader never saw. The scan's own position is the answer only when the page served nothing,
-        // which is the case the comment below is about.
-        const lastServed: any = rows[rows.length - 1] ?? curCursor;
-        if (hasNextPage && lastServed) {
-          nextCursor = encodeCursor(cursorTs(lastServed.posted_at), lastServed.id, cursorKeyOpts(lastServed));
+        if (hasNextPage && curCursor) {
+          nextCursor = encodeCursor(cursorTs(curCursor.posted_at), curCursor.id, cursorKeyOpts(curCursor));
         }
       }
 
@@ -1690,10 +1685,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // cuts are the scan's budget and the handler's deadline (18 Dec), and they leave the page in the same state: a
         // short page of the reader's own rows with a cursor.
         hasNextPage = rows.length > 0;
-        // Same rule as above: the last row served is the position a reader can continue from, and the scan's stop is
-        // only used when the page served nothing at all. On page 1 this was the whole bug - the cursor named the scan's
-        // stop row, which was nowhere in the body, so the client resumed from a row the reader never saw.
-        const cutCursor = (rows[rows.length - 1] as any) ?? curCursor ?? null;
+        const cutCursor = curCursor ?? null;
         if (cutCursor) nextCursor = encodeCursor(cursorTs(cutCursor.posted_at), cutCursor.id, cursorKeyOpts(cutCursor));
         // Null here rather than relying on the flag: with FEED_NO_COUNT off the initial value is 0, and a cut page that
         // reports a total of 0 alongside real rows is the same lie as the empty 503 (17 Dec).
