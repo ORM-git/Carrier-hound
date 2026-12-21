@@ -562,6 +562,11 @@ async function getHandler(
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
+          // Named, because it sits between the group and the pool and nothing measured it (21 Dec). `prepool 838` on
+          // build 69609d368ef3 was made of prepoolauth 220 plus a per-user group whose slowest member was resume 611 -
+          // and this call, which runs AFTER the group and BEFORE the pool, had no mark at all. If it reads anything,
+          // that read is on the critical path of every signed-in feed load and no phase accounted for it.
+          const displayAnswersStart = Date.now();
           const loadedDisplayAnswers = prefsResult.data
             ? await settleWithin(
                 loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile }),
@@ -569,6 +574,7 @@ async function getHandler(
                 null
               )
             : null;
+          serverTiming.push(`prepooldisplay;dur=${Date.now() - displayAnswersStart}`);
 
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
