@@ -1,0 +1,128 @@
+name: Warm the demo after a production deploy
+
+# Why this exists (20 Dec 2026). The first signed-out guest load of /demo minutes after build
+# b6226ab70b5d went live showed "The demo could not load just now" with no cards: /api/jobs/demo/session
+# took 25,555ms in that load, the press of Try again answered in 747ms, and a fresh load a few minutes
+# later took 309ms. The mint's stage marks (4310dc35) say where a mint's time goes - `rl` the shared
+# rate-limit RPC, `auth` the reader's lookup, `mint` the token - and on the live build `rl` is the whole
+# request (0.97-1.01s measured on 21 Dec; 0.80-1.41s across thirteen mints on 20 Dec) while `auth` and
+# `mint` are 0ms: the sample is a 614KB static import parsed at module load, and picking rows out of it
+# costs nothing. The 3s deadline (902f4999) bounds the worst case to a 503 the page already renders as
+# its retry line, but a guest inside the first minutes after a deploy is still the one who meets it.
+# This job makes that first request instead, and prints what it cost, so the next cold start names its
+# own cause in this log rather than costing another evening of measurements.
+#
+# Cost: one job, no checkout and no npm ci - a poll of /api/version and four curls. It runs once per
+# production deploy (a push to main is what deploys), and a newer push cancels an older run.
+#
+# It cannot fail a deploy. Cloudflare Pages deploys from the push itself; this workflow runs beside
+# that, every step is continue-on-error, and a warm-up that cannot run (build still going, site
+# unreachable, rate limit) is a warning in this log and nothing else.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-warmup
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    name: Warm /demo and its session
+    # Escape hatch in the shape the other ops switches here use: a repository variable, read only when set.
+    if: ${{ vars.DEMO_WARMUP_DISABLED != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BASE_URL: https://careermonke.com
+      # A Pages build normally lands in about a minute (bb25c35b: committed 05:32:51Z, built 05:33:35Z)
+      # and occasionally hangs for 40-50 minutes. Ten minutes covers the normal case without holding a
+      # runner through the pathological one: a build that slow is a deploy problem, not a warm-up problem.
+      LIVE_WAIT_SECONDS: "600"
+    steps:
+      - name: Wait until production serves this commit
+        id: live
+        continue-on-error: true
+        run: |
+          set -u
+          BASE_URL=${BASE_URL:-https://careermonke.com}
+          LIVE_WAIT_SECONDS=${LIVE_WAIT_SECONDS:-600}
+          deadline=$((SECONDS + LIVE_WAIT_SECONDS))
+          while :; do
+            body=$(curl -sS --max-time 10 "$BASE_URL/api/version" || true)
+            commit=$(printf '%s' "$body" | jq -r '.commit // empty' 2>/dev/null || true)
+            if [ "$commit" = "$GITHUB_SHA" ]; then
+              echo "production is serving $GITHUB_SHA"
+              echo "live=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::production still answers '${commit:-nothing}' after ${LIVE_WAIT_SECONDS}s, not $GITHUB_SHA - the Pages build may still be running. Warm-up skipped; the deploy is unaffected."
+              exit 1
+            fi
+            sleep 15
+          done
+
+      - name: Warm the session, the page and the guest's first read
+        if: steps.live.outputs.live == 'true'
+        continue-on-error: true
+        run: |
+          set -u
+          marks() { grep -i '^server-timing:' /tmp/session.headers 2>/dev/null | tr -d '\r' || true; }
+
+          # The mint is the call that hung on 20 Dec: a guest's page makes it first, before it can draw a card.
+          read -r cold_http cold_total <<<"$(curl -sS --max-time 40 -o /tmp/session.json -D /tmp/session.headers \
+            -w '%{http_code} %{time_total}' -X POST "$BASE_URL/api/jobs/demo/session" \
+            -H 'content-type: application/json' -H 'accept: application/json' -d '{}')"
+          cold_marks=$(marks)
+          cold_answer=$(jq -r '.error // "ok"' /tmp/session.json 2>/dev/null || echo unreadable)
+          token=$(jq -r '.token // empty' /tmp/session.json 2>/dev/null || true)
+          echo "cold mint: http=$cold_http total=${cold_total}s answer=$cold_answer ${cold_marks:+$cold_marks}"
+
+          # The page itself, which is what a guest opens first.
+          read -r page_http page_total <<<"$(curl -sS --max-time 40 -o /dev/null \
+            -w '%{http_code} %{time_total}' "$BASE_URL/demo")"
+          echo "demo page: http=$page_http total=${page_total}s"
+
+          # The guest's next call, the one that draws the cards, warmed with the token the mint just named.
+          read_http=none
+          read_total=0
+          read_rows=0
+          if [ -n "$token" ]; then
+            read -r read_http read_total <<<"$(curl -sS --max-time 40 -o /tmp/read.json \
+              -w '%{http_code} %{time_total}' "$BASE_URL/api/jobs/demo?token=$token")"
+            read_rows=$(jq -r '(.jobs | length) // 0' /tmp/read.json 2>/dev/null || echo unreadable)
+            echo "guest read: http=$read_http total=${read_total}s rows=$read_rows"
+          else
+            echo "guest read: skipped, the mint named no token"
+          fi
+
+          # A second mint, once the isolate has done its first Supabase round trip: this is what the next
+          # guest meets. Over two seconds here means the warm-up did not achieve what it is for.
+          read -r warm_http warm_total <<<"$(curl -sS --max-time 40 -o /tmp/session2.json -D /tmp/session.headers \
+            -w '%{http_code} %{time_total}' -X POST "$BASE_URL/api/jobs/demo/session" \
+            -H 'content-type: application/json' -H 'accept: application/json' -d '{}')"
+          warm_marks=$(marks)
+          echo "warm mint: http=$warm_http total=${warm_total}s ${warm_marks:+$warm_marks}"
+
+          if awk -v t="$warm_total" 'BEGIN { exit !(t > 2) }'; then
+            echo "::warning::the mint after the warm-up still took ${warm_total}s; a guest would meet that."
+          fi
+
+          {
+            echo "### Demo warm-up"
+            echo ""
+            echo "| request | http | total | server-timing |"
+            echo "| --- | --- | --- | --- |"
+            echo "| cold mint (the one that hung on 20 Dec) | $cold_http | ${cold_total}s | ${cold_marks:-none} |"
+            echo "| /demo page | $page_http | ${page_total}s | - |"
+            echo "| guest read | $read_http | ${read_total}s | - |"
+            echo "| mint after the warm-up | $warm_http | ${warm_total}s | ${warm_marks:-none} |"
+            echo ""
+            echo "Cold-start cost on this deploy: platform and worker boot is the gap between the curl's"
+            echo "total and \`total;dur\` in the Server-Timing above; the handler's own split is rl/auth/mint."
+          } >> "$GITHUB_STEP_SUMMARY"
