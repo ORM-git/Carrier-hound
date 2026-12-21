@@ -2378,10 +2378,11 @@ async function getHandler(
     let rawJobs = eligibility.eligibleJobs;
     // Last resort (owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed"). When this is a
     // degraded answer and the reader's own filters have emptied the pool, the rows we already read are still rows.
-    // Serve them with the LOCATION filter and the SKILL exclusions given way and the eligibility bound kept - that
-    // bound is the one rung that never opens, so a reader who picked India still gets no US rows because the pool was
-    // slow. No new query, nothing here runs on a healthy page, and the degraded marker below already says the list is
-    // wider because the answer was slow.
+    // Serve them with the LOCATION filter given way and the eligibility bound kept - that bound is the one rung that
+    // never opens, so a reader who picked India still gets no US rows because the pool was slow. The reader's SKILL
+    // exclusions still apply: a page emptied by a skill the reader excluded stays a 503, and that residual is the
+    // pool-site work's, not this branch's. No new query, nothing here runs on a healthy page, and the degraded marker
+    // below already says the list is wider because the answer was slow.
     let lastResortWidened = false;
     if (rawJobs.length === 0 && degradedReason && (rawPoolRows?.length ?? 0) > 0) {
       const widened = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
