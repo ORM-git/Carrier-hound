@@ -56,6 +56,7 @@ export const SUITES: SuiteSpec[] = [
   // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
   { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
+  { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
