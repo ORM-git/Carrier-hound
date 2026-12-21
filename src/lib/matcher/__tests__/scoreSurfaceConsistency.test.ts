@@ -106,9 +106,15 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
 
   it("search list and Pro detail call the same score and revision functions at one reference instant", () => {
     const search = src("src/app/api/jobs/search/route.ts"), pro = src("src/app/api/jobs/pro/route.ts");
-    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
-    expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
-    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // 21 Dec 2026 (#3068): the revision is now stamped only where the row carries a score, so the literal this check
+    // used to look for no longer exists. The property it guards is unchanged - one number and one revision from the
+    // same inputs at one instant - so the assertion follows the call site: whitespace is flattened and the gate itself
+    // is what has to be there, on both routes. Dropping the check would have made this file pass by checking nothing.
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(row, true, scoredAt, displayAnswers) : null,");
+    expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
+    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    expect(flat(pro)).toContain("...scoreFields,");
     // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap. The
     // property this guards is unchanged - one number from the same inputs at one instant - so the assertion follows
     // the call site rather than being dropped: the detail still scores through sharedRawScore and still remaps with

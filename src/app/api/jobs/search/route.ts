@@ -569,7 +569,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         experience: experienceFact(jobRow),
         sponsorLikely: jobRow.work_authorization_requirements?.sponsorship?.status === "stated_yes",
         applicantCount: typeof jobRow.applicant_count === "number" ? jobRow.applicant_count : undefined,
-        scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers),
+        // 21 Dec 2026 (#3068): the revision hashes the inputs a score was computed from, so a row served with no score
+        // carries none. This is the search lane's half of the same rule the recommended route follows - a guest was
+        // carrying "14.f.7dd2f948.a-none" next to a null score, which is the shape that makes "revision present"
+        // unreadable as evidence for which case a read was in.
+        scoreRevision:
+          (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null
+            ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers)
+            : null,
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
@@ -2498,7 +2505,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
-          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+          scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
           // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
           // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
           // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
@@ -2553,7 +2560,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         experience: experienceFact(row),
         applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
-        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
+        // Same gate, masked shape (#3068): a guest carries no score and a Free reader with no parsed resume carries
+        // none, so neither carries a revision either.
+        scoreRevision:
+          (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null
+            ? scoreInputRevision(row, false, scoredAt, displayAnswers)
+            : null,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.

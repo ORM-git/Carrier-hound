@@ -4315,9 +4315,12 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       const row = fullRow(j.id);
       expect(j).toMatchObject({ company: row.company, companyId: row.company_id, applyUrl: row.apply_url, description: "", lean: true, skills: [], evidencedSkills: extractSkillsFromJob({ title: row.title, description: row.description, skills: row.skills, category: row.category } as any), logoUrl: row.logo_url, companyDomain: row.companies.domain });
       // The revision now covers the answers the row was scored against, so a number is never reused across two
-      // different answer sets: pass the same answers the route scored with.
-      expect(j.scoreRevision).toBe(scoreInputRevision(row, true, now, displayAnswers));
-      expect(j.matchScore).toBe(sharedDisplayScore(row, displayAnswers, true, now));
+      // different answer sets: pass the same answers the route scored with. 21 Dec 2026 (#3068): the route stamps the
+      // revision only when it carries a score, so the expectation is computed from the same score the route serves
+      // rather than assumed - a revision for a row with no score describes inputs nothing was computed from.
+      const expectedScore = sharedDisplayScore(row, displayAnswers, true, now);
+      expect(j.matchScore).toBe(expectedScore);
+      expect(j.scoreRevision).toBe(expectedScore === null ? null : scoreInputRevision(row, true, now, displayAnswers));
     }
     } finally {
       vi.useRealTimers();
@@ -4924,7 +4927,16 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
     const b = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"))).json();
     const before = a.jobs.find((j: any) => j.id === target);
     const after = b.jobs.find((j: any) => j.id === target);
-    expect(after.scoreRevision).not.toBe(before.scoreRevision);
+    // 21 Dec 2026 (#3068): a revision describes the inputs a score was computed from, so a row that carries no score
+    // carries none - and a description change then has no revision to move. The pair is asserted rather than the
+    // movement alone: the score's presence must be unchanged by the edit, and only then is a moved revision meaningful.
+    expect(after.matchScore).toBe(before.matchScore);
+    if (before.matchScore === null) {
+      expect(before.scoreRevision).toBeNull();
+      expect(after.scoreRevision).toBeNull();
+    } else {
+      expect(after.scoreRevision).not.toBe(before.scoreRevision);
+    }
     expect(after.description).toBe("");
     expect(after.experienceBuckets).toContain("8+ Years");
   });
