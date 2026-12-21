@@ -156,7 +156,21 @@ const stuck = evaluateSourceHealth(
 // that never finishes must not read healthy - and the wording of the reason is what changed.
 check(
   "a run that never finishes still surfaces once the cycle is overdue",
-  stuck.status === "degraded" && /failing shard/i.test(String(stuck.reason || "")) && !/in progress/i.test(String(stuck.reason || ""))
+  stuck.status === "degraded" && !/in progress/i.test(String(stuck.reason || ""))
+);
+// And it says what happened rather than listing a shard id under "failing shard(s)", which read as "0 failures" (21 Dec).
+check(
+  "and its reason names the run that never finished, not a failing shard",
+  /never finished/i.test(String(stuck.reason || "")) && /past the \d+-minute bound/i.test(String(stuck.reason || ""))
+);
+check(
+  "a cycle with a real reported failure keeps the failing-shard wording",
+  (() => {
+    const broken = { started_at: "2026-12-13T04:17:00Z", finished_at: "2026-12-13T05:30:00Z", status: "failed", per_source_counts: { coverage: { cycle_id: "cycle-2", shard_id: 0, expected_shards: 2 } } };
+    const stuckShard = { started_at: "2026-12-13T04:17:00Z", finished_at: null, status: "running", per_source_counts: { coverage: { cycle_id: "cycle-2", shard_id: 1, expected_shards: 2 } } };
+    const result = evaluateSourceHealth([broken, stuckShard] as any, { maxFailuresInWindow: 1, staleAfterHours: 24 }, "2026-12-13T09:00:00Z");
+    return result.status === "degraded" && /failing shard/i.test(String(result.reason || "")) && !/never finished/i.test(String(result.reason || ""));
+  })()
 );
 
 // ---------------------------------------------------------------------------------------------

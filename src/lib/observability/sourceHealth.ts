@@ -1,4 +1,4 @@
-import { isStaleRunningRow } from "./staleRun";
+import { isStaleRunningRow, STALE_RUN_MINUTES } from "./staleRun";
 
 /** Source-health classification. Pure and deterministic: caller supplies
  * measured run rows and a sampled time. */
@@ -369,9 +369,15 @@ export function evaluateCycleHealth(
   // "warning" is a finished shard, not a failing one. "failed", "running", null and any unknown value still fail.
   const failedShards: number[] = [];
   const warningShards: number[] = [];
+  // A shard that never finished is its own case (21 Dec). It used to be skipped as in flight; now that a row past the
+  // job timeout stops counting as live, it reaches this loop with status "running" and was listed under "failing
+  // shard(s)" by id - and a shard id of 0 read as "0 failures" in the one string a person actually reads.
+  const unfinishedShards: Array<{ shardId: number; startedAt: string | null }> = [];
   c.shards.forEach((r, sId) => {
     if (r.status === "warning") {
       warningShards.push(sId);
+    } else if (r.status === "running" && !r.finished_at) {
+      unfinishedShards.push({ shardId: sId, startedAt: (r.started_at as string | null) ?? null });
     } else if (r.status !== "success") {
       failedShards.push(sId);
     }
@@ -391,8 +397,29 @@ export function evaluateCycleHealth(
       isOverdue,
       isHealthy: false,
       missingShards,
-      failedShards,
+      failedShards: [...failedShards, ...unfinishedShards.map((u) => u.shardId)],
       reason: `Cycle ${c.cycleId} had failing shard(s): ${failedShards.join(", ")}.`,
+      latestFinishedAt: c.latestFinishedAt,
+      earliestStartedAt: c.earliestStartedAt,
+    };
+  }
+
+  // No shard reported a failure, but one never finished and is past its bound: that is a dead run, not a quiet cycle,
+  // and the reason has to say so in words a reader cannot mistake for a count.
+  if (unfinishedShards.length > 0) {
+    const named = unfinishedShards
+      .map((u) => `shard ${u.shardId}${u.startedAt ? ` started ${u.startedAt}` : ""}`)
+      .join(", ");
+    return {
+      cycleId: c.cycleId,
+      expectedShards: c.expectedShards,
+      isComplete,
+      isInProgress: false,
+      isOverdue,
+      isHealthy: false,
+      missingShards,
+      failedShards: unfinishedShards.map((u) => u.shardId),
+      reason: `Cycle ${c.cycleId} has a run that never finished: ${named}, past the ${STALE_RUN_MINUTES}-minute bound.`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
