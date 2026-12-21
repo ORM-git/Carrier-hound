@@ -272,10 +272,20 @@ async function getHandler(
   // every answer goes through it, including the ones built before the identity is known; "unknown" until the auth
   // block sets it, which is what a rate-limited or malformed answer honestly is.
   let viewer: ViewerTier = "unknown";
+  // Three words, nothing about the reader (21 Dec). A resume read that missed its budget and one that found no resume
+  // both arrive here as `null`, and `hasResume` then asks the pool for a different column set (`scoring_inputs` instead
+  // of `description`) - so two different pool queries for the same account, with nothing in the answer saying which one
+  // the caller is holding. `unread` is the read that did not arrive, `none` is a reader who has no resume, `present` is
+  // both the read and the profile. The sentinel below is what makes the first two distinguishable at all.
+  let resumeHeaderWord: "unread" | "present" | "none" = "none";
+  // Hoisted out of the prepool block (21 Dec): the sentinel's verdict has to reach the header assignment below, and
+  // carrying it on the answers object meant widening a type the scorer owns for a value the scorer never reads.
+  let resumeUnread = false;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    response.headers.set("x-cm-resume", resumeHeaderWord);
     // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
     // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
     response.headers.set("Cache-Control", "private, no-store");
@@ -386,6 +396,10 @@ async function getHandler(
     // timeout, which is the shape of the 29.8s stall measured on 12 Dec. This settles a read within a budget and
     // hands back the caller's fallback when it misses - the same discipline the query stages already use, applied
     // to the reads that run outside them.
+    // A distinct value for "the resume read did not arrive", because `settleWithin` answers a timeout and a rejection
+    // with the same fallback a successful empty read returns - three cases, one spelling. Only the resume read uses it:
+    // entitlement must fail closed and the preferences row has no equivalent second meaning.
+    const RESUME_UNREAD = { resumeUnread: true } as const;
     const settleWithin = async <T>(work: Promise<T> | PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Assimilated first: a Supabase builder is a thenable with only .then (no .catch), so calling .catch on the
@@ -520,6 +534,7 @@ async function getHandler(
               (value) => { settleMarks[key] = Date.now() - readsStart; return value; },
               (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
             );
+          // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
@@ -541,10 +556,12 @@ async function getHandler(
                     if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
                   }),
                   PREPOOL_READ_BUDGET_MS,
-                  null
+                  RESUME_UNREAD as any
                 ), "resume")
               : Promise.resolve(null),
           ]);
+          resumeUnread = resumeProfile === (RESUME_UNREAD as any);
+          if (resumeUnread) resumeProfile = null;
           prepoolReadsMs = Date.now() - readsStart;
           prepoolEntitlementMs = settleMarks.ent ?? null;
           prepoolPrefsMs = settleMarks.prefs ?? null;
@@ -574,12 +591,17 @@ async function getHandler(
             );
             if (retriedPrefs?.data) prefsResult = retriedPrefs;
           }
-          if (!resumeProfile && isOnboardingStep2EnabledServer(cfEnv)) {
+          // The sentinel is why this condition is written the long way: a missed budget must still be retried, and
+          // `!resumeProfile` alone would be false for a sentinel that had not been unwrapped yet.
+          if ((resumeUnread || !resumeProfile) && isOnboardingStep2EnabledServer(cfEnv)) {
             resumeProfile = await settleWithin(
               loadResumeProfileForRanking(supabaseAdmin, user.id),
               retryRoom(),
               null
             );
+            // The retry is the second chance: a profile that arrived clears the verdict, and one that did not leaves it
+            // standing, because a null from here is again "did not arrive" as far as this request can tell.
+            if (resumeProfile) resumeUnread = false;
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
@@ -808,6 +830,7 @@ async function getHandler(
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
     const hasResume = hasResumeSignals(answers.resumeProfile);
+    resumeHeaderWord = resumeUnread ? "unread" : hasResume ? "present" : "none";
     // Owner, 16 Dec: description is the expensive column and it rides in the pool only for a reader with a resume,
     // because the score needs it to extract the skills a posting evidences. Those inputs are derived once per job at
     // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
