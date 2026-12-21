@@ -600,7 +600,7 @@ class ExpiryRefreshTests(unittest.TestCase):
         from datetime import datetime
 
         row = fetchers.build_normalized_job(
-            {"name": "Stripe", "slug": "stripe"},
+            seed={"name": "Stripe", "slug": "stripe"},
             title="Engineer",
             location="Remote US",
             apply_url="https://example.test/job",
