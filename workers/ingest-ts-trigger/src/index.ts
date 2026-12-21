@@ -186,7 +186,12 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // decideWorkflow already refuses to dispatch while a run is queued or in progress, so the tighter slack cannot
   // double-fire against a run that is still going.
   { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
-  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
+  // Two daily slots, 04:30 and 12:30 UTC, so the longest gap between fires is 16 hours - not the 24 a daily
+  // cadence implies. 960 + 60 puts the threshold at 17 hours: a missed fire is caught within an hour of the next
+  // slot. At 1440 + 120 a missed pair sat for 26 hours, ten hours longer than the schedule it backs up.
+  // The cadence-from-cron guard deliberately does not claim two-cron files, so this number is a decision, not
+  // something a test enforces.
+  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 960, slackMinutes: 60, safety: "read", realRun: "any-completed" },
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
   { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },
   { key: "corpus-cleanup", workflow: "ingest-cleanup-cron.yml", cadenceMinutes: 1440, slackMinutes: 360, safety: "deletes", realRun: "any-completed" },
