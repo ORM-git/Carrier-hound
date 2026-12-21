@@ -191,10 +191,17 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     const rungOrder = pages.map((b) => b.relaxed?.rungs?.join("+") ?? "").filter(Boolean);
     expect(rungOrder[0]).toBe("job_type+category");
     expect(distinctRungsOnPage(pages[0])).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
-    // And the work model is still not a rung: nothing here names it. A walk can now end on an empty page - the cursor
-    // continues below the oldest row the page served, so the last page is the one with nothing left under it - and a
-    // page with no rows names no rungs.
-    expect(pages.every((b) => !(b.relaxed?.rungs ?? []).includes("work_model"))).toBe(true);
+    // And the work model is still not a rung: nothing here names it. The check keeps its full strength on every page
+    // that served a row; only an empty page is exempt, because an empty page has no rows to name a rung for - and a
+    // walk can now end on one, since the cursor continues below the oldest row the page served. Skipping the empty page
+    // is a fact about empty pages, not a licence for a page with rows to omit the field: a page that served rows here
+    // came from the ladder, so it must say which filters gave way.
+    const pagesWithRows = pages.filter((b) => ids(b).length > 0);
+    expect(pagesWithRows.length).toBeGreaterThan(0);
+    for (const b of pagesWithRows) {
+      expect(b.relaxed).toBeDefined();
+      expect(b.relaxed.rungs).not.toContain("work_model");
+    }
   });
 });
 
