@@ -488,7 +488,7 @@ export function splitPositionLine(raw: string): PositionFields {
 }
 
 /** A line that is only the name of a section ("Summary", "Experience", "Skills:"). Never a headline. */
-const SECTION_HEADING_ONLY = /^(summary|profile|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
+const SECTION_HEADING_ONLY = /^(summary|professional summary|career summary|executive summary|profile|profile summary|about( me)?|objective|experience|work experience|employment( history)?|education|skills( & tools)?|technical skills|certifications?|projects?|awards?|achievements?|languages?|interests?|references?)\s*:?$/i;
 
 /**
  * Trims what a PDF line leaves behind on a segment: the trailing separator, the opening bracket that lost
