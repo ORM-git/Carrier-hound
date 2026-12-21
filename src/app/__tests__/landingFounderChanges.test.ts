@@ -17,7 +17,7 @@ describe("landing page: founder's three changes", () => {
     const sub = page.match(/<p className="sub">([^<]*)<\/p>/);
     expect(sub).toBeTruthy();
     expect(sub![1]).toBe(
-      "Find AI-matched jobs from verified employers, tailored to fit your actual skills"
+      "Find AI-matched jobs from employers, tailored to fit your actual skills"
     );
   });
 
