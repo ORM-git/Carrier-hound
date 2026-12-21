@@ -297,3 +297,20 @@ describe("a job-type filter survives the pool timing out", () => {
     }
   });
 });
+
+describe("a row with no computed score carries no revision", () => {
+  /* 21 Dec 2026: the route stamped scoreInputRevision unconditionally while matchScore comes from
+     sharedDisplayScore, which returns null for a reader with no parsed resume. A pool-timeout row shipped
+     "13.f.90a4be5f.a-1ddb7dcd" with matchScore: null on 20 Dec and cost a diagnosis two exchanges: the marks looked
+     contradictory when they were only what that builder produces. The fallback was gated on the night of 20 Dec; this
+     is the route's half. If the stamp ever comes back unconditional, "revision present" stops meaning "a score was
+     computed" and every read of these marks is less trustworthy than it looks. */
+  it("Free reader with no parsed resume: matchScore null means scoreRevision null too", async () => {
+    const { body } = await call();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const j of body.jobs) {
+      expect(j.matchScore, j.id).toBeNull();
+      expect(j.scoreRevision, j.id).toBeNull();
+    }
+  });
+});

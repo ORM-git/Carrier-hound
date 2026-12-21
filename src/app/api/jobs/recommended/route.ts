@@ -3482,7 +3482,12 @@ async function getHandler(
              Measured on the Pro account, build de09ba22df8a: ReactNative Developer printed 73% GOOD MATCH with the
              posting's body naming Javascript, React Native, Redux and Design Patterns. */
           matchBreakdown: (isPro || isSignedIn) ? sharedDisplayBreakdown(row, displayAnswersFor(row), isPro, scoredAt) : null,
-          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
+          // Same gate as the fallback's (night of 20 Dec): the revision hashes the inputs a score was computed from, so
+          // a row with no computed score has no inputs to hash and no revision to carry. Stamped unconditionally it read
+          // as a contradiction next to `matchScore: null` - "13.f.90a4be5f.a-1ddb7dcd" on a pool-timeout row cost one
+          // diagnosis two exchanges on 20 Dec - and it made "revision present" unreadable as evidence for which case a
+          // read was in. The stamp now means "a score was computed".
+          scoreRevision: servedRowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
           ...(categoryMatch === undefined ? {} : { categoryMatch }),
@@ -3527,7 +3532,9 @@ async function getHandler(
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
         matchScore: maskedRowScore,
         scoreBasis: scoreBasisOf(maskedRowScore),
-        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
+        // Same gate, masked shape: a guest carries no score and a Free reader with no parsed resume carries none, so
+        // neither carries a revision either.
+        scoreRevision: maskedRowScore === null ? null : scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         ...(categoryMatch === undefined ? {} : { categoryMatch }),
