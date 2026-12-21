@@ -264,3 +264,36 @@ describe("a salary floor survives the pool timing out", () => {
     }
   });
 });
+
+describe("a job-type filter survives the pool timing out", () => {
+  /* 21 Dec 2026, live on build a0930edf8fd2: Chicago, country=US and jobType=full-time, pool hit its 4,134ms cap and the
+     answer was pool-timeout-fallback with ONE row - from a city that normally serves 25. The cheap recent read carried
+     no job-type predicate, so it returned every employment type and the JS authority removed the ones the reader did not
+     ask for. Same defect as the location and salary cells above: the read that fills the page carries almost none of
+     the reader's filters. The fixture puts the excluded type NEWEST, so an unfiltered read is visibly wrong. */
+  it("serves only the reader's job types from the cheap read", async () => {
+    const hour = 3600e3;
+    const mk = (id: string, type: string, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Chicago, IL", country_code: "US", country: "US",
+      job_type: type, posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    const contract = Array.from({ length: 40 }, (_, i) => mk(`ctr-${i}`, "contract", i + 1));      // newest, wrong type
+    const fullTime = Array.from({ length: 40 }, (_, i) => mk(`ft-${i}`, "full-time", i + 100));    // older, right type
+    const rows = [...contract, ...fullTime];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Chicago, IL"] }],
+    };
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&jobType=full-time");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served.filter((id: string) => id.startsWith("ctr-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});

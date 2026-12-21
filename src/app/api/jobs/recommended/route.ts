@@ -1772,6 +1772,12 @@ async function getHandler(
           query = applySalaryMin(query, salaryMinToUsdYearly(cheapFloor, floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
         }
       }
+      // The reader's job types, through the same clause the pool uses (route.ts:1177). Without it the cheap read
+      // returns every employment type and the JS authority then removes the ones the reader did not ask for - measured
+      // live on build a0930edf8fd2: Chicago, country=US and jobType=full-time, pool at its 4,134 cap, answered
+      // pool-timeout-fallback with ONE row, from a city that normally serves 25.
+      const cheapJobType = jobTypeOrClause(strictFilters.jobType);
+      if (cheapJobType) query = query.or(cheapJobType);
       const located = strictFilters.location ? applyLocationPoolFilter(query, strictFilters.location) : query;
       return located.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
