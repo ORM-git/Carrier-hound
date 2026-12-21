@@ -49,10 +49,27 @@ describe("the early error sink", () => {
     ];
     installEarlyErrorSink();
     expect(gate.facade).toHaveLength(2);
+    // 21 Dec 2026: this asserted the props object WITHOUT `$exception_list`, which was an assumption and not a
+    // requirement - it pinned the shape the sink happened to send, and the sink was wrong: PostHog rejects a client
+    // `$exception` that carries no list ("serde error: missing field `$exception_list`"), so every event this test
+    // called correct was dropped at the door. The list is now asserted here, and it is asserted as a value rather
+    // than a key so a list that loses its type or value fails too.
     expect(gate.facade[0]).toEqual({
       event: "$exception",
-      props: { error_name: "ScriptLoadError", error_message: "https://x.test/_next/static/chunks/app.js", frame_count: 0, route: "/", early: true },
+      props: {
+        $exception_list: [
+          { type: "ScriptLoadError", value: "https://x.test/_next/static/chunks/app.js", mechanism: { handled: true, synthetic: false } },
+        ],
+        error_name: "ScriptLoadError",
+        error_message: "https://x.test/_next/static/chunks/app.js",
+        frame_count: 0,
+        route: "/",
+        early: true,
+      },
     });
+    // The list is what the provider reads; the flat fields are kept for the queries that already use them. One entry,
+    // because one early error is one exception.
+    expect(gate.facade[0].props.$exception_list).toHaveLength(1);
     // The stamp is bookkeeping, not analytics: it must not ride along into the event.
     expect(Object.keys(gate.facade[0].props)).not.toContain("consent");
     // The buffer is emptied, so a second install cannot send the same entries twice.
