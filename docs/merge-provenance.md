@@ -40,3 +40,6 @@ The lesson is not "pushed merges leave PRs open". It is that a read of live stat
 taken, and that a cached or lagging read is indistinguishable from a true one until it is checked against something
 authoritative. Re-read before you act, and prefer the repository's own objects (an ancestor check, a commit's parents
 and date) over any listing that can lag.
+
+See also `docs/ci-pinned-artifacts.md`: every file whose committed copy a check compares, which check reads it, and the
+command that regenerates it.
