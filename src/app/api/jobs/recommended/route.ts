@@ -278,6 +278,9 @@ async function getHandler(
   // the caller is holding. `unread` is the read that did not arrive, `none` is a reader who has no resume, `present` is
   // both the read and the profile. The sentinel below is what makes the first two distinguishable at all.
   let resumeHeaderWord: "unread" | "present" | "none" = "none";
+  // Hoisted out of the prepool block (21 Dec): the sentinel's verdict has to reach the header assignment below, and
+  // carrying it on the answers object meant widening a type the scorer owns for a value the scorer never reads.
+  let resumeUnread = false;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
@@ -532,7 +535,6 @@ async function getHandler(
               (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
             );
           // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
-          let resumeUnread = false;
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
@@ -692,8 +694,6 @@ async function getHandler(
           // null on any error, so ranking never breaks.
           if (isOnboardingStep2EnabledServer(cfEnv)) {
             dbAnswers.resumeProfile = resumeProfile;
-            // Carried on the answers so the response can say which of the three cases it is; nothing else reads it.
-            (dbAnswers as any).resumeUnread = resumeUnread;
           }
           // Preferred skills: ranking only. ONE read per request (the display answers above), reused for ordering so a
           // transient second-read failure cannot split rank from display. Free: skills are a paid scoring input, so
@@ -788,8 +788,6 @@ async function getHandler(
       country: countryCleared ? null : (queryCountry || (countryNamed ? null : (dbAnswers.country || null))),
       countryCode: countryCleared ? null : (queryCountryCode || dbAnswers.countryCode || null),
       resumeProfile: dbAnswers.resumeProfile ?? null,
-      // Present only so `x-cm-resume` can name the case; the pool and the scorer never read it.
-      resumeUnread: Boolean((dbAnswers as any).resumeUnread),
       preferredSkills: dbAnswers.preferredSkills ?? [],
     };
     // The reader's location eligibility, computed once and used by both the query predicate and the JS authority.
@@ -832,7 +830,7 @@ async function getHandler(
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
     const hasResume = hasResumeSignals(answers.resumeProfile);
-    resumeHeaderWord = answers.resumeUnread ? "unread" : hasResume ? "present" : "none";
+    resumeHeaderWord = resumeUnread ? "unread" : hasResume ? "present" : "none";
     // Owner, 16 Dec: description is the expensive column and it rides in the pool only for a reader with a resume,
     // because the score needs it to extract the skills a posting evidences. Those inputs are derived once per job at
     // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
