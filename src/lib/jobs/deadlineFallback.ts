@@ -31,6 +31,7 @@ import { cardKey } from "@/lib/jobs/openingsByCard";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
 import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
@@ -388,10 +389,25 @@ export async function cheapDegradedResponse(
     // only names them when a clause could not be built.
     const deadlineJobTypeClause = jobTypeParam && jobTypeParam.toLowerCase() !== "all" ? jobTypeOrClause(jobTypeParam) : null;
     const deadlineLevelClause = levelParam ? buildExperienceLevelOrClause(levelParam) : null;
-    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all" && !deadlineJobTypeClause) droppedFilters.push("job_type");
-    if ((levelParam || experienceParam) && !deadlineLevelClause) droppedFilters.push("seniority");
-    if (workModelParam || remoteOnly) droppedFilters.push("work_model");
-    if (dateParam) droppedFilters.push("date");
+    // Derived from the read's plan rather than kept by hand beside the read (21 Dec 2026). The four pushes that used to
+    // live here had to stay in step with what the read below actually attached, and they drifted once already - they
+    // named the country as dropped while the read was still applying it. A filter is named here only when the plan says
+    // this read drops it AND the reader actually set it, which is the same rule as before, computed instead of typed.
+    const readerSetFilters: ReaderFilter[] = [
+      ...(jobTypeParam && jobTypeParam.toLowerCase() !== "all" ? (["job_type"] as ReaderFilter[]) : []),
+      ...(levelParam || experienceParam ? (["seniority"] as ReaderFilter[]) : []),
+      ...(workModelParam || remoteOnly ? (["work_model"] as ReaderFilter[]) : []),
+      ...(dateParam ? (["date"] as ReaderFilter[]) : []),
+    ];
+    const deadlinePlanOverrides: Partial<Record<ReaderFilter, Carry>> = {
+      // The two filters this path carries only when it can build a clause for them. When it cannot, that is a drop and
+      // the header has to say so; when it can, they are applied below and the header stays quiet about them.
+      job_type: deadlineJobTypeClause ? "query" : "dropped",
+      seniority: deadlineLevelClause ? "query" : "dropped",
+    };
+    for (const filter of readerClausePlan("deadline", {}, deadlinePlanOverrides).dropped) {
+      if (readerSetFilters.includes(filter)) droppedFilters.push(filter as Relaxation);
+    }
     // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
     // The reader's country still bounds this read - it goes into eligibilityIndexedFilter below, exactly as it does on
     // the pool - so a header saying "Country" gave way told the reader their country filter had been dropped when it had
@@ -409,18 +425,26 @@ export async function cheapDegradedResponse(
       const applied: Relaxation[] = [];
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
-      if (withCategory && cats.length > 0) q = q.in("category", cats);
       // The filters this path CAN carry, using the same predicates the pool itself uses so the rows are the reader's:
       // the location filter through the shared resolver (the trigram clause the pool applies), the eligibility subset
       // the route already probes with (eligibilityIndexedFilter: the partial btree on country_code and the GIN trigram
       // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
       // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
-      if (locationParam) q = applyLocationPoolFilter(q, locationParam);
-      if (withTypedFilters && deadlineJobTypeClause) { q = q.or(deadlineJobTypeClause); applied.push("job_type"); }
-      if (withTypedFilters && deadlineLevelClause) { q = q.or(deadlineLevelClause); applied.push("seniority"); }
-      if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
-      if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
-      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
+      // The plan decides which of the reader's filters this read carries and in what order (readerClauses.ts, read
+      // "deadline"); the clauses are the same shared builders as before, so the query this read assembles is unchanged.
+      const plan = readerClausePlan("deadline", {
+        category: withCategory && cats.length > 0 ? (x: any) => x.in("category", cats) : undefined,
+        location: locationParam ? (x: any) => applyLocationPoolFilter(x, locationParam) : undefined,
+        job_type: withTypedFilters && deadlineJobTypeClause ? (x: any) => x.or(deadlineJobTypeClause) : undefined,
+        seniority: withTypedFilters && deadlineLevelClause ? (x: any) => x.or(deadlineLevelClause) : undefined,
+        eligibility: eligibilityCodes.length > 0 || eligibilityNames.length > 0 ? (x: any) => x.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)) : undefined,
+        salary: Number.isFinite(salaryFloor) && salaryFloor > 0 ? (x: any) => x.gte("salary_min", salaryFloor) : undefined,
+      });
+      const withPlan = applyReaderClauses(q, plan);
+      for (const step of plan.steps) {
+        if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
+      }
+      const query = Promise.resolve(withPlan.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {

@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[]; filters: string[] }>,
+  reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -90,6 +90,9 @@ vi.mock("@supabase/supabase-js", () => {
     const predicates: Array<(r: any) => boolean> = [];
     const clauses: string[] = [];
     const filters: string[] = [];
+    // Every builder call in the order the route made it, so a cell can pin the assembled query rather than the
+    // presence of a predicate. `.or()` is here as well as in `clauses`, because the two are read by different cells.
+    const calls: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -106,7 +109,7 @@ vi.mock("@supabase/supabase-js", () => {
         // Only a read issued in the current test is counted. A read from an abandoned request is still answered (the
         // route is entitled to its rows) but it is not evidence about the test that is running now.
         if (issuedIn === readGeneration) {
-          state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
+          state.reads.push({ table, clauses: [...clauses], filters: [...filters], calls: [...calls] });
           state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
         }
       }
@@ -164,6 +167,7 @@ vi.mock("@supabase/supabase-js", () => {
             return (c: string, v: unknown) => {
               predicates.push((r) => r[c] === v);
               filters.push(`eq.${c}=${String(v)}`);
+              calls.push(`eq:${c}=${String(v)}`);
               return b;
             };
           }
@@ -174,6 +178,7 @@ vi.mock("@supabase/supabase-js", () => {
               const wanted = new Set(vals);
               predicates.push((r) => wanted.has(r[c]));
               filters.push(`in.${c}=${vals.join(",")}`);
+              calls.push(`in:${c}=${vals.join(",")}`);
               return b;
             };
           }
@@ -181,6 +186,7 @@ vi.mock("@supabase/supabase-js", () => {
             return (c: string, pattern: string) => {
               const term = pattern.replace(/^%|%$/g, "").toLowerCase();
               predicates.push((r) => String(r[c] || "").toLowerCase().includes(term));
+              calls.push(`ilike:${c}=${pattern}`);
               return b;
             };
           }
@@ -192,6 +198,7 @@ vi.mock("@supabase/supabase-js", () => {
                 if (typeof val === "number") return Number(v) >= val;
                 return v >= val;
               });
+              calls.push(`gte:${c}=${String(val)}`);
               return b;
             };
           }
@@ -227,6 +234,7 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "or") {
             // Evaluate PostgREST logic trees (nested and()/or()) like Postgres, not a naive comma split.
             return (expr: string) => {
+              calls.push(`or:${expr}`);
               clauses.push(expr);
               predicates.push((r) => matchesPostgrestOr(expr, r));
               return b;
@@ -239,12 +247,14 @@ vi.mock("@supabase/supabase-js", () => {
                 ascending: options?.ascending !== false,
                 nullsFirst: options?.nullsFirst,
               });
+              calls.push(`order:${col}:${options?.ascending === false ? "desc" : "asc"}`);
               return b;
             };
           }
           if (prop === "range") {
             return (fromIndex: number, toIndex: number) => {
               rangeBounds = [fromIndex, toIndex];
+              calls.push(`range:${fromIndex}..${toIndex}`);
               return b;
             };
           }
@@ -6698,5 +6708,115 @@ describe("the pool's row count is one value, and the env can only shrink it", ()
     expect(jobQueries.length).toBeGreaterThan(0);
     // 320 seeded rows, so a 500-row pool returns all of them - the assertion is that the default did not shrink.
     expect(Math.max(...jobQueries.map((q) => q.rows))).toBe(320);
+  }, 25000);
+});
+
+describe("the assembled reader query is pinned, in order", () => {
+  // Byte-identical means the concatenation order too: the same predicates in a different order is a different query
+  // to the planner, and it would be a behaviour change with no failing cell. These two cells pin what the route
+  // actually builds for a reader who sets every filter - the pool read and the cheap recent read - with the two
+  // values that move with the clock normalised. The cheap read's pin is also the record of what it does NOT carry:
+  // seniority, work model and date are absent from it, and readerClauses.ts is where that is now a decision.
+  const shape = (calls: string[]) =>
+    calls.map((c) =>
+      c
+        .replace(/^gte:posted_at=.*/, "gte:posted_at=<cutoff>")
+        .replace(/^or:salary_min\.is\.null,salary_min\.gte\..*/, "or:salary_min=<floor>")
+    );
+  const QS = "page=1&pageSize=5&location=Chicago&jobType=full-time&level=senior&workModel=remote&datePosted=7d&salaryMin=100000&category=engineering";
+
+  it("pool read: every reader filter, in the order the pool has always built it", async () => {
+    const corpus = generateTestCorpus(60);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.reads.length = 0;
+    await recommendedRoute(req(`http://localhost/api/jobs/recommended?${QS}&_cb=pin-pool`, "tok-pro"));
+    const arms = state.reads.filter((r) => r.table.startsWith("jobs")).map((r) => shape(r.calls));
+    expect(arms.length).toBeGreaterThan(0);
+    expect(arms[0]).toEqual([
+      "or:source_type.is.null,source_type.neq.jobspy",
+      "eq:status=active",
+      "eq:is_active=true",
+      "in:category=software,engineering,engineering-and-software,technology,architecture,dev,developer",
+      "or:location.ilike.%chicago%,location.ilike.%evanston%,location.ilike.%naperville%",
+      "in:job_type=full-time,full_time,job",
+      'or:and(or(job_type.is.null,job_type.neq.internship),title.not.imatch."(^|[^a-z0-9_])director([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vp([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vice president([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])head of([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])chief([^a-z0-9_]|$)",title.not.ilike.%staff%,title.not.ilike.%principal%,title.not.ilike.%lead%,or(title.ilike.%senior%,title.ilike.%sr.%))',
+      'or:and(or(remote.eq.true,location.ilike.%remote%),and(or(location.is.null,location.not.ilike.%hybrid%),or(remote_scope.is.null,remote_scope.neq.hybrid)),or(remote_scope.is.null,and(remote_scope.neq.onsite,remote_scope.neq.on-site,remote_scope.neq.on_site)))',
+      "gte:posted_at=<cutoff>",
+      "or:salary_period_inferred.is.null,salary_period_inferred.eq.false",
+      "or:salary_min=<floor>",
+      "order:posted_at:desc",
+      "order:id:desc",
+      "range:0..499",
+    ]);
+    // Both country arms build the same predicate; a pin that matched only one would miss a change to the other.
+    expect(arms[1]).toEqual(arms[0]);
+  }, 25000);
+
+  it("cheap recent read: the same reader, and the filters it does not carry are absent by decision", async () => {
+    const corpus = generateTestCorpus(60);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    const db: any = (await import("@supabase/supabase-js")).createClient();
+    let hung = 0;
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (f: any, r: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(f, r)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const out = v.apply(t, args);
+            return out && typeof out.then === "function" ? hang(out) : out;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const b = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && hung++ < 3) return hang(b);
+        return b;
+      },
+    };
+    state.reads.length = 0;
+    try {
+      await recommendedRoute(req(`http://localhost/api/jobs/recommended?${QS}&_cb=pin-cheap`, "tok-pro"));
+    } finally {
+      delete (globalThis as any).__mockSupabaseClient;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+    const cheap = state.reads.filter((r) => r.table.startsWith("jobs")).map((r) => shape(r.calls)).find((c) => c.some((x) => x.startsWith("range:0..5")));
+    expect(cheap).toBeTruthy();
+    expect(cheap).toEqual([
+      "or:source_type.is.null,source_type.neq.jobspy",
+      "eq:status=active",
+      "eq:is_active=true",
+      "in:category=software,engineering,engineering-and-software,technology,architecture,dev,developer",
+      "or:salary_period_inferred.is.null,salary_period_inferred.eq.false",
+      "or:salary_min=<floor>",
+      "or:job_type.eq.full-time,job_type.eq.full_time,job_type.eq.job",
+      "or:location.ilike.%chicago%,location.ilike.%evanston%,location.ilike.%naperville%",
+      "order:posted_at:desc",
+      "order:id:desc",
+      "range:0..5",
+    ]);
+    // The absence is the assertion: the reader set level, work model and date, and this read does not carry them.
+    const joined = (cheap as string[]).join(" | ");
+    expect(joined).not.toContain("seniority");
+    expect(joined).not.toContain("remote.eq.true");
+    expect(joined).not.toContain("datePosted");
   }, 25000);
 });

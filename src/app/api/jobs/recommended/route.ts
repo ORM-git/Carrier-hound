@@ -29,6 +29,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
+import { applyReaderClauses, readerClausePlan } from "@/lib/jobs/readerClauses";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
@@ -1804,10 +1805,22 @@ async function getHandler(
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
     const buildCheapRecentQuery = (withCategory: boolean, eligibilityFilter?: string) => {
+      // The plan, not a list of ifs: which of the reader's filters this read carries, and in what order, is decided
+      // in readerClauses.ts and recorded there (cheap: seniority, work model and date are dropped and named). The
+      // clauses themselves still come from the shared builders, so the assembled query is unchanged.
+      const cheapPlan = readerClausePlan("cheap", {
+        eligibility: eligibilityFilter ? (q: any) => q.or(eligibilityFilter) : undefined,
+        category: withCategory && cheapCategoryValues.length > 0 ? (q: any) => q.in("category", cheapCategoryValues) : undefined,
+        salary: hasServiceKey && parseInt(strictFilters.salaryMin || "", 10) > 0
+          ? (q: any) => applySalaryMin(q, salaryMinToUsdYearly(parseInt(strictFilters.salaryMin || "0", 10), floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)))
+          : undefined,
+        job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
+        location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
+      });
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
-      if (eligibilityFilter) query = query.or(eligibilityFilter);
-      if (hasServiceKey) query = query.eq("is_active", true);
-      if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
+      // built, so it is inserted there rather than moved to one end.
+      query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
       // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
       // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
       // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
@@ -1825,25 +1838,7 @@ async function getHandler(
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
-      // The reader's salary floor, applied to the query for the same reason and with the same helper the pool uses
-      // (route.ts:1234-1241). Without it this read returns rows the reader's floor excludes, the JS floor filter removes
-      // them, and a reader whose floor excludes the newest rows gets a 503 or a near-empty page - measured on a Pro
-      // account carrying salaryMin=1200000. The deadline fallback already applies the floor to its own read
-      // (deadlineFallback.ts:357), so this is the cheap read catching up with it, not a new rule.
-      if (hasServiceKey) {
-        const cheapFloor = parseInt(strictFilters.salaryMin || "", 10);
-        if (!isNaN(cheapFloor) && cheapFloor > 0) {
-          query = applySalaryMin(query, salaryMinToUsdYearly(cheapFloor, floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
-        }
-      }
-      // The reader's job types, through the same clause the pool uses (route.ts:1177). Without it the cheap read
-      // returns every employment type and the JS authority then removes the ones the reader did not ask for - measured
-      // live on build a0930edf8fd2: Chicago, country=US and jobType=full-time, pool at its 4,134 cap, answered
-      // pool-timeout-fallback with ONE row, from a city that normally serves 25.
-      const cheapJobType = jobTypeOrClause(strictFilters.jobType);
-      if (cheapJobType) query = query.or(cheapJobType);
-      const located = strictFilters.location ? applyLocationPoolFilter(query, strictFilters.location) : query;
-      return located.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+      return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
