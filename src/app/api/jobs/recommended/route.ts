@@ -65,7 +65,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
-import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeEqualityValues, jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -1176,8 +1176,14 @@ async function getHandler(
     }
 
     // 5. Job type hard filter
-    const jobTypeClause = jobTypeOrClause(filters.jobType);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    // Equality-only selections use `.in(...)` so the planner can use job_type as an index condition;
+    // a selection that needs a substring match still takes the `.or()` form (see jobTypeEqualityValues).
+    const jobTypeValues = jobTypeEqualityValues(filters.jobType);
+    if (jobTypeValues) query = query.in("job_type", jobTypeValues);
+    else {
+      const jobTypeClause = jobTypeOrClause(filters.jobType);
+      if (jobTypeClause) query = query.or(jobTypeClause);
+    }
 
     // 6. Level hard filter, with the saved roles the level would exclude admitted as exceptions
     if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
