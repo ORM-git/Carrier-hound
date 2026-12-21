@@ -167,6 +167,20 @@ check("degraded features survive as a map on the row", degraded.degraded_feature
 
 const blockedRun = runRecordSummary({ sources: [sourceRow({ blocked: 1 }), sourceRow({ blocked: 1 })], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any);
 check("blocked boards are counted on the row", blockedRun.blocked === 2);
+check(
+  "and a run that lost boards names them as its reason",
+  blockedRun.warning_reasons.some((r) => r.includes("2 board(s) blocked"))
+);
+// The status itself: a run whose only trouble was blocked boards is a warning, not a success. Read off the record
+// path, because that expression is what the row stores.
+check(
+  "a run that lost boards is not written as a clean success",
+  /\|\| \(summary\.totalBlocked \|\| 0\) > 0\s*\n\s*\? 'warning'/.test(ingest)
+);
+check(
+  "the run prints the blocked boards by name, in its own output",
+  /Total Blocked:/.test(ingest) && /\[Blocked\] \$\{s\.sourceName\}/.test(ingest) && /Blocked: s\.blocked \|\| 0/.test(ingest)
+);
 
 // The blocked array is written whether or not the self-heal and board-record paths were on: runCoverageRecord takes
 // no such flag, and the record path is the only thing that builds coverage.

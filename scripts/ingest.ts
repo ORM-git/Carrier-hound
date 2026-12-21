@@ -2608,6 +2608,7 @@ export function runRecordSummary(
   const warningReasons: string[] = [];
   if (failed > 0) warningReasons.push(`${failed} source(s) failed`);
   if (warnings > 0) warningReasons.push(`${warnings} source warning(s)`);
+  if (blocked > 0) warningReasons.push(`${blocked} board(s) blocked`);
   if (schemaError) warningReasons.push(`schema detection failed: ${schemaError}`);
   for (const feature of Object.keys(features)) warningReasons.push(`${feature}: ${features[feature]}`);
   return {
@@ -2685,6 +2686,8 @@ export async function recordIngestRun(
           ? 'failed'
           : (summary.totalFailed > 0 || (summary.totalWarnings || 0) > 0 || schemaDetectionError
             || degradedFeatures.size > 0
+            // A run that lost boards is not a clean run, however quiet the rest of it was (21 Dec).
+            || (summary.totalBlocked || 0) > 0
             ? 'warning'
             : 'success'),
     };
@@ -4009,6 +4012,9 @@ async function main() {
       Skipped: s.skipped,
       Warnings: s.warnings || 0,
       Errors: s.failed,
+      // A board the run fetched nothing from because the site turned it away. Its own column, because a run that
+      // dropped 27 boards used to print exactly what a run that dropped none printed.
+      Blocked: s.blocked || 0,
     }))
   );
 
@@ -4019,6 +4025,16 @@ async function main() {
   console.log(`Total Warnings:   ${summary.totalWarnings || 0}`);
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
+  const blockedSources = summary.sources.filter((s) => (s.blocked || 0) > 0);
+  console.log(`Total Blocked:    ${blockedSources.length} board(s) turned away by a bot challenge - fetched nothing, not counted as failures`);
+  for (const s of blockedSources) {
+    console.warn(`   [Blocked] ${s.sourceName} (${s.type}): ${s.error || 'blocked'}`);
+  }
+  if (blockedSources.length > 0) {
+    console.warn(
+      `   ⚠️ [Coverage] ${blockedSources.length} board(s) contributed nothing to this run: their rows age toward the expiry window while they stay blocked. This run is not a clean success.`
+    );
+  }
   // The gate is reported even when it deferred nothing: a run that serialised its writes and a run that did not used
   // to print the same summary, which is how the contention stayed invisible.
   console.log(`Write Gate:       ${summary.writeGate?.statements ?? 0} statement(s) ran one at a time (max in flight ${summary.writeGate?.maxInFlight ?? 0})`);

@@ -42,6 +42,58 @@ import {
 // detail comes back empty is left without a body on purpose: there is nothing to write.
 const PAGE_SIZE = 100;
 
+/**
+ * True once the v2 board API has answered a bot challenge in this process (21 Dec).
+ *
+ * Measured on 21 Dec 2026: ats.rippling.com answered 403 (`cf-mitigated: challenge`) to eight requests spaced 2.5s
+ * apart with a browser User-Agent and a cookie jar, while api.rippling.com answered 200 to eight rapid requests from
+ * the same address. Pacing cannot clear a challenge that every paced request meets, so the list is read from the
+ * vendor's own v1 endpoint on the host that answers instead of being abandoned - the same v1 host this adapter has
+ * fetched every posting body from since 13 Dec.
+ *
+ * Per process, and not a board list: the next board on the same host is tried on v1 rather than written off.
+ */
+let v2ListChallenged = false;
+
+/** Test helper: forget that this process saw a challenge on the v2 list. */
+export function resetRipplingListState(): void {
+  v2ListChallenged = false;
+}
+
+/** One row of the v1 board list. Documented shape is thin: no workplaceType, no country code, no description. */
+export interface RipplingV1Item {
+  uuid?: string;
+  name?: string;
+  url?: string;
+  department?: { id?: string; label?: string };
+  workLocation?: { id?: string; label?: string } | string;
+}
+
+/**
+ * The v1 list (a bare array keyed by `uuid`) as the list rows this adapter already works in.
+ *
+ * The location is only a label here - "Remote (Egypt)", "San Francisco, CA" - so remote is left to the text
+ * detectors below instead of being read off a workplaceType this endpoint does not publish.
+ */
+export function ripplingItemsFromV1(list: unknown): RipplingItem[] {
+  const rows = Array.isArray(list) ? list : Array.isArray((list as any)?.items) ? (list as any).items : [];
+  const out: RipplingItem[] = [];
+  for (const raw of rows) {
+    const item = raw as RipplingV1Item;
+    if (!item || typeof item.uuid !== 'string' || !item.uuid.trim()) continue;
+    const label = typeof item.workLocation === 'string' ? item.workLocation : item.workLocation?.label;
+    const department = item.department?.label;
+    out.push({
+      id: item.uuid,
+      name: typeof item.name === 'string' ? item.name : '',
+      url: typeof item.url === 'string' && item.url ? item.url : undefined,
+      department: department ? { name: department, displayName: department } : undefined,
+      locations: typeof label === 'string' && label.trim() ? [{ name: label.trim() }] : [],
+    });
+  }
+  return out;
+}
+
 export interface RipplingLocation {
   name?: string;
   country?: string;
@@ -98,6 +150,20 @@ export class RipplingAdapter implements SourceAdapter {
    */
   pageCeiling = 500;
 
+  /**
+   * The whole board in one request from the v1 endpoint on api.rippling.com.
+   *
+   * One page by construction: v1 answers with a bare array and no paging, which is also why the fallback costs fewer
+   * requests than the v2 walk it replaces.
+   */
+  private async fetchV1List(slug: string): Promise<RipplingPage> {
+    const list = await politeFetchJson<unknown>(
+      `https://api.rippling.com/platform/api/ats/v1/board/${encodeURIComponent(slug)}/jobs`
+    );
+    const items = ripplingItemsFromV1(list);
+    return { items, page: 0, pageSize: items.length, totalItems: items.length, totalPages: 1 };
+  }
+
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const startedAt = (ctx?.now ?? Date.now)();
     const slug = source.target.trim().toLowerCase();
@@ -116,13 +182,33 @@ export class RipplingAdapter implements SourceAdapter {
       };
     };
 
+    // v2 first, then the vendor's v1 list on the host that answers. The fallback is per process, so the ~494 boards
+    // behind a challenged host cost one refused request between them, not one each.
+    let listSource: 'v2' | 'v1' = v2ListChallenged ? 'v1' : 'v2';
     for (let page = 0; page < totalPages; page++) {
       if (page >= this.pageCeiling) {
         publishTruncation(page);
         break;
       }
-      const url = `https://ats.rippling.com/api/v2/board/${encodeURIComponent(slug)}/jobs?page=${page}&pageSize=${PAGE_SIZE}`;
-      const data = await politeFetchJson<RipplingPage>(url);
+      let data: RipplingPage;
+      if (listSource === 'v2') {
+        try {
+          data = await politeFetchJson<RipplingPage>(
+            `https://ats.rippling.com/api/v2/board/${encodeURIComponent(slug)}/jobs?page=${page}&pageSize=${PAGE_SIZE}`
+          );
+        } catch (err: any) {
+          if (!err?.challenge) throw err;
+          v2ListChallenged = true;
+          listSource = 'v1';
+          console.warn(
+            `   [Rippling] ${slug}: the v2 board API answered a bot challenge (${err.message}). Reading the board from the v1 list instead; ` +
+              'the rest of this process goes straight there.'
+          );
+          data = await this.fetchV1List(slug);
+        }
+      } else {
+        data = await this.fetchV1List(slug);
+      }
       const items = Array.isArray(data?.items) ? data.items : [];
       pageLog.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: items.length });
       ctx?.report?.pages.push({ index: page, status: 'ok', httpStatus: 200, jobsReturned: items.length });
