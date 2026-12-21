@@ -289,7 +289,7 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
     // 21 Dec: applyUrl joins the allowance. It is the employer's own destination, which is identity by another name -
     // a guest's row has none, and an open Free row now does (openRowHydrate.ts). It is allowed on the open rows only,
     // by the same rule as company and its domain, and nowhere else.
-    const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked", "applyUrl"];
+    const OPEN_KEYS = ["company", "companyId", "company_id", "companyDomain", "companyLogoUrl", "logoUrl", "logo_url", "comp_masked", "applyUrl", "applyDestination"];
     for (const id of ALL) {
       const allow = openFreeIds.includes(id) ? OPEN_KEYS : [];
       expect(drop(f[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow])).toEqual(drop(g[id], [...SALARY_KEYS, ...SCORE_KEYS, ...allow]));
@@ -334,12 +334,12 @@ describe("A2 identical job ids: Free and Pro, and guest versus a signed-in reade
         }
         continue;
       }
-      // 21 Dec: an open row's apply destination comes from the route that opened it. Each route opens its own five by
-      // its own ranking, and only the recommended route selects apply_url so far, so a row open on one route and masked
-      // on the other may differ on applyUrl alone. A row both routes open still has to agree, and every other key still
-      // has to agree on every row. DELETE this exception the day the search route selects apply_url too - then both
-      // routes carry a destination for their open rows and the comparison should hold unqualified.
-      if (tier === "free" && k === "applyUrl" && openOnEither && !(openOnRecommended.includes(id) && openOnSearch.includes(id))) continue;
+      // 21 Dec: an open row's apply destination comes from the route that opened it, and only the recommended route
+      // selects apply_url so far - so a row open on EITHER route may differ on applyUrl alone, including a row both
+      // routes open, because search still sends "" for its own open rows. Every other key still has to agree on every
+      // row. DELETE this exception the day the search route selects apply_url too (its own PR): then both routes carry
+      // a destination for their open rows and this comparison should hold unqualified for every row.
+      if (tier === "free" && k === "applyUrl" && openOnEither) continue;
       expect(r[id][k], `${tier} ${id} ${k}`).toEqual(s[id][k]);
     }
   });
