@@ -176,7 +176,7 @@ check("TopTenCompatibleJobs uses dynamic active jobs count rather than hardcoded
   );
 });
 
-check("Top 10 server routes compute real active corpus dynamically from jobs_public", () => {
+check("Top 10 server routes compute the active corpus with the visibility policy, from whichever table serves it", () => {
   const routePath = path.resolve(process.cwd(), "src", "app", "api", "jobs", "top10", "route.ts");
   const content = fs.readFileSync(routePath, "utf8");
 
@@ -185,9 +185,32 @@ check("Top 10 server routes compute real active corpus dynamically from jobs_pub
     false,
     "API top10 route must not hardcode totalCorpus to 16423"
   );
+  // The guard used to require the literal `from("jobs_public")`, on the reasoning that the view IS the policy. That
+  // stopped being a safe signal on 21 Dec: the active count moved to `jobs` because counting through the view cost a
+  // second a call (its per-row plan lookup cannot be indexed), and it still carries the same visibility filter. So the
+  // guard now pins the intent - a COMPUTED count that carries the policy clauses - and accepts either table, because
+  // a table name says where a read runs, not which policy it follows.
+  // Windowed on the count read itself, not on the file: a file-level `content.includes("VISIBLE_SOURCE_FILTER")` also
+  // matches the import and any other read, so a guard written that way passed a count that had dropped the filter
+  // entirely - proven by removing `.or(VISIBLE_SOURCE_FILTER)` from the count and watching it stay green.
+  const countAt = content.indexOf('count: "exact"');
+  assert.ok(countAt > -1, "API top10 route must compute the active corpus (count: exact) rather than hardcode it");
+  const window = content.slice(Math.max(0, countAt - 400), countAt + 400);
   assert.ok(
-    content.includes("from(\"jobs_public\")"),
-    "API top10 route must query jobs_public for active count"
+    /\.from\("(?:jobs|jobs_public)"\)/.test(window),
+    "the computed count must read the jobs table or the public view"
+  );
+  assert.ok(
+    window.includes("VISIBLE_SOURCE_FILTER"),
+    "the computed count must carry the source visibility policy"
+  );
+  assert.ok(
+    /\.eq\("is_active",\s*true\)/.test(window),
+    "the computed count must require is_active"
+  );
+  assert.ok(
+    /\.eq\("status",\s*"active"\)/.test(window),
+    "the computed count must require status active"
   );
 });
 
