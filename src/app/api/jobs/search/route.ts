@@ -50,7 +50,7 @@ import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
-import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, RUNG_RELAXATION, LADDER_RUNGS, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -965,7 +965,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // deadline ran out around the whole request.
     let deadlineCutPage = false;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
-    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
+    // The cursor says which order minted it, not only where it stops (22 Dec). `verified: null` used to stand for two
+    // different things - "this row's verified is NULL" and "this page was in date order" - and a rung cursor, which
+    // always carries a third element, was read as the first. A date-ordered page then handed the next hop a null-verified
+    // anchor, that hop ran the verified-first query, and the null arm of keysetAfterFilter admits every row, so the anchor
+    // was lost and page one came back again. Measured live on 17c12e6c, `location=Kohima`: page 1's cursor pointed at
+    // 17:06:59 and hop 2 served the same 25 rows, row for row, while the unfiltered walk was clean. `dateOrder` is that
+    // statement made explicitly, and a date-ordered page with no rung still mints the same 2-part cursor it always did.
+    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : { dateOrder: true });
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
     const stableEnv = { [STABLE_SEARCH_FLAG]: getRuntimeEnv(STABLE_SEARCH_FLAG, cfEnv), [FEED_SESSION_SECRET_ENV]: getRuntimeEnv(FEED_SESSION_SECRET_ENV, cfEnv) };
     const stableOn = isFlagEnabled(STABLE_SEARCH_FLAG, stableEnv);
@@ -2407,8 +2414,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
     } else if (page === 1 && !cursorParam && sessionServed === null) {
       // No session to rank over (the result set fits in one page, or sessions are unavailable): rank the page itself.
-      // Nothing leaves the page, so nothing can become unreachable.
+      // Nothing leaves the page, so nothing can become unreachable. This is the guest rule - at most 3 rows per company
+      // - and it stays unconditional (22 Dec): the re-rank is display only, and the cursor below is minted from the row
+      // the SORT ends on, not from the row the display ends on, so a diversified page still continues exactly where it
+      // should.
       rows = rankByCompany(rows as any[]);
+    }
+
+    // The cursor is the row the SORT ends on, not the row the display ends on (22 Dec). The page is displayed
+    // company-diversified (guest rule: at most 3 rows per company), so its last displayed row is not the last row of the
+    // keyset order the cursor describes - and a cursor that describes the display order re-serves or skips rows on the
+    // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
+    // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
+    // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
+    if (sessionServed === null && nextCursor && rows.length > 0) {
+      const verifiedFirst = matchLeadsWithVerified();
+      const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
+      const sortsBefore = (a: any, b: any) => {
+        if (verifiedFirst) {
+          const byVerified = verifiedRank(a.verified) - verifiedRank(b.verified);
+          if (byVerified !== 0) return byVerified < 0;
+        }
+        const at = cursorTs(a.posted_at) ?? null;
+        const bt = cursorTs(b.posted_at) ?? null;
+        if (at !== bt) {
+          if (at === null) return false;
+          if (bt === null) return true;
+          return at > bt;
+        }
+        return String(a.id) > String(b.id);
+      };
+      const sortLast: any = rows.reduce((best: any, r: any) => (sortsBefore(best, r) ? r : best));
+      // The POSITION comes from the sort-last row; the RUNG is the deepest rung the page reached, which is where the
+      // walk continues. They are different questions: a page can end (by the sort) on a strict row while the rungs it
+      // opened sit above it, and continuing at rung 0 there would walk the exhausted strict set again.
+      let sortLastTier = 0;
+      for (const r of rows) sortLastTier = Math.max(sortLastTier, tierProvenance?.get(String(r.id))?.tier ?? 0);
+      nextCursor = encodeCursor(cursorTs(sortLast.posted_at), sortLast.id, {
+        ...(cursorKeyOpts(sortLast) ?? {}),
+        ...(sortLastTier > 0 ? { rung: sortLastTier } : {}),
+      });
     }
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
@@ -2704,11 +2749,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
+    // In ladder order, not in the order the page happened to mention them (22 Dec): the page is one merged order now, so
+    // the first row that carries a rung is not necessarily the first rung the walk opened. The reader is told which
+    // filters gave way in the order they gave way.
+    const ladderOrder = new Map<Relaxation, number>(LADDER_RUNGS.map((r, i) => [RUNG_RELAXATION[r] as Relaxation, i]));
     const servedRelaxations = Array.from(new Set(
       formattedJobs
         .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
-    ));
+    )).sort((a, b) => (ladderOrder.get(a) ?? 99) - (ladderOrder.get(b) ?? 99));
     // The third cut, and the one that used to say nothing (20 Dec): a page left short because a rung or the tail was
     // dropped for budget. The reader ran out of what we could afford this time, not out of rows - the same sentence the
     // hasNextPage correction below has been acting on since 18 Dec, and until now the body and the headers never said it.
