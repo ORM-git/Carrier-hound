@@ -47,6 +47,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
+  { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },

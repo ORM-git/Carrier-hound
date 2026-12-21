@@ -1,0 +1,64 @@
+name: Dead link dry run (read only)
+
+# Row 173's dry run needs about twenty-five minutes at the checker's own pace, which no laptop shell in this
+# workflow's history has been able to give it: a 500-row pass at concurrency 20 was still running when the shell
+# was killed. This job is the place to run it, and it is the only thing it can do.
+#
+# Manual dispatch only. No schedule, no push, no workflow_run, no --apply, and no inputs beyond the row count and
+# the source families. The command it runs is the dry run exactly as it is documented, which writes nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: 'Rows to check (1-500)'
+        required: true
+        default: '500'
+        type: string
+      sources:
+        description: 'Source families, comma separated'
+        required: true
+        default: 'htmllist,careerspage,jsonld,jsonapi,embeddedjson,wpjobs'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dead-link-dry-run
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: Dry run (nothing is written)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - name: Install Dependencies
+        run: npm ci
+      - name: Refuse anything but a dry run
+        env:
+          LIMIT: ${{ github.event.inputs.limit }}
+          SOURCES: ${{ github.event.inputs.sources }}
+        run: |
+          if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 500 )); then
+            echo "::error::limit must be an integer 1..500 (got '$LIMIT')."
+            exit 2
+          fi
+          if ! [[ "$SOURCES" =~ ^[a-z,]+$ ]]; then
+            echo "::error::sources must be a comma-separated list of source families (got '$SOURCES')."
+            exit 2
+          fi
+      - name: Dry run
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          # No --apply, and none can be passed: the inputs above cannot produce one.
+          npx tsx scripts/expire-dead-links.ts --db --limit "${{ github.event.inputs.limit }}" --concurrency 10 --sources "${{ github.event.inputs.sources }}"
