@@ -193,9 +193,19 @@ check("Top 10 server routes compute the active corpus with the visibility policy
   // Windowed on the count read itself, not on the file: a file-level `content.includes("VISIBLE_SOURCE_FILTER")` also
   // matches the import and any other read, so a guard written that way passed a count that had dropped the filter
   // entirely - proven by removing `.or(VISIBLE_SOURCE_FILTER)` from the count and watching it stay green.
-  const countAt = content.indexOf('count: "exact"');
-  assert.ok(countAt > -1, "API top10 route must compute the active corpus (count: exact) rather than hardcode it");
-  const window = content.slice(Math.max(0, countAt - 400), countAt + 400);
+  // Since 21 Dec the statement lives in one helper both routes call (src/lib/jobs/activeJobsCount.ts), so the guard
+  // follows it there rather than pinning it to a file it no longer lives in: the route must still compute the corpus
+  // through that helper - never hardcode it - and the statement itself must still carry the policy clauses where it
+  // runs. Pointing the guard at the helper keeps its intent; deleting the assertion would not.
+  assert.ok(
+    content.includes("getActiveJobsCount("),
+    "API top10 route must compute the active corpus through the shared helper rather than hardcode it"
+  );
+  const helperPath = path.resolve(process.cwd(), "src", "lib", "jobs", "activeJobsCount.ts");
+  const helper = fs.readFileSync(helperPath, "utf8");
+  const countAt = helper.indexOf('count: "exact"');
+  assert.ok(countAt > -1, "src/lib/jobs/activeJobsCount.ts must compute the active corpus (count: exact) rather than hardcode it");
+  const window = helper.slice(Math.max(0, countAt - 400), countAt + 400);
   assert.ok(
     /\.from\("(?:jobs|jobs_public)"\)/.test(window),
     "the computed count must read the jobs table or the public view"
