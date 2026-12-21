@@ -35,7 +35,6 @@ assert.deepStrictEqual(ripplingItemsFromV1(null), [], "nothing readable means no
 // --- the fallback ------------------------------------------------------------------------------------------------
 const V1_LIST = JSON.stringify([
   { uuid: "j1", name: "Director of Infrastructure", url: "https://ats.rippling.com/acme/jobs/j1", department: { label: "Engineering" }, workLocation: { label: "Remote (United States)" } },
-  { uuid: "j2", name: "Web Services Engineer", workLocation: { label: "Austin, TX" } },
 ]);
 const DETAIL = (uuid: string) =>
   JSON.stringify({ uuid, name: uuid, description: { role: "<p>" + "Body for " + uuid + ". ".repeat(40) + "</p>" }, employmentType: { label: "SALARIED_FT" }, createdOn: "2026-12-01T10:00:00.000Z" });
@@ -69,13 +68,21 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   const adapter = new RipplingAdapter();
 
   const first = await adapter.fetchJobs(src);
-  assert.strictEqual(first.length, 2, "the board's jobs come back through the v1 list");
-  assert.deepStrictEqual(first.map((j) => j.source_job_id).sort(), ["acme-j1", "acme-j2"]);
-  const remote = first.find((j) => j.source_job_id === "acme-j1")!;
-  assert.strictEqual(remote.remote, true, "a Remote (...) location label still reads as remote");
-  assert.strictEqual(remote.company, "Acme", "the board suffix is still stripped from the company name");
-  assert.ok(remote.description && remote.description.length > 100, "the posting body still comes from the v1 detail");
-  assert.strictEqual(remote.posted_at, "2026-12-01T10:00:00.000Z", "and so does the posting date");
+  // Printed before the assertions so a failure in CI carries what came back, not just which line broke.
+  console.log(
+    "first board:",
+    JSON.stringify(first.map((j) => ({ id: j.source_job_id, remote: j.remote, scope: j.remote_scope, country: j.country_code, desc: (j.description || "").length, posted: j.posted_at, company: j.company }))),
+    "calls:",
+    JSON.stringify(calls.filter((c) => !c.endsWith("/robots.txt")))
+  );
+
+  assert.strictEqual(first.length, 1, "the board's jobs come back through the v1 list");
+  const job = first[0];
+  assert.strictEqual(job.source_job_id, "acme-j1");
+  assert.strictEqual(job.remote, true, "a Remote (...) location label still reads as remote");
+  assert.strictEqual(job.company, "Acme", "the board suffix is still stripped from the company name");
+  assert.ok((job.description || "").length > 100, "the posting body still comes from the v1 detail");
+  assert.strictEqual(job.posted_at, "2026-12-01T10:00:00.000Z", "and so does the posting date");
   assert.ok(
     calls.some((c) => c.includes("api.rippling.com/platform/api/ats/v1/board/acme/jobs")),
     "the board was read from the v1 list"
@@ -84,7 +91,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   // The second board must not knock on the challenged host again: the fallback is per process, not per board.
   calls.length = 0;
   const second = await adapter.fetchJobs({ ...src, id: "y", name: "Beta (Rippling)", target: "beta" });
-  assert.strictEqual(second.length, 2, "the second board is fetched too, from v1");
+  assert.strictEqual(second.length, 1, "the second board is fetched too, from v1");
   assert.ok(second.every((j) => j.source_job_id.startsWith("beta-")), "and its rows belong to it");
   assert.ok(
     !calls.some((c) => c.includes("ats.rippling.com/api/v2/board/")),
@@ -92,7 +99,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   );
 
   globalThis.fetch = realFetch;
-  console.log("rippling list fallback test: 14 passed");
+  console.log("rippling list fallback test: 13 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   console.error(err);

@@ -1000,8 +1000,9 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
       if (attempt <= retries) {
         // A challenge is the site telling us to go away, so it gets a longer wait than a dropped connection. Both are
         // retried: the board is not abandoned on the first refusal (21 Dec).
-        const baseMs = err?.challenge ? 5000 : 1500;
-        const backoffMs = withJitter(baseMs * Math.pow(2, attempt - 1));
+        const backoffMs = err?.challenge
+          ? withJitter(5000 * Math.pow(2, attempt - 1))
+          : withJitter(1500 * Math.pow(2, attempt - 1));
         console.warn(
           `[politeFetch] Attempt ${attempt} failed for ${url} (${err.message}). Retrying in ${backoffMs}ms...`
         );
