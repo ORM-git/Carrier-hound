@@ -16,6 +16,29 @@ type Row = { id: string; comp_masked?: boolean | null };
 const open = (id: string): Row => ({ id, comp_masked: false });
 const masked = (id: string): Row => ({ id, comp_masked: true });
 
+describe("the reader's order is the server's order with the open rows lifted (row 1, 21 Dec)", () => {
+  // Measured on build 5528e433ac3f, config-a Free, build carrying both server-side ordering patches. The signed-in
+  // response was in score order (79.86 x10, 73.43 x2, 66.37, 64.68 x4, 55.66, 48.96 x3, 48.85, 35 x3 - non-increasing),
+  // and the DOM read 80, 73, 73, 66, 65, then the remaining rows in that same server order. That is this partition, not a
+  // re-sort: the five open cards are lifted and every other card keeps the server's position. It is also why "the numbers
+  // run downhill in the DOM" can never hold on a Free page - the open five are lifted above higher-scoring cards by
+  // owner decision (19 Dec), so the property to assert is the partition, not the descent.
+  it("renders the measured page: open five first, then the server's order untouched", () => {
+    const scores = [80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 73, 73, 66, 65, 65, 65, 65, 56, 49, 49, 49, 49, 35, 35, 35];
+    const openIds = new Set([0, 10, 11, 12, 13]); // the five the route opened, by server position
+    const rows = scores.map((score, i) => ({ id: `s${i}`, score, comp_masked: openIds.has(i) ? false : true }));
+    const rendered = openRowsFirst(rows).map((r) => r.score);
+    expect(rendered).toEqual([80, 73, 73, 66, 65, 80, 80, 80, 80, 80, 80, 80, 80, 80, 65, 65, 65, 56, 49, 49, 49, 49, 35, 35, 35]);
+    // Every card is still on the page exactly once: this is a reorder, never a drop.
+    expect(rendered.length).toBe(scores.length);
+    expect([...rendered].sort((a, b) => b - a)).toEqual([...scores].sort((a, b) => b - a));
+    // And the lifted cards carry their true numbers - the reader sees 80, 73, 73, 66, 65 and then 80 again, which is the
+    // thing that looks arbitrary on screen even though it is deliberate.
+    expect(rendered.slice(0, 5)).toEqual([80, 73, 73, 66, 65]);
+    expect(rendered[5]).toBe(80);
+  });
+});
+
 describe("open rows are the first rows a reader sees", () => {
   it("lifts the open rows above the masked ones, which is the shape that was measured", () => {
     const rows = [masked("a"), masked("b"), masked("c"), open("d"), open("e"), masked("f")];
