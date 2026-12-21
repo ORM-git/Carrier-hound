@@ -12,11 +12,14 @@ const SITES: Record<string, number> = {
   "src/lib/jobs/service.ts": 6,
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
-  "src/app/api/jobs/top10/route.ts": 3,
+  "src/app/api/jobs/top10/route.ts": 2,
   "src/app/api/jobs/recommended/route.ts": 6,
   "src/lib/jobs/deadlineFallback.ts": 1,
   "src/app/api/jobs/suggest/route.ts": 1,
-  "src/app/api/stats/route.ts": 1,
+  // 0 since 21 Dec: the corpus count moved into src/lib/jobs/activeJobsCount.ts, listed below. The route no longer
+  // reads jobs itself, and the guard still covers the read where it lives.
+  "src/app/api/stats/route.ts": 0,
+  "src/lib/jobs/activeJobsCount.ts": 1,
   "src/lib/jobs/radarAggregate.ts": 1,
   "src/app/api/ticker/route.ts": 1,
   "src/app/api/radar/jobs/route.ts": 1,

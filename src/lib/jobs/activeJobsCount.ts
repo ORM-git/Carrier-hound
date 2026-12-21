@@ -57,7 +57,13 @@ export async function getActiveJobsCount(supabase: SupabaseClient): Promise<Acti
 
   const { count, error } = await countActiveJobs(supabase);
   if (!error && count !== null) {
-    await writeCorpusCount(count);
+    // The write is inside its own guard: a cache that cannot be written is a missed optimisation, and it must never
+    // be the reason a request fails. writeCorpusCount swallows its own errors; this does not rely on that.
+    try {
+      await writeCorpusCount(count);
+    } catch {
+      /* the count is still the answer */
+    }
     return { count, source: "count" };
   }
 
