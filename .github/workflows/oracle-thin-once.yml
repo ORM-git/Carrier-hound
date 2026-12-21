@@ -1,0 +1,88 @@
+name: Oracle thin-description pass (one shot)
+
+# One pass over oracle's 1-59 character description rows: the class the census counts as missing and the drain can
+# never fill, because the drain only selects rows with no text at all. Measured on 22 Dec 2026 before this existed:
+# 1 of 44 sampled rows across six sources came back with a real body, and it was an oracle row - so the pass is
+# oracle only, and this workflow exists to run it once rather than on a schedule.
+#
+# It is dispatch-only on purpose. There is no cron: a one-shot pass with a schedule is a drain, and the drain is
+# scripts/backfill-source-descriptions.ts. Re-running this is a decision, not a cadence.
+#
+# The dry mode reads and counts without writing, and is the default here. The first dispatch must be dry.
+
+on:
+  workflow_dispatch:
+    inputs:
+      board:
+        description: 'Board prefix to walk, e.g. ecwr-cx_1. Empty = every oracle board.'
+        required: false
+        type: string
+        default: 'ecwr-cx_1'
+      dry:
+        description: 'dry = count only (default), apply = write'
+        required: true
+        type: choice
+        options:
+          - dry
+          - apply
+        default: dry
+      limit:
+        description: 'Stop after this many fills (0 = no cap)'
+        required: false
+        type: string
+        default: '0'
+      minutes:
+        description: 'Wall-clock budget for the pass'
+        required: false
+        type: string
+        default: '45'
+      per_board:
+        description: 'Detail requests allowed per board'
+        required: false
+        type: string
+        default: '400'
+
+permissions:
+  contents: read
+
+jobs:
+  pass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Walk the thin class
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          ARGS="--minutes=${{ github.event.inputs.minutes }} --per-board=${{ github.event.inputs.per_board }}"
+          if [ -n "${{ github.event.inputs.board }}" ]; then
+            ARGS="$ARGS --only=${{ github.event.inputs.board }}"
+          fi
+          if [ "${{ github.event.inputs.limit }}" != "0" ]; then
+            ARGS="$ARGS --limit=${{ github.event.inputs.limit }}"
+          fi
+          if [ "${{ github.event.inputs.dry }}" != "apply" ]; then
+            ARGS="$ARGS --dry"
+          fi
+          echo "mode=${{ github.event.inputs.dry }} board=${{ github.event.inputs.board }} args=${ARGS}"
+          # The summary line is the last stdout line and must reach the job summary even when the pass stops itself
+          # (exit 6 on a signal, 7 on a collapsed fill rate). Same shape as the description backfill: capture the
+          # code, copy the line, then leave with the code.
+          set +e
+          npx tsx scripts/backfill-oracle-thin.ts ${ARGS} | tee /tmp/oracle-thin.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          tail -n 1 /tmp/oracle-thin.log >> "$GITHUB_STEP_SUMMARY"
+          exit $rc
