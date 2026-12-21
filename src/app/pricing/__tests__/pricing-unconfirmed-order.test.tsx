@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 // Row 9: an unconfirmed order lives on the account, not in this tab. Pricing read only sessionStorage, so a reader
 // whose earlier checkout was never confirmed saw the ordinary sales page. This mounts the real page with one
-// unconfirmed order on the account and asserts the notice is above the plans, names the order reference, says an
-// order older than a day is unlikely to still be settling, and does NOT lock buying (main's call, 20 Dec).
+// unconfirmed order on the account and asserts the notice is above the plans, names the order reference, and does
+// NOT lock buying (main's call, 20 Dec).
+//
+// 21 Dec 2026: the copy stopped claiming a check. Nothing was ever checking: no cron, function or worker touched
+// payment_orders, and the abandoned-order sweep now retires the rows the provider proves were never attempted. So
+// the assertions here are that the notice states what is true (not completed, no confirmed payment) and never says
+// a payment is being checked, in either age branch.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -95,13 +100,16 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
     await mountPage();
 
-    expect(container!.textContent).toContain("A payment from an earlier checkout is still being checked");
+    expect(container!.textContent).toContain("A checkout from an earlier visit was not completed");
     expect(container!.textContent).toContain("order_unconfirmed_1");
     // The notice states the facts rather than commanding the reader (live, 20 Dec: it said "Do not pay again" above
     // three enabled Buy buttons). Buying stays open, so the sentence may not tell them what to do.
     expect(container!.textContent).toContain("has not been confirmed yet");
     expect(container!.textContent).toContain("a duplicate is refundable, so the choice is yours");
     expect(container!.textContent).not.toContain("Do not pay again");
+    // 21 Dec: nothing checks a payment, so no branch may say something is being checked.
+    expect(container!.textContent).not.toContain("being checked");
+    expect(container!.textContent).not.toContain("We check the same payment");
     // Above the plans: the notice precedes the first plan card in the document.
     // Read the DOM order directly rather than scanning the rendered HTML string - the repo-wide
     // XSS sink audit rejects any use of the raw HTML property outside the JSON-LD component,
@@ -122,21 +130,27 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     expect(q.eq).toHaveBeenCalledWith("status", "created");
   });
 
-  it("an unconfirmed order older than a day says so instead of implying it is still settling", async () => {
+  it("an unconfirmed order older than the sweep window says nothing was confirmed and offers no check", async () => {
     mockFrom.mockReturnValue(
       ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 3 * DAY).toISOString() })], error: null }),
     );
     await mountPage();
 
-    expect(container!.textContent).toContain("more than a day old");
-    expect(container!.textContent).toContain("unlikely to still be settling");
+    expect(container!.textContent).toContain("was never completed");
+    expect(container!.textContent).toContain("we have no confirmed payment for it");
+    expect(container!.textContent).not.toContain("unlikely to still be settling");
+    // Outside the window nothing writes to the row, so "Check again" could not change the answer.
+    const buttons = Array.from(container!.querySelectorAll("button")).map((b) => b.textContent || "");
+    expect(buttons.some((t) => t.includes("Check again"))).toBe(false);
+    // The reader can still retire it themselves.
+    expect(buttons.some((t) => t.includes("Cancel this order"))).toBe(true);
   });
 
   it("no unconfirmed order: no notice, the ordinary sales page", async () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [], error: null }));
     await mountPage();
 
-    expect(container!.textContent).not.toContain("A payment from an earlier checkout is not confirmed");
+    expect(container!.textContent).not.toContain("A checkout from an earlier visit was not completed");
     expect(container!.querySelectorAll("button[data-plan-code]").length).toBeGreaterThan(0);
   });
 
@@ -144,7 +158,7 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     mockFrom.mockReturnValue(ordersQuery({ error: { message: "boom" } }));
     await mountPage();
 
-    expect(container!.textContent).not.toContain("A payment from an earlier checkout is not confirmed");
+    expect(container!.textContent).not.toContain("A checkout from an earlier visit was not completed");
     expect(container!.querySelectorAll("button[data-plan-code]").length).toBeGreaterThan(0);
   });
 

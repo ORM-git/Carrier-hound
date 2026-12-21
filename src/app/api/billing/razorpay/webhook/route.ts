@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
 import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
+import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
 import { createLogger } from "@/lib/observability/logger";
 import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
@@ -990,6 +991,59 @@ export async function POST(req: Request) {
               isPro: serverMode === "live" && Boolean(dbOrder.plan_code),
             },
             { status: 200 }
+          );
+        }
+      }
+
+      // A capture on an order the abandoned-order sweep retired must still grant: the reader paid, and
+      // fulfil_payment_order refuses anything outside ('created','paid'). The capture is proven by the event itself
+      // (order.paid / payment.captured) plus the payment entity's amount and currency matching the row.
+      if (dbOrder.status === "expired") {
+        const capturedEntity = payload.payload?.payment?.entity;
+        const reopen = await reopenExpiredOrderForCapture(supabaseAdmin, {
+          orderId: dbOrder.id,
+          providerOrderId: orderId,
+          userId,
+          capturedAmountPaise: typeof capturedEntity?.amount === "number" ? capturedEntity.amount : NaN,
+          capturedCurrency:
+            typeof capturedEntity?.currency === "string" ? capturedEntity.currency.trim().toUpperCase() : "",
+        });
+        if (!reopen.reopened) {
+          if (reopen.reason === "ALREADY_GRANTED") {
+            return NextResponse.json(
+              {
+                received: true,
+                alreadyPaid: true,
+                eventId,
+                testMode: serverMode === "test",
+                isPro: serverMode === "live" && Boolean(dbOrder.plan_code),
+              },
+              { status: 200 }
+            );
+          }
+          log.error("[Razorpay Webhook] Captured payment on an expired order could not be reopened", {
+            orderId,
+            reason: reopen.reason,
+          });
+          try {
+            await recordFailedEvent({
+              source: "razorpay_webhook",
+              eventId,
+              payload: {
+                event: eventType,
+                order_id: orderId,
+                user_id: userId,
+                mode: serverMode,
+                reason: reopen.reason,
+              },
+              error: new Error(`expired order reopen refused: ${reopen.reason}`),
+              supabaseClient: supabaseAdmin,
+            });
+          } catch (_) {}
+          // Non-2xx on purpose: the provider retries, so the capture is not lost while a human looks.
+          return NextResponse.json(
+            { error: "Payment needs a manual check", code: "EXPIRED_ORDER_RECOVERY_REQUIRED" },
+            { status: 409 }
           );
         }
       }

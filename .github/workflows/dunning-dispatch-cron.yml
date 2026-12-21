@@ -49,3 +49,29 @@ jobs:
           APPS_SCRIPT_MAIL_SECRET: ${{ secrets.APPS_SCRIPT_MAIL_SECRET }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: npx tsx scripts/dunning-dispatch-cron.ts
+
+      # Abandoned checkouts (21 Dec 2026): a reader who opened a checkout and closed it left a payment_orders row at
+      # 'created' that nothing ever touched, and /pricing read those rows into a banner saying a payment was being
+      # checked. This retires a row to 'expired' only when the payment provider proves nothing was paid and nothing
+      # was attempted (src/lib/billing/orderSweep.ts, scripts/sweep-abandoned-payment-orders.ts,
+      # docs/abandoned-order-sweep.md).
+      #
+      # OFF until the owner adds the two provider secrets: RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET do not exist in
+      # this repo yet (no workflow used them before this one), and a sweep without them cannot prove anything, so it
+      # would skip every row. PAYMENT_SWEEP_ENABLED=true is the switch, and it goes on only after a workflow_dispatch
+      # dry run (no --apply) has been read row by row. Until then the script runs on demand.
+      #
+      # always() so a red dunning step cannot hide the sweep: the two jobs are unrelated and a silent sweep is the
+      # failure mode this whole change exists to end.
+      - name: Sweep abandoned payment orders
+        if: ${{ always() && vars.PAYMENT_SWEEP_ENABLED == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        # The enabled path writes. The dry run is a workflow_dispatch without --apply, and it is read before this
+        # switch is ever turned on; the script prints the full decision table before any write either way, and each
+        # write re-checks status = 'created' in its own statement.
+        run: npx tsx scripts/sweep-abandoned-payment-orders.ts --window-hours 24 --mode live --apply
