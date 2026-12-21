@@ -24,6 +24,7 @@ import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/ob
 import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
 import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
+import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
@@ -291,11 +292,19 @@ async function main() {
   // directly and let that be the verdict when nothing has completed yet.
   const { data: inFlightRows } = await client
     .from("ingest_runs")
-    .select("started_at,status")
+    .select("started_at,status,finished_at")
     .eq("status", "running")
     .order("started_at", { ascending: false })
     .limit(5);
-  const inFlight = (inFlightRows ?? []).filter((r: any) => r && r.status === "running");
+  // A `running` row older than the job timeout is a row a dead process left open, not a run in progress (21 Dec). The
+  // same module answers the backfill gate, so the two readers cannot drift apart.
+  const { live: inFlight, stale: staleRunning } = partitionRunningRows((inFlightRows ?? []) as any[], new Date());
+  if (staleRunning.length > 0) {
+    console.log(
+      `[STALE-RUNNING] ${staleRunning.length} row(s) say running but started before the ${STALE_RUN_MINUTES}-minute bound; ` +
+        `not counted as in flight: ${staleRunning.map((r: any) => String(r.started_at)).join(", ")}`
+    );
+  }
 
   const nowIso = new Date().toISOString();
   const result =
