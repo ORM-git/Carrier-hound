@@ -14,6 +14,7 @@ import {
   getLatestResumeFile,
 } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
+import { MAX_RESUME_UPLOAD_BYTES, RESUME_ACCEPT_ATTR, RESUME_FORMATS_COPY } from "@/lib/resume/parser";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
@@ -727,7 +728,9 @@ export default function ResumePage() {
             </div>
             {/* The parse's own status line ("Reading your resume...") lives in ResumeUploadAndConfirm, which renders
                 as soon as a file is chosen; this card only needs to stop inviting a second upload and show it is busy. */}
-            <p className="text-xs text-slate-500">PDF, DOCX, TXT or MD. Up to 10MB.</p>
+            <p className="text-xs text-slate-500">
+              {RESUME_FORMATS_COPY}. Up to {Math.round(MAX_RESUME_UPLOAD_BYTES / (1024 * 1024))}MB.
+            </p>
           </div>
           )
         )}
@@ -794,7 +797,7 @@ export default function ResumePage() {
         </div>
       )}
 
-      <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
+      <input ref={fileInputRef} type="file" accept={RESUME_ACCEPT_ATTR} aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
         <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} onParsingChange={setIsParsing} />
       </section>}

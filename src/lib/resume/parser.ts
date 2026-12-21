@@ -14,6 +14,20 @@ const log = createLogger({ context: { module: "resume/parser" } });
 export const MAX_RESUME_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const ALLOWED_RESUME_EXTENSIONS = new Set(["pdf", "docx", "txt", "md"]);
 
+/**
+ * The formats the reader is offered, derived from the list the validator enforces.
+ *
+ * Row 186, 20 Dec 2026: the Resume page's copy promised "PDF, DOCX, TXT or MD" while its file input accepted only
+ * .pdf,.docx,.txt, so a reader with a Markdown resume could not choose it on the surface that promises it - and the
+ * upload panel in the same funnel had a third list. One source, so the control, the sentence and the validator cannot
+ * disagree again.
+ */
+export const RESUME_ACCEPT_ATTR = Array.from(ALLOWED_RESUME_EXTENSIONS)
+  .map((ext) => `.${ext}`)
+  .join(",");
+
+export const RESUME_FORMATS_COPY = "PDF, DOCX, TXT or MD";
+
 export interface ResumeUploadValidationResult {
   valid: boolean;
   sanitizedFilename: string;
