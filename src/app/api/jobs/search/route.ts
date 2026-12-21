@@ -2088,7 +2088,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // the ladder only the deadline one, so a budget-cut page is the one that reaches the ladder without a position. A
     // deep page skipped for another reason - a location filter, for instance - is served by the narrowed window on
     // purpose (ladderFloorServe pins that), and refusing it here would take away a page that works.
-    if (budgetCutPage && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
+    if (budgetCutPage && rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is

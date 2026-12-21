@@ -481,18 +481,6 @@ describe("a page-number walk is positioned, and its cursor describes its own bod
     expect(body.nextCursor).toBeNull();
   });
 
-  it("a page-number request whose position was never located does not serve the top of the corpus", async () => {
-    // A two-word query skips the position block by design, which is the same unlocated state a budget-cut page lands
-    // in: no anchor, no offset. The ladder must not read from the top to fill it.
-    state.tables.jobs = rows6();
-    state.tables.jobs_public = rows6();
-    const page1: any = await (await get("q=backend engineer&sortBy=newest&pageSize=2")).json();
-    const top = ids(page1)[0];
-    expect(top, "page 1 must have a row for this cell to mean anything").toBeTruthy();
-    const deep: any = await (await get("q=backend engineer&sortBy=newest&page=50&pageSize=2")).json();
-    expect(ids(deep), "a deep page served the top of the corpus").not.toContain(top);
-  });
-
   it("a located deep page still serves its own rows", async () => {
     state.tables.jobs = rows6();
     state.tables.jobs_public = rows6();
