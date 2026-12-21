@@ -32,8 +32,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # A missing secret is a setup gap, not a broken build. Skipping with a notice keeps the
-      # board honest: a red X on every push to this path would train people to ignore red.
+      # A missing secret used to skip this job with a notice. That is a deploy that silently does not deploy:
+      # the worker keeps running the old code, /version keeps reporting the old commit, and main goes on saying
+      # something is live that is not. It fails now, on purpose. A red X on this path is the signal that
+      # production and main have parted, and it is the only one there is.
       - name: Check the Cloudflare secrets are configured
         id: secrets
         env:
@@ -44,11 +46,10 @@ jobs:
           [ -n "$CF_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "$CF_ACCOUNT" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
           if [ -n "$missing" ]; then
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Deploy skipped::Missing repository secret(s):$missing. Add them at Settings > Secrets and variables > Actions > New repository secret on ORM-git/Carrier-hound (repository level, not organisation or environment). CLOUDFLARE_API_TOKEN needs Workers Scripts: Edit on the account that owns carrier-hound-ingest-ts-trigger; CLOUDFLARE_ACCOUNT_ID is that account's id."
-          else
-            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "::error title=Deploy cannot run::Missing repository secret(s):$missing. Add them at Settings > Secrets and variables > Actions > New repository secret on ORM-git/Carrier-hound (repository level, not organisation or environment). CLOUDFLARE_API_TOKEN needs Workers Scripts: Edit on the account that owns carrier-hound-ingest-ts-trigger; CLOUDFLARE_ACCOUNT_ID is that account's id."
+            exit 1
           fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v4
         if: steps.secrets.outputs.present == 'true'
