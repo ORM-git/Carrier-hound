@@ -179,7 +179,12 @@ async function main() {
       `   ${source.target}: ${thin.length} class rows, ${attempted} attempted, ${reach.beyondCap.length} not returned ` +
         `(beyond the ${adapter.maxDetailFetchesPerBoard}-detail cap, or gone from the source)`
     );
+    const attemptedIds = new Set(reach.attempted);
     for (const row of thin) {
+      // A row the fetch never returned was not attempted. Counting it as "unchanged" - which is what the first dry
+      // run did, and it reported unchanged 109 against beyond_cap 109 - makes the two numbers say the same thing
+      // twice and hides that the cap is what stopped those rows rather than the source having nothing.
+      if (!attemptedIds.has(row.source_job_id)) continue;
       const job: any = bySourceJobId.get(row.source_job_id) || bySourceJobId.get(row.source_job_id.split('-').pop() as string);
       const body = String(job?.description || '').trim();
       // The guard, from the rules module: a real body over thin text, and nothing else. A body under the floor, a
