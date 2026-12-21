@@ -424,12 +424,22 @@ describe("pricing offer + mobile per-day design", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
   };
 
-  it("the entry choice can be dismissed with its close control", async () => {
+  it("the entry choice has no exit but its two choices", async () => {
+    // Owner, 21 Dec 2026: "isko remove kardo, ye cross ko". The X is gone, and so are the other two ways out - the
+    // scrim tap and Escape - so this asserts all three absences and that "Use promo code" is still a way through.
     await openChoice();
-    const close = container.querySelector<HTMLButtonElement>("#cmChoiceClose");
-    expect(close).not.toBeNull();
+    expect(container.querySelector("#cmChoiceClose")).toBeNull();
+    const scrim = container.querySelector<HTMLElement>("#cmScrim")!;
     await act(async () => {
-      close!.click();
+      scrim.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    await act(async () => {
+      (container.querySelector("#cmUsePromoBtn") as HTMLElement).click();
     });
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(document.body.style.overflow).toBe("");
@@ -1192,7 +1202,9 @@ describe("the offer sheets when they are closed", () => {
     expect(choice.hasAttribute("inert")).toBe(false);
     expect(choice.hasAttribute("aria-hidden")).toBe(false);
 
-    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    act(() => {
+      (container.querySelector("#cmUsePromoBtn") as HTMLElement).click();
+    });
     expect(choice.className).not.toContain("show");
     expect(choice.hasAttribute("inert")).toBe(true);
     expect(choice.hasAttribute("aria-modal")).toBe(false);
@@ -1205,7 +1217,9 @@ describe("the offer sheets when they are closed", () => {
       vi.advanceTimersByTime(1300);
     });
     expect(scrim.className).toContain("show");
-    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    act(() => {
+      (container.querySelector("#cmUsePromoBtn") as HTMLElement).click();
+    });
     // A scrim with nothing on it is a full-viewport blocker: this is the shape that swallowed Buy Monthly.
     expect(scrim.className).not.toContain("show");
     expect(getComputedStyle(scrim).pointerEvents).not.toBe("auto");
