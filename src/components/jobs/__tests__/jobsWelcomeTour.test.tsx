@@ -10,6 +10,7 @@ import JobsProductTour, {
   FILTERS_STEP_LOCKED_DESCRIPTION,
   COMPANY_STEP_MASKED_DESCRIPTION,
   FACTS_STEP_MASKED_DESCRIPTION,
+  SCORE_STEP_PREVIEW_DESCRIPTION,
 } from "../JobsProductTour";
 import {
   shouldShowFirstJobsWelcome,
@@ -688,6 +689,35 @@ describe("steps 3 and 4, when the feed masks cards", () => {
   });
 });
 
+// Live, 21 Dec 2026: step 1 said the score lets "you see how close a role is to your profile before you open it" to a
+// reader with no profile. The demo's open cards all read "PREVIEW SCORE", and a reader with no scorable resume has no
+// score at all - the same defect as steps 3 and 4, in the step that points at the number.
+describe("step 1, when the score is an example or absent", () => {
+  afterEach(cleanup);
+
+  function mountTour(scoreIsPreview?: boolean) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} scoreIsPreview={scoreIsPreview} />);
+  }
+
+  it("does not promise a score against a profile the reader has not given yet", () => {
+    mountTour(true);
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
+    expect(screen.getByText(SCORE_STEP_PREVIEW_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/how close a role is to your profile before you open it/)).not.toBeInTheDocument();
+  });
+
+  it("a reader whose score is really theirs keeps the original line", () => {
+    mountTour(false);
+    expect(screen.getByText(/so you can see how close a role is to your profile before you open it/)).toBeInTheDocument();
+    expect(screen.queryByText(SCORE_STEP_PREVIEW_DESCRIPTION)).not.toBeInTheDocument();
+  });
+});
+
 // Live, 14 Dec, reproduced twice: with the demo feed still painting, every step's anchor was missing at activation,
 // the tour skipped each one and completed itself - and in the demo completion is the sign-up hand-off, so a guest
 // went from "pick a category" to /signup having seen nothing.
@@ -729,3 +759,4 @@ describe("/jobs hands the tour its guest-only ending", () => {
   // pinned and both controls are driven in src/app/jobs/__tests__/guestDemoFunnel.test.tsx, where the tour and the
   // line are rendered together and a click is what is measured.
 });
+
