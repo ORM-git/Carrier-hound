@@ -45,6 +45,7 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
+import { countingClient, createReadCounter, type ReadCounter } from "@/lib/jobs/readCounter";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
@@ -124,7 +125,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; reads?: ReadCounter }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -135,6 +136,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
   if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
   if (dbTiming.dbQueries === undefined) dbTiming.dbQueries = 0;
+  // One count per request of the queries it issued, published next to `db` as `dbreads`. A count is region-independent
+  // where every duration on this route is mostly distance to the database (21 Dec): the product's readers are in
+  // India and the numbers taken from a US vantage pay ~200ms per round trip they do not.
+  const readCounter = dbTiming.reads ?? createReadCounter();
+  dbTiming.reads = readCounter;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
     // The count matters as much as the duration: at ~210ms a round trip (one indexed row, measured 21 Dec), a handler's
@@ -238,7 +244,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     const cleanQuery = isLegacy ? sanitizeSearchQuery(rawQuery) : sanitizeSearchQuery(rawQuery).slice(0, 100);
     const clientStartedAt = Date.now();
-    const supabaseAdmin = getSupabaseAdminClient(cfEnv, true);
+    // Counted, not timed: see readCounter.ts. The client is wrapped once, so every read this handler makes - the page,
+    // the count, the hydration, the continuation probes - lands in one number.
+    const supabaseAdmin = countingClient(getSupabaseAdminClient(cfEnv, true), readCounter);
     debugMark(opts.debug, "t_client_created", Date.now() - clientStartedAt);
 
     const hasServiceKey = Boolean(
@@ -3023,7 +3031,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing = { dbMs: 0, rateLimitMs: 0, dbQueries: 0, reads: createReadCounter() };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3071,11 +3079,13 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
-  // The count rides on the mark only when something was counted: a path that never reached the database has a duration
-  // worth reading and no count at all, because "zero reads" is a claim we have no evidence for (main, 21 Dec).
   appendServerTiming(res, "db", timing.dbMs, dbReadCountDesc(timing.dbQueries));
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
+  // A count, described as one, so it can never be read as a duration: `dbreads;dur=0;desc="reads 5"`. The wording and
+  // the rule come from dbReadCountDesc, the same helper the `db` mark uses: no description when nothing was counted,
+  // because zero reads is a claim a path that never reached the database cannot support.
+  if (timing.reads) appendServerTiming(res, "dbreads", 0, dbReadCountDesc(timing.reads.reads));
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);
