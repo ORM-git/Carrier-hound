@@ -274,7 +274,12 @@ export async function cheapDegradedResponse(
     //
     // This widens no response either way: the masked branch hardcodes "Verified Employer" whatever the row carries,
     // so only a row this page has already decided to open can name an employer, and the picker opens five.
-    const opensRows = signedIn && deadlineIsPro === false;
+    // The column choice follows the open set, not the entitlement read (21 Dec). A row this page marks open must never
+    // be built from maskedCols: that is how five open cards came to print an employer with no apply destination, and
+    // it depends on a value (deadlineIsPro) that can be null on the very requests that open rows. proShape already
+    // covers the paid shape; every other signed-in reader can have open rows, so every one of them reads the columns
+    // those rows print. The picker still decides per row - this widens what is read, never what is shown.
+    const opensRows = signedIn && !proShape;
     const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
     // The open rows need their apply destination (21 Dec): the five cards a signed-in Free reader gets are real cards,
     // and without apply_url their apply affordance fell through to the detail page instead of the employer's own site.

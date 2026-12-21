@@ -42,6 +42,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { OPEN_ROW_HYDRATE_COLUMNS } from "@/lib/jobs/openRowHydrate";
 import { strictCapMs } from "@/lib/jobs/queryBudget";
 import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { cardKey } from "@/lib/jobs/openingsByCard";
@@ -3404,6 +3405,9 @@ async function getHandler(
      * wrapper has already answered the reader. The effect is a wasted read, never a late page and never a 503.
      */
     const openRowLogoById = new Map<string, string>();
+    // The same read carries the open row's apply destination (21 Dec): without it the card offered to apply and then
+    // answered with the paywall. Read for the row already decided open, and for that row only.
+    const openRowApplyUrlById = new Map<string, string>();
     if (openRowIds.length > 0) {
       // The deadline carries the read floor so the attempt is not skipped outright when the pool has spent the tier
       // budget; the cap is what actually bounds the wait, and it is the small number above.
@@ -3413,7 +3417,7 @@ async function getHandler(
         // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too. The status
         // predicate rides along for the same reason: every read of this table carries it, the partial indexes are
         // keyed on it, and a by-id read that dropped it would be the one read a blanket guard could not cover.
-        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("status", "active").in("id", openRowIds),
+        supabaseAdmin.from("jobs").select(OPEN_ROW_HYDRATE_COLUMNS).or(VISIBLE_SOURCE_FILTER).eq("status", "active").in("id", openRowIds),
         OPEN_ROW_LOGO_BUDGET_MS,
         logoDeadline,
       );
@@ -3421,6 +3425,8 @@ async function getHandler(
         for (const readRow of (logoOutcome.result?.data as any[]) || []) {
           const mark = readRow?.companies?.logo_url;
           if (typeof mark === "string" && mark.trim()) openRowLogoById.set(String(readRow.id), mark.trim());
+          const applyUrl = readRow?.apply_url;
+          if (typeof applyUrl === "string" && applyUrl.trim()) openRowApplyUrlById.set(String(readRow.id), applyUrl.trim());
         }
       }
     }
@@ -3606,6 +3612,10 @@ async function getHandler(
         // Safe to drop the old `row.companies?.logo_url` fallback only because this branch runs for the one open Free
         // row and nobody else: every other reader takes the Pro branch or the masked branch, so a later change to the
         // gate that let another reader in here would have to bring its own mark with it.
+        // The employer's own apply destination, from the same one-row read. Blank when the row carries none, which
+        // leaves the card's locked button in place rather than inventing a target.
+        applyUrl: openRowApplyUrlById.get(String(row.id)) ?? "",
+        applyDestination: classifyApplyDestination(openRowApplyUrlById.get(String(row.id)) ?? ""),
         companyLogoUrl: openRowLogoById.get(String(row.id)) ?? null,
         logoUrl: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
         logo_url: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,

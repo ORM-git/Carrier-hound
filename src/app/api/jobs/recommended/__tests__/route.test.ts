@@ -4294,7 +4294,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     }
     // The open card is the row the server chose to print. It names its employer and keeps every withheld field withheld.
     expect(openRows[0].company).not.toBe("Verified Employer");
-    expect(openRows[0].applyUrl).toBe("");
+    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts). The masked half is
+    // asserted above, in the toMatchObject that still expects applyUrl ""; this cell is the open half, and it asserts a
+    // destination exists rather than the fixture's exact URL.
+    expect(openRows[0].applyUrl).toMatch(/^https:\/\//);
     expect(openRows[0].description).toBe("");
     expect(openRows[0].skills).toEqual([]);
   });
@@ -4518,8 +4521,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
     for (const job of open) expect(job.company).not.toBe("Verified Employer");
     expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
-    // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
-    expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
+    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts); every masked row still
+    // carries none. Two assertions rather than one page-wide "no applyUrl anywhere", so the open half cannot go missing
+    // and the masked half cannot start leaking.
+    expect(open.every((j: any) => /^https?:\/\//.test(j.applyUrl || ""))).toBe(true);
+    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => !j.applyUrl)).toBe(true);
   }, 20000);
 
   it("a hydration read that never settles is cut off at its budget and the page is served", async () => {
@@ -4816,7 +4822,8 @@ describe("the five open cards belong to the category the reader asked for", () =
         expect(job.company).not.toBe("Verified Employer");
         expect(job.location).not.toBe("");
         expect(job.salary_display ?? job.salary).toBeTruthy();
-        expect(job.applyUrl).toBe("");
+        // 21 Dec: open rows carry their own apply destination; the masked loop below still asserts applyUrl "".
+        expect(job.applyUrl).toMatch(/^https:\/\//);
       }
       // Everything after the fifth is masked, and the real values are not in the payload at all - not hidden by CSS,
       // absent. That is the rule from 5 Dec and this is where it is checked.

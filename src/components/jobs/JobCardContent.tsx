@@ -574,6 +574,24 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
+                                  ) : serverOpenedRow && job.applyUrl ? (
+                                    // A row the server opened carries the employer's own apply destination. The condition
+                                    // reads the card's own open marker (serverOpenedRow, above) as well as the field, so a
+                                    // masked row can never render a destination even if a payload or a fixture hands it
+                                    // one; the server blanks it too, at the same mask that sets comp_masked. Without this
+                                    // branch the card offered to apply and then answered with the paywall: the card asking
+                                    // for money for something it had just offered (live, 21 Dec 2026).
+                                    <a
+                                      href={job.applyUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      data-testid="card-open-apply"
+                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                    >
+                                      <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </a>
                                   ) : (
                                     <button
                                       type="button"
@@ -934,6 +952,20 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
+                                  ) : serverOpenedRow && job.applyUrl ? (
+                                    // Same rule as the desktop button above: an open row's apply goes to the employer.
+                                    <a
+                                      href={job.applyUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      data-mobile-list-apply="true"
+                                      data-testid="card-open-apply"
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
+                                    >
+                                      <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </a>
                                   ) : (
                                     <button
                                       type="button"
