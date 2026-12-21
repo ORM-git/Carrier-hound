@@ -124,12 +124,16 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
+  // The limiter's own share, kept beside the database's. It is a round trip to the database that the `db` mark does
+  // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
+  // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
+  if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
     try {
@@ -156,6 +160,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
       const clientIp = getClientIpFromRequest(req);
+      const stopRateLimit = startTiming();
       const ipLimit = await checkSharedRateLimit(
         `search:ip:${clientIp}`,
         FEED_RATE_LIMIT.maxRequests,
@@ -168,6 +173,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             FEED_RATE_LIMIT.windowSeconds * 1000
           )
       );
+      dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0) + stopRateLimit();
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -3012,7 +3018,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0 };
+  const timing = { dbMs: 0, rateLimitMs: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3061,6 +3067,8 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   }
   const res = outcome.res;
   appendServerTiming(res, "db", timing.dbMs);
+  // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
+  appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);
