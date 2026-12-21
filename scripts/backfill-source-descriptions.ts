@@ -33,6 +33,7 @@ import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
+import { isRobotsRequest } from './utils/robotsRequest';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,9 +95,19 @@ function client(): SupabaseClient {
  */
 let blocked: string | null = null;
 const realFetch = globalThis.fetch;
+/**
+ * A robots.txt answer is not a refusal of the content.
+ *
+ * This wrapper stops the whole run on the first 429/403/503 so a block is loud instead of being retried through.
+ * But the polite layer fetches robots.txt itself, and it already decides what a non-OK robots answer means: a 4xx
+ * (403 included) is "unavailable", which under RFC 9309 section 2.3.1 means no restriction, so the fetch goes
+ * ahead. Counting that same 403 as a block made the two disagree, and on 20 Dec the oracle job - the largest
+ * description backlog in the corpus, 35,874 active rows - exited 3 having fetched nothing, because
+ * oraclecloud.com answers 403 to robots.txt behind its WAF while serving its job API normally.
+ */
 globalThis.fetch = async (input: any, init?: any) => {
   const res = await realFetch(input, init);
-  if (res.status === 429 || res.status === 403 || res.status === 503) {
+  if ((res.status === 429 || res.status === 403 || res.status === 503) && !isRobotsRequest(input)) {
     blocked = `HTTP ${res.status} from ${String(typeof input === 'string' ? input : input?.url).slice(0, 120)}`;
   }
   return res;
@@ -148,7 +159,15 @@ export function drainOutcome(isDry: boolean, candidates: number, written: number
   return written > 0 ? 'ok' : 'failed';
 }
 
-/** Stored rows for one board, with the body read from job_descriptions (jobs.description is not written). */
+/**
+ * Stored rows for one board, with the body read from BOTH places it can live.
+ *
+ * job_descriptions is where the pipeline writes a body, but jobs.description still holds one for ~22,649 active
+ * rows - the python path writes it there and nothing moved it - and the reader shows that column first. Reading
+ * only the table made this script count those rows as missing (they would be fetched again for a body they
+ * already have) and made its "still missing" figure the no-row count rather than the true hole, which is a
+ * different number by exactly that population. A row is missing only when neither place has any text.
+ */
 async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promise<Map<string, StoredRow>> {
   const out = new Map<string, StoredRow>();
   let from = 0;
@@ -156,7 +175,7 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
   while (true) {
     const { data, error } = await supabase
       .from('jobs')
-      .select('id, source_job_id, title, posted_at, scoring_inputs, category')
+      .select('id, source_job_id, title, posted_at, scoring_inputs, category, description')
       .eq('source_id', sourceId)
       .eq('is_active', true)
       // Ordered by id: PostgREST has no stable order without one, and an unordered range over a board
@@ -164,8 +183,8 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .order('id', { ascending: true })
       .range(from, from + pageSize - 1);
     if (error) throw new Error(`jobs read failed for ${sourceId}: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null }>;
-    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: null, hasDescriptionRow: false });
+    const rows = (data || []) as Array<{ id: string; source_job_id: string | null; title: string; posted_at: string | null; description: string | null }>;
+    for (const r of rows) if (r.source_job_id) out.set(r.source_job_id, { ...r, description: r.description ?? null, hasDescriptionRow: false });
     if (rows.length < pageSize) break;
     from += pageSize;
   }
@@ -177,7 +196,13 @@ async function loadStoredRows(supabase: SupabaseClient, sourceId: string): Promi
       .in('job_id', ids.slice(i, i + 200));
     if (error) throw new Error(`job_descriptions read failed: ${error.message}`);
     for (const d of (data || []) as Array<{ job_id: string; description_text: string | null }>) {
-      for (const row of out.values()) if (row.id === d.job_id) { row.description = d.description_text; row.hasDescriptionRow = true; }
+      for (const row of out.values()) if (row.id === d.job_id) {
+        // Keep whichever text is longer: a table row holding a 129-character snippet must not hide a full body
+        // that only exists in the column, and vice versa.
+        const tableText = d.description_text || '';
+        row.description = tableText.trim().length >= (row.description || '').trim().length ? tableText : row.description;
+        row.hasDescriptionRow = true;
+      }
     }
   }
   return out;
@@ -492,7 +517,7 @@ async function main() {
     console.log(
       `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
         `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
-        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still missing, ` +
+        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
         `${stats.empty_at_source} came back with no body at the source` +
         (POSTED_AT_FILL.has(type)
           ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
