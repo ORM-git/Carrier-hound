@@ -15,6 +15,19 @@
 import assert from "assert";
 import { RipplingAdapter, ripplingItemsFromV1, resetRipplingListState } from "./adapters/rippling";
 import { DESCRIPTION_STUB_FLOOR, isStubDescription } from "./adapters/descriptionFetch";
+import { setPoliteTiming } from "./utils/polite-fetch";
+
+// Every wait in this file is zeroed through the polite layer's own setter. A challenged v2 board costs a real 4s +
+// 11s retry pair and each request to a challenged host waits 8s more, so five boards here ran past the suite's
+// per-file timeout (CI killed the head at 120.02s with exit code null). Stubbing setTimeout does not work:
+// throttleDomain re-reads the real clock in a loop, so instant timers spin until the real second passes and the file
+// gets slower. The clock the code reads is the thing that has to change - that is what this setter is for.
+const previousTiming = setPoliteTiming({
+  minDomainIntervalMs: 0,
+  retryBackoffMs: 0,
+  challengeBackoffMs: 0,
+  challengedHostIntervalMs: 0,
+});
 
 // --- the v1 list shape -------------------------------------------------------------------------------------------
 const mapped = ripplingItemsFromV1([
@@ -211,9 +224,11 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   );
 
   globalThis.fetch = realFetch;
+  setPoliteTiming(previousTiming);
   console.log("rippling list fallback test: 13 + 5 + 6 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
+  setPoliteTiming(previousTiming);
   console.error(err);
   process.exit(1);
 });

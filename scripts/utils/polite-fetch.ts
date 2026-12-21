@@ -8,7 +8,36 @@ import { captureRawBody, rawCaptureActive } from "./rawSnapshotCapture";
 const USER_AGENT = 'CareerMonkeBot/1.0';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RETRIES = 2;
-const MIN_DOMAIN_INTERVAL_MS = 1000; // 1 request per second per domain
+/**
+ * The waits in this layer, in one object so a test can run a challenged board without paying real seconds.
+ *
+ * Production never calls the setter: the defaults are the measured behaviour - one request per second per
+ * registrable domain, a 1.5s retry base for a dropped connection and a 5s base for a bot challenge, both doubled
+ * per attempt and jittered. A test that stubs `setTimeout` instead of these does not work, and this was learned the
+ * hard way: `throttleDomain` re-reads the real clock in a loop, so instant timers spin until the real second passes
+ * instead of sleeping through it. The clock the code reads is what has to change.
+ */
+export const politeTiming = {
+  /** Floor between two requests to the same registrable domain. */
+  minDomainIntervalMs: 1000,
+  /** Base for the retry backoff on a failed request; doubled per attempt, then jittered. */
+  retryBackoffMs: 1500,
+  /** Base for the retry backoff on a bot challenge; doubled per attempt, then jittered. */
+  challengeBackoffMs: 5000,
+  /** Floor between requests to a host that has already challenged us. */
+  challengedHostIntervalMs: 8000,
+};
+
+/** Test-only: change the waits for the rest of the process. Returns the previous values so a caller can restore. */
+export function setPoliteTiming(overrides: Partial<typeof politeTiming>): Partial<typeof politeTiming> {
+  const previous: Partial<typeof politeTiming> = {};
+  for (const key of Object.keys(overrides) as Array<keyof typeof politeTiming>) {
+    previous[key] = politeTiming[key];
+    const value = overrides[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) politeTiming[key] = value;
+  }
+  return previous;
+}
 // Hosts that get a slower per-process floor than the default (one page GET per board, many boards on one host).
 // Each shard process throttles on its own, so the aggregate across parallel shards is still higher than this per-process rate.
 export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
@@ -21,7 +50,7 @@ export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
   'ats.rippling.com': 2500,
 };
 export function minIntervalForHost(hostname: string, requestedMs?: number): number {
-  return Math.max(requestedMs || MIN_DOMAIN_INTERVAL_MS, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
+  return Math.max(requestedMs || politeTiming.minDomainIntervalMs, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
 }
 
 // Track timestamp of last request per domain (keyed on registrable domain)
@@ -55,7 +84,7 @@ export const CHALLENGED_HOST_INTERVAL_MS = 8000;
  * Read by the fetch loop below, which asks anyway. Nothing in this module turns a cool-off into a skipped request.
  */
 export function hostPacingFloorMs(hostname: string, now: number = Date.now()): number {
-  return hostBlockRemainingMs(hostname, now) > 0 ? CHALLENGED_HOST_INTERVAL_MS : 0;
+  return hostBlockRemainingMs(hostname, now) > 0 ? politeTiming.challengedHostIntervalMs : 0;
 }
 /** The cool-off is keyed on the registrable domain: a rate limit on rippling.com applies to ats. and api. alike. */
 function coolOffKey(hostname: string): string {
@@ -153,7 +182,7 @@ export function sleep(ms: number): Promise<void> {
 const domainThrottleTails = new Map<string, Promise<void>>();
 
 /** Serializes request starts within this process, independently per domain. */
-export async function throttleDomain(hostnameOrDomain: string, intervalMs = MIN_DOMAIN_INTERVAL_MS): Promise<void> {
+export async function throttleDomain(hostnameOrDomain: string, intervalMs = politeTiming.minDomainIntervalMs): Promise<void> {
   if (!Number.isFinite(intervalMs) || intervalMs < 0 || intervalMs > 60_000) {
     throw new Error('Invalid throttle interval (expected 0..60000 milliseconds)');
   }
@@ -1001,8 +1030,8 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
         // A challenge is the site telling us to go away, so it gets a longer wait than a dropped connection. Both are
         // retried: the board is not abandoned on the first refusal (21 Dec).
         const backoffMs = err?.challenge
-          ? withJitter(5000 * Math.pow(2, attempt - 1))
-          : withJitter(1500 * Math.pow(2, attempt - 1));
+          ? withJitter(politeTiming.challengeBackoffMs * Math.pow(2, attempt - 1))
+          : withJitter(politeTiming.retryBackoffMs * Math.pow(2, attempt - 1));
         console.warn(
           `[politeFetch] Attempt ${attempt} failed for ${url} (${err.message}). Retrying in ${backoffMs}ms...`
         );

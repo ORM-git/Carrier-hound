@@ -234,6 +234,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
   { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
   { name: "scripts/test-polite-fetch-host-interval.ts", command: "npx tsx scripts/test-polite-fetch-host-interval.ts", classification: "offline" },
+  { name: "scripts/test-polite-timing-overrides.ts", command: "npx tsx scripts/test-polite-timing-overrides.ts", classification: "offline" },
   { name: "scripts/test-polite-fetch-retries.ts", command: "npx tsx scripts/test-polite-fetch-retries.ts", classification: "offline" },
   { name: "scripts/test-public-sourcemaps.mjs", command: "node scripts/test-public-sourcemaps.mjs", classification: "offline" },
 
