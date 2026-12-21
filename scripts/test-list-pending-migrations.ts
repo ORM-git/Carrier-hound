@@ -84,8 +84,10 @@ function rowFor(filename: string, body: string, extra: Record<string, unknown> =
   return { filename, checksum: checksumOf(Buffer.from(body, "utf8")), applied_at: "2026-12-21T12:00:00Z", applied_by: "instinct-agent", ...extra };
 }
 
-function byName(rows: Array<{ filename: string; status: string; headerMarker?: string | null }>) {
-  const map = new Map<string, { filename: string; status: string; headerMarker?: string | null }>();
+type ScannedRow = { filename: string; status: string; category?: string; headerMarker?: string | null };
+
+function byName(rows: ScannedRow[]) {
+  const map = new Map<string, ScannedRow>();
   for (const r of rows) map.set(r.filename, r);
   return map;
 }
@@ -193,7 +195,8 @@ async function main() {
     const recorded = "SELECT 1;\n";
     const d = dir({ "20260110a_d.sql": recorded + "-- edited after apply\n" });
     const result = await scan({ client: fakeClient([rowFor("20260110a_d.sql", recorded)]), migrationsDir: d });
-    const row = result.rows[0];
+    const row: ScannedRow | undefined = result.rows[0];
+    if (!row) return "expected one row, got none";
     if (row.category !== CATEGORY.DRIFT) return `expected category drift, got ${row.category}`;
     if (row.category === CATEGORY.CANNOT_VERIFY) return "drift was categorised as unverifiable, which sends someone to audit a schema that is fine";
     return null;
