@@ -9,6 +9,7 @@
  * pin the fallback's count and fail on zero and on all.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
@@ -62,6 +63,36 @@ function fakeClient(rows: any[]) {
   return { from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
 }
 
+/**
+ * A fake that HONOURS the predicates the read states, and counts how many reads happened (21 Dec 2026).
+ *
+ * The plain fake above returns its rows whatever is asked, which is fine for asserting what the answer says and useless
+ * for asserting what the read did: a two-step fix that never re-read would pass every cell written against it. This one
+ * applies `.or()` through the same PostgREST matcher the route's own tests use, plus `.eq()` and `.gte()`, so a clause
+ * that matches nothing genuinely serves nothing.
+ */
+function filteringClient(rows: any[]) {
+  const predicates: Array<(r: any) => boolean> = [];
+  const client = { reads: 0 };
+  const builder: any = {};
+  const run = () => {
+    client.reads += 1;
+    const data = rows.filter((r) => predicates.every((p) => p(r)));
+    return Promise.resolve({ data, count: data.length, error: null });
+  };
+  for (const method of ["select", "in", "order", "range", "limit", "is", "not", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
+    builder[method] = () => builder;
+  }
+  builder.or = (expr: string) => (predicates.push((r) => matchesPostgrestOr(expr, r)), builder);
+  builder.eq = (c: string, v: unknown) => (predicates.push((r) => r[c] === v), builder);
+  builder.gte = (c: string, v: unknown) => (predicates.push((r) => r[c] != null && Number(r[c]) >= Number(v)), builder);
+  builder.maybeSingle = run;
+  builder.single = run;
+  builder.then = (ok: any, err: any) => run().then(ok, err);
+  builder.catch = () => builder;
+  return { client, from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
+}
+
 async function fallback(req: Request, resolved: any, rows = jobRows()) {
   (globalThis as any).__mockSupabaseClient = fakeClient(rows);
   const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
@@ -110,6 +141,33 @@ describe("what the deadline fallback says it gave up", () => {
     expect(body.relaxed.labels).toEqual(["Date posted"]);
     expect(res.headers.get("x-cm-relaxed")).toBe("date");
     expect(body.relaxed.rungs).not.toContain("other_countries");
+  });
+
+  it("a typed filter that serves nothing is given way once, and the header names it", async () => {
+    // The mechanism, not the outcome: the first read carries the reader's job type and serves nothing, the second read
+    // drops it and serves rows, and the header names exactly that. On the predicate-blind fake above this cell would
+    // pass even if the re-read never happened, which is why it runs on the filtering one and counts the reads.
+    const rows = jobRows(2).map((r, i) => ({ ...r, job_type: i === 0 ? "contract" : "part-time" }));
+    const { client, ...db } = filteringClient(rows);
+    (globalThis as any).__mockSupabaseClient = db;
+    const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
+    const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
+    const res = await cheapDegradedResponse(
+      signedIn("http://localhost/api/jobs/recommended?page=1&pageSize=25&jobType=full-time"),
+      recommendationTiming(null),
+      900,
+      800,
+      undefined,
+      { isPro: false, userId: "u-1", answers: null },
+      { server: [], stage: [], on: false },
+      Date.now() + 3000,
+    );
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.jobs.length).toBeGreaterThan(0);
+    expect(res.headers.get("x-cm-relaxed"), "the header names the filter that gave way").toBe("job_type");
+    expect(body.relaxed?.rungs).toEqual(["job_type"]);
+    expect(client.reads, "the second read happened - without it this cell proves nothing").toBe(2);
   });
 
   it("says none when the reader picked nothing that this read cannot carry", async () => {
