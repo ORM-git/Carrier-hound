@@ -386,6 +386,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-search-injection-callsite.ts", command: "npx tsx scripts/test-search-injection-callsite.ts", classification: "offline" },
   { name: "scripts/test-shared-rate-limit-fail-closed.ts", command: "npx tsx scripts/test-shared-rate-limit-fail-closed.ts", classification: "offline" },
   { name: "scripts/test-quota-failclosed.ts", command: "npx tsx scripts/test-quota-failclosed.ts", classification: "offline" },
+  { name: "scripts/test-country-from-label.ts", command: "npx tsx scripts/test-country-from-label.ts", classification: "offline" },
   { name: "scripts/test-cors.ts", command: "npx tsx scripts/test-cors.ts", classification: "offline" },
   { name: "scripts/test-account-delete-blocked.ts", command: "npx tsx scripts/test-account-delete-blocked.ts", classification: "offline" },
   { name: "scripts/test-health-logging.ts", command: "npx tsx scripts/test-health-logging.ts", classification: "offline" },
