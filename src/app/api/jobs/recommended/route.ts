@@ -130,6 +130,22 @@ export const runtime = "edge";
  * where that continuation starts, it does not remove rows from the feed.
  */
 const RECOMMENDED_POOL_SIZE = 500;
+/**
+ * The pool's row count for THIS request (21 Dec 2026). The constant above is the default and the ceiling: a deploy with
+ * no env set behaves exactly as before, and the env can only ask for fewer rows, never more. Server-side only - there is
+ * deliberately no query parameter, because a caller choosing its own pool size is a caller choosing how much of the
+ * database to read.
+ *
+ * Why it exists: a location-filtered cold pool costs ~4s (San Francisco 4,134ms against 667ms with no location, same 500
+ * rows), and the rows a reader's city can actually use are a fraction of what the pool fetches - 10.6% for San Francisco
+ * measured on the newest 1,000 US rows. Shrinking the pool is the lever; this is the switch that lets it be measured on
+ * a real build before it is turned on for anyone.
+ */
+function poolRowsFromEnv(env: string | undefined): number {
+  const raw = Number.parseInt(String(env ?? "").trim(), 10);
+  if (!Number.isFinite(raw) || raw <= 0) return RECOMMENDED_POOL_SIZE;
+  return Math.max(25, Math.min(RECOMMENDED_POOL_SIZE, raw));
+}
 // How long a HEALTHY pool stays cached. 45s meant any quiet minute was a cold read: measured on 86bb87f92dd6, a read
 // wrote the entry and a read 50 seconds later missed it, while a read 1 second later hit it in 5-9ms. The ads shape
 // straddles the 1800ms strict cap, so most of its reads that miss the cap store nothing and the next reader pays the
@@ -1419,8 +1435,8 @@ async function getHandler(
           : dbPaging
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
             : rung?.limit
-              ? Math.min(rung.limit, RECOMMENDED_POOL_SIZE) - 1
-              : RECOMMENDED_POOL_SIZE - 1) + Math.max(0, overfetchRows)
+              ? Math.min(rung.limit, poolRowCount) - 1
+              : poolRowCount - 1) + Math.max(0, overfetchRows)
       );
     };
 
@@ -1766,6 +1782,8 @@ async function getHandler(
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
           : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
+    // Every site below reads this one value, so no site can disagree with another about how big the pool is.
+    const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
     let poolDegraded = false;
     // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
     // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
@@ -1973,7 +1991,7 @@ async function getHandler(
       return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
-        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowCount), error: null };
       });
     };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
@@ -2013,7 +2031,7 @@ async function getHandler(
       // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
       // `skills` is part of the key because the exclusion needs that column: a pool read with it and one without are
       // different row shapes, and a cached row set that lacks skills cannot have the exclusion applied to it.
-      return `feedpool:v1:${targetTable}:${RECOMMENDED_POOL_SIZE}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
+      return `feedpool:v1:${targetTable}:${poolRowCount}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
         + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
         + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
@@ -2301,7 +2319,7 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          if (from >= RECOMMENDED_POOL_SIZE) {
+          if (from >= poolRowCount) {
             // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
             // so this depth is not something a retry can reach: the same offset costs the same budget on every
             // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
@@ -3064,7 +3082,7 @@ async function getHandler(
     const lastPoolRow = poolRaw[poolRaw.length - 1];
     // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
     // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
-    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    const tailPoolReady = poolRaw.length >= poolRowCount;
     const composeStart = Date.now();
     if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;

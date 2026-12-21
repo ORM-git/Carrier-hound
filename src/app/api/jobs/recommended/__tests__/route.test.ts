@@ -6658,3 +6658,38 @@ describe("x-cm-resume says which of the three cases the answer is", () => {
     expect(res.headers.get("x-cm-resume")).toBe("present");
   }, 25000);
 });
+
+describe("the pool's row count is one value, and the env can only shrink it", () => {
+  /* 21 Dec 2026: the pool size was a constant read in six places, so a smaller pool for location reads could not be
+     measured without editing all six and hoping they agreed. It is now one value per request, defaulting to 500 and
+     capped there - the env can ask for fewer rows and never more, because a caller choosing its own pool size is a
+     caller choosing how much of the database to read. This cell pins the two halves that matter before the shrink is
+     turned on: the env reaches the query, and the default is unchanged. */
+  it("RECOMMENDED_POOL_ROWS shrinks the pool read", async () => {
+    const corpus = generateTestCorpus(320);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    process.env.RECOMMENDED_POOL_ROWS = "240";
+    try {
+      state.queries.length = 0;
+      await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-240", "tok-pro"));
+      const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+      expect(jobQueries.length).toBeGreaterThan(0);
+      expect(Math.max(...jobQueries.map((q) => q.rows))).toBeLessThanOrEqual(240);
+    } finally {
+      delete process.env.RECOMMENDED_POOL_ROWS;
+    }
+  }, 25000);
+
+  it("with no env set the pool is unchanged", async () => {
+    const corpus = generateTestCorpus(320);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.queries.length = 0;
+    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-default", "tok-pro"));
+    const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(jobQueries.length).toBeGreaterThan(0);
+    // 320 seeded rows, so a 500-row pool returns all of them - the assertion is that the default did not shrink.
+    expect(Math.max(...jobQueries.map((q) => q.rows))).toBe(320);
+  }, 25000);
+});
