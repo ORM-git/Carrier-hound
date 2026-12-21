@@ -153,6 +153,16 @@ export interface SourceStats {
   deferredForGate?: number;
   error?: string;
   /**
+   * The first per-row write failure's reason, kept apart from `error`.
+   *
+   * `error` is a source-level verdict - the fetch failed, or the site blocked us - and it stayed null on a source
+   * whose rows failed to write, so a report could say "300 errors" and never say why. The write errors are counted in
+   * `failed` and their messages went only to the console, which the artifact does not keep. One sample is enough to
+   * name the class (a lock timeout reads nothing like a constraint violation), and the first one is kept rather than
+   * the last so a cascade cannot hide the cause behind its own noise.
+   */
+  writeErrorSample?: string;
+  /**
    * Source-level block: the site answered with a bot challenge rather than failing. Kept apart from `warnings`
    * and `failed` so a blocked board is not read as a dead one, does not count toward the disable-after-three-
    * failures rule, and stays in rotation. `error` carries the message for a block as well as for a failure.

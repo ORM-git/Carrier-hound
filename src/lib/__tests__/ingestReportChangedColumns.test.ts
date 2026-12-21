@@ -141,6 +141,10 @@ describe("the ingest report artifact", () => {
       // every reader guess which shape it got. The split is declared/inferred and nothing else.
       block_kind: null,
       error: null,
+      // And the first per-row write failure's reason, null on a source whose writes all landed (21 Dec): `error` is the
+      // source-level verdict, so a run that could only say "300 errors" now says what the first one was. Same rule as
+      // the two above - always present, so a reader never has to guess which shape it got.
+      write_error_sample: null,
     });
   });
 });

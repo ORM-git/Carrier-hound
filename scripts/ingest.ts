@@ -1374,6 +1374,24 @@ export async function prepareFetchContext(
   return fetchCtx;
 }
 
+/**
+ * Keep the first per-row write failure's reason on the source.
+ *
+ * The count alone is not a diagnosis: 300 errors on four sources said nothing about why they failed, and the message
+ * went to the console where the run's artifact never sees it. The first message is kept, not the last, so a cascade of
+ * secondary failures cannot bury the cause.
+ */
+export function recordWriteError(stats: SourceStats, err: unknown): void {
+  if (stats.writeErrorSample) return;
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : (err as { message?: string } | null | undefined)?.message;
+  stats.writeErrorSample = (message && String(message).trim()) || 'write failed with no message';
+}
+
 export function recordSourceFailure(stats: SourceStats, err: unknown): void {
   stats.warnings = 1;
   stats.error = err instanceof Error ? err.message : String(err);
@@ -1401,6 +1419,8 @@ export function reportSourceRow(row: SourceStats) {
     blocked: row.blocked || 0,
     block_kind: row.blockKind ?? null,
     error: row.error ?? null,
+    // A source that failed to write says so with its own reason, next to (not instead of) the source-level verdict.
+    write_error_sample: row.writeErrorSample ?? null,
     ...changedColumnReport(row.changedColumns),
   };
 }
@@ -1542,6 +1562,7 @@ export function recordInsertFailure(
   }
   stats.failed++;
   stats.failedStatements = (stats.failedStatements || 0) + 1;
+  recordWriteError(stats, err?.message ?? err);
   console.warn(`   ⚠️ [Write Error] ${stats.sourceName}: insert of ${item.source_job_id} failed: ${err?.message}`);
 }
 
@@ -1953,6 +1974,7 @@ export async function touchUnchangedLastSeen(
       stats.failedUnchanged = (stats.failedUnchanged || 0) + chunk.length;
       stats.failedStatements = (stats.failedStatements || 0) + 1;
       if (!firstError) firstError = `${error.message || String(error)} (after ${attempts} attempt(s))`;
+      recordWriteError(stats, firstError);
     } else {
       stats.unchangedTouched = (stats.unchangedTouched || 0) + chunk.length;
     }
@@ -2285,6 +2307,7 @@ export async function updateExistingJobs(
           stats.failed++;
           stats.failedStatements = (stats.failedStatements || 0) + 1;
           if (!firstError) firstError = updErr.message || String(updErr);
+          recordWriteError(stats, firstError);
         }
       })
     );
