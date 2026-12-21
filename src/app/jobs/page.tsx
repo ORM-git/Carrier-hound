@@ -9,10 +9,11 @@ import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, similarJobsFor, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
+import { clearedDateWindowPatch } from "@/lib/jobs/dateWindowSave";
 import { createClient } from "@/lib/supabase/client";
 import { getCandidateProfile } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
@@ -35,7 +36,6 @@ import AppTopBar, { TopBarTab } from "@/components/shell/AppTopBar";
 import "./mobile-reference.css";
 import JobDetailView, { type ResumeState } from "@/components/jobs/JobDetailView";
 import JobFilterBar, { JobFilterValues } from "@/components/jobs/JobFilterBar";
-import { formatJobType } from "@/lib/jobs/formatJobType";
 import AllFiltersDrawer from "@/components/jobs/AllFiltersDrawer";
 import { matchCountryWithStrictFallback } from "@/lib/countries";
 import MobileFilterSheet from "@/components/jobs/MobileFilterSheet";
@@ -231,28 +231,6 @@ function trackedAppToLiveJob(app: TrackedApplication, fullJob?: LiveJob): LiveJo
     remoteScope: undefined,
     remoteEligibility: undefined,
   };
-}
-
-function isPostedUnder24Hours(dateStr?: string): boolean {
-  if (!dateStr) return false;
-  const s = dateStr.trim().toLowerCase();
-  if (s === "today" || s === "just now" || s.includes("minute") || s.includes("sec")) {
-    return true;
-  }
-  const hourMatch = s.match(/^(\d+)\s*(?:h|hour|hours)(?:\s*ago)?$/);
-  if (hourMatch) {
-    const h = parseInt(hourMatch[1], 10);
-    return h >= 0 && h < 24;
-  }
-  const dayMatch = s.match(/^(\d+)\s*(?:d|day|days)(?:\s*ago)?$/);
-  if (dayMatch) {
-    const d = parseInt(dayMatch[1], 10);
-    return d < 1;
-  }
-  const timestamp = Date.parse(dateStr);
-  if (isNaN(timestamp)) return false;
-  const diffMs = Date.now() - timestamp;
-  return diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
 }
 
 function getTagColorClass(text: string): string {
@@ -2697,7 +2675,7 @@ function JobsPageInner() {
           cursorRef.current = continuation.cursor;
           if (added.length > 0 && !res.nextCursor && !res.hasNextPage) {
             // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: the feed ended honestly at 417 cards -
-            // hasNextPage false, no cursor - and the tail still offered "Load More Verified Positions". A control that
+            // hasNextPage false, no cursor - and the tail still offered "Load More Positions". A control that
             // offers a way forward that does not exist is the same lie as a page promising more with no cursor.
             //
             // A page that SERVED rows and answered "no next page, no cursor" is the end: nothing was swallowed, so the
@@ -3271,7 +3249,7 @@ function JobsPageInner() {
   // on screen it is an empty column carrying one line of status, so it renders only when it has cards above it, or
   // when it is the recovery the empty state is suppressed for (see the empty-state gate below).
   // The demo has its own tail (demo-corpus-tail) and its own endpoint. The feed's tail is hidden for the whole demo
-  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Verified Positions" was the only
+  // funnel: measured live on 81668d3a, signed out, /demo?category=sales, "Load More Positions" was the only
   // control on the page, called /api/jobs/recommended, got 25 rows back and appended none of them - a dead button with a
   // "Loading more jobs..." line under it. Two controls that do different things at the bottom of one list is a bug
   // waiting to be reported again, so the demo shows only the tail that works.
@@ -3374,13 +3352,13 @@ function JobsPageInner() {
   }, [selectedJob?.id]);
 
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
+  // Row 287: five cards that read identically are one card. The whole decision lives in similarJobsFor - same category
+  // first, country only as a fallback, then dedupe by the title and employer the READER can see, and no rail at all when
+  // fewer than two distinct postings survive. It moved out of this file because the selection and the dedupe have to be
+  // tested together; a bare slice here is the defect.
   const similarJobs = useMemo(() => {
-    if (!selectedJob) return [];
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
-    const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
-    const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    const merged = [...sameCategory, ...sameCountryFallback];
-    return merged.slice(0, 5);
+    return similarJobsFor(pool, selectedJob, 5);
   }, [selectedJob, liveJobs, apiSimilarJobs]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
@@ -3389,7 +3367,9 @@ function JobsPageInner() {
     if (liveJobs.length <= 1) {
       getLiveJobs({
         category: selectedJob.category || undefined,
-        pageSize: 6,
+        // Twelve, not six: the rail dedupes before it slices, so a dominated category must be asked for more than the
+        // five it shows or the dedupe would run out of material and hide a rail that had two distinct postings below.
+        pageSize: 12,
       })
         .then((res) => {
           if (Array.isArray(res.jobs)) {
@@ -3738,6 +3718,16 @@ function JobsPageInner() {
       // tapped as the destination behind onboarding - paying for a card still opens that card, once the resume is in.
       if (demo && demoPhase === "tour") {
         endDemoTour();
+        /* Owner, 18 Dec 2026 (app chat), on the demo's open cards: "not signed in -> sign in; signed up -> pricing".
+           A guest was taken to the marked pricing visit instead, so the first thing the product asked of someone with
+           no account was for money (read live 20 Dec: /pricing?next=%2Fjobs%3Fcategory%3Dengineering%26id%3D...).
+           The guest door is the funnel's single one, the same expression the tour's last step and the line under the
+           cards use, so the three controls cannot drift apart again. A reader with an account keeps the pricing visit
+           that carries the tapped job behind onboarding. */
+        if (!user) {
+          router.push(demoExitHref({ category: demoCategory, signedIn: false }));
+          return;
+        }
         router.push(
           `/pricing?next=${encodeURIComponent(feedUrlWithId(job.id))}&${DEMO_MARKER_PARAM}=${DEMO_MARKER_VALUE}`
         );
@@ -4134,6 +4124,9 @@ function JobsPageInner() {
       ["Country", savedDisplay?.countryCode, selectedCountryCode],
       ["Job type", savedDisplay?.jobType ? filterValuesLabel(JOB_TYPE_FILTER_LABELS, savedDisplay.jobType) : undefined, selectedJobType],
       ["Work model", savedDisplay?.workModel ? filterValueLabel(WORK_MODEL_FILTER_LABELS, savedDisplay.workModel) : undefined, selectedWorkModel || (remoteOnly ? "remote" : "")],
+      // The saved window is applied to the request even when the bar says "Any time" (service.ts:753 takes the
+      // stricter of the two), so the panel names it: a filter the reader cannot see is the row-120 shape.
+      ["Date posted", savedDisplay?.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, savedDisplay.datePosted) : undefined, selectedDatePosted],
     ] as Array<[string, string | undefined, string]>
   )
     .filter(([, saved, explicit]) => Boolean(saved) && !explicit)
@@ -4235,15 +4228,53 @@ function JobsPageInner() {
       setSelectedWorkModel(patch.workModel);
       setRemoteOnly(isRemoteOnlyWorkModel(patch.workModel));
     }
-    if (patch.datePosted !== undefined) setSelectedDatePosted(patch.datePosted);
+    if (patch.datePosted !== undefined) {
+      setSelectedDatePosted(patch.datePosted);
+      // Owner, 20 Dec 2026 (via main): the bar wins. "Any time" clears the window stored in the reader's preferences,
+      // because the feed applies that stored window server-side - clearing only the bar would leave the list filtered.
+      if (user && preferences) {
+        const next = clearedDateWindowPatch(preferences, patch.datePosted);
+        if (next) {
+          saveUserPreferences(next, user.id)
+            .then(() => setPreferences(next))
+            .catch(() => toast.error("Could not clear your saved date filter."));
+        }
+      }
+    }
     if (patch.experience !== undefined) setSelectedExperience(patch.experience);
     if (patch.salaryMin !== undefined) setSelectedSalaryMin(String(patch.salaryMin));
+    if (patch.salaryMin !== undefined) persistSalaryFloor(String(patch.salaryMin));
     if (patch.sourceType !== undefined) setSelectedSourceType(patch.sourceType);
     if (patch.company !== undefined) setSelectedCompany(patch.company);
     if (patch.hidden !== undefined) setViewHiddenJobs(patch.hidden);
     if (patch.sort !== undefined) setSortBy(patch.sort);
     setPage(1);
   };
+
+  /**
+   * The salary floor a reader sets on this screen is theirs, so it is saved (owner, 20 Dec 2026, via main: "save the
+   * salary floor from the jobs screen too", because a reload forgot it and the reader had to type it again).
+   *
+   * Only an explicit change on this screen writes. A restore from the saved row or from a URL param is not a change,
+   * and saving one would let a shared `?salaryMin=...` link overwrite the floor the reader set somewhere else - the
+   * opposite of what he asked for.
+   *
+   * The save SPREADS the loaded preferences on purpose: `saveUserPreferences` is a full-row upsert
+   * (src/lib/auth/session.ts:888 - `roles: prefs.roles || []`, `locations: prefs.locations || []`, and so on), so a
+   * save carrying only the floor would erase the reader's roles, locations, categories, experience level, job types
+   * and work auth. Every save site on this page spreads the loaded row for the same reason.
+   *
+   * Debounced because the floor control can fire per keystroke; the last value wins and a half-typed number is never
+   * written.
+   */
+  const persistSalaryFloor = useCallback((rawMin: string) => {
+    if (!user) return;
+    // Loaded on the interaction, never with the route: the save, its debounce and the patch builder all live in the
+    // module (CI, 20 Dec: chunk 7303 was 593 bytes over with that code in the first-load route chunk).
+    void import("@/lib/jobs/salaryFloorSave")
+      .then((m) => m.saveSalaryFloorLater({ preferences, rawMin, currency: salaryFloorCurrency, userId: user.id, onSaved: setPreferences }))
+      .catch(() => toast.error("Could not save your salary floor."));
+  }, [user, preferences, salaryFloorCurrency]);
 
   const handleApplyAllFiltersNow = (updated: JobFilterValues, nextYears: ExplicitYears | null) => {
     dismissSaved(SAVED_CONTROL_KEYS);
@@ -4258,6 +4289,7 @@ function JobsPageInner() {
     setSelectedDatePosted(updated.datePosted);
     if (updated.experience !== undefined) setSelectedExperience(updated.experience);
     setSelectedSalaryMin(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
+    persistSalaryFloor(updated.salaryMin !== undefined ? String(updated.salaryMin) : "");
     setSelectedSourceType(updated.sourceType || "");
     setSelectedCompany(updated.company || "");
     // Sheets without list controls (desktop drawers) leave these undefined: keep the current lists.
@@ -4884,7 +4916,7 @@ function JobsPageInner() {
                           ? emptyStateAdviceText
                           : savedNarrowingActive
                           ? `Your saved ${savedNarrowing.join(" and ")} narrows this list. Clear it to see the roles outside it.`
-                          : "We refresh verified career site postings regularly. Try checking back shortly."}
+                          : "Career site postings refresh on a schedule. Try checking back shortly."}
                       </p>
                       {(hasActiveFilters || savedNarrowingActive) && (
                         <div className="pt-2">
@@ -4912,7 +4944,13 @@ function JobsPageInner() {
                           Showing jobs eligible in {appliedEligibility.countries.join(", ")} (+ worldwide remote)
                         </div>
                       )}
-                      {(noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
+                      {/* The notice describes the feed's answer, so it belongs where that answer is what the reader
+                          is looking at. Live, 20 Dec 2026: with the Saved tab open it read "This list shows the newest
+                          jobs rather than your ranked matches" over the reader's own saved jobs - a false sentence
+                          about a list that is neither ranked nor the newest rows - and its Try again refetched the
+                          feed rather than the saved list. The saved, liked and applied tabs are built from the
+                          reader's tracker records, not from this response. */}
+                      {activeTab === "recommended" && (noticeWiderSet || noticeWindowDays !== null) && displayedJobs.length > 0 && (
                         /* The degraded answer serves the newest rows corpus-wide, so the list is wider than the
                            filters the reader set. Saying so is the difference between a fallback and a silent
                            substitution; the error block above is for a degraded answer that carried no rows.
@@ -4948,10 +4986,12 @@ function JobsPageInner() {
                         const postDemoScore = postDemo === "tour" && typeof job.matchScore === "number" ? job.matchScore : null;
                         const demoScore = demo && typeof job.matchScore === "number" ? job.matchScore : null;
                         const matchScore = demoScore ?? postDemoScore ?? getJobMatchScore(job, candidate, isPro, Boolean(user));
-                        const isRecent = Boolean(job.postedAt && isPostedUnder24Hours(job.postedAt) && isEarlyApplicant(job));
+                        // The pill reads the same clock as the label beside it (first_seen_at). It used to gate on
+                        // posted_at as well, so a re-dated row carried the label's arrival age and a posting-time badge
+                        // at once (row 10). isEarlyApplicant bounds the age itself.
+                        const isRecent = Boolean(isEarlyApplicant(job));
                         const postedRelative = arrivalAgeLabel(job.firstSeenAt) || null;
                         const companyPills = getCompanyTagPills(job.category);
-                        const formattedJobType = formatJobType(job.type);
 
                         return (
                           /* One card's crash stays in that card: without this a single bad value in a row reaches the
@@ -5158,7 +5198,7 @@ function JobsPageInner() {
                               disabled={loadingMore}
                               className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer disabled:opacity-60 min-h-[44px]"
                             >
-                              {loadMoreError ? "Retry" : "Load More Verified Positions"}
+                              {loadMoreError ? "Retry" : "Load More Positions"}
                             </button>
                           )}
                         </div>
@@ -5219,10 +5259,20 @@ function JobsPageInner() {
                     </div>
                   )}
 
-                  {/* Current filter summary, derived from the live filter state */}
+                  {/* Current filter summary, derived from the live filter state. The heading names what the rail is
+                      doing: the saved onboarding preferences in here RANK the Recommended feed and are never sent as
+                      filters (see JobFilterBar's savedDisplay and savedControlDisplay), so a rail headed "Current
+                      filters" told a reader their list was narrowed by three values that only reorder it. With no
+                      real filter applied, the heading says what those rows are. Live walk, 21 Dec 2026: a Free reader
+                      saw "Current filters" over "Country (saved) IN / Job type (saved) Full-time / Work model (saved)
+                      Onsite" with an empty Active row above it. */}
                   <section className="space-y-2" data-testid="current-filter-summary" aria-labelledby="current-filters-title">
                     <div className="flex items-center justify-between">
-                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">Current filters</h3>
+                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">
+                        {currentFilterRows.length > 0 || appliedCompanyTypes.length > 0 || appliedIndustries.length > 0
+                          ? "Current filters"
+                          : "Ranked by your saved preferences"}
+                      </h3>
                       {currentFilterRows.length > 0 && (
                         <button
                           type="button"
