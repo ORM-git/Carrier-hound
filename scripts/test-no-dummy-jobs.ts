@@ -135,11 +135,11 @@ async function run() {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Data Layer Audit: data/jobs.ts & src/data/jobs.ts
+  // 4. Data Layer Audit: src/data/jobs.ts (the root data/jobs.ts copy is gone)
   // ---------------------------------------------------------------------------
-  console.log("\nTEST 4: Verifying data/jobs.ts and src/data/jobs.ts expose empty datasets...");
+  console.log("\nTEST 4: Verifying src/data/jobs.ts exposes an empty dataset...");
 
-  const dataFiles = ["data/jobs.ts", "src/data/jobs.ts"];
+  const dataFiles = ["src/data/jobs.ts"];
   for (const df of dataFiles) {
     const fullPath = path.resolve(process.cwd(), df);
     if (fs.existsSync(fullPath)) {
