@@ -6525,6 +6525,7 @@ describe("the answer says who it was for", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-viewer")).toBe("pro");
   });
+});
 
 // A location filter cannot run against the view (21 Dec). jobs_public.location is a CASE over the viewer's plan -
 // empty on every row an unpaid viewer reads, 0 of 754,399 rows filled - so the filter can only match nothing, and the
