@@ -37,7 +37,10 @@ export function countDegradedAnswer(res: Response, now: number = Date.now()): vo
   } catch {
     return;
   }
-  if (!redis.isEnabled()) return;
+  // `getRedis()` can hand back a null when Upstash is unset, and this function's whole contract is that it cannot
+  // fail the answer. An existing route cell (`queryBudgetAbort`) mocks it that way, and the unguarded call threw
+  // "Cannot read properties of null (reading 'isEnabled')" through the route.
+  if (!redis || !redis.isEnabled()) return;
   const day = new Date(now).toISOString().slice(0, 10);
   // The reason comes from this route's own set of words, but it is still bounded and stripped before it becomes a key.
   const safeReason = reason.replace(/[^a-zA-Z0-9-]/g, "").slice(0, 40) || "unknown";
