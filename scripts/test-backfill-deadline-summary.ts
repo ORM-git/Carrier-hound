@@ -14,7 +14,15 @@
  *     summary was visible at all. One path now, exit 6.
  *
  * The cells below run the real script as a child process against a stub Supabase, because the promise is about
- * the process's exit code and its stdout, and only the process can make it. Run: npx tsx scripts/test-backfill-deadline-summary.ts
+ * the process's exit code and its stdout, and only the process can make it.
+ *
+ * A cell that spawns a process designed never to return must own its termination. The signal cell holds the run on
+ * a database that never answers on purpose, so waiting for that child to exit by itself does not test the handler -
+ * it tests the runner's per-file timeout, and a timeout reads as a pass in some reporters. So: signal it, assert it
+ * was still running when the signal was sent, give the handler a bounded grace, hard-kill the process group if it is
+ * still there, and record which of the two happened. The kill is a no-op when the handler did its job.
+ *
+ * Run: npx tsx scripts/test-backfill-deadline-summary.ts
  */
 import assert from 'assert';
 import http from 'http';
@@ -29,6 +37,8 @@ interface Run {
   stdout: string;
   stderr: string;
   signalled: boolean;
+  /** True when the child had to be hard-killed: the handler did not take the process down on the signal. */
+  hardKilled: boolean;
 }
 
 function startDb(mode: 'empty' | 'hang'): Promise<{ url: string; close: () => void }> {
@@ -48,24 +58,41 @@ function startDb(mode: 'empty' | 'hang'): Promise<{ url: string; close: () => vo
 
 function run(args: string[], dbUrl: string, signalAfterMs?: number): Promise<Run> {
   return new Promise((resolve) => {
+    // detached: npx is a wrapper, and the signal has to reach the node process it starts, not stop at the wrapper.
     const child = spawn('npx', ['tsx', SCRIPT, ...args], {
       env: { ...process.env, NEXT_PUBLIC_SUPABASE_URL: dbUrl, SUPABASE_SERVICE_ROLE_KEY: 'test-key' },
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
     });
     let stdout = '';
     let stderr = '';
     let signalled = false;
+    let hardKilled = false;
+    const killGroup = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-(child.pid as number), sig);
+      } catch {
+        // The group is already gone: nothing to signal, which is the outcome the handler is supposed to produce.
+      }
+    };
     child.stdout.on('data', (d) => (stdout += d));
     child.stderr.on('data', (d) => (stderr += d));
+    let hardTimer: NodeJS.Timeout | null = null;
     const timer = signalAfterMs
       ? setTimeout(() => {
           signalled = true;
-          child.kill('SIGTERM');
+          killGroup('SIGTERM');
+          // Bounded grace: if the handler works the process is gone long before this fires.
+          hardTimer = setTimeout(() => {
+            hardKilled = true;
+            killGroup('SIGKILL');
+          }, 5000);
         }, signalAfterMs)
       : null;
     child.on('close', (code, signal) => {
       if (timer) clearTimeout(timer);
-      resolve({ code, signal, stdout, stderr, signalled });
+      if (hardTimer) clearTimeout(hardTimer);
+      resolve({ code, signal, stdout, stderr, signalled, hardKilled });
     });
   });
 }
@@ -104,6 +131,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     const signalled = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, 2500);
     console.log('signal cell: code', signalled.code, 'signal', signalled.signal, 'signalled', signalled.signalled, 'stdout:', JSON.stringify(signalled.stdout.slice(0, 400)));
     assert.ok(signalled.signalled, 'the child was still running when the signal was sent');
+    assert.strictEqual(signalled.hardKilled, false, 'the handler took the process down on its own, before the hard kill');
     assert.strictEqual(signalled.code, 6, 'a signalled run exits 6, not 143');
     assert.ok(/STOPPED by SIGTERM/.test(signalled.stderr), 'and names the signal on stderr');
     assertSummaryIsTheLastLine(signalled, 'signal');
