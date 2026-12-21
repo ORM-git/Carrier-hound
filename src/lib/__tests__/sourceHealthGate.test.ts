@@ -364,4 +364,55 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(d.exitCode).toBe(0);
     expect(d.notice).toBeUndefined();
   });
+
+  // ---------------------------------------------------------------------------
+  // The column, not only the JSONB (21 Dec 2026). migration 20261221a added `blocked_boards` and scripts/ingest.ts
+  // writes it, and nothing read it: the gate parsed the JSONB only. These cells give the two sources DIFFERENT values
+  // on purpose - with the same value on both, a passing assertion cannot say which one was read.
+  // ---------------------------------------------------------------------------
+  it("the blocked_boards column wins when the row carries one", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        blocked_boards: [{ name: "FromColumn", type: "wpjobs", reason: "HTTP error 403 (Forbidden)" }],
+        per_source_counts: {
+          coverage: { cycle_id: "c-col", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 9 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(1);
+    expect(reading.boards.map((b) => b.name)).toEqual(["FromColumn"]);
+    expect(reading.boards[0].reason).toBe("HTTP error 403 (Forbidden)");
+  });
+
+  it("a row written before the migration still answers from the JSONB", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        // No blocked_boards key at all: the shape of every row written before 20261221a.
+        per_source_counts: {
+          coverage: { cycle_id: "c-jsonb", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 27 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(27);
+    expect(reading.boards.map((b) => b.name)).toEqual(["FromJsonb"]);
+  });
+
+  it("an empty column is the run saying it lost none, and it outranks a stale JSONB", () => {
+    const reading = evaluateBlockedBoards([
+      run({
+        blocked_boards: [],
+        per_source_counts: {
+          coverage: { cycle_id: "c-empty", blocked: [{ name: "FromJsonb", type: "rippling", message: "403" }] },
+          summary: { blocked: 5 },
+        },
+      }),
+    ]);
+    expect(reading.status).toBe("none");
+    expect(reading.count).toBe(0);
+    expect(reading.boards).toEqual([]);
+  });
 });

@@ -265,6 +265,11 @@ export interface IngestRunSnapshot {
   status?: string | null;
   coverage?: IngestRunCoverage | null;
   per_source_counts?: unknown;
+  /**
+   * The boards a run lost, on their own column since migration 20261221a. `[]` means the run answered and lost none;
+   * null or absent means the row cannot say (written before the migration), and the JSONB is read instead.
+   */
+  blocked_boards?: unknown;
 }
 
 /**
@@ -759,11 +764,28 @@ export interface BlockedBoardsReading {
 /**
  * One run's blocked boards, or null when the row carries no blocked count at all.
  *
- * Reads the JSONB this repo already writes - `per_source_counts.summary.blocked` for the count and
- * `per_source_counts.coverage.blocked` for the names - so the gate works against rows written before any column
- * existed, and keeps working once `blocked_boards` is written beside them.
+ * The column first, the JSONB second (21 Dec 2026). `blocked_boards` was added by migration 20261221a and written by
+ * scripts/ingest.ts, and nothing read it - the gate still parsed `per_source_counts.summary.blocked` for the count and
+ * `per_source_counts.coverage.blocked` for the names. That is why a run with blocked boards but an empty
+ * `coverage.blocked` read as "cannot say": the answer was on the row, in a column this function was not looking at.
+ *
+ * The order matters in both directions. A non-null array wins, including `[]` - an empty array is the run saying it
+ * lost none, which is not the same as a row that cannot answer. Null or absent falls through to the JSONB, which is
+ * the only source rows written before the migration have, and which stays correct for them.
  */
 export function blockedBoardsOfRun(run: IngestRunSnapshot): { count: number; boards: BlockedBoard[] } | null {
+  const column = run?.blocked_boards;
+  if (Array.isArray(column)) {
+    const boards: BlockedBoard[] = column
+      .filter((b: any) => b && typeof b === "object")
+      .map((b: any) => ({
+        name: String(b.name ?? ""),
+        type: String(b.type ?? ""),
+        reason: String(b.reason ?? b.message ?? ""),
+      }));
+    return { count: boards.length, boards };
+  }
+
   const psc = run?.per_source_counts;
   if (!psc || typeof psc !== "object") return null;
   const bag = psc as Record<string, any>;
