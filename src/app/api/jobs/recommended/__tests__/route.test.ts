@@ -690,13 +690,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
       // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
       // hold, because the "1" case below sets the flag by hand.
+      // The header alone is NOT enough any more (21 Dec, via main): a guest keeps the coarse total, because the marks
+      // name every phase and its duration and that is free reconnaissance on a public route. A signed-in caller that
+      // asks still gets them, which is the case below.
       const headerOnly = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
       const headerOnlyTiming = headerOnly.headers.get("Server-Timing") || "";
-      expect(headerOnlyTiming, `the header alone must be enough: ${headerOnlyTiming}`).toContain("rung");
+      expect(headerOnlyTiming, `a guest must not get the stage marks: ${headerOnlyTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(headerOnlyTiming).not.toContain("rung");
+
+      const signedInAsking = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+          headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" },
+        })
+      );
+      const signedInAskingTiming = signedInAsking.headers.get("Server-Timing") || "";
+      expect(signedInAskingTiming, `a signed-in caller that asks must get the marks: ${signedInAskingTiming}`).toContain("rung");
 
       process.env.RECOMMENDED_STAGE_MARKS = "0";
+      // A guest, deliberately: the signed-in path always emits some stage marks of its own (strict, pool, poolcache are
+      // pushed unconditionally), so `^total;dur=` is only a meaningful assertion about the FLAG on the guest path.
       const headerButFlagOff = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
@@ -714,7 +728,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(flagOnNoHeaderTiming).not.toContain("rung");
 
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const onTiming = on.headers.get("Server-Timing") || "";
         expect(onTiming).toContain("prebuilder;dur=");
@@ -722,7 +736,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // A rung is either answered or abandoned, and the two are named differently on purpose: a read the budget
         // gave up on and a read that answered slowly look identical in a duration and are different bugs.
         expect(onTiming).toMatch(/rung1(settled|abandoned);dur=0/);
-        expect(onTiming.startsWith("total;dur=")).toBe(true);
+        // A resolved reader's header carries its own spans and `builder`, never the unresolved-identity `total`. The
+        // old assertion here pinned `^total;dur=`, which was true only because the request was anonymous - it was
+        // pinning the guest shape on a signed-in request, so it could not survive the marks being gated on sign-in.
+        expect(onTiming, `a resolved reader gets builder, not total: ${onTiming}`).toContain("builder;dur=");
+        expect(onTiming).not.toMatch(/(^|, )total;dur=/);
       } finally {
         delete process.env.RECOMMENDED_STAGE_MARKS;
       }
@@ -736,7 +754,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_STAGE_MARKS = "1";
       try {
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const timing = on.headers.get("Server-Timing") || "";
         const shape = timing.match(/poolshape;dur=\d+;desc="rows=(\d+),bytes=(\d+),kind=(\w+)"/);
@@ -788,14 +806,20 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any).__mockSupabaseClient = { ...db, from: (tb: string) => hang(db.from(tb)) };
       try {
         const withHeader = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         expect(withHeader.status).toBe(200);
         expect(withHeader.headers.get("x-cm-degraded"), "this case must run the expiry path").toBe("deadline-fallback");
         const timing = withHeader.headers.get("Server-Timing") || "";
-        expect(timing.startsWith("total;dur=")).toBe(true);
-        // The pre-pool span, always available at expiry.
-        expect(timing, `the fallback must carry prebuilder: ${timing}`).toContain("prebuilder;dur=");
+        // The expiry answer leads with its own span, and a resolved reader still never gets the unresolved-identity
+        // `total`. What it must carry is what was collected before the deadline - which is why the marks decision
+        // moved above the auth block: taken after the pool work, the deadline answer had no marks at all.
+        expect(timing, `the deadline span leads: ${timing}`).toContain("deadline;dur=");
+        expect(timing).not.toMatch(/(^|, )total;dur=/);
+        // The pre-pool span when the handler got that far, and an explicit statement when it did not. A resolved
+        // reader's deadline answer used to carry the deadline mark ALONE, which reads as an instrument that found
+        // nothing rather than one that was truncated - the two must not look alike.
+        expect(timing, `the fallback must say what it has: ${timing}`).toMatch(/prebuilder;dur=|marks;dur=0;desc="/);
         // And at least one rung pair: the duration and the settled/abandoned marker, same number.
         expect(timing, `the fallback must carry a rung pair: ${timing}`).toMatch(/rung1;dur=\d+/);
         expect(timing).toMatch(/rung1abandoned;dur=0/);
@@ -824,7 +848,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
       try {
         const res = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const timing = res.headers.get("Server-Timing") || "";
         const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
@@ -2036,11 +2060,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         for (const job of body.jobs) {
           expect(job.comp_masked).toBe(false);
           // 21 Dec: this used to assert `applyUrl === ""` for every row, which WAS the gap - the deadline path's
-          // select had no apply_url, so the five open cards had no link to the employer. The assertion is removed
-          // rather than inverted, because whether a row here has a URL at all depends on this harness's fixture and
-          // asserting it per row would be asserting the fixture, not the behaviour. The field's coverage lives in
-          // deadlineFallbackOpenRows now: an open row carries its own apply_url and its destination, a masked row
-          // carries neither link nor destination.
+          // select had no apply_url, so the five open cards had no link to the employer. The field's coverage lives
+          // in deadlineFallbackOpenRows now (open rows carry their own URL, masked rows carry neither link nor
+          // destination), because whether a row here has a URL at all depends on this harness's fixture; asserting it
+          // per row here would be asserting the fixture, not the behaviour.
           expect(job.matchScore).toBeNull();
         }
       } finally {
@@ -5696,7 +5719,15 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(response.status).toBe(200);
       expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(response.headers.get("x-cm-degraded-source")).toBe("fresh");
-      expect(response.headers.get("Server-Timing")).toContain('desc="hedged with strict"');
+      // A guest gets the REASON and not the phase durations (21 Dec, via main). The hedge marker says which read
+      // produced this degraded answer, which the guest's own `x-cm-degraded` headers already say in other words; the
+      // `plainPool` duration says how the route is built and stays with a confirmed reader. Both halves are asserted
+      // here, because "the marker survives" alone would not show the gate is still narrowing anything.
+      const guestTiming = response.headers.get("Server-Timing") || "";
+      expect(guestTiming, `a guest gets the reason: ${guestTiming}`).toContain('hedge;desc="hedged with strict"');
+      expect(guestTiming, `and no phase durations: ${guestTiming}`).toMatch(/^total;dur=\d+/);
+      expect(guestTiming).not.toContain("plainPool;dur=");
+      expect(guestTiming).not.toContain("rung");
       // Two budgeted reads only: the strict pool and the one hedged plain read. A third would be a duplicate.
       expect(races).toBe(2);
       expect(poolPuts()).toHaveLength(0);

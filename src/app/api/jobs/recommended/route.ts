@@ -261,7 +261,7 @@ async function getHandler(
   // is a snapshot: marks appended afterwards are post-deadline events no reader waited for, which is exactly why the
   // wrapper must read them synchronously and must never wait for or drain them. Waiting would turn a deadline into a
   // slow response, which is the thing this page exists to prevent.
-  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
@@ -447,12 +447,30 @@ async function getHandler(
     // there threw a ReferenceError that the block's own catch swallowed, so the request answered 200 with a silently
     // degraded page and the mark never appeared - the failure mode this declaration position removes.
     const serverTiming: string[] = marks.server;
+    // Marks that name a REASON rather than a phase duration. These are published for every reader, because a guest
+    // already receives the same facts in `x-cm-degraded` and `x-cm-degraded-source`; only the phase timings are for a
+    // confirmed reader. Aliased here so the code that pushes them does not have to thread the whole collector.
+    const timingReasons: string[] = (marks.reasons ||= []);
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
     // account - and anyone else gets one coarse total. Owner, 16 Dec.
     let timingReader = false;
     // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
     let eligibilityFilterPref: boolean | undefined;
+    // The marks decision belongs HERE, before auth and the prepool group, not after the pool work where it used to be.
+    // A signed-in request can spend its whole deadline in auth and the prepool reads; a decision taken at the end of
+    // the handler is a decision the expiry response never sees, so the deadline answer - the one this instrument was
+    // built for - came back with no marks at all. Reading the header and the flag up front lets the marks collected
+    // before the deadline be the marks the deadline answer carries.
+    //
+    // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
+    // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
+    marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    const marksRequested =
+      marks.requested &&
+      isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
+        RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
+      });
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
     if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
       const token = authHeader.replace("Bearer ", "").trim();
@@ -472,6 +490,9 @@ async function getHandler(
         }
         if (user) {
           isSignedIn = true;
+          // The identity is confirmed, so the marks the request asked for may be collected from here on. Everything
+          // after this point - prepool, the rungs, the pool shape - lands in the arrays the expiry path snapshots.
+          marks.on = marksRequested;
           signedInUserId = user.id;
           // The deadline answer needs the reader's identity to find the answers it cached (owner, 15 Dec).
           resolved.userId = user.id;
@@ -1666,21 +1687,16 @@ async function getHandler(
     // resolved-reader gate above excludes. Every value is a real elapsed time measured with Date.now() at the two
     // ends; none is derived.
     //
-    // Read through the flag registry rather than as a string compare against "1": the registry is where a flag's
-    // default lives, and a direct compare makes that entry a description of behaviour nothing consults. The env record
-    // is resolved first so the Cloudflare binding and process.env both reach it, and "0" still turns the marks off
-    // without a deploy.
-    const flagEnv = { RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) };
     // AND the caller asks for them. Owner, 18 Dec, through main: an anonymous reader gets one number, so the marks
     // are not on by default for anyone - they are on for a caller that sends `x-cm-timing: full`. A header rather than
     // a query param because it does not land in logs or in a shared link, and a measuring client already controls its
     // headers. It reveals phase names and durations to whoever sends it, which is what a resolved reader already sees
     // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
-    const askedForMarks = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
-    const stageMarksOn = askedForMarks && isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
+    // Decided up front (see marksRequested above the auth block) and switched on only once the identity is confirmed.
+    // A guest keeps the one coarse total, and so does a request whose auth has not answered yet.
+    const stageMarksOn = marks.on;
     // Recorded on the collector as well: the wrapper builds the expiry response and needs the same decision, and
     // recomputing it there would mean passing the request and the CF env into a function that should not have them.
-    marks.on = stageMarksOn;
     const stageMarks: string[] = marks.stage;
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
@@ -1717,10 +1733,10 @@ async function getHandler(
         // with them - never reached the path they were built to measure: a signed-in request that asked for
         // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
         // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : [])].join(", ")
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
         : stageMarksOn
-          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks].join(", ")
-          : `total;dur=${Math.round(builderMs)}`;
+          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
+          : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
     let poolDegraded = false;
     // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
     // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
@@ -2084,6 +2100,14 @@ async function getHandler(
         poolOutcome = outcome;
         // A hedge overlaps strict wait; its duration must not be added to the strict read's duration.
         serverTiming.push(`plainPool;dur=${duration}${plainPoolHedge ? ';desc="hedged with strict"' : ""}`);
+        if (plainPoolHedge) {
+          // The phase duration above is for a confirmed reader. The REASON is not a duration and is not about how the
+          // route is built: it says which read produced this degraded answer, and a guest already receives
+          // `x-cm-degraded` and `x-cm-degraded-source` saying the same thing in their own headers. Gating it with the
+          // phase marks would take the one shape the hedge runs on - an anonymous read - out of the perf lane's sight
+          // for no gain, so it travels on the reasons list, which every reader gets.
+          timingReasons.push('hedge;desc="hedged with strict"');
+        }
         markPoolShape("plainPool", poolOutcome);
       } finally {
         plainPoolHedge?.cancel();
@@ -3889,6 +3913,9 @@ export async function GET(req: Request) {
   const stopSerialized = startTiming();
   // GET owns the post-handler marks, but the reader's verdict is decided inside the handler, so it is carried out here.
   let timingReader = false;
+  // Marks that name a REASON rather than a phase duration, created in GET's scope because the post-handler marks below
+  // are composed outside the handler's closure and a guest's answer must still carry the reason it was told about.
+  const timingReasons: string[] = [];
   const response = await withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -3909,7 +3936,14 @@ export async function GET(req: Request) {
         const abandoned: { value: boolean } = { value: false };
         // The marks collector lives here, in the wrapper's scope, and the handler fills it - so the expiry path can read
         // a snapshot of everything collected before the deadline fired without reaching into the handler.
-        const marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false };
+        // The reasons list is created HERE, in GET's own scope, because the post-handler marks below are composed
+        // outside this closure and a guest's answer must still carry a reason it was told about.
+        const marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = {
+          server: [],
+          stage: [],
+          on: false,
+          reasons: timingReasons,
+        };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
           async () => ({ kind: "handler", res: await getHandler(req, timing, remainingMs, resolved, abandoned, marks) }),
           remainingMs,
@@ -3936,7 +3970,10 @@ export async function GET(req: Request) {
   // reader whose session resolved gets them.
   if (!timingReader) {
     if (!response.headers.get("Server-Timing")) {
-      response.headers.set("Server-Timing", `total;dur=${Math.round(stopApp())}`);
+      response.headers.set(
+        "Server-Timing",
+        [`total;dur=${Math.round(stopApp())}`, ...timingReasons].join(", "),
+      );
     }
     return response;
   }
