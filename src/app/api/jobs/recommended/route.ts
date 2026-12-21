@@ -1868,7 +1868,13 @@ async function getHandler(
         if (outcome.kind === "timeout" && softOnTimeout) {
           // Bounded three ways - the cap, the reserve and the response deadline - in one place so the arithmetic is
           // celled rather than re-derived here. See softGraceMs in lib/jobs/queryBudget.
-          const graceMs = softGraceMs({ reserveMs: FALLBACK_RESERVE_MS, responseDeadline, now: Date.now() });
+          const graceMs = softGraceMs({
+            reserveMs: FALLBACK_RESERVE_MS,
+            responseDeadline,
+            now: Date.now(),
+            // The rung floor the route already uses, so the grace cannot be the reason a rung never gets to try.
+            ladderReserveMs: CONTINUATION_QUERY_FLOOR_MS,
+          });
           if (graceMs > 0) {
             const late = await plainRace(
               query.then((result: any) => asOk(result, true)),

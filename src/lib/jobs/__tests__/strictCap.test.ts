@@ -59,31 +59,52 @@ describe("the soft-deadline grace is bounded three ways, and zero means today's 
   const BUDGET = 6_200;
   const RESERVE = 2_066;
   const DEADLINE = 6_200;
+  // The rung floor the route uses: min(1,500, budget / 4). The grace must leave this much for the ladder.
+  const LADDER = 1_500;
 
-  it("the live request gets the full 1,000ms: reserve and deadline both have room", () => {
-    // 4,134ms cap spent, 2,066ms of budget left, so the cap binds - not the reserve, not the deadline.
-    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: 4_134 })).toBe(1_000);
+  it("the live request gets the room that is left after the ladder's floor, not the whole reserve", () => {
+    // 4,134ms cap spent of a 6,200ms budget: 2,066ms left, of which the ladder keeps its 1,500ms floor, so the grace
+    // is 566ms. The 1,000ms cap never binds on this request - the ladder's floor is what bounds it - which is the
+    // point: the change exists to rescue a read that missed by 6ms, not to move where a request gives up.
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: 4_134, ladderReserveMs: LADDER })).toBe(566);
     expect(GRACE_CAP_MS).toBe(1_000);
   });
 
+  it("the 1,000ms cap binds when there is room for it and for the ladder", () => {
+    // A request with slack: 4,000ms left after the cap, the ladder takes 1,500, so 2,500 is available and the cap
+    // is what applies.
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: 2_200, ladderReserveMs: LADDER })).toBe(1_000);
+  });
+
   it("a spent reserve gives zero, which is today's behaviour: abort at the cap, not a longer wait", () => {
-    expect(softGraceMs({ reserveMs: 0, responseDeadline: DEADLINE, now: 4_134 })).toBe(0);
+    expect(softGraceMs({ reserveMs: 0, responseDeadline: DEADLINE, now: 4_134, ladderReserveMs: LADDER })).toBe(0);
   });
 
   it("a deadline already passed gives zero rather than a negative wait", () => {
-    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE })).toBe(0);
-    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE + 50 })).toBe(0);
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE, ladderReserveMs: LADDER })).toBe(0);
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE + 50, ladderReserveMs: LADDER })).toBe(0);
   });
 
   it("a deadline with less room than the cap binds before the cap does", () => {
-    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE - 250 })).toBe(250);
+    expect(softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: DEADLINE - 250, ladderReserveMs: 0 })).toBe(250);
   });
 
   it("cap plus grace stays inside the budget the cap was derived from", () => {
     const cap = strictCapMs({ ceilingMs: BUDGET - RESERVE, tierBudgetMs: BUDGET - RESERVE });
-    const grace = softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: cap });
+    const grace = softGraceMs({ reserveMs: RESERVE, responseDeadline: DEADLINE, now: cap, ladderReserveMs: 0 });
     // 4,134 + 1,000 = 5,134 against a 6,200 budget: the grace comes out of the reserve, it does not add to it.
     expect(cap + grace).toBeLessThanOrEqual(BUDGET);
     expect(cap + grace).toBe(5_134);
   });
 });
+
+  it("the grace can never exceed the room left after the ladder's floor", () => {
+    // The invariant main asked for, as a cell: whatever the numbers, a grace that would starve a rung is impossible.
+    const ladder = 1_500;
+    for (const now of [0, 1_000, 2_200, 3_000, 4_134, 4_700, 6_000]) {
+      const grace = softGraceMs({ reserveMs: 2_066, responseDeadline: 6_200, now, ladderReserveMs: ladder });
+      expect(grace).toBeLessThanOrEqual(Math.max(0, 6_200 - now - ladder));
+      expect(grace).toBeLessThanOrEqual(1_000);
+      expect(grace).toBeGreaterThanOrEqual(0);
+    }
+  });

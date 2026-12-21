@@ -53,8 +53,16 @@ export function softGraceMs(args: {
   reserveMs: number;
   responseDeadline: number;
   now: number;
+  /**
+   * What the ladder must keep for itself. The grace is taken from the room between the cap and the response deadline,
+   * and that room is also where the plain pool and the window ladder run: without this term a request whose every
+   * read is over budget would spend its grace on the strict read and then hit the deadline instead of the ladder,
+   * which is a behaviour change nobody asked for. Expressed in the rung floor the route already uses, so the grace can
+   * never be the reason a rung does not get to try.
+   */
+  ladderReserveMs: number;
 }): number {
-  const room = args.responseDeadline - args.now;
+  const room = args.responseDeadline - args.now - args.ladderReserveMs;
   if (room <= 0) return 0;
   return Math.max(0, Math.min(GRACE_CAP_MS, args.reserveMs, room));
 }
