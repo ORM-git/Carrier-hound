@@ -191,6 +191,31 @@ async function probeChecks(): Promise<void> {
     deadFromProbe(results).map((s) => s.id).sort().join(",") === "ashby-dapster,gh-liberate"
   );
 
+  // The wire between the two ends, which nothing pinned before (21 Dec): a challenge goes IN through probeTargets and comes
+  // OUT with nothing for the alert. The classifier and deadFromProbe were each tested; the path between them was not, so
+  // "a challenge never fails a run" was true of the parts and not yet true of the code. The run's exit rule is
+  // `newDead.length > 0`, so an empty deadFromProbe is what keeps exit 1 off.
+  const challenged = await probeTargets(
+    [
+      { id: "rippling-blocked", type: "rippling", target: "acme" },
+      { id: "gh-blocked", type: "greenhouse", target: "challenged" },
+      { id: "gh-gone", type: "greenhouse", target: "gone" },
+    ],
+    async (url) => {
+      if (url.includes("acme") || url.includes("challenged")) return { status: 403, body: null };
+      return { status: 404, body: null };
+    }
+  );
+  check(
+    "a 403 through the probe is blocked, not dead",
+    challenged.find((r) => r.subject.id === "rippling-blocked")?.outcome === "blocked" &&
+      challenged.find((r) => r.subject.id === "gh-blocked")?.outcome === "blocked"
+  );
+  check(
+    "a challenge yields no dead targets, so the gate does not exit 1 for it",
+    deadFromProbe(challenged).map((s) => s.id).join(",") === "gh-gone"
+  );
+
   // A probe that never gets an answer must not turn a board dead.
   const timeouts = await probeTargets([{ id: "slow", type: "greenhouse", target: "slowco" }], async () => ({ status: null, body: null }));
   check("a probe timeout is unknown, not dead", timeouts[0].outcome === "unknown");
