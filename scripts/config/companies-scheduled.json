@@ -49038,7 +49038,7 @@
     "id": "breezy-hyperclear-tech",
     "name": "Hyperclear Tech",
     "type": "breezy",
-    "target": "cyberlogic",
+    "target": "hyperclear-tech",
     "enabled": true
   },
   {
@@ -72898,9 +72898,9 @@
     "enabled": true
   },
   {
-    "id": "greenhouse-defense-unicorns",
+    "id": "ashby-defense-unicorns",
     "name": "Defense Unicorns",
-    "type": "greenhouse",
+    "type": "ashby",
     "target": "defenseunicorns",
     "enabled": true
   },
