@@ -28,11 +28,13 @@ import path from "node:path";
 
 const {
   STATUS,
+  CATEGORY,
   checksumOf,
   classify,
   counts,
   exitCodeFor,
   scan,
+  printHuman,
 } = require("./list-pending-migrations.cjs");
 
 let failures = 0;
@@ -184,6 +186,51 @@ async function main() {
     if (unique.size !== 2) return `expected both files, got ${names.join(", ")}`;
     const sorted = [...names].sort();
     if (names.join("|") !== sorted.join("|")) return `rows are not sorted: ${names.join(", ")}`;
+    return null;
+  });
+
+  await check("a changed file is drift, not a claim that live may not match", async () => {
+    const recorded = "SELECT 1;\n";
+    const d = dir({ "20260110a_d.sql": recorded + "-- edited after apply\n" });
+    const result = await scan({ client: fakeClient([rowFor("20260110a_d.sql", recorded)]), migrationsDir: d });
+    const row = result.rows[0];
+    if (row.category !== CATEGORY.DRIFT) return `expected category drift, got ${row.category}`;
+    if (row.category === CATEGORY.CANNOT_VERIFY) return "drift was categorised as unverifiable, which sends someone to audit a schema that is fine";
+    return null;
+  });
+
+  await check("only a missing row or a missing file is cannot-verify", async () => {
+    const body = "SELECT 1;\n";
+    const d = dir({ "20260111a_e.sql": body, "20260112a_f.sql": body });
+    const result = await scan({
+      client: fakeClient([rowFor("20260111a_e.sql", body), rowFor("20260112a_gone.sql", body)]),
+      migrationsDir: d,
+    });
+    const rows = byName(result.rows);
+    if (rows.get("20260111a_e.sql")?.category !== CATEGORY.RECORDED) return "a matching row was not categorised recorded";
+    if (rows.get("20260112a_f.sql")?.category !== CATEGORY.CANNOT_VERIFY) return "a file with no row was not categorised cannot-verify";
+    if (rows.get("20260112a_gone.sql")?.category !== CATEGORY.CANNOT_VERIFY) return "a row with no file was not categorised cannot-verify";
+    const c = counts(result.rows);
+    if (c.drift !== 0 || c.cannotVerify !== 2) return `expected drift 0 and cannotVerify 2, got ${JSON.stringify(c)}`;
+    return null;
+  });
+
+  await check("the printed drift section says bookkeeping, and never says live may not match", async () => {
+    const recorded = "SELECT 1;\n";
+    const d = dir({ "20260113a_h.sql": recorded + "-- edited after apply\n" });
+    const result = await scan({ client: fakeClient([rowFor("20260113a_h.sql", recorded)]), migrationsDir: d });
+    const lines: string[] = [];
+    const realLog = console.log;
+    console.log = (...args: unknown[]) => lines.push(args.join(" "));
+    try {
+      printHuman(result);
+    } finally {
+      console.log = realLog;
+    }
+    const out = lines.join("\n");
+    if (!/Drift \(1\)/.test(out)) return `expected a Drift (1) section, got: ${out}`;
+    if (!/bookkeeping/i.test(out)) return `expected the drift section to call itself bookkeeping, got: ${out}`;
+    if (/may not match|out of date/i.test(out)) return `the drift section implies production may be out of step: ${out}`;
     return null;
   });
 

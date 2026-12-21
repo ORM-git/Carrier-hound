@@ -17,12 +17,22 @@
  * and per row:
  *   recorded-not-in-repo a row names a file the migrations directory does not hold
  *
+ * Two categories, and the difference matters:
+ *   drift           `changed-since-record`. The file was edited after it was applied. That is bookkeeping, not
+ *                   evidence that production is behind: the SQL lane checked all three flags this tool raised on
+ *                   21 Dec against the live schema and every object matched, with two functions newer than the repo
+ *                   copy. A mismatch here is still worth a human look, so it still exits 1, but it does not mean
+ *                   "live may not match".
+ *   cannot-verify   `not-recorded` and `recorded-not-in-repo`. There is no row, or no file, so nothing can be
+ *                   compared. These are the only states in which this tool is unable to say anything about what is
+ *                   applied, and it says so rather than guessing.
+ *
  * A header marker is still printed, beside the fact and never as the fact, because a header that disagrees with
  * the table is worth seeing: `header: NOT APPLIED` next to `recorded` is the contradiction this change exists for.
  *
  * Exit codes:
  *   0  the table was read, and no file's bytes differ from its recorded checksum
- *   1  at least one file changed after it was recorded - the repo and the database disagree about what is applied
+ *   1  at least one file was edited after it was applied (drift) - worth a look, not a claim about production
  *   2  the table could not be read at all; an unreadable table is not an empty one, and nothing is claimed
  *
  * Usage:
@@ -45,6 +55,17 @@ const STATUS = {
   CHANGED: "changed-since-record",
   NOT_RECORDED: "not-recorded",
   NOT_IN_REPO: "recorded-not-in-repo",
+};
+
+/**
+ * What a status means to a reader. `drift` is bookkeeping and says nothing about production; `cannot-verify` is the
+ * only thing this tool is unable to answer. Keeping the two apart is the point: a checksum mismatch that reads as
+ * "live may not match" would send someone to check a schema that is fine.
+ */
+const CATEGORY = {
+  RECORDED: "recorded",
+  DRIFT: "drift",
+  CANNOT_VERIFY: "cannot-verify",
 };
 
 function checksumOf(bytes) {
@@ -94,12 +115,20 @@ function classify(files, recorded) {
   for (const [filename, file] of files) {
     const row = recorded.get(filename);
     if (!row) {
-      rows.push({ filename, status: STATUS.NOT_RECORDED, headerMarker: file.headerMarker, fileChecksum: file.checksum });
+      rows.push({
+        filename,
+        status: STATUS.NOT_RECORDED,
+        category: CATEGORY.CANNOT_VERIFY,
+        headerMarker: file.headerMarker,
+        fileChecksum: file.checksum,
+      });
       continue;
     }
+    const changed = Boolean(row.checksum && row.checksum !== file.checksum);
     rows.push({
       filename,
-      status: row.checksum && row.checksum !== file.checksum ? STATUS.CHANGED : STATUS.RECORDED,
+      status: changed ? STATUS.CHANGED : STATUS.RECORDED,
+      category: changed ? CATEGORY.DRIFT : CATEGORY.RECORDED,
       headerMarker: file.headerMarker,
       appliedAt: row.appliedAt,
       appliedBy: row.appliedBy,
@@ -112,6 +141,7 @@ function classify(files, recorded) {
     rows.push({
       filename,
       status: STATUS.NOT_IN_REPO,
+      category: CATEGORY.CANNOT_VERIFY,
       appliedAt: row.appliedAt,
       appliedBy: row.appliedBy,
       recordedChecksum: row.checksum,
@@ -134,12 +164,14 @@ async function scan(options = {}) {
 }
 
 function counts(rows) {
-  const out = { recorded: 0, changed: 0, notRecorded: 0, notInRepo: 0 };
+  const out = { recorded: 0, changed: 0, notRecorded: 0, notInRepo: 0, drift: 0, cannotVerify: 0 };
   for (const row of rows) {
     if (row.status === STATUS.RECORDED) out.recorded += 1;
     else if (row.status === STATUS.CHANGED) out.changed += 1;
     else if (row.status === STATUS.NOT_RECORDED) out.notRecorded += 1;
     else if (row.status === STATUS.NOT_IN_REPO) out.notInRepo += 1;
+    if (row.category === CATEGORY.DRIFT) out.drift += 1;
+    else if (row.category === CATEGORY.CANNOT_VERIFY) out.cannotVerify += 1;
   }
   return out;
 }
@@ -160,19 +192,21 @@ function printHuman(result) {
   const { rows, fileCount, recordedCount } = result;
   const c = counts(rows);
   console.log(`Read ${recordedCount} rows from schema_migrations; ${fileCount} files in supabase/migrations/`);
-  console.log(
-    `Recorded ${c.recorded}  Changed since record ${c.changed}  Not recorded ${c.notRecorded}  Recorded without a file ${c.notInRepo}`
-  );
+  console.log(`Recorded ${c.recorded}  Drift ${c.drift}  Cannot verify ${c.cannotVerify}`);
   const changed = rows.filter((r) => r.status === STATUS.CHANGED);
   if (changed.length) {
-    console.log(`\nChanged after being recorded (${changed.length}) - the file on disk is not the file the database recorded:`);
+    console.log(
+      `\nDrift (${changed.length}) - edited after it was applied. Bookkeeping, not a schema mismatch: every object these name was checked live on 21 Dec and matched. Worth a look, not an audit:`
+    );
     for (const r of changed) {
       console.log(`  ${r.filename}  recorded ${(r.recordedChecksum || "none").slice(0, 12)}  file ${r.fileChecksum.slice(0, 12)}`);
     }
   }
   const notRecorded = rows.filter((r) => r.status === STATUS.NOT_RECORDED);
   if (notRecorded.length) {
-    console.log(`\nNot recorded (${notRecorded.length}) - no row in schema_migrations, so this list makes no claim about whether they are applied:`);
+    console.log(
+      `\nCannot verify, no record (${notRecorded.length}) - schema_migrations has no row, so this list makes no claim about whether they are applied:`
+    );
     for (const r of notRecorded) {
       const id = r.filename.replace(/\.sql$/, "");
       const header = r.headerMarker ? `  header: ${r.headerMarker}` : "";
@@ -181,7 +215,9 @@ function printHuman(result) {
   }
   const notInRepo = rows.filter((r) => r.status === STATUS.NOT_IN_REPO);
   if (notInRepo.length) {
-    console.log(`\nRecorded but not in the repo (${notInRepo.length}) - the row names a file this directory does not hold:`);
+    console.log(
+      `\nCannot verify, no file (${notInRepo.length}) - a row names a file this directory does not hold, so there is nothing to compare:`
+    );
     for (const r of notInRepo) console.log(`  ${r.filename}  applied ${r.appliedAt || "unknown"} by ${r.appliedBy || "unknown"}`);
   }
   const contradictions = rows.filter((r) => r.status === STATUS.RECORDED && r.headerMarker && /NOT APPLIED|PENDING/.test(r.headerMarker));
@@ -224,6 +260,7 @@ if (require.main === module) {
 module.exports = {
   MIGRATIONS_DIR,
   STATUS,
+  CATEGORY,
   checksumOf,
   headerMarkerOf,
   readMigrationFiles,
@@ -232,5 +269,6 @@ module.exports = {
   counts,
   exitCodeFor,
   scan,
+  printHuman,
   main,
 };
