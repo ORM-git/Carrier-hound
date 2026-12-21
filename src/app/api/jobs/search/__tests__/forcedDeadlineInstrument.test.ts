@@ -65,7 +65,7 @@ beforeEach(() => {
     row("j2", "Nashik, Maharashtra, India"),
     ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
   ];
-  state.delayMs = 300;
+  state.delayMs = 60;
   state.grow = true;
   state.reads = 0;
 });
@@ -82,12 +82,17 @@ describe("the forced deadline is unreachable without both keys", () => {
 });
 
 describe("with the env flag as well, the cut path runs", () => {
-  it("the same request answers a partial page instead of the whole one", async () => {
+  it("the same request answers a cut page, and the cut it reports is the scan budget", async () => {
     process.env[SEARCH_DEADLINE_FORCE_ENV] = "true";
     const res = await GET(withHeader());
     const body = await res.json();
-    // The instrument's whole purpose: reach the fallback the defect lives in, and say so on the answer.
     expect(res.status).toBe(200);
-    expect(body.partial === true || res.headers.get("x-cm-partial") !== null).toBe(true);
+    // The instrument's whole purpose: reach the fallback the defect lives in, and say on the answer which cut it was.
+    // Asserting the reason, not just that something was cut, is what makes this a cell about the mechanism: a request that
+    // outlives the handler's own deadline reports `deadline` instead, which is a different path and fails here rather than
+    // passing for the wrong reason (21 Dec: this cell passed alone and failed inside the parallel suite for exactly that).
+    expect(body.partial).toBe(true);
+    expect(body.partialReason).toBe("budget");
+    expect(res.headers.get("x-cm-partial")).toBe("budget");
   });
 });
