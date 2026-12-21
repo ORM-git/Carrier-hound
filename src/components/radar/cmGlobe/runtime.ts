@@ -60,7 +60,7 @@ export function useCmGlobe(
   // Every city the aggregate resolves, the design's own order first. The port used to draw only the
   // design's 23 names, which dropped 18 real cities and understated the board by 56,239 roles; a city
   // the registry does not resolve is still dropped rather than drawn with an invented number.
-  const DESIGN_CITIES = ['San Francisco','New York','London','Bangalore','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Seoul','Washington DC','Los Angeles','Boston','Chicago','Denver','Munich','Vancouver','Pune','Dublin','Hyderabad','Zurich','Madrid','Chennai','Montreal','Barcelona','Stockholm','Melbourne','Belgrade'];
+  const DESIGN_CITIES = ['San Francisco','New York','London','Bengaluru','Singapore','Berlin','Delhi NCR','São Paulo','Tokyo','Sydney','Warsaw','Mumbai','Tel Aviv','Seattle','Paris','Austin','Amsterdam','Toronto','Seoul','Washington DC','Los Angeles','Boston','Chicago','Denver','Munich','Vancouver','Pune','Dublin','Hyderabad','Zurich','Madrid','Chennai','Montreal','Barcelona','Stockholm','Melbourne','Belgrade'];
   // The map is the largest asset the page loads (716 KB raw, 264 KB gzipped), so it is fetched here,
   // behind the mount, and in parallel with the aggregate instead of after it.
   const mapPromise = bootFetch('/globe/cm-world-map.json').then(r => {
@@ -858,7 +858,7 @@ if (renderer) {
   for (let k = 0; k < 6; k++) { const m = new THREE.Mesh(ringGeo, ringMat(1, 0)); m.visible = false; m.userData = { t: 1 }; scene.add(m); ringPool.push(m); }
 
   // arcs between hubs, each with a travelling comet
-  const PAIRS = [['San Francisco', 'New York'], ['New York', 'London'], ['London', 'Berlin'], ['London', 'Bangalore'], ['Bangalore', 'Singapore'], ['Singapore', 'Sydney'], ['Singapore', 'Tokyo'], ['San Francisco', 'Tokyo'], ['New York', 'São Paulo'], ['London', 'Tel Aviv'], ['Berlin', 'Warsaw'], ['Delhi NCR', 'Dubai'], ['London', 'Lagos'], ['Paris', 'Nairobi'], ['Austin', 'Mexico City'], ['San Francisco', 'Sydney'], ['Amsterdam', 'Bangalore'], ['Seattle', 'Seoul']];
+  const PAIRS = [['San Francisco', 'New York'], ['New York', 'London'], ['London', 'Berlin'], ['London', 'Bengaluru'], ['Bengaluru', 'Singapore'], ['Singapore', 'Sydney'], ['Singapore', 'Tokyo'], ['San Francisco', 'Tokyo'], ['New York', 'São Paulo'], ['London', 'Tel Aviv'], ['Berlin', 'Warsaw'], ['Delhi NCR', 'Dubai'], ['London', 'Lagos'], ['Paris', 'Nairobi'], ['Austin', 'Mexico City'], ['San Francisco', 'Sydney'], ['Amsterdam', 'Bengaluru'], ['Seattle', 'Seoul']];
   PAIRS.forEach(([a, b], k) => {
     const ia = byName(a), ib = byName(b);
     if (ia < 0 || ib < 0) return;
