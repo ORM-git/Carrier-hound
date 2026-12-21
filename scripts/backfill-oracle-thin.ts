@@ -26,7 +26,7 @@ import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR, isStubDescription } from './adapters/descriptionFetch';
-import { SourceConfig } from './adapters/types';
+import { SourceConfig } from './types';
 
 /** A row is in this pass when its best stored text is 1-59 characters: the class the census counts and the drain skips. */
 const THIN_MAX = 59;
