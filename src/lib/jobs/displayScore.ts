@@ -1,9 +1,9 @@
-import { hasOnboardingAnswers, hasResumeSignals, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
+import { hasOnboardingAnswers, hasResumeSignals, partSharesFor, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import type { OnboardingResumeProfile } from "@/lib/onboarding/resumeProfile";
-import { boostBelow80, remapResumeScore } from "@/lib/matcher/scoring";
+import { boostBelow80, displaySumScore } from "@/lib/matcher/scoring";
 
 export { boostBelow80 };
 import { normalizeSkillList } from "./skillKey";
@@ -110,12 +110,25 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, _inc
   // reader kept (experience, seniority, industry) saturated together for every title-matched row, and the wall moved from
   // 99 to the Free ceiling rather than going away. Measured on his feed: 6 distinct values before this, 0 rows at 99.
   // The parameter stays in the signature because every caller passes it positionally; it no longer changes the number.
-  return boostBelow80(scoreJobRecommendation(row, answers, now).score);
+  // The ordering key, and the number the parts add up to: the raw resume score, with no display curve on it. It used to
+  // carry boostBelow80, which was monotone and so left the ORDER unchanged - but it made the feed sort by a value that
+  // no longer appears anywhere, and the rule is that a card prints the number the sort used (owner, 12 Dec).
+  return scoreJobRecommendation(row, answers, now).score;
 }
 
-export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): number | null {
-  const raw = sharedRawScore(row, answers, includePaidInputs, now);
-  return raw === null ? null : remapResumeScore(raw);
+/**
+ * The number a card prints: the sum of the parts its explanation shows, and nothing else (owner, 21 Dec, option (a)).
+ *
+ * This used to be `remapResumeScore(boostBelow80(raw))`, two display curves over a total the breakdown did not follow,
+ * which is how a card could read 93% and expand to a single "industry 100%" line: industry alone is 12 points of the
+ * mix, so no arithmetic over the parts reached 93. The curve is gone from the number; `displaySumScore` keeps only the
+ * three rules that survive (never 0, never a decimal, cap 99) and the display minimum for a row the scorer rejects.
+ * `sharedRawScore` stays as the ordering key and is monotone with this, so the feed still sorts by the number it prints.
+ */
+export function sharedDisplayScore(row: any, answers: OnboardingAnswers | null, _includePaidInputs = true, now: number = Date.now()): number | null {
+  if (!answers) return null;
+  if (!hasResumeSignals(answers.resumeProfile)) return null;
+  return displaySumScore(scoreJobRecommendation(row, answers, now).score);
 }
 
 // Owner, 14 Dec (second shape): the panel's tiles are the four questions the score is made of - the resume against the
@@ -133,29 +146,89 @@ export interface MatchBreakdown {
    * resume" or "not stated by this job" from this, never from a guess about the row.
    */
   unstated?: Partial<Record<"skills" | "experience" | "seniority" | "industry", "job" | "resume" | "plan">>;
+  /**
+   * Each part's share of the headline number, in points of the 0-99 scale, as whole numbers that add up to it.
+   * Owner, 21 Dec (option (a)): the card draws its bars from these, so the bars add up to the number above them and a
+   * reader can check the arithmetic. Absent on a row served before this shape, and on a row with no number.
+   */
+  shares?: { skills: number; experience: number; seniority: number; industry: number };
+  /** Parts whose share is the scorer's credit for a part the posting does not state, rather than a measurement. */
+  credited?: Partial<Record<"skills" | "experience" | "seniority" | "industry", true>>;
+  /**
+   * True when the printed number is the display minimum (ZERO_MATCH_DISPLAY) and the parts add up to less than it - the
+   * scorer measured nothing, or measured a little. The surface printing it must mark the number as a minimum, so a
+   * reader is never shown 35 as though the parts had added up to it. The parts still carry the measurement.
+   */
+  floorApplied?: boolean;
 }
 // The four tile maxima, from SCORE_PART_MAX in recommendations.ts.
 const BREAKDOWN_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, recency: 5 } as const;
 
+const SHARE_KEYS = ["skills", "experience", "seniority", "industry"] as const;
 /**
- * The preference parts of the same score sharedDisplayScore returns, each as a whole % of its own maximum (role 40,
- * location/work model 30, level 20, job type 10, recency 5). Same inputs and the same non-paid stripping as
- * sharedDisplayScore, so a Free viewer's parts never read description, skills or salary. Null without saved answers.
+ * The per-part shares as whole numbers that add up to `total`: floor each, then hand the leftover points to the parts
+ * with the largest remainders. Rounding each part on its own would leave the bars a point away from the number, which
+ * is the one thing these bars exist to prevent.
  */
-export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
+function wholeShares(raw: Partial<Record<(typeof SHARE_KEYS)[number], number>>, total: number): Record<(typeof SHARE_KEYS)[number], number> {
+  const values = SHARE_KEYS.map((k) => Math.max(0, raw[k] ?? 0));
+  const floored = values.map((v) => Math.floor(v));
+  let leftover = total - floored.reduce((n, v) => n + v, 0);
+  const byRemainder = values.map((v, i) => ({ i, frac: v - Math.floor(v) })).sort((a, b) => b.frac - a.frac);
+  for (const { i } of byRemainder) {
+    if (leftover <= 0) break;
+    floored[i] += 1;
+    leftover -= 1;
+  }
+  return { skills: floored[0], experience: floored[1], seniority: floored[2], industry: floored[3] };
+}
+
+/**
+ * The parts of the same score sharedDisplayScore returns - skills, experience, seniority and industry, each as a whole
+ * % of its own maximum (35, 30, 20, 15), plus recency. Null without saved answers.
+ *
+ * ONE INPUT (owner, 21 Dec, on a card that read 93% and expanded to a single "industry 100%" line): these parts are
+ * computed over the same row the number is computed over, with no paid-input strip. Until now this function stripped
+ * description, skills and salary for a Free reader while sharedRawScore had stopped stripping (owner, 15 Dec: the
+ * paywall is the skills list, not the arithmetic). So a Free card's number counted a skills part that its explanation
+ * was computed without: the card could print a number built from four parts and expand to the one that survived the
+ * strip, which is a number and an explanation that do not come from the same computation. The strip was not what
+ * protected the paywall either - a part is a whole % of its own maximum and the skills LIST is a separate field
+ * (`skills: isPro ? jobRow.skills : []` in the route), so a percentage never names the skills that were compared.
+ * `includePaidInputs` stays in the signature because every caller passes it positionally; like the same parameter on
+ * sharedRawScore it no longer changes the input.
+ */
+export function sharedDisplayBreakdown(row: any, answers: OnboardingAnswers | null, _includePaidInputs = true, now: number = Date.now()): MatchBreakdown | null {
   if (!answers) return null;
   // No resume, no number, so no breakdown either: four "not stated" tiles under nothing is a worse answer than the
   // add-a-resume state the card and detail already have.
   if (!hasResumeSignals(answers.resumeProfile)) return null;
-  const input = includePaidInputs ? row : { ...row, description: undefined, skills: undefined, salary_text: undefined, salary_min: undefined, salary_max: undefined, currency: undefined };
-  const b = scoreJobRecommendation(input, answers, now, { paidInputsStripped: !includePaidInputs }).breakdown;
+  const scored = scoreJobRecommendation(row, answers, now);
+  const b = scored.breakdown;
   const pct = (part: number | undefined, max: number) => Math.max(0, Math.min(100, Math.round(((part ?? 0) / max) * 100)));
+  // The shares, as whole numbers that add up to the printed number (owner, 21 Dec, option (a)). The scorer records them
+  // beside the breakdown, so the bars and the number are one arithmetic: the largest remainders take the rounding, which
+  // is what keeps the sum equal to the headline instead of a point off it.
+  // The bars show what was MEASURED; the number shows the floor when the floor is doing the work (owner, 21 Dec,
+  // option (a) with a stated floor). So a row whose parts add up to 16 prints 35 marked as a minimum, and the reader can
+  // still get from the parts to the measurement - the defect the owner reported was a number with no route to it.
+  const measured = scored.score > 0 ? Math.round(scored.score) : 0;
+  const floorApplied = displaySumScore(scored.score) > measured;
+  const shares = wholeShares(partSharesFor(b), measured);
+  const credited: Partial<Record<"skills" | "experience" | "seniority" | "industry", true>> = {};
+  if (!b.stated.skills) credited.skills = true;
+  if (!b.stated.experience) credited.experience = true;
+  if (!b.stated.seniority) credited.seniority = true;
+  if (!b.stated.industry) credited.industry = true;
   return {
     skills: b.stated.skills ? pct(b.skillsScore, BREAKDOWN_MAX.skills) : null,
     experience: b.stated.experience ? pct(b.experienceScore, BREAKDOWN_MAX.experience) : null,
     seniority: b.stated.seniority ? pct(b.seniorityScore, BREAKDOWN_MAX.seniority) : null,
     industry: b.stated.industry ? pct(b.industryScore, BREAKDOWN_MAX.industry) : null,
     recency: pct(b.recencyScore, BREAKDOWN_MAX.recency),
+    shares,
+    ...(Object.keys(credited).length > 0 ? { credited } : {}),
+    ...(floorApplied ? { floorApplied: true } : {}),
     ...(Object.keys(unstatedSidesFor(b)).length > 0 ? { unstated: unstatedSidesFor(b) } : {}),
   };
 }

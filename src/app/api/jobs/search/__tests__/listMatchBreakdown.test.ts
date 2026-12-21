@@ -108,6 +108,21 @@ describe("feed list rows carry the score's parts", () => {
       }
     }
     expect(typeof row.matchBreakdown.recency).toBe("number");
+    // One input (owner, 21 Dec): this posting lists React and TypeScript and the reader's resume does too, so the
+    // number counts a skills part. The parts must count it as well, or the card prints a number that its own
+    // explanation cannot account for - the shape the owner reported as 93% expanding to one line.
+    expect(typeof row.matchBreakdown.skills).toBe("number");
+    // The bars the card draws come from `shares`, and they must add up to the number beside them (owner, 21 Dec, option
+    // (a)). This is the boundary cell: the shares are recorded in a WeakMap beside the scorer's breakdown on the server
+    // and turned into this explicit field at response time, so a value that never crossed the wire would leave the card
+    // drawing nothing while every lib-level test stayed green.
+    const shares = row.matchBreakdown.shares;
+    expect(shares, "the served row carries no shares, so the card has nothing to draw").toBeTruthy();
+    const shareSum = ["skills", "experience", "seniority", "industry"].reduce((n, k) => n + (shares[k] || 0), 0);
+    expect(shareSum, "the served bars do not add up to the served number").toBe(row.matchScore);
+    // And the skills part is really in there: this posting lists React and TypeScript and the resume does too, so a
+    // Free reader's number counts a skills share that a stripped explanation would have hidden (fix 1, across the wire).
+    expect(shares.skills).toBeGreaterThan(0);
   });
 
   it("a guest's rows carry no number and no parts", async () => {

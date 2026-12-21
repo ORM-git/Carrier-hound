@@ -84,11 +84,17 @@ function run() {
   const tilePositions = ["Skills", "Experience", "Seniority", "Industry"]
     .map((label) => tileCode.indexOf(`label: "${label}"`));
   const tileLabelCount = (tileCode.match(/\blabel: "/g) ?? []).length;
+  // Owner, 21 Dec (option (a)): the tiles now draw each part's SHARE of the number, read through one accessor, so the
+  // old literal `job.matchBreakdown.industry` is gone. The clause moves to the shape that replaced it rather than
+  // disappearing, and it is stricter than before: every one of the four parts must be read through the share accessor,
+  // so a tile that quietly stopped reading its part would fail here even if its label survived.
+  const shareKeys = ["skills", "experience", "seniority", "industry"];
+  const readsEveryShare = shareKeys.every((key) => tileCode.includes(`shareOf("${key}")`));
   const hasFourScoreTiles =
     tileCode.length > 0 &&
     tilePositions.every((position, index) => position >= 0 && (index === 0 || position > tilePositions[index - 1])) &&
     tileLabelCount === 4 &&
-    tileCode.includes("job.matchBreakdown.industry") &&
+    readsEveryShare &&
     !/\blabel: "(Role|Location|Job type|Recency|Level)"/.test(tileCode);
 
   const hasHeaderBody = hasMetadataGrid && hasFourScoreTiles;

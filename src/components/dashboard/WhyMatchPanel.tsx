@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import { Sparkles, Ban, Heart, ArrowRight, Lock, RefreshCw, AlertCircle } from "lucide-react";
 import { LiveJob } from "@/lib/jobs/service";
 import { CandidateProfile } from "@/lib/resume/types";
-import { boostBelow80, clampMatchScore, computeFitDiagnostics, displayMatchScore, remapResumeScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
+import { computeFitDiagnostics, displayMatchScore, displaySumScore, FitDiagnosticsResult } from "@/lib/matcher/scoring";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
 import { stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { MATCH_TIER_SENTENCE_LABEL, matchTier } from "@/lib/jobs/matchLabel";
@@ -116,7 +116,7 @@ const PANEL_SERVER_SCORE_ENABLED = process.env.NEXT_PUBLIC_PANEL_SERVER_SCORE_EN
  */
 export function panelOverallScore(job: { matchScore?: number | null }, diagnostics: { score: number } | null, serverScoreOn: boolean = PANEL_SERVER_SCORE_ENABLED): number | null {
   if (serverScoreOn) return displayMatchScore(job, diagnostics);
-  return diagnostics ? clampMatchScore(remapResumeScore(boostBelow80(diagnostics.score))) : null;
+  return diagnostics ? displaySumScore(diagnostics.score) : null;
 }
 
 /**

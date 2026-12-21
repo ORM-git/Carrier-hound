@@ -249,8 +249,10 @@ function scoreBasisLine(matchScore: number | null): string {
     : "Nothing in your preferences, resume or skills matched this job.";
 }
 
-function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText, note }: {
+function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText, note, credited }: {
   label: string; value: number | null; isUnlocked: boolean; unknownLabel?: string; valueText?: string; note?: string;
+  /** True when the number is the scorer's credit for a part the posting does not state, not a measurement. */
+  credited?: boolean;
 }) {
   const shown = isUnlocked && value !== null;
   return (
@@ -274,7 +276,13 @@ function SubScoreBar({ label, value, isUnlocked, unknownLabel = "—", valueText
         aria-valuemax={100}
         {...(shown && Number.isFinite(value) ? { "aria-valuenow": Number(formatWholeNumber(value as number)) } : { "aria-valuetext": isUnlocked ? unknownLabel : "Masked" })}
       >
-        <div className="h-full rounded-full bg-[#d8ff49]" style={{ width: `${shown ? value : 0}%` }} />
+        {/* Owner, 21 Dec (option (a)): the same device as the card. A credited share is drawn in a lighter fill, so the
+            length is what the posting's silence was worth and the shade says it was credit rather than a measurement. */}
+        <div
+          className={`h-full rounded-full ${credited ? "bg-[#e8ffa0]" : "bg-[#d8ff49]"}`}
+          style={{ width: `${shown ? value : 0}%` }}
+          data-credited={credited ? "true" : undefined}
+        />
       </div>
     </div>
   );
@@ -493,12 +501,13 @@ export default function JobDetailView({
   // about their own resume. Falls back to the plain words when the field is absent, which is what an older row sends.
   // Owner, 15 Dec: no sentence in the value slot. A part nobody can measure shows a dash, and the plain words
   // move to the line under it, naming only the side that is actually silent.
-  // "plan": the reader's own plan hid the input (the Free lane strips the posting's skills and description before
-  // scoring), so the posting is not the side that stayed silent and must not be named as it.
+  // Owner, 21 Dec: the "plan" side is gone with the strip that produced it - the Free lane now scores the same row a Pro
+  // reader gets, so a part is unstated because one of the two sides is silent, never because the plan hid it. The type
+  // still allows the word, and this branch was the only thing that rendered it; it is deleted rather than left as an
+  // unreachable paywall string in a file that would be re-wired by accident six weeks from now.
   const unstatedNote = (side: "job" | "resume" | "plan" | undefined): string =>
     side === "job" ? "Posting doesn't list this"
       : side === "resume" ? "Your resume doesn't state this"
-      : side === "plan" ? "Not included on your plan"
       : "Not stated";
   // A job that says Senior is a fact about the job, and hiding it behind a dash was his complaint ("idhar senior diya
   // he tume fir b zero likha he"). When the reader's own level is the silent side, the tile shows the job's level and
@@ -507,18 +516,28 @@ export default function JobDetailView({
   const jobTitleLevel = inferJobLevel(job.title || "");
   const jobStatesLevel = jobTitleLevel !== "Mid-Senior";
   const unstated = job.matchBreakdown?.unstated;
+  // Owner, 21 Dec (option (a)): the panel draws the same four shares the card draws, so the bars add up to the number
+  // here as well. A row served before the shares existed falls back to its own parts, so an old response is not blank.
+  const shareOf = (key: "skills" | "experience" | "seniority" | "industry"): number | null => {
+    const shares = job.matchBreakdown?.shares;
+    if (shares && typeof shares[key] === "number") return shares[key];
+    return job.matchBreakdown ? job.matchBreakdown[key] : null;
+  };
+  const creditedPart = (key: "skills" | "experience" | "seniority" | "industry"): boolean =>
+    Boolean(job.matchBreakdown?.shares && job.matchBreakdown?.credited?.[key]);
   const prefParts = job.matchBreakdown && ((isUnlocked && serverScore) || !hasConfirmedResume || !diagnostics)
     ? [
-        { label: "Skills", value: job.matchBreakdown.skills, unknownLabel: "—", note: unstatedNote(unstated?.skills) },
-        { label: "Experience", value: job.matchBreakdown.experience, unknownLabel: "—", note: unstatedNote(unstated?.experience) },
+        { label: "Skills", value: shareOf("skills"), unknownLabel: "—", note: unstatedNote(unstated?.skills), credited: creditedPart("skills") },
+        { label: "Experience", value: shareOf("experience"), unknownLabel: "—", note: unstatedNote(unstated?.experience), credited: creditedPart("experience") },
         {
           label: "Seniority",
-          value: job.matchBreakdown.seniority,
+          value: shareOf("seniority"),
           unknownLabel: "—",
           valueText: unstated?.seniority === "resume" && jobStatesLevel ? jobTitleLevel : undefined,
           note: unstated?.seniority === "resume" && jobStatesLevel ? "from the job title" : unstatedNote(unstated?.seniority),
+          credited: creditedPart("seniority"),
         },
-        { label: "Industry", value: job.matchBreakdown.industry, unknownLabel: "—", note: unstatedNote(unstated?.industry) },
+        { label: "Industry", value: shareOf("industry"), unknownLabel: "—", note: unstatedNote(unstated?.industry), credited: creditedPart("industry") },
       ]
     : null;
   // The bars always follow the source that produced the total, and a score with no breakdown keeps the fit
@@ -1176,6 +1195,11 @@ export default function JobDetailView({
                   </div>
                   <span className="text-[12px] font-bold text-[#1E3A8A] uppercase tracking-wide pb-1">{matchLabel}</span>
                 </div>
+                {/* Owner, 21 Dec (option (a) with a stated floor): when the number is the display minimum rather than the
+                    measured sum, the panel says so, so the bars under it can honestly add up to less. */}
+                {job.matchBreakdown?.floorApplied === true ? (
+                  <div data-testid="desktop-match-score-floor" className="px-3.5 -mt-2 pb-2 text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">minimum</div>
+                ) : null}
 
                 {/* Sub-scores: label + % + bar (PC only). Bars read the same diagnostics.breakdown
                     sub-scores as the numbers; locked users keep the masked value and an empty track,
@@ -1189,7 +1213,7 @@ export default function JobDetailView({
                         it: under it this card dropped whichever part scored lowest, so the reader saw the number and
                         three quarters of its explanation, and the part they most needed to understand was the missing
                         one. A part the job does not state keeps its row and says so in words. */}
-                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} valueText={(part as any).valueText} note={(part as any).note} />)}
+                    {prefParts.map((part) => <SubScoreBar key={part.label} label={part.label} value={part.value} isUnlocked unknownLabel={(part as any).unknownLabel} valueText={(part as any).valueText} note={(part as any).note} credited={(part as any).credited} />)}
                   </div>
                   ) : (
                     // Owner, 13 Dec: the number stays, the contradiction goes. Five empty bars under a total read as an
