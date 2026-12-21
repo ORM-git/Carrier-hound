@@ -55,8 +55,10 @@ export interface ResumeParseOutcome {
   failureReason: ResumeTextFailure | null;
   profile: OnboardingResumeProfile;
   /** The reader's own email and phone from the same parse. Never stored in the ranking row - the one table
-   *  that takes them is candidate_profiles, through saveOnboardingContact below. */
-  contact: { email: string; phone: string };
+   *  that takes them is candidate_profiles, through saveOnboardingContact below. Optional because an outcome built by
+   *  hand (a fixture, a failed parse from another caller) has no contact to report, and saveOnboardingContact treats
+   *  an absent one as "nothing to write". */
+  contact?: { email: string; phone: string };
 }
 
 export interface AiContext {
@@ -153,6 +155,52 @@ export async function parseOnboardingResume(
 function isMissingTable(error: any): boolean {
   const code = String(error?.code || "");
   return code === "42P01" || code === "PGRST205" || /does not exist|could not find the table/i.test(String(error?.message || ""));
+}
+
+export const CANDIDATE_PROFILES_TABLE = "candidate_profiles";
+
+/**
+ * The reader's email and phone, written where the Resume page door already keeps them.
+ *
+ * Main's decision, 21 Dec: two doors take the same resume and produced different profiles - upload on the
+ * Resume page and contact lands in candidate_profiles; upload in onboarding and it existed only inside the
+ * file. A reader who came through the door we now push everyone through ended up with blank contact fields
+ * on the page that is supposed to hold them, and nothing told them. So onboarding writes them too.
+ *
+ * The rules, all of them deliberate:
+ *  - only email and phone; nothing else is stored, and the ranking row stays contact-free exactly as
+ *    resumeProfile.ts says it must;
+ *  - never overwrite: a row that already holds contact, or that has been confirmed, is left alone, because a
+ *    later resume must not silently replace details the reader may have edited;
+ *  - never throws and never fails the upload: an error here is a missing nicety, not a broken upload.
+ */
+export async function saveOnboardingContact(
+  supabaseAdmin: any,
+  userId: string,
+  contact: { email?: string; phone?: string } | null | undefined,
+): Promise<boolean> {
+  const email = String(contact?.email || "").trim();
+  const phone = String(contact?.phone || "").trim();
+  if (!email && !phone) return false;
+  try {
+    const { data, error } = await supabaseAdmin
+      .from(CANDIDATE_PROFILES_TABLE)
+      .select("email, phone, confirmed_at")
+      .eq("user_id", userId)
+      .maybeSingle();
+    if (error) return false;
+    if (data) {
+      const hasContact = Boolean(String(data.email || "").trim() || String(data.phone || "").trim());
+      if (data.confirmed_at || hasContact) return false;
+    }
+    const payload: Record<string, any> = { user_id: userId, updated_at: new Date().toISOString() };
+    if (email) payload.email = email;
+    if (phone) payload.phone = phone;
+    const { error: upsertError } = await supabaseAdmin.from(CANDIDATE_PROFILES_TABLE).upsert(payload);
+    return !upsertError;
+  } catch {
+    return false;
+  }
 }
 
 export const SAVE_PROFILE_RPC_TIMEOUT_MS = 3000;
