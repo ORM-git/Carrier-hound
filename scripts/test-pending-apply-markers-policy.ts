@@ -52,20 +52,25 @@ check(
 );
 if (malformed.length) console.log("  malformed: " + malformed.join(", "));
 
-// The scanner script must exit 0 and agree with the independent scan.
+// The scanner reads schema_migrations, not these headers. An offline run therefore cannot answer, and the contract
+// is that it says so (exit 2) instead of falling back to the markers - which is what it used to do, and why a
+// migration applied by hand could read as pending. These three cells replace "exits 0 and agrees with the header
+// scan": exit 0 would now be a claim about a table this process never opened.
 let out = "";
-let exitOk = true;
+let exitCode = 0;
 try {
   out = execFileSync("node", ["scripts/list-pending-migrations.cjs"], { encoding: "utf8" });
 } catch (e: any) {
-  exitOk = false;
+  exitCode = typeof e.status === "number" ? e.status : -1;
   out = (e.stdout || "") + (e.stderr || "");
 }
-check("list-pending-migrations.cjs exits 0", exitOk);
+check("list-pending-migrations.cjs refuses to guess without the table (exit 2)", exitCode === 2);
+check("and names schema_migrations as what it reads", /schema_migrations/.test(out));
+check("and prints no header-derived pending list", !/Pending apply/.test(out));
+const scannerSource = fs.readFileSync("scripts/list-pending-migrations.cjs", "utf8");
 check(
-  "scanner output agrees with the independent scan",
-  pending.every((id) => out.includes(id)) &&
-    pending.filter((id) => out.includes(`record: node scripts/record-migration.cjs ${id}`)).length === pending.length
+  "the scanner's authority is the table, and no header marker can set a status",
+  scannerSource.includes("schema_migrations") && !/Status:\s\*\(NOT APPLIED/.test(scannerSource)
 );
 
 // Anchors against real files.

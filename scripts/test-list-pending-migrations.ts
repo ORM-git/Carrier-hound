@@ -116,7 +116,9 @@ async function main() {
     const result = await scan({ client: fakeClient([rowFor("20260101a_x.sql", recorded)]), migrationsDir: d });
     const rows = result.rows.filter((r: { filename: string }) => r.filename === "20260101a_x.sql");
     if (rows.length !== 1) return `expected exactly one row, got ${rows.length}`;
-    if (rows[0].status !== STATUS.CHANGED) return `expected changed-since-record, got ${rows[0].status}`;
+    const only: ScannedRow | undefined = rows[0];
+    if (!only) return "expected one row, got none";
+    if (only.status !== STATUS.CHANGED) return `expected changed-since-record, got ${only.status}`;
     if (exitCodeFor(result.rows) !== 1) return `expected exit 1, got ${exitCodeFor(result.rows)}`;
     return null;
   });
@@ -136,7 +138,7 @@ async function main() {
     const result = await scan({ client: fakeClient([rowFor("20260103a_z.sql", body)]), migrationsDir: d });
     const row = byName(result.rows).get("20260103a_z.sql");
     if (row?.status !== STATUS.RECORDED) return `expected recorded, got ${row?.status}`;
-    if (row.headerMarker !== "NOT APPLIED") return `expected the header kept as NOT APPLIED, got ${row.headerMarker}`;
+    if (row?.headerMarker !== "NOT APPLIED") return `expected the header kept as NOT APPLIED, got ${row?.headerMarker}`;
     return null;
   });
 
