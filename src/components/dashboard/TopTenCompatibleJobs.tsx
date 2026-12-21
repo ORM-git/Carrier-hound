@@ -237,7 +237,7 @@ export default function TopTenCompatibleJobs({
                     <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-medium">
                       <div className="flex items-center gap-1 font-bold text-slate-900">
                         <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                        <span>{job.company || "Verified Employer"}</span>
+                        <span>{job.company || "Company hidden"}</span>
                       </div>
 
                       <span>•</span>

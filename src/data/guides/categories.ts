@@ -33,17 +33,17 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
     name: "DevOps & Cloud Infrastructure",
     eyebrow: "FRESH INFRASTRUCTURE ROLES",
     title: "Unindexed DevOps & Cloud Platform Engineering Positions",
-    lede: "Discover direct engineering requisitions before they are syndicated to public job aggregators. Filter verified remote infrastructure roles by salary band and tech stack.",
+    lede: "Discover direct engineering requisitions before they are syndicated to public job aggregators. Filter remote infrastructure roles by salary band and tech stack.",
     proofStrip: {
-      heading: "Verified Employer Feeds Only",
-      subheading: "Verified, active openings.",
+      heading: "Links To The Employer's Own Posting",
+      subheading: "Openings link to the employer's own posting.",
       metrics: [
-        { label: "Active Postings", value: "Verified Active" },
+        { label: "Where it is posted", value: "Employer's own site" },
         { label: "Direct Company Listings", value: "100%" },
       ],
     },
-    openingsCount: "Verified Active Infrastructure Roles",
-    openingsDescription: "The listings below are verified and kept up to date.",
+    openingsCount: "Infrastructure Roles Linked To The Employer",
+    openingsDescription: "The listings below link to the employer's own posting, so you can read the role where it was posted.",
     titleAliases: [
       "Site Reliability Engineer (SRE)",
       "Platform Engineer",
@@ -94,11 +94,11 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       heading: "Direct Design Studio Listings",
       subheading: "Vetted digital product studios and high-growth venture design teams.",
       metrics: [
-        { label: "Active Postings", value: "Verified Active" },
+        { label: "Where it is posted", value: "Employer's own site" },
         { label: "Direct Studio Source", value: "100%" },
       ],
     },
-    openingsCount: "Verified Live Product Design Roles",
+    openingsCount: "Product Design Roles Linked To The Employer",
     openingsDescription: "Direct feeds from design-led companies seeking senior individual contributors and systems architects.",
     titleAliases: [
       "Senior Product Designer",
@@ -144,11 +144,11 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
       heading: "Validated Growth Opportunities",
       subheading: "Strictly filtered for venture-backed and profitable software businesses.",
       metrics: [
-        { label: "Active Postings", value: "Verified Active" },
-        { label: "Verified Budgets", value: "100%" },
+        { label: "Where it is posted", value: "Employer's own site" },
+        { label: "Salary Data", value: "When Listed" },
       ],
     },
-    openingsCount: "Verified Active Marketing Roles",
+    openingsCount: "Marketing Roles Linked To The Employer",
     openingsDescription: "Direct requisitions from companies actively scaling their acquisition, retention, and content engines.",
     titleAliases: [
       "Product Marketing Manager (PMM)",
@@ -182,14 +182,14 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
     lede: "Direct company requisitions for Snowflake, dbt, Databricks, Apache Spark, and modern analytics platform architects at premier distributed organizations.",
     proofStrip: {
       heading: "Clean Data Pipeline Sources",
-      subheading: "Continuous listing verification across data-intensive tech enterprises.",
+      subheading: "Data-intensive tech enterprises, linked to the employer's own posting.",
       metrics: [
-        { label: "Active Postings", value: "Verified Active" },
+        { label: "Where it is posted", value: "Employer's own site" },
         { label: "Modern Data Stack", value: "94%" },
         { label: "Direct Company Listings", value: "100%" },
       ],
     },
-    openingsCount: "Verified Live Data Openings",
+    openingsCount: "Data Roles Linked To The Employer",
     openingsDescription: "Targeted data architecture, machine learning engineering, and business intelligence opportunities.",
     titleAliases: [
       "Senior Data Engineer",
@@ -218,18 +218,18 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
     slug: "support",
     name: "Customer Support & Success",
     eyebrow: "CUSTOMER ADVOCACY OPENINGS",
-    title: "Verified Remote Customer Support & Success Requisitions",
+    title: "Remote Customer Support & Success Requisitions",
     lede: "Escape low-wage call center postings. Find legitimate Tier 2/3 technical support, Customer Success Management, and client onboarding roles at leading software firms.",
     proofStrip: {
-      heading: "Verified Software Support Only",
+      heading: "Direct From The Employer",
       subheading: "Filtering out spam agencies and commission-only disguised positions.",
       metrics: [
-        { label: "Active Postings", value: "Verified Active" },
+        { label: "Where it is posted", value: "Employer's own site" },
         { label: "Software / Tech Ratio", value: "96%" },
         { label: "Direct Employer URL", value: "100%" },
       ],
     },
-    openingsCount: "Verified High-Quality Support Roles",
+    openingsCount: "Support Roles Linked To The Employer",
     openingsDescription: "Empathetic, technical, and high-touch support roles at organizations that value their customer success teams.",
     titleAliases: [
       "Customer Success Manager (CSM)",

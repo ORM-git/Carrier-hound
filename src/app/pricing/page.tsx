@@ -34,7 +34,7 @@ const JOB_LISTING_FEATURES = [
   "Fewer applicants per role, so you stand out",
   "Better odds of hearing back for interviews",
   "Send your application straight to the people hiring",
-  "Every listing checked to be a genuine opening",
+  "Listings link to the employer's own posting",
   "Filters for role, location and job type",
   "Salary data where available",
 ];

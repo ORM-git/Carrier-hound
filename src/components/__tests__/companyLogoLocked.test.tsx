@@ -141,7 +141,7 @@ describe("the demo flag is the only other way out of the lock", () => {
     expect(html).toContain('data-testid="company-logo-locked"');
     expect(html).not.toContain("Acme Rockets");
     expect(html).not.toContain("cdn.example");
-    expect(html).toContain("Verified Employer");
+    expect(html).toContain("Company hidden");
     expect(html).toContain("Location locked");
     expect(html).toContain("Salary locked");
   });
@@ -151,6 +151,7 @@ describe("the demo flag is the only other way out of the lock", () => {
     expect(html).not.toContain('data-testid="company-logo-locked"');
     expect(html).toContain("Acme Rockets");
     expect(html).not.toContain("Verified Employer");
+    expect(html).not.toContain("Company hidden");
     expect(html).not.toContain("Location locked");
     expect(html).not.toContain("Salary locked");
   });
@@ -170,6 +171,17 @@ describe("the demo flag is the only other way out of the lock", () => {
     expect(html).not.toContain("Acme Rockets");
     expect(html).not.toContain("cdn.example");
     expect(html).not.toContain("acme.com");
+  });
+
+  // Row 191, owner 20 Dec 20:18: the mask sentinel is not a company. A row whose company is the sentinel must never
+  // print it, whatever the plan says - that label read as a verification claim on a paid promise that had nothing
+  // behind it.
+  it("never prints the mask sentinel as a company, even for a Pro reader", () => {
+    const html = renderToStaticMarkup(
+      <JobCardContent {...props} isPro job={{ ...job, company: "Verified Employer", comp_masked: undefined } as unknown as LiveJob} />
+    );
+    expect(html).not.toContain("Verified Employer");
+    expect(html).toContain("Company hidden");
   });
 
   // The other half: a row the server did not mask renders its identity normally, so the blur above is the mask's doing
