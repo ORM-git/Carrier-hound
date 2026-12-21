@@ -129,12 +129,13 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     runtimeFlagOn.mockResolvedValue(false);
     const res = await searchGET(req("/api/jobs/search?q=engineer"));
     const timing = res.headers.get("server-timing") || "";
-    // The claim is about the `flags` mark, not about the whole header: other marks legitimately carry a description -
-    // `db` carries the read count as desc="reads N" - so a page-wide "no desc=" would fail for a reason this cell is
-    // not about. Narrowed to the mark it names, which is the same shape of fix as the open-row cell on the ranked path.
     const flagsMark = timing.split(",").map((part) => part.trim()).find((part) => part.startsWith("flags;")) || "";
     expect(flagsMark).toMatch(/^flags;dur=\d+$/);
     expect(flagsMark).not.toContain("desc=");
+    // And the page-wide claim holds again: on a path that made no read the `db` mark carries a duration and no count.
+    // This assertion was narrowed on 21 Dec to accommodate a `q=0` the mark should never have emitted; the counter now
+    // stays silent when it counted nothing, so the stronger claim is back and this cell guards it.
+    expect(timing).not.toContain("desc=");
   });
 
   it("labels the paused answer too, so a 503 says what the read cost", async () => {

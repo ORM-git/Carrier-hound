@@ -37,7 +37,7 @@ import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
-import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
+import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
@@ -3071,7 +3071,9 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
-  appendServerTiming(res, "db", timing.dbMs, `q=${timing.dbQueries}`);
+  // The count rides on the mark only when something was counted: a path that never reached the database has a duration
+  // worth reading and no count at all, because "zero reads" is a claim we have no evidence for (main, 21 Dec).
+  appendServerTiming(res, "db", timing.dbMs, dbReadCountDesc(timing.dbQueries));
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
