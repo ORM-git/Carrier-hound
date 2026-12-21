@@ -69,7 +69,16 @@ export function boardPrefixFor(type: string, target: string): string {
     const [host, site] = t.split(':');
     return `${(host || '').split('.')[0].toLowerCase()}-${(site || '').toLowerCase()}`;
   }
-  return t.trim().toLowerCase();
+  // Case preserved on purpose. The DB read is a `like` on a 750k-row table, which needs the stored casing to use an
+  // index; an `ilike` there is a full scan and Supabase cancels it with "statement timeout" (seen on the first
+  // stratified dispatch, 22 Dec). smartrecruiters stores `BoschGroup:...`, so the config's own casing is the one
+  // that matches.
+  return t.trim();
+}
+
+/** Board ids compare case-insensitively, so a dispatch can use either casing. */
+export function sameBoard(a: string, b: string): boolean {
+  return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 }
 
 /**

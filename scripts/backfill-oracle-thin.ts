@@ -26,7 +26,7 @@ import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
-import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
+import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, sameBoard, shouldReplace } from './backfill-oracle-thin-rules';
 import { SourceConfig } from './types';
 
 function valueOf(flag: string): string | undefined {
@@ -127,13 +127,13 @@ async function main() {
     console.error('Refusing to run without a scope: pass --only=<board> or --boards=<a,b,c>. Walking every board of a source is not a sample.');
     process.exit(2);
   }
-  const unknown = BOARDS.filter((b) => !knownPrefixes.has(b));
+  const unknown = BOARDS.filter((b) => ![...knownPrefixes].some((k) => sameBoard(k, b)));
   if (unknown.length > 0) {
     console.error(`Unknown board id(s) for ${SOURCE}: ${unknown.join(', ')}. Nothing was walked.`);
     process.exit(2);
   }
-  const wanted = new Set([...(ONLY ? [ONLY] : []), ...BOARDS]);
-  const all = known.filter((b) => wanted.has(boardPrefix(b)));
+  const wanted = [...(ONLY ? [ONLY] : []), ...BOARDS];
+  const all = known.filter((b) => wanted.some((w) => sameBoard(boardPrefix(b), w)));
   let visited = 0;
   for (const source of all) {
     if (BOARD_CAP && visited >= BOARD_CAP) break;
@@ -155,9 +155,10 @@ async function main() {
         .select('id, source_job_id, description')
         .eq('is_active', true)
         .eq('source', SOURCE)
-        // ilike, because a board name's casing in the config need not match the casing in the stored id
-        // (`BoschGroup:...` against a lowercased target).
-        .ilike('source_job_id', `${boardPrefix(source)}%`)
+        // `like`, not `ilike`: the prefix is a case-preserving board name, the table is 750k rows, and an ilike here
+        // is a full scan that Supabase cancels with "statement timeout" - which is exactly how the first stratified
+        // dispatch failed.
+        .like('source_job_id', `${boardPrefix(source)}%`)
         .order('id', { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) throw new Error(`jobs read failed: ${error.message}`);
