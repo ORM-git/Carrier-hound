@@ -44,7 +44,10 @@ interface FactSource {
   title?: string | null;
   type?: string | null;
   location?: string | null;
-  remote?: boolean;
+  /** A row's flag is nullable in the type it is read from (`JobScoringCandidate.remote`), and nothing here reads it:
+   *  the field is on the shape because the chip and the scorer both pass their own row. Narrowing the call site would
+   *  put a `?? undefined` in one place for a field this code never looks at, and the next caller would meet it again. */
+  remote?: boolean | null;
   remoteScope?: string | null;
   salary?: string | null;
   description?: string | null;
