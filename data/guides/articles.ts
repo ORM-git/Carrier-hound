@@ -29,7 +29,7 @@ export interface GuideArticle {
       title: string;
       items: string[];
     };
-    sourceNote: string;
+    sourceNote?: string;
   };
   features: {
     title: string;
@@ -75,7 +75,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "You prefer curated career coaching resources bundled with membership",
         ],
       },
-      sourceNote: "Data based on an audit of 1,200 remote listings sampled across Q1-Q3 2026.",
     },
     features: [
       {
@@ -119,7 +118,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
         },
         {
           feature: "Salary Transparency",
-          yourBrand: "Pre-filtered verified ranges",
+          yourBrand: "Pre-filtered ranges",
           traditional: "Self-reported estimates",
           notes: "Vague or hidden ranges",
         },
@@ -184,7 +183,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "You have exhausted all direct pipeline approaches",
         ],
       },
-      sourceNote: "Survey analysis of 340 Series A through Series D tech companies.",
     },
     features: [
       {
@@ -274,7 +272,6 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
           "The company name is anonymized by an offshore recruiting agency",
         ],
       },
-      sourceNote: "Verified against 2,400 tech requisitions audited in 2026.",
     },
     features: [
       {
@@ -282,11 +279,11 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
         description: "Automatic verification that the requisition is currently accepting submissions on the host system.",
       },
       {
-        title: "Timestamp Verification",
+        title: "Timestamps",
         description: "True creation date rather than artificially refreshed aggregator repost dates.",
       },
       {
-        title: "Verified Entity Matching",
+        title: "Entity Matching",
         description: "Direct linking to corporate filings and active venture backing.",
       },
       {
@@ -296,7 +293,7 @@ export const GUIDE_ARTICLES: Record<string, GuideArticle> = {
     ],
     comparisonTable: {
       title: "Real Requisition vs. Ghost Requisition",
-      headers: ["Criterion", "Verified Active Role", "Ghost / Phantom Role"],
+      headers: ["Criterion", "Active Role", "Ghost / Phantom Role"],
       rows: [
         {
           feature: "ATS Status",

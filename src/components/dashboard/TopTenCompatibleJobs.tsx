@@ -292,7 +292,7 @@ export default function TopTenCompatibleJobs({
                   <button
                     type="button"
                     onClick={() => setActiveTailorJob(job)}
-                    title="Reorder and highlight verified skills matching this role"
+                    title="Reorder and highlight the skills you told us, matching this role"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-xs font-bold transition cursor-pointer shadow-2xs"
                   >
                     <FileCheck2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -304,7 +304,7 @@ export default function TopTenCompatibleJobs({
                     type="button"
                     onClick={() => setActiveCoverLetterJob(job)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition cursor-pointer shadow-2xs"
-                    title="Generate tailored cover letter grounded strictly in verified facts"
+                    title="Generate a tailored cover letter grounded strictly in the facts you gave us"
                   >
                     <FileText className="w-3.5 h-3.5 text-blue-600" />
                     <span>Cover Letter</span>
