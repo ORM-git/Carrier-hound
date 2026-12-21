@@ -9,7 +9,7 @@ import { listedCardRows } from "@/lib/jobs/openingsByCard";
 import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, type GetJobsResult } from "@/lib/jobs/service";
+import { getLiveJobs, getLiveJobById, readLiveJobById, keepSameJobLogoIdentity, LatestJobSelectionGate, LiveJob, isEarlyApplicant, capJobsPerCompany, similarJobsFor, type GetJobsResult } from "@/lib/jobs/service";
 import { countryEqualityFromCapabilities } from "@/lib/jobs/countryEqualityCapability";
 import { useProUnlockOnEntitlement } from "./useProUnlockOnEntitlement";
 import { getAuthUser, getUserPreferences, saveUserPreferences } from "@/lib/auth/session";
@@ -3352,13 +3352,13 @@ function JobsPageInner() {
   }, [selectedJob?.id]);
 
   // Similar jobs: same category first, country only as fallback; API-fetched if direct link
+  // Row 287: five cards that read identically are one card. The whole decision lives in similarJobsFor - same category
+  // first, country only as a fallback, then dedupe by the title and employer the READER can see, and no rail at all when
+  // fewer than two distinct postings survive. It moved out of this file because the selection and the dedupe have to be
+  // tested together; a bare slice here is the defect.
   const similarJobs = useMemo(() => {
-    if (!selectedJob) return [];
     const pool = liveJobs.length > 1 ? liveJobs : (apiSimilarJobs.length > 0 ? apiSimilarJobs : liveJobs);
-    const sameCategory = pool.filter((j) => j.id !== selectedJob.id && selectedJob.category && j.category && j.category.toLowerCase() === selectedJob.category.toLowerCase());
-    const sameCountryFallback = pool.filter((j) => j.id !== selectedJob.id && (!selectedJob.category || !j.category || j.category.toLowerCase() !== selectedJob.category.toLowerCase()) && selectedJob.country && j.country && j.country.toUpperCase() === selectedJob.country.toUpperCase());
-    const merged = [...sameCategory, ...sameCountryFallback];
-    return merged.slice(0, 5);
+    return similarJobsFor(pool, selectedJob, 5);
   }, [selectedJob, liveJobs, apiSimilarJobs]);
 
   // When opened by direct link (liveJobs is empty/minimal), fetch similar jobs from API
@@ -3367,7 +3367,9 @@ function JobsPageInner() {
     if (liveJobs.length <= 1) {
       getLiveJobs({
         category: selectedJob.category || undefined,
-        pageSize: 6,
+        // Twelve, not six: the rail dedupes before it slices, so a dominated category must be asked for more than the
+        // five it shows or the dedupe would run out of material and hide a rail that had two distinct postings below.
+        pageSize: 12,
       })
         .then((res) => {
           if (Array.isArray(res.jobs)) {
