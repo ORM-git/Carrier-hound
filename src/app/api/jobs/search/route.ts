@@ -2086,6 +2086,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
     }
+    // A page-number page that never located its position does not run the ladder (21 Dec). The block above computes
+    // the position and requires both cuts clear, so a budget-cut page keeps pageNumberAnchor null and rungFrom 0 - and
+    // the ladder would then read the relaxed set from its own top and serve page 1's rows as this page's, which is
+    // exactly what page 2500 did. With no position there is no honest page to build, so the walk ends here the same way
+    // a failed count ends it.
+    // Only the budget cut, because that is the skip this rule is about: the position block requires both cuts clear and
+    // the ladder only the deadline one, so a budget-cut page is the one that reaches the ladder without a position. A
+    // deep page skipped for another reason - a location filter, for instance - is served by the narrowed window on
+    // purpose (ladderFloorServe pins that), and refusing it here would take away a page that works.
+    if (budgetCutPage && rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
@@ -2267,7 +2277,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             : scanBoundary
               ? { posted_at: scanBoundary.posted_at ?? null, id: scanBoundary.id }
               : null;
-        let tailQuery: any = buildSearchQuery(null, tailAnchor, 0, tailNeed + 1);
+        // The tail honours the page's own offset for the same reason the rungs do: with no anchor and a deep page, a
+        // read from 0 serves the top of the corpus as if it were that page - which is how page 1000 came back with two
+        // rows after the rungs had correctly found nothing. A cursor anchor already carries where to continue from.
+        const tailFrom = tailAnchor ? 0 : from;
+        let tailQuery: any = buildSearchQuery(null, tailAnchor, tailFrom, tailNeed + 1);
         // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
         // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
         // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
