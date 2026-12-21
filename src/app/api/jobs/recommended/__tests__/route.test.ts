@@ -6758,7 +6758,10 @@ describe("the assembled reader query is pinned, in order", () => {
     state.tables.jobs = corpus;
     state.tables.jobs_public = corpus;
     process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
-    const db: any = (await import("@supabase/supabase-js")).createClient();
+    // Same shape as the cell at ~812: the real createClient takes arguments, and this harness only wants a client
+    // object to hang its own from() off, so it is called through the cast the file already uses.
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
     let hung = 0;
     const hang = (b: any): any =>
       new Proxy(b, {
