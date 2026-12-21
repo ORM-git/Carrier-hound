@@ -16,6 +16,7 @@ import { createLogger } from "@/lib/observability/logger";
 import { extractResumeText, isLineBreakArtifact, repairLineBreakArtifact, type ResumeTextFailure } from "./resumeText";
 import {
   EMPTY_RESUME_PROFILE,
+  extractResumeContact,
   hasProfileSignal,
   mergeAiProfile,
   normalizeStoredProfile,
@@ -53,6 +54,9 @@ export interface ResumeParseOutcome {
   source: "ai" | "rules" | null;
   failureReason: ResumeTextFailure | null;
   profile: OnboardingResumeProfile;
+  /** The reader's own email and phone from the same parse. Never stored in the ranking row - the one table
+   *  that takes them is candidate_profiles, through saveOnboardingContact below. */
+  contact: { email: string; phone: string };
 }
 
 export interface AiContext {
@@ -69,7 +73,7 @@ export interface ResumeParseDeps {
 }
 
 function failed(reason: ResumeTextFailure): ResumeParseOutcome {
-  return { status: "failed", source: null, failureReason: reason, profile: { ...EMPTY_RESUME_PROFILE } };
+  return { status: "failed", source: null, failureReason: reason, profile: { ...EMPTY_RESUME_PROFILE }, contact: { email: "", phone: "" } };
 }
 
 async function runAi(text: string, ctx: AiContext, deps: ResumeParseDeps): Promise<any | null> {
@@ -139,7 +143,7 @@ export async function parseOnboardingResume(
        on. The reason now says what was found - no titles, no skills, no dates - and the message offers the one thing
        that could change it: if this is a resume, re-export it and upload it again. */
     if (!hasProfileSignal(profile)) return failed("not_a_resume");
-    return { status: "parsed", source: aiResult ? "ai" : "rules", failureReason: null, profile };
+    return { status: "parsed", source: aiResult ? "ai" : "rules", failureReason: null, profile, contact: extractResumeContact(extracted.text) };
   } catch (err: any) {
     log.warn("Resume parse failed", { error: err?.message });
     return failed("parse_error");
