@@ -171,7 +171,16 @@ jobs:
         run: |
           # The stale bound comes from src/lib/observability/staleRun.ts, which is the same module the source-health
           # gate reads (21 Dec). Two constants would drift; one number read twice cannot.
-          STALE_RUN_MINUTES=$(npx tsx -e "import { STALE_RUN_MINUTES } from './src/lib/observability/staleRun'; console.log(STALE_RUN_MINUTES)")
+          #
+          # It falls back to the literal rather than dying, because this workflow is not exercised by PR CI: a runner
+          # without tsx, or a moved module, would otherwise break the backfill silently on its next fire with nothing
+          # in the pull request to show for it. A duplicated number with a warning is much better than a gate that
+          # stops running, and the warning names the file to keep it in step with.
+          STALE_RUN_MINUTES=$(npx tsx -e "import { STALE_RUN_MINUTES } from './src/lib/observability/staleRun'; console.log(STALE_RUN_MINUTES)" 2>/dev/null | tail -1) || STALE_RUN_MINUTES=""
+          if ! echo "$STALE_RUN_MINUTES" | grep -Eq '^[0-9]+$'; then
+            STALE_RUN_MINUTES=135
+            echo "::warning::could not read the stale-run bound from src/lib/observability/staleRun.ts; using the literal ${STALE_RUN_MINUTES} (120-minute job timeout + 15). Keep that module and this number in step."
+          fi
           export STALE_RUN_MINUTES
           node --input-type=module - <<'NODE'
           const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
