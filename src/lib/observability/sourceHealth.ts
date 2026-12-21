@@ -721,6 +721,149 @@ export function evaluateSourceHealth(
 }
 
 // =============================================================================
+// BLOCKED BOARDS (21 Dec 2026): the gate reads what a run lost, not just what it finished.
+//
+// Rippling sat at zero for three days with every gate green. The counts were on the row the whole time
+// (`per_source_counts.summary.blocked`, `per_source_counts.coverage.blocked`) and nothing read them, so a run that
+// fetched nothing from 494 boards and a run that fetched everything looked the same from here. This is the reader.
+//
+// Three states, kept apart because they mean different things:
+//   blocked  - the newest completed cycle lost boards; name them.
+//   none     - the newest completed cycle answered, and lost nothing.
+//   unknown  - some rows of that cycle carry no blocked count at all (rows written before 1db4a143, or by a writer
+//              that never composed a summary). Unknown is never reported as "none": a row that cannot answer the
+//              question is not evidence that nothing was lost, and saying so is the whole point of this reading.
+// =============================================================================
+
+export interface BlockedBoard {
+  name: string;
+  type: string;
+  reason: string;
+}
+
+export interface BlockedBoardsReading {
+  status: "blocked" | "none" | "unknown" | "no_data";
+  /** Boards the newest completed cycle recorded as turned away. Zero when the reading is `unknown`. */
+  count: number;
+  boards: BlockedBoard[];
+  /** Rows in that cycle that carry no blocked count: they cannot say whether they lost anything. */
+  rowsWithoutAnswer: number;
+  /** Rows in that cycle that did answer (counted as zero when they had nothing). */
+  rowsWithAnswer: number;
+  cycleId: string | null;
+  /** finished_at of the newest completed row this reading came from. */
+  asOf: string | null;
+  reason?: string;
+}
+
+/**
+ * One run's blocked boards, or null when the row carries no blocked count at all.
+ *
+ * Reads the JSONB this repo already writes - `per_source_counts.summary.blocked` for the count and
+ * `per_source_counts.coverage.blocked` for the names - so the gate works against rows written before any column
+ * existed, and keeps working once `blocked_boards` is written beside them.
+ */
+export function blockedBoardsOfRun(run: IngestRunSnapshot): { count: number; boards: BlockedBoard[] } | null {
+  const psc = run?.per_source_counts;
+  if (!psc || typeof psc !== "object") return null;
+  const bag = psc as Record<string, any>;
+  const summaryBlocked = bag.summary && typeof bag.summary === "object" ? bag.summary.blocked : undefined;
+  const coverageBlocked = bag.coverage && typeof bag.coverage === "object" ? bag.coverage.blocked : undefined;
+  const named: BlockedBoard[] = Array.isArray(coverageBlocked)
+    ? coverageBlocked
+        .filter((b: any) => b && typeof b === "object")
+        .map((b: any) => ({
+          name: String(b.name ?? ""),
+          type: String(b.type ?? ""),
+          reason: String(b.message ?? b.reason ?? ""),
+        }))
+    : [];
+  if (typeof summaryBlocked !== "number" && !Array.isArray(coverageBlocked)) return null;
+  const count = typeof summaryBlocked === "number" ? summaryBlocked : named.length;
+  return { count, boards: named };
+}
+
+/**
+ * What the newest completed cycle lost, read from the run rows the gate already fetched.
+ *
+ * In-flight rows are skipped: a run still writing has not finished losing anything yet, and counting its partial
+ * state would alert on every fire.
+ */
+export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): BlockedBoardsReading {
+  const empty: BlockedBoardsReading = {
+    status: "no_data",
+    count: 0,
+    boards: [],
+    rowsWithoutAnswer: 0,
+    rowsWithAnswer: 0,
+    cycleId: null,
+    asOf: null,
+  };
+  if (!Array.isArray(runs) || runs.length === 0) return empty;
+
+  const finalized = runs.filter((run) => {
+    if (isInFlightRun(run)) return false;
+    const stamp = Date.parse(String(run?.finished_at || run?.started_at || ""));
+    return Number.isFinite(stamp);
+  });
+  if (finalized.length === 0) return empty;
+
+  const stampOf = (run: IngestRunSnapshot) =>
+    Date.parse(String(run?.finished_at || run?.started_at || ""));
+  const newest = finalized.reduce((a, b) => (stampOf(b) > stampOf(a) ? b : a));
+  const newestCoverage = extractRunCoverage(newest);
+  const cycleId = newestCoverage?.cycle_id ? String(newestCoverage.cycle_id) : null;
+
+  // The cycle is the newest completed row plus its siblings. A standalone row is its own cycle, which is what
+  // keeps an operator-scoped run from borrowing a shard's verdict.
+  const cycleRows = cycleId
+    ? finalized.filter((run) => {
+        const cov = extractRunCoverage(run);
+        return cov?.cycle_id ? String(cov.cycle_id) === cycleId : false;
+      })
+    : [newest];
+
+  const boards: BlockedBoard[] = [];
+  const seen = new Set<string>();
+  let count = 0;
+  let rowsWithoutAnswer = 0;
+  let rowsWithAnswer = 0;
+  for (const row of cycleRows) {
+    const reading = blockedBoardsOfRun(row);
+    if (!reading) {
+      rowsWithoutAnswer++;
+      continue;
+    }
+    rowsWithAnswer++;
+    count += reading.count;
+    for (const board of reading.boards) {
+      const key = `${board.type}:${board.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      boards.push(board);
+    }
+  }
+
+  const asOf = new Date(stampOf(newest)).toISOString();
+  if (count > 0) {
+    return { status: "blocked", count, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf };
+  }
+  if (rowsWithoutAnswer > 0) {
+    return {
+      status: "unknown",
+      count: 0,
+      boards,
+      rowsWithoutAnswer,
+      rowsWithAnswer,
+      cycleId,
+      asOf,
+      reason: `${rowsWithoutAnswer} of ${cycleRows.length} row(s) in the newest completed cycle carry no blocked count`,
+    };
+  }
+  return { status: "none", count: 0, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf };
+}
+
+// =============================================================================
 // PER-SOURCE FRESHNESS (checklist #46). Separate from evaluateSourceHealth, opt-in via expectedSources.
 //
 // Evidence shape (scripts/ingest.ts, ingest_runs insert): per_source_counts = { [sourceId]: inserted+updated,

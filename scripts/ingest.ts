@@ -574,6 +574,8 @@ let hasIngestRunsTable = false;
 let hasVerifiedColumn = false;
 let hasHighVolumeJobColumns = false;
 let hasCoverageColumn = false;
+/** True when ingest_runs carries total_failed/total_warnings/blocked_boards (migration 20261221a). */
+let hasRunSummaryColumns = false;
 // jobs.category_source / category_model_version: present in production since 14 Dec, probed like every other optional
 // column so a deployment without them keeps writing.
 let hasCategoryProvenanceColumns = false;
@@ -740,6 +742,10 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     if (hasIngestRunsTable) {
       const { error: covErr } = await supabase.from('ingest_runs').select('coverage').limit(1);
       hasCoverageColumn = !covErr;
+      // Migration 20261221a. Probed, not assumed: a run against a database that has not applied it must still write
+      // its row, and it does, without the three columns.
+      const { error: summaryErr } = await supabase.from('ingest_runs').select('total_failed, total_warnings, blocked_boards').limit(1);
+      hasRunSummaryColumns = !summaryErr;
     }
     {
       const { error: catSrcErr } = await supabase.from('jobs').select('category_source, category_model_version').limit(1);
@@ -2364,6 +2370,11 @@ export interface IngestRunRecordOptions {
   shardProgress?: ShardProgress | null;
   /** The row this run wrote when it started (insertRunStart). When present the run is recorded by updating it. */
   runId?: string | null;
+  /**
+   * The summary the console already printed. Passed in so the stored row and the printed summary are one composed
+   * value rather than two calls that happen to agree today (21 Dec).
+   */
+  runSummary?: RunRecordSummary;
 }
 
 /** Coverage of one visit to one shard, in numbers rather than in shape. */
@@ -2653,6 +2664,10 @@ export async function recordIngestRun(
       ),
     });
     const coverageWithProgress = runCoverageRecord({ coverage: coverageData, shardProgress: opts.shardProgress, sources: summary.sources });
+    // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
+    // coverage carries, so a reader of either cannot be told a different story from the other.
+    const composedSummary = opts.runSummary ?? runRecordSummary(summary, { schemaDetectionError, degradedFeatures });
+    const blockedForRow = Array.isArray((coverageWithProgress as any).blocked) ? (coverageWithProgress as any).blocked : [];
     const runRecord: Record<string, any> = {
       started_at: summary.startedAt,
       finished_at: summary.completedAt || new Date().toISOString(),
@@ -2675,7 +2690,7 @@ export async function recordIngestRun(
         ...(summary.aiEnrichment ? { ai_enrichment: summary.aiEnrichment } : {}),
         // Why this row's status is what it is. `status` alone cannot distinguish a clean warning from one that lost
         // boards; this is the two counts and the reasons, in the same JSONB so no column is needed.
-        summary: runRecordSummary(summary, { schemaDetectionError, degradedFeatures }),
+        summary: composedSummary,
       },
       status: opts.forcedStatus
         ? 'failed'
@@ -2691,6 +2706,13 @@ export async function recordIngestRun(
             ? 'warning'
             : 'success'),
     };
+    // Readable without JSONB archaeology (migration 20261221a). Written only when the columns exist, so a database
+    // that has not applied the migration still gets its row.
+    if (hasRunSummaryColumns) {
+      runRecord.total_failed = composedSummary.failed;
+      runRecord.total_warnings = composedSummary.warnings;
+      runRecord.blocked_boards = blockedForRow;
+    }
     const degradedNotes: string[] = [];
     if (schemaDetectionError) degradedNotes.push(`schema detection failed: ${schemaDetectionError}`);
     for (const [feature, reason] of degradedFeatures) degradedNotes.push(`${feature}: ${reason}`);
@@ -3927,6 +3949,10 @@ async function main() {
     blocked: classifyBlocked(summary.sources.map(reportSourceRow), previousBlocked).current,
   };
 
+  // One composed summary for the row and for the printed line below (21 Dec): the two must not be able to tell a
+  // reader different stories about why this run is what it is.
+  const runSummary = runRecordSummary(summary, { schemaDetectionError, degradedFeatures });
+
   await recordIngestRun(supabase, summary, {
     isDryRun,
     isShardedRun,
@@ -3935,6 +3961,7 @@ async function main() {
     selfHealOn: SELF_HEAL_ON,
     shardProgress,
     runId: runRowId,
+    runSummary,
   });
 
   // Hand new / ineligible-logo companies to the shared logo repair loop (fail-open until the
@@ -4026,7 +4053,8 @@ async function main() {
   console.log(`Duplicate Skipped: ${summary.totalDuplicateSkipped || 0}`);
   console.log(`Total Errors:     ${summary.totalFailed}`);
   const blockedSources = summary.sources.filter((s) => (s.blocked || 0) > 0);
-  console.log(`Total Blocked:    ${blockedSources.length} board(s) turned away by a bot challenge - fetched nothing, not counted as failures`);
+  // Printed from the same composed summary the row stores, not from a second count of the same rows.
+  console.log(`Total Blocked:    ${runSummary.blocked} board(s) turned away by a bot challenge - fetched nothing, not counted as failures`);
   for (const s of blockedSources) {
     console.warn(`   [Blocked] ${s.sourceName} (${s.type}): ${s.error || 'blocked'}`);
   }
