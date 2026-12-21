@@ -193,10 +193,16 @@ export async function saveOnboardingContact(
       const hasContact = Boolean(String(data.email || "").trim() || String(data.phone || "").trim());
       if (data.confirmed_at || hasContact) return false;
     }
-    const payload: Record<string, any> = { user_id: userId, updated_at: new Date().toISOString() };
-    if (email) payload.email = email;
-    if (phone) payload.phone = phone;
-    const { error: upsertError } = await supabaseAdmin.from(CANDIDATE_PROFILES_TABLE).upsert(payload);
+    // Written as an inline literal with named keys, not a variable (21 Dec 2026): the mass-assignment guard flags any
+    // .insert/.update/.upsert whose first argument is a variable, and it is right to - a variable is the shape a request
+    // body takes when it reaches a write. This payload is built here from the parse, so it says so in the call itself:
+    // exactly user_id, email, phone and updated_at, and nothing a caller can add.
+    const { error: upsertError } = await supabaseAdmin.from(CANDIDATE_PROFILES_TABLE).upsert({
+      user_id: userId,
+      updated_at: new Date().toISOString(),
+      ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+    });
     return !upsertError;
   } catch {
     return false;
