@@ -1724,6 +1724,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a degraded answer the reader's own location filter emptied serves the pool's own rows, and names the rung", async () => {
+      // Owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed". Measured live on 3287efcd,
+      // New York, cold, heavy: HTTP 503 with `x-cm-degraded: pool-timeout-empty`, while San Francisco answered 200
+      // through the deadline fallback in the same minute.
+      //
+      // This cell is the half of that failure the route can answer without a new query. The cheap recent read carries
+      // the reader's location clause, which is a substring match - `location ILIKE '%india%'` - and the in-memory
+      // predicate is the authority: "India" does not match "Indianapolis, IN", because the pattern is bounded by
+      // "not a letter or digit" on both sides (locationFilter.ts). So a slow page for a reader filtering India had
+      // rows in hand, threw every one of them away, and the response assembly turned that into the 503.
+      //
+      // Red half: on 3287efcd this answers 503 with zero rows. Green half: the same rows are served with the location
+      // filter given way and the eligibility bound kept, and the header names the rung. The `lastresort` Server-Timing
+      // mark is the positive anchor - it is pushed only on the widened branch, so a page that served these rows by
+      // some other route cannot satisfy this cell.
+      const pool = state.tables.jobs.map((r: any) => ({
+        ...r,
+        location: "Indianapolis, IN, United States",
+        // The ladder is off in this file, but a row carrying a "place" relaxation is admitted by the location
+        // predicate on purpose. Cleared here so the filter really empties the pool and the cell cannot pass on the
+        // wrong mechanism.
+        tierProvenance: null,
+      }));
+      state.tables.jobs = pool;
+      state.tables.jobs_public = pool;
+      const poolIds = new Set(pool.map((r: any) => r.id));
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=India", "tok-user-no-answers")
+        );
+        // The bar: a 200 with rows, never the 503 the page turns into "Jobs are taking too long right now".
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        // The rung that gave way is named, and only that rung: the reader had a location filter.
+        expect(res.headers.get("x-cm-relaxed")).toBe("location");
+        expect(res.headers.get("Server-Timing") || "").toContain("lastresort;dur=");
+        // The rows are the pool's own, not a new read.
+        expect(body.jobs.length).toBeGreaterThan(0);
+        for (const job of body.jobs) expect(poolIds.has(job.id)).toBe(true);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
     it("a chosen country does not inherit the saved country name into eligibility", async () => {
       // The keeper's residual: the client stopped sending the saved locations and the route stopped reading them, but
       // answers.country still fell back to the saved row (dbAnswers.country is DERIVED from the saved locations), so
