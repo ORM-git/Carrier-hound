@@ -43,6 +43,7 @@ import { getAuthUser } from "@/lib/auth/session";
 import { getLiveJobsByIds, type LiveJob } from "@/lib/jobs/service";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import type { User } from "@supabase/supabase-js";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 
 /**
  * How many tracked rows get a badge. Every badge row costs one getLiveJobById call, so this caps that fan-out per
@@ -281,8 +282,15 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
     }
   };
 
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+
+  const askDelete = (id: string) => {
+    phCapture("destructive_action_pressed", { action: "tracker_application_remove", surface: "tracker" });
+    setConfirmingDeleteId(id);
+  };
+
+  /* Row 249: an in-page confirmation instead of window.confirm, for the same reasons as the settings controls. */
   const handleDelete = async (id: string) => {
-    if (!window.confirm("Remove this application from tracker?")) return;
     setApplications((prev) => prev.filter((a) => a.id !== id));
     try {
       await deleteApplicationFromTracker(id);
@@ -623,7 +631,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
                                     </h4>
                                     <button
                                       type="button"
-                                      onClick={() => handleDelete(app.id)}
+                                      onClick={() => askDelete(app.id)}
                                       className="text-[#64748B] hover:text-[#DC2626] transition p-1 cursor-pointer shrink-0 min-h-[28px] min-w-[28px] flex items-center justify-center"
                                       title="Remove application"
                                     >
@@ -810,7 +818,7 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
                               )}
                               <button
                                 type="button"
-                                onClick={() => handleDelete(app.id)}
+                                onClick={() => askDelete(app.id)}
                                 className="p-1.5 text-[#94A3B8] hover:text-[#DC2626] transition cursor-pointer min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-[#FEE2E2]"
                                 title="Delete"
                               >
@@ -1060,6 +1068,21 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmingDeleteId !== null}
+        testId="confirm-remove-application"
+        title="Remove this application?"
+        message="Remove this application from tracker?"
+        confirmLabel="Remove"
+        destructive
+        onCancel={() => setConfirmingDeleteId(null)}
+        onConfirm={() => {
+          const id = confirmingDeleteId;
+          setConfirmingDeleteId(null);
+          if (id) void handleDelete(id);
+        }}
+      />
     </LoggedInAppShell>
   );
 }

@@ -64,6 +64,9 @@ describe("the tracker's events", () => {
     render(<TrackerPage />);
     await waitFor(() => expect(screen.getAllByTitle("Remove application").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByTitle("Remove application")[0]);
+    // Row 249: Remove opens the in-page confirm instead of the native dialog, so the delete happens on the confirm
+    // press. The extra step is the behaviour under test, not test friction.
+    fireEvent.click(await screen.findByTestId("confirm-remove-application-confirm"));
     await waitFor(() => expect(h.deleteApp).toHaveBeenCalled());
     await waitFor(() => expect(calls("tracker_application_deleted")).toHaveLength(1));
     expect((calls("tracker_application_deleted")[0][1] as any).app_id).toBe("app-1");

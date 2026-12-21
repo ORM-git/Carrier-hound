@@ -20,6 +20,8 @@ import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { downloadAtsResumeDocx, downloadAtsResumeText } from "@/lib/resume/tailor";
 import type { User } from "@supabase/supabase-js";
+import { phCapture } from "@/lib/analytics/posthog";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import {
   FileText,
   Download,
@@ -52,6 +54,7 @@ function ResumeSkeleton({ user, isPro }: { user?: User | null; isPro?: boolean }
         <div className="h-28 w-full bg-white rounded-[16px] ring-1 ring-[#E2E8F0] animate-pulse" />
       </div>
       </div>
+
     </LoggedInAppShell>
   );
 }
@@ -197,14 +200,17 @@ export default function ResumePage() {
     return () => window.removeEventListener("careermonke_profile_updated", handleUpdate);
   }, [router, loadData]);
 
+  const [confirmingDeleteFacts, setConfirmingDeleteFacts] = useState(false);
+
+  const askDeleteProfile = () => {
+    phCapture("destructive_action_pressed", { action: "resume_facts_delete", surface: "resume" });
+    setConfirmingDeleteFacts(true);
+  };
+
+  /* Row 249: an in-page confirmation instead of window.confirm - a native dialog is invisible to replay, blocks
+     the main thread while it is up, and is auto-answered false once a browser suppresses dialogs. Same words, one
+     confirm step, and the press itself is recorded. */
   const handleDeleteProfile = async () => {
-    if (
-      !window.confirm(
-        "Are you sure you want to delete your confirmed resume facts? This will reset all personalized match scores."
-      )
-    ) {
-      return;
-    }
     // The message says only what happened, and only after it happened. The old one claimed the resume facts were
     // deleted and the scores reset whether or not the delete had removed anything.
     try {
@@ -484,7 +490,7 @@ export default function ResumePage() {
 
                           <button
                             type="button"
-                            onClick={handleDeleteProfile}
+                            onClick={askDeleteProfile}
                             title="Delete resume facts"
                             aria-label="Delete resume"
                             className="p-1.5 rounded-full text-[#475569] hover:text-[#DC2626] hover:bg-[#FEE2E2] transition cursor-pointer"
@@ -808,6 +814,20 @@ export default function ResumePage() {
       </section>}
 
       </div>
+
+      <ConfirmDialog
+        open={confirmingDeleteFacts}
+        testId="confirm-delete-resume-facts"
+        title="Delete your resume facts?"
+        message="Are you sure you want to delete your confirmed resume facts? This will reset all personalized match scores."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmingDeleteFacts(false)}
+        onConfirm={() => {
+          setConfirmingDeleteFacts(false);
+          void handleDeleteProfile();
+        }}
+      />
     </LoggedInAppShell>
   );
 }
