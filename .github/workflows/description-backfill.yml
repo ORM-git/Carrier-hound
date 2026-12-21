@@ -35,8 +35,11 @@ name: Job description backfill
 
 on:
   schedule:
-    # Daily, 02:00 UTC, inside the two-hour window the job is allowed.
-    - cron: '0 2 * * *'
+    # Every 6 hours at :40 UTC. Measured 21 Dec: ingest.yml fires every 2 hours at :17 and each run takes ~100
+    # minutes, so the ingest occupies ~83% of the clock and the only gaps are 20 minutes wide. A drain that needs
+    # 100 minutes can never fit in a gap, so waiting for one is a skip with extra steps. Four fires a day at
+    # per-source limits sized to ~90 minutes is what actually drains a backlog.
+    - cron: '40 0-23/6 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -64,7 +67,6 @@ concurrency:
 
 permissions:
   contents: read
-  actions: read   # the guard below reads in-progress ingest runs
 
 jobs:
   backfill:
@@ -73,7 +75,13 @@ jobs:
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
-      max-parallel: 4
+      # 9, not 4, and the number matters: there are nine sources, a job is capped at 120 minutes, and the workflow
+      # fires every 6 hours with cancel-in-progress false. At 4 the nine sources run in three waves, so a bad day is
+      # 3 x 120 = 360 minutes - longer than the 6-hour cadence - and the next fire queues behind it and is dropped
+      # silently. That is the failure this file exists to stop. At 9 the worst case is one wave, 120 minutes, well
+      # inside the interval. The sources do not contend for the rate floor: the script paces per registrable domain
+      # at 1 req/s (2 s for paylocity), and each matrix entry is a different domain.
+      max-parallel: 9
       matrix:
         # Detail sources first: they hold the rows with no body at all.
         source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy]
@@ -88,27 +96,14 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # A backfill and an ingest fetching the same board at the same time is a 429 waiting to happen, and the
-      # matrix multiplies the chance of it. This skips the fire instead of racing; the next scheduled run picks
-      # the backlog up unchanged, because every write is conditional on the row having no body.
-      - name: Skip while an ingest is running
-        id: ingest_guard
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          for wf in ingest.yml python-ingest.yml board-ingest.yml; do
-            running=$(gh run list --workflow "$wf" --status in_progress --limit 1 --json databaseId --jq 'length' 2>/dev/null || echo 0)
-            if [ "${running:-0}" != "0" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Skipping this fire: $wf is in progress. A backfill racing an ingest on the same boards is how 429s start."
-              exit 0
-            fi
-          done
-          echo "skip=false" >> "$GITHUB_OUTPUT"
+      # No ingest guard. It waited for a gap that does not exist: ingest.yml runs ~100 minutes of every 120,
+      # so the wait always expired and the source lost its whole day (five of nine on 21 Dec). The protection
+      # that works is the per-domain 1 req/s pacing inside the script and its stop-on-429. The jitter below keeps
+      # nine jobs from landing at the same instant, which is the only part of the collision a guard could fix.
+      - name: Stagger this source's start
+        run: sleep $(( RANDOM % 600 ))
 
       - name: Backfill descriptions (${{ matrix.source }})
-        if: steps.ingest_guard.outputs.skip != 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
@@ -128,10 +123,23 @@ jobs:
           if [ "$EVENT_NAME" = "schedule" ]; then
             SOURCE="${{ matrix.source }}"
           fi
-          LIMIT="${DISPATCH_LIMIT:-5000}"
+          # Per-source limits, sized from the measured drain rate so a fire finishes inside the job timeout:
+          # paylocity 0.49 rows/s (2 s floor), bamboohr 0.66, careerplug 0.39, oracle ~1.0. One map rather than
+          # one number, so a changed backlog is a one-line edit.
+          case "${SOURCE}" in
+            oracle) DEFAULT_LIMIT=4000 ;;
+            careerplug) DEFAULT_LIMIT=2000 ;;
+            paylocity) DEFAULT_LIMIT=2700 ;;
+            bamboohr) DEFAULT_LIMIT=3500 ;;
+            *) DEFAULT_LIMIT=1000 ;;
+          esac
+          LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
           ARGS="--source=${SOURCE} --limit=${LIMIT}"
           if [ "$MODE" != "apply" ]; then
             ARGS="${ARGS} --dry"
           fi
           echo "mode=${MODE} source=${SOURCE} limit=${LIMIT}"
-          npx tsx scripts/backfill-source-descriptions.ts ${ARGS}
+          # The script prints a per-source line and a final JSON summary; both go to the log, and the summary
+          # goes to the job summary so the per-fire trend is readable without opening a log.
+          npx tsx scripts/backfill-source-descriptions.ts ${ARGS} | tee /tmp/backfill.log
+          tail -n 1 /tmp/backfill.log >> "$GITHUB_STEP_SUMMARY"
