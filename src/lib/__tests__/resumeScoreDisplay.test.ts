@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ZERO_MATCH_DISPLAY, boostBelow80, displaySumScore, remapResumeScore } from "@/lib/matcher/scoring";
+import { ZERO_MATCH_DISPLAY, displaySumScore, remapResumeScore } from "@/lib/matcher/scoring";
 import { boostBelow80, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
