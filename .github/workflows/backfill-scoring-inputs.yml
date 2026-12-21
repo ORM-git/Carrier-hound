@@ -2,24 +2,28 @@ name: Backfill scoring inputs
 
 # Fills jobs.scoring_inputs for rows that do not have it yet.
 #
-# Why this exists as a workflow and not a shell: the run is one pass over every active row with no value
-# - measured 18 Dec, 361,119 rows scanned and 195,433 of them derivable - which is on the order of an
-# hour at the script's own rate. A workflow can hold that; a person's terminal or an agent's command
-# cannot. The script is resumable by id, so a second dispatch continues instead of starting over.
+# Two modes, chosen by the dispatch inputs and by nothing else:
+#   * dry_run (the default, and what an omitted or unreadable value resolves to): the script runs with
+#     --dry-run. It derives, counts its buckets and prints them. It issues no UPDATE at all.
+#   * write: only when dry_run is explicitly false AND the confirm field holds the word backfill. The
+#     mode is decided once, in the `plan` job, and the writing job cannot start unless that job emits
+#     mode=write. A dispatch that asks for a write without the typed word fails in `plan`, before any
+#     checkout, and writes nothing.
 #
-# Safety rules this workflow is built around:
-#   * MANUAL DISPATCH ONLY. No schedule, no push, no pull_request trigger, so it can never fire on its
-#     own. Nothing in this file writes unless a person dispatches it.
-#   * It refuses to start while an ingest is mid-run. The ingest also writes scoring_inputs for the rows
-#     it inserts, and a backfill racing an ingest over the same rows is a write conflict nobody would
-#     see. The preflight reads public.ingest_runs for a run still marked running and exits non-zero
-#     rather than starting. If the check itself cannot be read, it also refuses - a guard that passes
-#     when it is blind is not a guard.
-#   * It only ever fills rows whose scoring_inputs IS NULL. A row with a stored value is never touched,
-#     and a row with no body (or under 60 characters) is deliberately left NULL by the script, because a
-#     stored value wins over the row text and would freeze that row at "no requirement stated".
-#   * Reverting is deleting this file. No schema, no env var, no cron elsewhere.
-#   * The run prints its own buckets and the after-state counts, so the log is the report.
+# Why this shape. The workflow used to always run the writing script, so the only way to see what a run
+# would cover was to run it for real; the script's own --dry-run was unreachable from here. The mode is
+# computed in one place and consumed as a job-level condition, so there is no step-level flag that a
+# later edit can flip to make the write path reachable without the typed confirm.
+#
+# The rest of the safety rules are unchanged:
+#   * MANUAL DISPATCH ONLY. No schedule, no push, no pull_request trigger.
+#   * The write path refuses to start while an ingest is mid-run (read public.ingest_runs; refuse if a
+#     run is marked running, and also refuse if the check itself cannot be read).
+#   * Only rows whose scoring_inputs IS NULL are ever written. A row with no body, or a body under 60
+#     characters, is left NULL on purpose: a stored value wins over the row text, so an empty derivation
+#     written today would freeze that row at "no requirement stated" after its body arrived.
+#   * The script is resumable by id; a second dispatch continues instead of starting over.
+#   * Reverting is deleting this file. No schema change, no env var, no cron elsewhere.
 #
 # Cost: one PostgREST UPDATE per derivable row at concurrency 8, plus body reads in chunks of 100.
 # 90 minutes covers a full pass at the measured rate; whatever is left waits for the next dispatch.
@@ -27,9 +31,19 @@ name: Backfill scoring inputs
 on:
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: 'Dry run: derive and report, write nothing (leave checked unless you mean to write)'
+        required: false
+        type: boolean
+        default: true
       confirm:
-        description: 'Type backfill to confirm this writes to production'
-        required: true
+        description: "Type backfill to write. Ignored while dry_run is true."
+        required: false
+        type: string
+        default: ''
+      limit:
+        description: 'Rows to scan this run (blank = every active row still missing a value)'
+        required: false
         type: string
         default: ''
 
@@ -42,18 +56,99 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  backfill:
-    name: Fill scoring_inputs
+  plan:
+    name: Decide the mode
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+      limit_arg: ${{ steps.decide.outputs.limit_arg }}
+    steps:
+      - name: Decide dry or write
+        id: decide
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          CONFIRM: ${{ github.event.inputs.confirm }}
+          LIMIT: ${{ github.event.inputs.limit }}
+        run: |
+          set -euo pipefail
+          limit_arg=""
+          if [ -n "${LIMIT// /}" ]; then
+            if ! printf '%s' "$LIMIT" | grep -Eq '^[0-9]+$'; then
+              echo "limit must be a whole number, got: $LIMIT" >&2
+              exit 1
+            fi
+            limit_arg="--limit $LIMIT"
+          fi
+          echo "limit_arg=$limit_arg" >> "$GITHUB_OUTPUT"
+          # Anything other than an explicit false is a dry run: a missing, empty or unparseable value
+          # must never be read as permission to write.
+          if [ "$DRY_RUN" != "false" ]; then
+            echo "mode=dry" >> "$GITHUB_OUTPUT"
+            echo "Mode: dry run. No UPDATE is issued."
+          elif [ "$CONFIRM" = "backfill" ]; then
+            echo "mode=write" >> "$GITHUB_OUTPUT"
+            echo "Mode: write, confirmed by the typed word."
+          else
+            echo "Refusing to write: dry_run is false and confirm is not 'backfill'. Nothing ran." >&2
+            exit 1
+          fi
+
+  dry-run:
+    name: Dry run (writes nothing)
+    needs: plan
+    if: needs.plan.outputs.mode == 'dry'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-
     steps:
-      - name: Check the dispatch was confirmed
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Report the ingest state (read-only)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+          if (!url || !key) { console.error('No Supabase credentials in the environment.'); process.exit(1); }
+          const res = await fetch(`${url}/rest/v1/ingest_runs?status=eq.running&select=id,started_at&order=started_at.desc&limit=5`,
+            { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+          if (!res.ok) { console.error(`Could not read ingest_runs (HTTP ${res.status}).`); process.exit(1); }
+          const rows = await res.json();
+          console.log(`ingest runs marked running: ${Array.isArray(rows) ? rows.length : 'unknown'}`);
+          for (const r of Array.isArray(rows) ? rows : []) console.log(`  ${r.id} started ${r.started_at}`);
+          console.log('A dry run does not care: it reads only, so an ingest alongside it changes nothing.');
+          NODE
+
+      - name: Dry run (no writes)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.limit_arg }}
+
+  write:
+    name: Fill scoring_inputs
+    needs: plan
+    if: needs.plan.outputs.mode == 'write'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Re-check the typed confirm
         env:
           CONFIRM: ${{ github.event.inputs.confirm }}
         run: |
-          if [[ "$CONFIRM" != "backfill" ]]; then
-            echo "Refusing to write: type 'backfill' in the confirm field to run this."
+          if [ "$CONFIRM" != "backfill" ]; then
+            echo "Refusing to write: the typed confirm is not present." >&2
             exit 1
           fi
 
@@ -111,7 +206,7 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts
+        run: npx tsx scripts/backfill-scoring-inputs.ts ${{ needs.plan.outputs.limit_arg }}
 
       - name: Report the after-state
         if: always()
@@ -123,9 +218,8 @@ jobs:
           const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
           const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
           const count = async (filter) => {
-            const res = await fetch(`${url}/rest/v1/jobs?select=id&${filter}`, {
-              headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' },
-            });
+            const res = await fetch(`${url}/rest/v1/jobs?select=id&${filter}`,
+              { headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' } });
             const range = res.headers.get('content-range') || '';
             return range.split('/')[1] ?? 'unknown';
           };
@@ -134,5 +228,4 @@ jobs:
           console.log('After-state');
           console.log(`  active rows:            ${active}`);
           console.log(`  scoring_inputs null:    ${nulls}`);
-          console.log('  (the three buckets and the stated-years count are printed by the script above)');
           NODE
