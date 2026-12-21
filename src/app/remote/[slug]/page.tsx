@@ -254,14 +254,14 @@ export default function GuideArticlePage({ params }: PageProps) {
                 Start Discovering Unindexed Roles Now
               </h3>
               <p className="text-[#4B5563] text-sm sm:text-base max-w-lg mx-auto">
-                Explore verified remote openings across software, design, data, and infrastructure.
+                Explore remote openings across software, design, data, and infrastructure.
               </p>
               <div className="pt-2">
                 <Link
                   href="/job-search/all"
                   className="inline-flex items-center gap-2 bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold px-7 py-3 rounded-md text-sm transition-colors shadow-sm"
                 >
-                  <span>Explore Verified Jobs</span>
+                  <span>Explore Jobs</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>

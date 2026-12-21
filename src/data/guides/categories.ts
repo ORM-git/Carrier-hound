@@ -92,7 +92,7 @@ export const CATEGORY_LANDINGS: Record<string, CategoryLandingData> = {
     lede: "Skip crowded portfolio queues on public boards. Access unindexed Product Designer, Design Technologist, and UX Research openings directly from hiring teams.",
     proofStrip: {
       heading: "Direct Design Studio Listings",
-      subheading: "Vetted digital product studios and high-growth venture design teams.",
+      subheading: "Digital product studios and high-growth venture design teams.",
       metrics: [
         { label: "Where it is posted", value: "Employer's own site" },
         { label: "Direct Studio Source", value: "100%" },

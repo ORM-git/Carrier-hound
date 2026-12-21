@@ -3,7 +3,7 @@ import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
 import { GUIDE_ARTICLES } from "@/data/guides/articles";
 import { CATEGORY_LANDINGS } from "@/data/guides/categories";
-import { BookOpen, ArrowRight, ShieldCheck, Compass, Briefcase, FileText } from "lucide-react";
+import { BookOpen, ArrowRight, Compass, Briefcase, FileText } from "lucide-react";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 
 export const metadata = {
@@ -108,9 +108,9 @@ export default function ResourcesIndexPage() {
         {/* Global Directory Link */}
         <section className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-2xl border border-blue-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h3 className="font-bold text-base text-slate-900">Explore Verified Companies Hiring Worldwide</h3>
+            <h3 className="font-bold text-base text-slate-900">Explore Companies Hiring Worldwide</h3>
             <p className="text-xs text-slate-600">
-              Verified distributed organizations with open job feeds.
+              Distributed organizations with open job feeds.
             </p>
           </div>
           <Link

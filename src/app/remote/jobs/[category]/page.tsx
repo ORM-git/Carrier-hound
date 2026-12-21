@@ -5,7 +5,7 @@ import GuideHeader from "@/components/GuideHeader";
 import Chip from "@/components/Chip";
 import { FaqGuidesItem } from "@/components/FaqItems";
 import { CATEGORY_LANDINGS } from "@/data/guides/categories";
-import { ChevronRight, ArrowRight, ShieldCheck } from "lucide-react";
+import { ChevronRight, ArrowRight } from "lucide-react";
 
 interface PageProps {
   params: {
@@ -107,10 +107,6 @@ export default function CategoryLandingPage({ params }: PageProps) {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
               {/* Left side: bold heading + small gray text */}
               <div className="lg:col-span-5 space-y-2">
-                <div className="flex items-center gap-2 text-emerald-700 font-semibold text-xs tracking-wider uppercase">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>Verified Telemetry</span>
-                </div>
                 <h3 className="text-xl sm:text-2xl font-bold text-[#09090B]">
                   {data.proofStrip.heading}
                 </h3>

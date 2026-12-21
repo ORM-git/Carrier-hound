@@ -66,7 +66,7 @@ export const ROLE_GUIDES: Record<string, RoleGuideData> = {
     hero: {
       eyebrow: "CAREER ARCHITECTURE GUIDE",
       title: "DevOps & Platform Engineering Title Ladders & Global Compensation Bands",
-      lede: "A complete structural breakdown of engineering titles, seniority benchmarks, Kubernetes tooling requirements, and verified salary ranges for remote infrastructure professionals in 2026.",
+      lede: "A complete structural breakdown of engineering titles, seniority benchmarks, Kubernetes tooling requirements, and salary ranges for remote infrastructure professionals in 2026.",
     },
     overview: {
       h2: "The Evolution from SysAdmin to Cloud Platform Architect",
