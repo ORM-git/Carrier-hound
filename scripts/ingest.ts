@@ -1634,6 +1634,55 @@ export function writeErrorBudget(rowsInSource: number): number {
 }
 
 /**
+ * Retry the rows a lock timeout left unwritten, once, after the source loop (21 Dec).
+ *
+ * A lock timeout is our own contention: the overlapping cohort that held the row has usually finished by the time the
+ * shard has walked its slice, which makes the end of the shard the cheapest moment to try again. Three limits, because
+ * "retry at the end" can quietly become a second full pass:
+ *
+ *   - once: a row still contended here is left, recorded in `contended`, and never re-queued;
+ *   - the same accounting: a contended row that fails for a real reason on the retry is a genuine failure, counted in
+ *     `failed` and `failedStatements`, so the split cannot become a way to hide bad rows;
+ *   - reported per source, so a shard that failed on contention reads differently from one that failed on data.
+ */
+export async function retryContendedUpdates(
+  supabase: any,
+  summary: IngestionRunSummary,
+  opts: { hasJobDescriptionsTable: boolean; fetchInstant?: string }
+): Promise<void> {
+  for (const stats of summary.sources) {
+    const rows = stats.contendedRows;
+    if (!rows || rows.length === 0) continue;
+    stats.contendedRows = [];
+    const beforeUpdated = stats.updated;
+    const beforeFailed = stats.failed;
+    const beforeStatements = stats.failedStatements || 0;
+    const beforeStillContended = stats.stillContended || 0;
+    try {
+      await updateExistingJobs(
+        supabase,
+        rows as any,
+        stats,
+        opts.hasJobDescriptionsTable,
+        UPDATE_RETRY_DELAY_MS,
+        5,
+        opts.fetchInstant,
+        true
+      );
+    } catch (err: any) {
+      console.warn(`   \u26a0\ufe0f [Write Contention] ${stats.sourceName}: retry pass threw: ${err?.message || err}`);
+    }
+    const stillContended = (stats.stillContended || 0) - beforeStillContended;
+    console.log(
+      `   \u{1F501} [Write Contention] ${stats.sourceName}: ${rows.length} contended row(s) retried after the source loop - ` +
+        `${stats.updated - beforeUpdated} written, ${stats.failed - beforeFailed} failed, ` +
+        `${beforeStatements === (stats.failedStatements || 0) ? "no new failed statements" : `${(stats.failedStatements || 0) - beforeStatements} new failed statement(s)`}` +
+        `${stillContended > 0 ? `, ${stillContended} still contended and left` : ""}`
+    );
+  }
+}
+
+/**
  * The row count a source's write-error budget is computed from.
  *
  * Heartbeats are writes: a source whose rows are all unchanged still issues one heartbeat statement
@@ -2204,7 +2253,12 @@ export async function updateExistingJobs(
   hasJobDescriptionsTable: boolean,
   retryDelayMs: number = UPDATE_RETRY_DELAY_MS,
   chunkSize: number = 5,
-  fetchInstant?: string
+  fetchInstant?: string,
+  /**
+   * True on the end-of-shard pass. A row still contended then is left where it is: it is not evidence about the source
+   * either way, and a retry that re-queues itself is a loop, not a retry.
+   */
+  retryPass: boolean = false
 ): Promise<string | null> {
   let firstError: string | null = null;
   let raceLost = 0;
@@ -2234,7 +2288,7 @@ export async function updateExistingJobs(
         // the older content through and the row ended up holding the older fetch. Newer must mean newer data, not a
         // later writer. With no fetch instant supplied the write-time stamp is kept, which is the behaviour every
         // caller had before this.
-        const seenAt = fetchInstant ?? new Date().toISOString();
+        const seenAt = (item as any)?.__seenAt ?? fetchInstant ?? new Date().toISOString();
         const doUpdate = () =>
           supabase
             .from('jobs')
@@ -2308,6 +2362,20 @@ export async function updateExistingJobs(
                 console.warn(`   ⚠️ scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
               }
             }
+          }
+        } else if (isLockTimeout(updErr)) {
+          // Contention, not data (21 Dec). A row another writer held says nothing about the source, and the budget
+          // exists to catch a source writing bad rows - so it gets its own counter and one retry at the end of the
+          // shard, when the overlapping cohort has usually finished. The classifier that draws this line has been in
+          // this file all along; it was consulted for the retry decision and never for the counting decision, which is
+          // how a transient lock storm on our own table failed a shard that had done 1,466 of its 1,597 sources.
+          if (retryPass) {
+            // Counted separately: `contended` is how much contention the source hit, and adding the retry pass to it
+            // would count one row twice and make the number unreadable beside `failed`.
+            stats.stillContended = (stats.stillContended || 0) + 1;
+          } else {
+            stats.contended = (stats.contended || 0) + 1;
+            (stats.contendedRows ||= []).push({ id, item: { ...(item as any), __seenAt: seenAt }, original });
           }
         } else {
           stats.failed++;
@@ -3897,6 +3965,14 @@ async function main() {
         `   ⚠️ [Write Error Tolerated] ${source.name}: ${failedStatements} failed write statement(s) (${stats.failed} row(s)) inside the budget of ${sourceBudget} for ${rowsInSource} rows; the source kept ingesting.`
       );
     }
+    // The four numbers that make contention readable beside data failures (21 Dec). A shard that failed on
+    // contention and one that failed on bad rows must not look the same in the log.
+    if ((stats.contended || 0) > 0) {
+      console.log(
+        `   🔁 [Write Contention] ${source.name}: attempted ${rowsInSource}, written ${stats.inserted + stats.updated}, ` +
+          `contended ${stats.contended}, failed ${stats.failed}.`
+      );
+    }
     summary.totalWarnings = (summary.totalWarnings || 0) + (stats.warnings || 0);
     summary.totalBlocked = (summary.totalBlocked || 0) + (stats.blocked || 0);
     summary.totalDuplicateSkipped = (summary.totalDuplicateSkipped || 0) + (stats.duplicateSkipped || 0);
@@ -3930,6 +4006,10 @@ async function main() {
   console.log(`Starting worker pool with ${poolSize} concurrent workers...`);
   const workers = Array.from({ length: poolSize }, () => worker());
   await Promise.all(workers);
+
+  // The end-of-shard retry for rows a lock timeout left unwritten (21 Dec). It runs before the final flush, so a row
+  // it writes is in the same bookkeeping as every other, and it reports per source what it attempted and what landed.
+  await retryContendedUpdates(supabase, summary, { hasJobDescriptionsTable, fetchInstant: undefined });
 
   // Flush whatever the last batch left, even when the shard is about to be cut by the timeout.
   await maybeFlushBookkeeping(true);
