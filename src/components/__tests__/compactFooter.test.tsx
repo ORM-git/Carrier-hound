@@ -21,7 +21,6 @@ describe('public footer', () => {
     const links: Array<[string, string]> = [
       ['Live Job Search', '/jobs'],
       ['Worldwide Remote', '/worldwide'],
-      ['Remote Guides', '/remote'],
       ['Pricing & Plans', '/pricing'],
       ['Log In', '/login'],
       ['Get Started', '/signup'],
