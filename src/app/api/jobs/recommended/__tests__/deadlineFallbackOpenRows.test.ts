@@ -72,25 +72,32 @@ function fakeClient(rows: any[]) {
  * that matches nothing genuinely serves nothing.
  */
 function filteringClient(rows: any[]) {
-  const predicates: Array<(r: any) => boolean> = [];
   const client = { reads: 0 };
-  const builder: any = {};
-  const run = () => {
-    client.reads += 1;
-    const data = rows.filter((r) => predicates.every((p) => p(r)));
-    return Promise.resolve({ data, count: data.length, error: null });
+  // A fresh builder per `from()` call: one shared predicate list would carry an earlier table's filters into the jobs
+  // read and quietly empty it. Only jobs reads are filtered and counted; every other table answers the way the plain
+  // fake above does, because these cells are not about them.
+  const makeBuilder = (table: string) => {
+    const isJobs = table.startsWith("jobs");
+    const predicates: Array<(r: any) => boolean> = [];
+    const builder: any = {};
+    const run = () => {
+      if (isJobs) client.reads += 1;
+      const data = isJobs ? rows.filter((r) => predicates.every((p) => p(r))) : rows;
+      return Promise.resolve({ data, count: data.length, error: null });
+    };
+    for (const method of ["select", "in", "order", "range", "limit", "is", "not", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
+      builder[method] = () => builder;
+    }
+    builder.or = (expr: string) => (predicates.push((r) => matchesPostgrestOr(expr, r)), builder);
+    builder.eq = (c: string, v: unknown) => (predicates.push((r) => r[c] === v), builder);
+    builder.gte = (c: string, v: unknown) => (predicates.push((r) => r[c] != null && Number(r[c]) >= Number(v)), builder);
+    builder.maybeSingle = run;
+    builder.single = run;
+    builder.then = (ok: any, err: any) => run().then(ok, err);
+    builder.catch = () => builder;
+    return builder;
   };
-  for (const method of ["select", "in", "order", "range", "limit", "is", "not", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
-    builder[method] = () => builder;
-  }
-  builder.or = (expr: string) => (predicates.push((r) => matchesPostgrestOr(expr, r)), builder);
-  builder.eq = (c: string, v: unknown) => (predicates.push((r) => r[c] === v), builder);
-  builder.gte = (c: string, v: unknown) => (predicates.push((r) => r[c] != null && Number(r[c]) >= Number(v)), builder);
-  builder.maybeSingle = run;
-  builder.single = run;
-  builder.then = (ok: any, err: any) => run().then(ok, err);
-  builder.catch = () => builder;
-  return { client, from: () => builder, rpc: () => builder, auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
+  return { client, from: (t: string) => makeBuilder(t), rpc: () => makeBuilder("jobs"), auth: { getUser: () => Promise.resolve({ data: { user: { id: "u-1" } }, error: null }) } };
 }
 
 async function fallback(req: Request, resolved: any, rows = jobRows()) {
