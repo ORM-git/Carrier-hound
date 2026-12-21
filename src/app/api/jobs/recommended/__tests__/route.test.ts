@@ -6526,3 +6526,26 @@ describe("the answer says who it was for", () => {
     expect(res.headers.get("x-cm-viewer")).toBe("pro");
   });
 });
+
+// A location filter cannot run against the view (21 Dec). jobs_public.location is a CASE over the viewer's plan -
+// empty on every row an unpaid viewer reads, 0 of 754,399 rows filled - so the filter can only match nothing, and the
+// reader would get an empty page that reads as "no jobs in San Francisco" rather than as a refusal. The guard fires
+// only when the service key is absent, which is the misconfigured shape and never a reader's normal path.
+describe("a location filter refuses the view", () => {
+  it("answers 503 naming the reason instead of an empty page", async () => {
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      const res = await recommendedRoute(
+        // A guest: no bearer, and the view is exactly what a guest reads when the service key is absent.
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&location=San%20Francisco")
+      );
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(body.degraded).toBe("location-filter-unavailable");
+      expect(body.jobs).toEqual([]);
+    } finally {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = key;
+    }
+  }, 30000);
+});
