@@ -37,6 +37,6 @@
     ".github/workflows/radar-refresh-cron.yml": "dbb9a7f6933299348f0e63b49d882039e10eb8ac32e9b744af9e40b4f26fcd0c",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
-    ".github/workflows/workflow-failure-alert.yml": "1bd6f0fd7eea5f9236b6ea026238e63013ae347886e41b4544f2883e74f1514b"
+    ".github/workflows/workflow-failure-alert.yml": "837db9c3cc14f59e7ccda803c5e10d314d7cb9b9633e88b0f4422490e706ffa0"
   }
 }

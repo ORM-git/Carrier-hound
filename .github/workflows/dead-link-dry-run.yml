@@ -4,9 +4,21 @@ name: Dead link dry run (read only)
 # workflow's history has been able to give it: a 500-row pass at concurrency 20 was still running when the shell
 # was killed. This job is the place to run it, and it is the only thing it can do.
 #
-# Manual dispatch only. No schedule, no push, no workflow_run, no --apply, and no inputs beyond the row count and
-# the source families. The command it runs is the dry run exactly as it is documented, which writes nothing.
+# A daily scheduled fire plus manual dispatch. Still read only: no push, no workflow_run, no --apply, and no
+# inputs beyond the row count and the source families. The command it runs is the dry run exactly as it is
+# documented, which writes nothing.
+#
+# The schedule exists because the pass had never run at all. It merged on 21 Dec and its only caller was the
+# manual dispatch below, which had zero runs, so the counts it produces were never on record and the question
+# they answer - how the dead-link rows split between confirmed-missing and merely-blocked - stayed unmeasured.
+# A scheduled fire carries no inputs, so LIMIT and SOURCES resolve to the documented defaults in the job env
+# below; the guard step checks those resolved values, so a scheduled fire is checked exactly like a dispatched
+# one.
 on:
+  schedule:
+    # 09:52 UTC (15:22 IST). Clear of the ingest fires at :17 and the :20 / :37 / :40 / :41 slots, so this pass
+    # never shares the database with an ingest or cleanup run.
+    - cron: '52 9 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -32,6 +44,12 @@ jobs:
     name: Dry run (nothing is written)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # A schedule carries no inputs, so resolve the two values once here and read them everywhere below: a
+      # scheduled fire runs the documented dry run rather than an empty command. `||` takes the fallback when the
+      # input is absent or empty, which is what a scheduled fire sees.
+      LIMIT: ${{ github.event.inputs.limit || '500' }}
+      SOURCES: ${{ github.event.inputs.sources || 'htmllist,careerspage,jsonld,jsonapi,embeddedjson,wpjobs' }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -43,9 +61,6 @@ jobs:
       - name: Install Dependencies
         run: npm ci
       - name: Refuse anything but a dry run
-        env:
-          LIMIT: ${{ github.event.inputs.limit }}
-          SOURCES: ${{ github.event.inputs.sources }}
         run: |
           if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 500 )); then
             echo "::error::limit must be an integer 1..500 (got '$LIMIT')."
@@ -61,4 +76,4 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
         run: |
           # No --apply, and none can be passed: the inputs above cannot produce one.
-          npx tsx scripts/expire-dead-links.ts --db --limit "${{ github.event.inputs.limit }}" --concurrency 10 --sources "${{ github.event.inputs.sources }}"
+          npx tsx scripts/expire-dead-links.ts --db --limit "$LIMIT" --concurrency 10 --sources "$SOURCES"
