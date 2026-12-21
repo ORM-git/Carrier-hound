@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   tablesRead: [] as string[],
   flagReadSawRpcCalls: -1,
   rpcDelayMs: 0,
+  flagDelayMs: 0,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
@@ -21,6 +22,7 @@ vi.mock("@/lib/flags/flagOverrides", async (importOriginal) => {
     ...actual,
     runtimeFlagOn: async (..._args: any[]) => {
       state.flagReadSawRpcCalls = state.rpcCalls;
+      if (state.flagDelayMs > 0) await new Promise((r) => setTimeout(r, state.flagDelayMs));
       return false;
     },
   };
@@ -71,6 +73,7 @@ beforeEach(() => {
   state.tablesRead = [];
   state.flagReadSawRpcCalls = -1;
   state.rpcDelayMs = 0;
+  state.flagDelayMs = 0;
 });
 
 describe("the rate-limit round trip overlaps the flag read", () => {
@@ -95,5 +98,25 @@ describe("the rate-limit round trip overlaps the flag read", () => {
     // The overlap is for the round trip, not a licence to answer first and check later: no list query was issued.
     expect(state.tablesRead).not.toContain("jobs");
     expect(state.rpcCalls).toBe(1);
+  });
+});
+
+describe("the ratelimit mark reports the limiter's cost, not the remainder", () => {
+  const markMs = (res: Response, name: string) => {
+    const mark = (res.headers.get("server-timing") || "").split(",").map((m) => m.trim()).find((m) => m.startsWith(`${name};`));
+    const m = mark && /dur=(\d+)/.exec(mark);
+    return m ? Number(m[1]) : -1;
+  };
+
+  it("still counts the whole round trip when the flag read has already covered part of it", async () => {
+    // The limiter takes 90ms and the flag read 60ms of it: the await at the handler returns after ~30ms, and a mark that
+    // reported the remainder would claim the limiter costs 30ms. It must say ~90.
+    state.rpcDelayMs = 90;
+    state.flagDelayMs = 60;
+    const res = await GET(req());
+    expect(res.status).toBe(200);
+    expect(markMs(res, "ratelimit")).toBeGreaterThanOrEqual(80);
+    // And the overlap is real: the request took less than the two costs added together.
+    expect(markMs(res, "app")).toBeLessThan(markMs(res, "ratelimit") + markMs(res, "flags") + 60);
   });
 });
