@@ -1,3 +1,5 @@
+import { isStaleRunningRow, STALE_RUN_MINUTES } from "./staleRun";
+
 /** Source-health classification. Pure and deterministic: caller supplies
  * measured run rows and a sampled time. */
 export interface IngestRunCoverage {
@@ -26,9 +28,13 @@ export interface IngestRunCoverage {
 }
 
 /** A row a run wrote when it started and has not finished: not a completed shard, not a failed one. */
-export function isInFlightRun(run: IngestRunSnapshot): boolean {
+export function isInFlightRun(run: IngestRunSnapshot, now: Date = new Date()): boolean {
   if (!run) return false;
-  if (run.status === "running") return true;
+  // A `running` row older than the job timeout is a row a dead process left open, not work in progress (21 Dec). It
+  // stopped being evidence the moment the job that would have closed it was killed, and reading it as live is what let
+  // one hung fire make the gate say "a run is in progress" for hours. staleRun.ts holds the bound and says why it is
+  // the job timeout rather than the in-code deadline.
+  if (run.status === "running") return !isStaleRunningRow(run as any, now);
   return Boolean(extractRunCoverage(run)?.in_flight);
 }
 
@@ -363,9 +369,15 @@ export function evaluateCycleHealth(
   // "warning" is a finished shard, not a failing one. "failed", "running", null and any unknown value still fail.
   const failedShards: number[] = [];
   const warningShards: number[] = [];
+  // A shard that never finished is its own case (21 Dec). It used to be skipped as in flight; now that a row past the
+  // job timeout stops counting as live, it reaches this loop with status "running" and was listed under "failing
+  // shard(s)" by id - and a shard id of 0 read as "0 failures" in the one string a person actually reads.
+  const unfinishedShards: Array<{ shardId: number; startedAt: string | null }> = [];
   c.shards.forEach((r, sId) => {
     if (r.status === "warning") {
       warningShards.push(sId);
+    } else if (r.status === "running" && !r.finished_at) {
+      unfinishedShards.push({ shardId: sId, startedAt: (r.started_at as string | null) ?? null });
     } else if (r.status !== "success") {
       failedShards.push(sId);
     }
@@ -385,8 +397,29 @@ export function evaluateCycleHealth(
       isOverdue,
       isHealthy: false,
       missingShards,
-      failedShards,
+      failedShards: [...failedShards, ...unfinishedShards.map((u) => u.shardId)],
       reason: `Cycle ${c.cycleId} had failing shard(s): ${failedShards.join(", ")}.`,
+      latestFinishedAt: c.latestFinishedAt,
+      earliestStartedAt: c.earliestStartedAt,
+    };
+  }
+
+  // No shard reported a failure, but one never finished and is past its bound: that is a dead run, not a quiet cycle,
+  // and the reason has to say so in words a reader cannot mistake for a count.
+  if (unfinishedShards.length > 0) {
+    const named = unfinishedShards
+      .map((u) => `shard ${u.shardId}${u.startedAt ? ` started ${u.startedAt}` : ""}`)
+      .join(", ");
+    return {
+      cycleId: c.cycleId,
+      expectedShards: c.expectedShards,
+      isComplete,
+      isInProgress: false,
+      isOverdue,
+      isHealthy: false,
+      missingShards,
+      failedShards: unfinishedShards.map((u) => u.shardId),
+      reason: `Cycle ${c.cycleId} has a run that never finished: ${named}, past the ${STALE_RUN_MINUTES}-minute bound.`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
@@ -456,6 +489,10 @@ export function evaluateSourceHealth(
   policy: SourceHealthPolicy,
   nowIso: string
 ): SourceHealthResult {
+  // The caller's sampled clock, so a fixture written months ago is judged against the time it was written for and a
+  // live row is judged against now. Using the wall clock inside a pure evaluator is what made the age rule invisible
+  // to every test that supplies its own `now`.
+  const sampledNow = Number.isFinite(Date.parse(nowIso)) ? new Date(nowIso) : new Date();
   if (!Array.isArray(runs)) return { status: "invalid", reason: "runs must be an array." };
   if (
     !Number.isSafeInteger(policy.maxFailuresInWindow) ||
@@ -490,7 +527,7 @@ export function evaluateSourceHealth(
   runs.forEach((run, idx) => {
     // A start row (status "running", finished_at null) is the run in progress, not a shard that reported. Counting it
     // as a failed shard would alert on every run; counting it as a completed one would claim work that has not happened.
-    if (isInFlightRun(run)) return;
+    if (isInFlightRun(run, sampledNow)) return;
     const finishStamp = Date.parse(String(run?.finished_at || run?.started_at || ""));
     const startStamp = Date.parse(String(run?.started_at || run?.finished_at || ""));
     const stamp = Number.isFinite(finishStamp) ? finishStamp : startStamp;
@@ -1147,8 +1184,9 @@ export function evaluateSourceFreshness(
   let blindRowAt = -Infinity; // newest row with no per-source detail (could hide any source)
   const noteAmbiguous = (s: string, at: number) => newestAmbiguous.set(s, Math.max(newestAmbiguous.get(s) ?? -Infinity, at));
 
+  const referenceNow = Number.isFinite(Date.parse(referenceTime)) ? new Date(referenceTime) : new Date();
   for (const run of Array.isArray(runs) ? runs : []) {
-    if (isInFlightRun(run)) continue;
+    if (isInFlightRun(run, referenceNow)) continue;
     const parsed = Date.parse(run?.finished_at || run?.started_at || "");
     const at = Number.isFinite(parsed) ? parsed : Infinity;
     const entries = perSourceEntries(run);

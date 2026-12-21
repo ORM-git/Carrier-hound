@@ -303,12 +303,33 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(reading.count).toBe(0);
   });
 
-  it("an in-flight row is not the cycle's answer", () => {
+  // Rewritten 21 Dec: the row has to be FRESH to be in flight. A `running` row older than the job timeout is one a
+  // dead process left open (see staleRun.ts), and treating it as in-flight is what let a hung fire make this gate say
+  // "in progress" for hours. The property this cell documents - an in-flight row is not the cycle's answer - is now
+  // pinned by a row that could still be running.
+  it("a fresh in-flight row is not the cycle's answer", () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
     const reading = evaluateBlockedBoards([
-      run({ status: "running", finished_at: null, per_source_counts: { coverage: { cycle_id: "c-4" } } }),
+      run({ status: "running", finished_at: null, started_at: tenMinutesAgo, per_source_counts: { coverage: { cycle_id: "c-4" } } }),
       run({ per_source_counts: { coverage: { cycle_id: "c-4", blocked: [] }, summary: { blocked: 0 } } }),
     ]);
     expect(reading.status).toBe("none");
+  });
+
+  it("a stale in-flight row is read as a row, not skipped as running", () => {
+    const hoursAgo = new Date(Date.now() - 6 * 60 * 60_000).toISOString();
+    // Alone: a fresh running row would leave nothing to judge (no_data); a stale one is a row that cannot answer,
+    // which is `unknown` - the distinction this rule exists to make.
+    const staleAlone = evaluateBlockedBoards([
+      run({ status: "running", finished_at: null, started_at: hoursAgo, per_source_counts: { coverage: { cycle_id: "c-4" } } }),
+    ]);
+    expect(staleAlone.status).toBe("unknown");
+    expect(staleAlone.rowsWithoutAnswer).toBe(1);
+
+    const freshAlone = evaluateBlockedBoards([
+      run({ status: "running", finished_at: null, started_at: new Date(Date.now() - 60_000).toISOString(), per_source_counts: { coverage: { cycle_id: "c-5" } } }),
+    ]);
+    expect(freshAlone.status).toBe("no_data");
   });
 
   it("blocked boards fail the gate and alert, naming what was lost", () => {
