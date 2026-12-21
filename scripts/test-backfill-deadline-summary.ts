@@ -37,6 +37,8 @@ interface Run {
   stdout: string;
   stderr: string;
   signalled: boolean;
+  /** True when the child announced its signal handlers before the signal was sent. */
+  ready: boolean;
   /** True when the child had to be hard-killed: the handler did not take the process down on the signal. */
   hardKilled: boolean;
 }
@@ -56,7 +58,7 @@ function startDb(mode: 'empty' | 'hang'): Promise<{ url: string; close: () => vo
   });
 }
 
-function run(args: string[], dbUrl: string, signalAfterMs?: number): Promise<Run> {
+function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run> {
   return new Promise((resolve) => {
     // detached: npx is a wrapper, and the signal has to reach the node process it starts, not stop at the wrapper.
     const child = spawn('npx', ['tsx', SCRIPT, ...args], {
@@ -68,6 +70,18 @@ function run(args: string[], dbUrl: string, signalAfterMs?: number): Promise<Run
     let stderr = '';
     let signalled = false;
     let hardKilled = false;
+    let ready = false;
+    let graceTimer: NodeJS.Timeout | null = null;
+    const signalNow = () => {
+      if (signalled) return;
+      signalled = true;
+      killGroup('SIGTERM');
+      // Bounded grace: if the handler works the process is gone long before this fires.
+      graceTimer = setTimeout(() => {
+        hardKilled = true;
+        killGroup('SIGKILL');
+      }, 5000);
+    };
     const killGroup = (sig: NodeJS.Signals) => {
       try {
         process.kill(-(child.pid as number), sig);
@@ -75,24 +89,30 @@ function run(args: string[], dbUrl: string, signalAfterMs?: number): Promise<Run
         // The group is already gone: nothing to signal, which is the outcome the handler is supposed to produce.
       }
     };
-    child.stdout.on('data', (d) => (stdout += d));
+    child.stdout.on('data', (d) => {
+      stdout += d;
+      // The child says when its handlers are installed. Signalling on that line is what makes this cell
+      // deterministic; counting seconds from spawn is a bet on how fast the runner starts tsx.
+      if (signalOnReady && !ready && stdout.includes('HANDLERS_READY')) {
+        ready = true;
+        signalNow();
+      }
+    });
     child.stderr.on('data', (d) => (stderr += d));
-    let hardTimer: NodeJS.Timeout | null = null;
-    const timer = signalAfterMs
+    // A child that never announces readiness would otherwise hang the file: give it 60s, then hard-kill and let
+    // the assertion on `ready` report why.
+    const readyTimer = signalOnReady
       ? setTimeout(() => {
-          signalled = true;
-          killGroup('SIGTERM');
-          // Bounded grace: if the handler works the process is gone long before this fires.
-          hardTimer = setTimeout(() => {
+          if (!ready) {
             hardKilled = true;
             killGroup('SIGKILL');
-          }, 5000);
-        }, signalAfterMs)
+          }
+        }, 60_000)
       : null;
     child.on('close', (code, signal) => {
-      if (timer) clearTimeout(timer);
-      if (hardTimer) clearTimeout(hardTimer);
-      resolve({ code, signal, stdout, stderr, signalled, hardKilled });
+      if (readyTimer) clearTimeout(readyTimer);
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve({ code, signal, stdout, stderr, signalled, ready, hardKilled });
     });
   });
 }
@@ -128,9 +148,10 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     // Cell 2 - signal. GitHub cancels a job with SIGINT then SIGTERM. A killed run used to print nothing; it now
     // prints what it did and leaves with 6. The child is held alive by a database that never answers: the run
     // asks the database what it already holds before it fetches a board, so it sits on that query.
-    const signalled = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, 2500);
+    const signalled = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, true);
     console.log('signal cell: code', signalled.code, 'signal', signalled.signal, 'signalled', signalled.signalled, 'stdout:', JSON.stringify(signalled.stdout.slice(0, 400)));
-    assert.ok(signalled.signalled, 'the child was still running when the signal was sent');
+    assert.ok(signalled.ready, 'the child announced its handlers before the signal was sent');
+    assert.ok(signalled.signalled, 'the signal was sent');
     assert.strictEqual(signalled.hardKilled, false, 'the handler took the process down on its own, before the hard kill');
     assert.strictEqual(signalled.code, 6, 'a signalled run exits 6, not 143');
     assert.ok(/STOPPED by SIGTERM/.test(signalled.stderr), 'and names the signal on stderr');
