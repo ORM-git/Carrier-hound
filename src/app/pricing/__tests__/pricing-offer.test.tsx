@@ -161,7 +161,8 @@ describe("pricing offer + mobile per-day design", () => {
         await Promise.resolve();
       });
       expect(mockHandleProCheckout).not.toHaveBeenCalled();
-      expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+      // Owner, 21 Dec 2026: the sheet keeps no exit but its two choices, so the scrim tap no longer closes it either.
+      expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
     });
 
     it("does not open while a checkout is open", async () => {
@@ -445,18 +446,19 @@ describe("pricing offer + mobile per-day design", () => {
     expect(document.body.style.overflow).toBe("");
   });
 
-  it("the entry choice can be dismissed with Escape", async () => {
+  it("the entry choice ignores Escape", async () => {
+    // Owner, 21 Dec 2026: the sheet has no exit but TRY YOUR LUCK and USE PROMO CODE, so Escape is not a way out.
     await openChoice();
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-    expect(document.body.style.overflow).toBe("");
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    expect(document.body.style.overflow).toBe("hidden");
   });
 
-  it("the entry choice can be dismissed by clicking the scrim, but not by clicking inside it", async () => {
+  it("the entry choice ignores a scrim click as well as a click inside it", async () => {
+    // Owner, 21 Dec 2026: the scrim tap was the second exit and it goes with the X. Only the two choices close the sheet.
     await openChoice();
-    // A click inside the sheet must not close it.
     await act(async () => {
       container.querySelector("#cmChoiceTitle")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
@@ -465,8 +467,8 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       container.querySelector<HTMLElement>("#cmScrim")!.click();
     });
-    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
-    expect(document.body.style.overflow).toBe("");
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+    expect(document.body.style.overflow).toBe("hidden");
   });
 
   it("mobile tabs show per-day price and total derived from plan config", () => {
