@@ -32,7 +32,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 14 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+These 36 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
 same patch fails the config drift step.
 
 | Path | Why it is covered |
@@ -45,12 +45,34 @@ same patch fails the config drift step.
 | `.github/workflows/claude.yml` | Agent workflow |
 | `.github/workflows/ci.yml` | The gate itself |
 | `.github/workflows/daily-digest-cron.yml` | Scheduled digest |
+| `.github/workflows/demo-warmup.yml` | Warms the demo after a production deploy; makes real requests to the live site |
 | `.github/workflows/ingest.yml` | Ingest entry point |
 | `.github/workflows/ingest-cleanup-cron.yml` | Ingest cleanup sweep |
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |
 | `.github/workflows/retention-cron.yml` | Retention sweep |
 | `.github/workflows/security-scan.yml` | Security scan |
+| `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
+| `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
+| `.github/workflows/category-backfill.yml` | Category backfill (manual, dry-run by default) |
+| `.github/workflows/company-industry-backfill.yml` | Company industry backfill (manual, dry-run by default) |
+| `.github/workflows/company-logo-repair.yml` | Company Logo Repair (gated) |
+| `.github/workflows/db-health-probe.yml` | Read-only DB Health Probe |
+| `.github/workflows/db-reconciliation.yml` | Weekly Database Reconciliation Audit |
+| `.github/workflows/deploy-ingest-ts-trigger.yml` | Deploy ingest-ts-trigger worker |
+| `.github/workflows/description-backfill.yml` | Job description backfill |
+| `.github/workflows/dunning-dispatch-cron.yml` | Dunning Outbox Dispatch Cron |
+| `.github/workflows/enrich-jobs.yml` | AI job enrichment (manual, dry-run by default) |
+| `.github/workflows/greenhouse-stripe-recovery.yml` | Stripe Greenhouse targeted recovery |
+| `.github/workflows/inbound-poll-cron.yml` | Inbound Reply Poll |
+| `.github/workflows/license-guard.yml` | OSS License Guard |
+| `.github/workflows/oracle-descriptions-backfill.yml` | Oracle description backfill |
+| `.github/workflows/postgrest-fixture-record.yml` | PostgREST fixture re-record (manual, reviewed as a diff) |
+| `.github/workflows/python-ingest.yml` | Python Job Ingestion (every 6 hours) |
+| `.github/workflows/radar-refresh-cron.yml` | Radar Aggregate Refresh |
+| `.github/workflows/source-health-cron.yml` | Source Health Monitoring |
+| `.github/workflows/work-auth-backfill.yml` | Work Authorization Backfill (manual) |
+| `.github/workflows/workflow-failure-alert.yml` | Cron Failure Visibility Alert |
 
 Adding a workflow means adding it to the covered list in `scripts/check-config-drift.ts` and to this table in the same
 patch, then regenerating the baseline.
