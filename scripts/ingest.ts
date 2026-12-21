@@ -2460,6 +2460,9 @@ export async function insertRunStart(
   opts: { startedAt: string; isDryRun: boolean; isShardedRun: boolean; isScheduledRun: boolean }
 ): Promise<string | null> {
   if (!hasIngestRunsTable || !supabase || opts.isDryRun) return null;
+  // A row a dead run left saying running is closed before this run adds its own, so the table never shows two
+  // in-flight runs when only one is alive.
+  await closeStaleRunRows(supabase, new Date(opts.startedAt));
   try {
     const effectiveCycleId = CYCLE_ID || (opts.isShardedRun ? `cycle-${opts.startedAt}` : `standalone-${opts.startedAt}`);
     const coverage = {
@@ -2499,6 +2502,59 @@ export async function insertRunStart(
   } catch (err: any) {
     console.warn(`   \u26a0\ufe0f ingest_runs start row NOT written: ${err?.message || err}`);
     return null;
+  }
+}
+
+/** A row that still says running after this long, with no finish, belongs to a process that died. */
+export const STALE_RUN_CLOSE_HOURS = 3;
+
+/**
+ * Close the rows a dead run left saying `running`.
+ *
+ * A run writes its start row, then its final record. A process killed between the two (a cancelled job, a runner
+ * that vanished, a timeout the in-code deadline did not catch) leaves a row that reads as an in-flight run for
+ * ever: one on 20 Dec sat open for eight hours after its job had ended. Every later read of "is something running"
+ * sees it - the overlap reads, the cycle-coverage arithmetic, and anything a person looks at when the board says a
+ * run is in progress and nothing is writing.
+ *
+ * Three hours is not a guess about how long a run takes: the in-code deadline stops work at 100 minutes and the
+ * job timeout is 120, so nothing legitimate is still running at 180. The row is closed as failed with the reason
+ * written down, because a row that disappears silently is worse than one that says why it stopped.
+ *
+ * Best effort, like every other record this pipeline keeps: a database that cannot take the close must never stop
+ * the run that noticed it.
+ */
+export async function closeStaleRunRows(
+  supabase: SupabaseClient | null,
+  now: Date = new Date(),
+  opts: { tableKnown?: boolean } = {}
+): Promise<number> {
+  const tableKnown = opts.tableKnown ?? hasIngestRunsTable;
+  if (!tableKnown || !supabase) return 0;
+  const cutoff = new Date(now.getTime() - STALE_RUN_CLOSE_HOURS * 3_600_000).toISOString();
+  try {
+    const { data, error } = await supabase
+      .from('ingest_runs')
+      .update({
+        status: 'failed',
+        finished_at: now.toISOString(),
+        error: 'stale: the run never wrote a finish; closed by a later run',
+      })
+      .eq('status', 'running')
+      .lt('started_at', cutoff)
+      .select('id');
+    if (error) {
+      console.warn(`   stale ingest_runs rows not closed: ${error.message}`);
+      return 0;
+    }
+    const closed = Array.isArray(data) ? data.length : 0;
+    if (closed > 0) {
+      console.log(`[Run Record] closed ${closed} stale running row(s) older than ${STALE_RUN_CLOSE_HOURS}h: no live run is that old.`);
+    }
+    return closed;
+  } catch (err: any) {
+    console.warn(`   stale ingest_runs rows not closed: ${err?.message || err}`);
+    return 0;
   }
 }
 
