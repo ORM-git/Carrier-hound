@@ -814,14 +814,23 @@ export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): Block
   const newestCoverage = extractRunCoverage(newest);
   const cycleId = newestCoverage?.cycle_id ? String(newestCoverage.cycle_id) : null;
 
-  // The cycle is the newest completed row plus its siblings. A standalone row is its own cycle, which is what
-  // keeps an operator-scoped run from borrowing a shard's verdict.
-  const cycleRows = cycleId
-    ? finalized.filter((run) => {
-        const cov = extractRunCoverage(run);
-        return cov?.cycle_id ? String(cov.cycle_id) === cycleId : false;
-      })
-    : [newest];
+  // The cycle is the newest completed row plus its siblings, bounded in time as well as by id.
+  //
+  // The time bound is not belt-and-braces: `cycle_id` is reused across fires in this table - observed 21 Dec, eleven
+  // runs spread over 21 hours all carried `50583093315-1` - so grouping by id alone would sum a day of fires into one
+  // reading and report 137 lost boards for a run that lost 32. A fire's shards start within minutes of each other and
+  // fires are at least two hours apart, so 90 minutes separates one fire from the next without ever splitting one.
+  const CYCLE_WINDOW_MS = 90 * 60 * 1000;
+  const newestStart = Date.parse(String(newest?.started_at || newest?.finished_at || ''));
+  const cycleRows = finalized.filter((run) => {
+    const runStart = Date.parse(String(run?.started_at || run?.finished_at || ''));
+    if (Number.isFinite(newestStart) && Number.isFinite(runStart) && Math.abs(runStart - newestStart) > CYCLE_WINDOW_MS) {
+      return false;
+    }
+    if (!cycleId) return run === newest;
+    const cov = extractRunCoverage(run);
+    return cov?.cycle_id ? String(cov.cycle_id) === cycleId : false;
+  });
 
   const boards: BlockedBoard[] = [];
   const seen = new Set<string>();

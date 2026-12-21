@@ -335,6 +335,28 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(d.message).toContain("Blocked boards are unknown");
   });
 
+  // Observed 21 Dec: eleven runs spread over 21 hours all carried cycle id 50583093315-1. Grouping by id alone read
+  // 137 lost boards for a run that lost 32. A fire's shards start within minutes; fires are two hours apart.
+  it("does not sum a day of fires that share one cycle id", () => {
+    const readings = [
+      ["2026-12-21T04:08:00.000Z", 32],
+      ["2026-12-21T01:50:00.000Z", 2],
+      ["2026-12-21T00:08:00.000Z", 42],
+      ["2026-12-20T21:44:00.000Z", 20],
+      ["2026-12-20T20:02:00.000Z", 41],
+    ].map(([started, blocked]) =>
+      run({
+        started_at: String(started),
+        finished_at: String(started),
+        per_source_counts: { coverage: { cycle_id: "50583093315-1", blocked: [] }, summary: { blocked } },
+      })
+    );
+    const reading = evaluateBlockedBoards(readings);
+    expect(reading.status).toBe("blocked");
+    expect(reading.count).toBe(34);
+    expect(reading.rowsWithAnswer).toBe(2);
+  });
+
   it("a caller that has not been taught to read it cannot change the gate by omission", () => {
     const d = decideSourceHealthGate({ health: health(), freshness: freshness({ status: "healthy" }) });
     expect(d.exitCode).toBe(0);
