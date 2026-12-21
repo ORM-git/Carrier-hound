@@ -60,7 +60,7 @@ const ANSWERS = {
   roles: ["Engineer"],
   experienceLevel: "senior",
   resumeProfile: {
-    skills: ["JavaScript", "TypeScript"],
+    skills: ["JavaScript", "TypeScript", "React"],
     yearsOfExperience: 1.5,
     preferredRoles: ["Engineer"],
     jobTitles: ["Engineer"],
@@ -99,7 +99,11 @@ describe("the fallback's page order follows the numbers it prints (row 1, 21 Dec
     const base = jobRows(1)[0];
     const rows = [
       { ...base, id: "weak-newest", title: "Welder", skills: ["Welding", "Forklift"], description: "Weld metal.", posted_at: new Date(now - 60_000).toISOString() },
-      { ...base, id: "strong-oldest", title: "Engineer", skills: ["JavaScript", "TypeScript"], description: "Build things with JavaScript and TypeScript.", posted_at: new Date(now - 5 * 24 * 3600_000).toISOString() },
+      // Three skills, not two (21 Dec): SKILLS_EVIDENCE_MIN is 3, so a two-skill posting is not evidence of fit and this
+      // row's whole advantage - a skills list the reader shared - stopped counting. Both rows then read the same number
+      // and the page fell back to recency, so "strong-oldest" served second. That was the threshold working, not the
+      // order breaking: the cell needs a row that is genuinely the better match under the rule it is testing.
+      { ...base, id: "strong-oldest", title: "Engineer", skills: ["JavaScript", "TypeScript", "React"], description: "Build things with JavaScript, TypeScript and React.", posted_at: new Date(now - 5 * 24 * 3600_000).toISOString() },
     ];
     const { body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, rows);
     const scores = body.jobs.map((j: any) => j.matchScore);
