@@ -3489,7 +3489,7 @@ async function getHandler(
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
-          company: row.company || "Verified Employer",
+          company: row.company || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -3593,7 +3593,7 @@ async function getHandler(
       // server itself masked stays masked because there is nothing honest to print for it.
       return {
         ...maskedRow,
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         companyId: row.company_id || null,
         company_id: row.company_id || null,
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,

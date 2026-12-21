@@ -369,7 +369,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         now truncates and the pills keep their width. */}
                                     <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 h-5">
                                       <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!identityVisible ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        <span className="truncate">{(identityVisible && job.company) || "Company hidden"}</span>
+                                        <span className="truncate">{identityVisible ? job.company : "Company hidden"}</span>
                                       </span>
                                       {companyPills.length > 0 && (
                                         <div className="inline-flex items-center gap-1.5 min-w-0 shrink-0" data-testid="job-card-category-pills">
@@ -735,7 +735,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   <div className="min-w-0 flex-1" data-tour={index === 0 ? "tour-company" : undefined}>
                                     <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
                                       <span className={`inline-flex items-center h-5 leading-none ${!identityVisible ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
-                                        {(identityVisible && (mobilePreviewCompany || job.company)) || "Company hidden"}
+                                        {identityVisible ? (mobilePreviewCompany || job.company) : "Company hidden"}
                                       </span>
                                     </div>
                                     {job.category ? (

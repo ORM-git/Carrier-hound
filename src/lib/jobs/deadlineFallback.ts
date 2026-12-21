@@ -552,7 +552,7 @@ export async function cheapDegradedResponse(
       return withLockedFields(proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: row.company || "Verified Employer",
+      company: row.company || "",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
@@ -578,7 +578,7 @@ export async function cheapDegradedResponse(
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: isOpen ? (row.company || "Verified Employer") : "Verified Employer",
+      company: isOpen ? (row.company || "") : "Verified Employer",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),

@@ -263,7 +263,7 @@ export async function POST(req: Request) {
       const standardizedJob: StandardJobScoringInput = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         remote: Boolean(row.remote),
         remote_scope: row.remote_scope || (row.remote ? "worldwide" : undefined),
@@ -278,7 +278,7 @@ export async function POST(req: Request) {
       const liveJob: LiveJob = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.first_seen_at),
         salary: displaySalary || originalSalary || "",
