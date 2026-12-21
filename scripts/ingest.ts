@@ -62,7 +62,7 @@ import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoring
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
-import { buildRunOrder, rotationPhase } from '../src/lib/ingestion/sourceRotation';
+import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
 import { runtimeFlagOn } from "../src/lib/flags/flagOverrides";
@@ -2901,7 +2901,13 @@ async function main() {
 
   // Shard partitioning: balanced modulo partition across total shards
   if (TOTAL_SHARDS && TOTAL_SHARDS > 1 && SHARD_INDEX !== null && SHARD_INDEX >= 0 && SHARD_INDEX < TOTAL_SHARDS) {
-    sources = sources.filter((_, idx) => idx % TOTAL_SHARDS === SHARD_INDEX);
+    // The slice is chosen by the source's own id, not by its position in this list: the list above has just been
+    // re-ordered by a rotation phase taken from the run number, and a config edit shifts every index after it, so a
+    // positional cut re-dealt the catalogue between fires. Measured on 20 Dec: twelve full shard runs wrote 14,716
+    // source keys for only 10,931 distinct sources, so about 3,800 writes in one cycle were a source another shard had
+    // already written while other sources went unvisited. partitionSources is where that rule lives, and it is tested
+    // as the partition rather than as a string in this file.
+    sources = partitionSources(sources, SHARD_INDEX, TOTAL_SHARDS);
   }
 
   if (OFFSET > 0 || (MAX_SOURCES_LIMIT && MAX_SOURCES_LIMIT > 0)) {
