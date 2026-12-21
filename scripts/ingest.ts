@@ -404,6 +404,60 @@ const RUN_DEADLINE_MINUTES = (() => {
   return Number.isFinite(raw) && raw > 0 ? raw : 100;
 })();
 
+/**
+ * How long after the source deadline the watchdog writes the row, in minutes (22 Dec). The deadline only stops the
+ * NEXT source from starting - a source already in flight is fetched, written and counted (see processSource) - so a run
+ * that passes it is late, not hung. The job timeout is 120 minutes and the deadline is 100, so ten minutes past the
+ * deadline is the last moment a write still lands before the process is killed, and it leaves a run that is only late
+ * to record its own status first.
+ */
+const RUN_WATCHDOG_GRACE_MINUTES = (() => {
+  const raw = Number.parseInt(process.env.INGEST_RUN_WATCHDOG_GRACE_MINUTES ?? '', 10);
+  return Number.isFinite(raw) && raw >= 0 ? raw : 10;
+})();
+
+/**
+ * Milliseconds until the watchdog fires, never negative: armed after its moment has passed, it fires at once rather
+ * than never. Defined here once, so the timer and the cells cannot drift apart.
+ */
+export function runWatchdogDelayMs(deadlineAt: number, graceMinutes: number, now: number): number {
+  return Math.max(0, deadlineAt + graceMinutes * 60_000 - now);
+}
+
+/**
+ * When a row write says the run finished, and how long it took. An override wins (the watchdog writes at its own
+ * instant); otherwise a value the summary already carries wins, which is what the fatal path relied on; otherwise now.
+ * It returns values instead of setting them, so a write can never freeze the live summary at another writer's clock -
+ * that is how a run that finished twenty minutes after the watchdog would still have recorded the watchdog's time.
+ */
+export function runRecordCompletion(
+  summary: { completedAt?: string; durationSeconds?: number },
+  override: RunRecordOverride | undefined,
+  elapsedSeconds: () => number,
+  now: () => string = () => new Date().toISOString()
+): { completedAt: string; durationSeconds: number } {
+  return {
+    completedAt: override?.completedAt ?? summary.completedAt ?? now(),
+    durationSeconds: override?.durationSeconds ?? summary.durationSeconds ?? elapsedSeconds(),
+  };
+}
+
+/**
+ * The note the watchdog leaves on the row, so a hung run reads differently from a thrown one. The source it names is
+ * the last one started: the deadline never interrupts a source in flight, so a run past the watchdog moment is hung on
+ * that source and on no other.
+ */
+export function runWatchdogNote(input: {
+  graceMinutes: number;
+  deadlineMinutes: number;
+  lastSourceId: string | null;
+}): string {
+  return (
+    `run watchdog: no completion ${input.graceMinutes} min after the ${input.deadlineMinutes}-minute source deadline; ` +
+    `the source in flight (${input.lastSourceId ?? 'none started'}) did not return`
+  );
+}
+
 const perSourceIdx = args.findIndex((a) => a === '--per-source');
 const MAX_PER_SOURCE = perSourceIdx !== -1 && args[perSourceIdx + 1] ? parseInt(args[perSourceIdx + 1], 10) : null;
 
@@ -582,7 +636,13 @@ let hasCategoryProvenanceColumns = false;
 // Set once a run is far enough along to be recordable, so the process-level catch can still write a row
 // for a run that throws. A run that throws used to write nothing at all, which is indistinguishable from
 // a run that never started.
-let activeRunRecord: (() => Promise<void>) | null = null;
+/** What a watchdog write overrides on the row. Absent fields fall back to the summary, as the fatal path always did. */
+export interface RunRecordOverride {
+  completedAt?: string;
+  durationSeconds?: number;
+  errorNote?: string;
+}
+let activeRunRecord: ((override?: RunRecordOverride) => Promise<void>) | null = null;
 /**
  * Why schema detection failed, if it did. One thrown probe leaves every capability flag false and drops the
  * pipeline into its most degraded mode - no ingest_runs row, no source_id keys, no employer identity - while
@@ -2443,6 +2503,11 @@ export interface IngestRunRecordOptions {
    * value rather than two calls that happen to agree today (21 Dec).
    */
   runSummary?: RunRecordSummary;
+  /**
+   * Why the row is failed when the summary cannot say it - the deadline watchdog (22 Dec). Appended to `error` beside
+   * any degraded-feature note, so a reader can tell a hung run from one that threw.
+   */
+  errorNote?: string;
 }
 
 /** Coverage of one visit to one shard, in numbers rather than in shape. */
@@ -2843,6 +2908,9 @@ export async function recordIngestRun(
     if (degradedNotes.length > 0) {
       runRecord.error = `degraded: ${degradedNotes.join('; ')}`.slice(0, 500);
     }
+    if (opts.errorNote) {
+      runRecord.error = [runRecord.error, opts.errorNote].filter(Boolean).join('; ').slice(0, 500);
+    }
     if (hasCoverageColumn) {
       runRecord.coverage = coverageWithProgress;
     }
@@ -3232,6 +3300,8 @@ async function main() {
   let stoppedBy: 'cap' | 'deadline' | null = null;
   let sourcesAttempted = 0;
   const attemptedIds: string[] = [];
+  /** The deadline watchdog (22 Dec). Held so the run that finishes normally can disarm it before it writes. */
+  let runWatchdog: ReturnType<typeof setTimeout> | null = null;
 
   // Admin-paused source types (source_controls). Fail open: any read problem means nothing is paused.
   try {
@@ -3346,10 +3416,14 @@ async function main() {
     cleanup: { markedExpired: 0, permanentlyDeleted: 0 },
   };
 
-  activeRunRecord = async () => {
-    summary.completedAt = summary.completedAt || new Date().toISOString();
-    summary.durationSeconds = summary.durationSeconds || Math.round((Date.now() - startTime) / 1000);
-    await recordIngestRun(supabase, summary, {
+  activeRunRecord = async (override?: RunRecordOverride) => {
+    // The row says when this write happened, not when the summary was last touched. The watchdog writes at its own
+    // instant and a run that finishes twenty minutes later still records its real completion time: the override is
+    // applied to a copy, so the live summary is never frozen at the watchdog's clock (22 Dec).
+    const { completedAt, durationSeconds } = runRecordCompletion(summary, override, () =>
+      Math.round((Date.now() - startTime) / 1000)
+    );
+    await recordIngestRun(supabase, { ...summary, completedAt, durationSeconds }, {
       isDryRun,
       isShardedRun,
       isScheduledRun,
@@ -3357,8 +3431,36 @@ async function main() {
       selfHealOn: SELF_HEAL_ON,
       forcedStatus: 'failed',
       runId: runRowId,
+      errorNote: override?.errorNote,
     });
   };
+
+  // The deadline stops the next source from starting; it never interrupts the one in flight, so a run that hangs past
+  // it is always hung on the last source it started. Without this, that run is killed by the 120-minute job timeout
+  // with its ingest_runs row still `running`, and a row that says running cannot tell a shard that is working from one
+  // that is gone (22 Dec). The timer drives the same writer the fatal path uses, so the row it leaves is the same row
+  // with the same fields, and it names the source in flight so the hang is visible where it happened.
+  if (supabase && !isDryRun) {
+    const watchdogDelayMs = runWatchdogDelayMs(deadlineAt, RUN_WATCHDOG_GRACE_MINUTES, Date.now());
+    runWatchdog = setTimeout(() => {
+      runWatchdog = null;
+      const note = runWatchdogNote({
+        graceMinutes: RUN_WATCHDOG_GRACE_MINUTES,
+        deadlineMinutes: RUN_DEADLINE_MINUTES,
+        lastSourceId: attemptedIds.length > 0 ? attemptedIds[attemptedIds.length - 1] : null,
+      });
+      console.warn(`   \u23f1\ufe0f [Run Watchdog] ${note}`);
+      // Not awaited: the source in flight is what is holding the process, and the write has to land before the job
+      // timeout kills it. A failure to write is reported and nothing else: the run is already lost at this point.
+      void activeRunRecord?.({ completedAt: new Date().toISOString(), durationSeconds: Math.round((Date.now() - startTime) / 1000), errorNote: note })
+        .catch((err: any) => console.warn(`   \u26a0\ufe0f [Run Watchdog] the row was NOT written: ${err?.message || err}`));
+    }, watchdogDelayMs);
+    // A timer is not a reason to keep a finished process alive: the run's own work decides when the process exits.
+    runWatchdog.unref?.();
+    console.log(
+      `[Run Watchdog] armed for ${new Date(Date.now() + watchdogDelayMs).toISOString()}: ${RUN_WATCHDOG_GRACE_MINUTES} min after the ${RUN_DEADLINE_MINUTES}-minute source deadline, the row says failed instead of staying running.`
+    );
+  }
 
   // Row 25 raw source snapshots (migration 20261130a): off unless RAW_SOURCE_SNAPSHOTS_ENABLED=true, live runs only.
   // Results go to the run log only; they never change job writes, stats, ingest_runs or the exit code.
@@ -4103,6 +4205,13 @@ async function main() {
   // One composed summary for the row and for the printed line below (21 Dec): the two must not be able to tell a
   // reader different stories about why this run is what it is.
   const runSummary = runRecordSummary(summary, { schemaDetectionError, degradedFeatures });
+
+  // The run got to its own record: the watchdog has nothing left to say. Disarmed before the write, so a run that is
+  // only late is recorded by its own status and never by a timer that happened to fire while it was finishing.
+  if (runWatchdog) {
+    clearTimeout(runWatchdog);
+    runWatchdog = null;
+  }
 
   await recordIngestRun(supabase, summary, {
     isDryRun,
