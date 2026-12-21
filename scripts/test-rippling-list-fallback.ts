@@ -98,8 +98,62 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     "no later board pays a refused request on the challenged host"
   );
 
+  // --- a fallback that carries no body must not write rows ---------------------------------------------------------
+  // 21 Dec, expo: the v2 list was challenged, the v1 list answered, and the per-posting detail pass produced no body
+  // for any of the 15 postings. The adapter returned all 15 and the run wrote 15 rows that can only ever add to the
+  // description hole. A board the fallback cannot give a body for is not readable this run: record it as challenged
+  // and skip it, so the next fire tries v2 again.
+  const BODYLESS_V1 = JSON.stringify([
+    { uuid: "b1", name: "Warehouse Associate", workLocation: { label: "Columbus, OH" } },
+    { uuid: "b2", name: "Shift Lead", workLocation: { label: "Columbus, OH" } },
+  ]);
+  const stubFetch = (bodyFor: (uuid: string) => string) =>
+    (async (input: any) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) {
+        if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+        return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+      }
+      if (url.includes("ats.rippling.com/api/v2/board/")) {
+        return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+      }
+      if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+        const uuid = url.split("/").pop() as string;
+        return new Response(JSON.stringify({ uuid, description: { role: bodyFor(uuid) }, createdOn: "2026-12-01T10:00:00.000Z" }), { status: 200 });
+      }
+      if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(BODYLESS_V1, { status: 200 });
+      return new Response("not mocked", { status: 404 });
+    }) as any;
+
+  // Every detail answers 200 and carries no body: the board is not readable this run.
+  globalThis.fetch = stubFetch(() => "");
+  resetRipplingListState();
+  let threw: any = null;
+  let rows: any[] = [];
+  try {
+    rows = await new RipplingAdapter().fetchJobs({ ...src, id: "z", name: "Bodyless (Rippling)", target: "bodyless" });
+  } catch (err) {
+    threw = err;
+  }
+  assert.ok(threw, "a v1 board with no body for any posting is not returned as rows");
+  assert.strictEqual(threw?.challenge, true, "it is recorded as a challenge, so the board stays in rotation and retries v2");
+  assert.strictEqual(rows.length, 0, "and nothing was written from it");
+
+  // Half a board: the postings that do carry a body are kept, the ones that do not are dropped rather than written.
+  const asked: string[] = [];
+  globalThis.fetch = stubFetch((uuid) => {
+    asked.push(uuid);
+    return uuid === "b1" ? "<p>" + "A real body for b1. ".repeat(20) + "</p>" : "";
+  });
+  resetRipplingListState();
+  const partial = await new RipplingAdapter().fetchJobs({ ...src, id: "p", name: "Partial (Rippling)", target: "partial" });
+  assert.strictEqual(partial.length, 1, "only the posting that carries a body is returned");
+  assert.strictEqual(partial[0].source_job_id, "partial-b1");
+  assert.ok((partial[0].description || "").length > 50, "and it is the one with the body");
+  assert.deepStrictEqual(asked.sort(), ["b1", "b2"], "both postings were still asked for a body - the drop happens after the detail pass");
+
   globalThis.fetch = realFetch;
-  console.log("rippling list fallback test: 13 passed");
+  console.log("rippling list fallback test: 13 + 7 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   console.error(err);

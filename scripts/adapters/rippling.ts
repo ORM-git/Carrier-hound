@@ -312,6 +312,28 @@ export class RipplingAdapter implements SourceAdapter {
         is_active: true,
       });
     }
+    // A v1-listed board carries no body in its list, so every body here comes from the per-posting detail pass.
+    // On 21 Dec that pass produced nothing for any of expo's 15 postings and the adapter still returned them:
+    // 15 rows were written that can only ever add to the description hole, and the next fire repeats the same
+    // detail request against the same endpoint. A board whose fallback yields no body at all is not readable this
+    // run - record it as challenged and skip it, so the v2 list is what the next fire tries.
+    if (listSource === 'v1') {
+      const withBody = out.filter((j) => !isStubDescription(j.description));
+      if (withBody.length === 0 && out.length > 0) {
+        const err: Error & { challenge?: boolean } = new Error(
+          `rippling: the v1 list fallback produced no body for any of ${out.length} postings on ${slug}`
+        );
+        err.challenge = true;
+        throw err;
+      }
+      if (withBody.length < out.length) {
+        console.warn(
+          `   [Rippling] ${slug}: the v1 list fallback carried no body for ${out.length - withBody.length} of ` +
+            `${out.length} postings; those rows were not written rather than added to the description hole.`
+        );
+        return withBody;
+      }
+    }
     return out;
   }
 }
