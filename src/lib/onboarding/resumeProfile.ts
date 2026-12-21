@@ -59,6 +59,17 @@ const PLACEHOLDER = /needs confirmation|university \/ college|^candidate$/i;
 const SECTION_HEADING =
   /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|educational background|educational qualifications|academic background|academics|qualifications|projects|publications|profile|about|objective|interests|key responsibilities|responsibilities|roles(?: & | and )responsibilities|key achievements|achievements|tools|tools(?: & | and )technologies)\s*:?$/i;
 
+/**
+ * A section heading with no colon, arriving as if it were a skill.
+ *
+ * Row 61, 21 Dec: the label vocabulary strips "Frameworks & Libraries: React", but a PDF that prints the heading on
+ * its own line and the skills on the next gives an item that is nothing but the heading. SECTION_HEADING covers the
+ * ones a resume writes most ("Skills", "Tools & Technologies"), and this covers the rest of the same vocabulary, so a
+ * heading is dropped wherever it came from and a real skill is never dropped for being short or unfamiliar.
+ */
+const BARE_SKILL_HEADING =
+  /^(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control|web|mobile|data|it|computer)\s+)?(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?|web|competenc(?:y|ies))(?:(?:(?:\s*(?:&|and|\/)\s*)|\s+)(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|others?|methodolog(?:y|ies)|concepts))?$/i;
+
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
 };
@@ -376,6 +387,17 @@ export function cleanSkillItem(raw: string): string | null {
   t = t.replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "").trim();
   if (!/[A-Za-z]/.test(t)) return null;
   if (SECTION_HEADING.test(t)) return null;
+  // A heading that arrived without its colon is a heading, not a skill (row 61, 21 Dec).
+  if (BARE_SKILL_HEADING.test(t)) return null;
+  // Trailing debris: a continuation marker or a trailing "etc" is the block talking, not a skill name. Stripped after
+  // the punctuation pass above so "React (contd.)" and "Python etc." both land on the bare word.
+  t = t
+    .replace(/\s*\((?:contd?\.?|continued)\)$/i, "")
+    .replace(/\s*(?:\.{2,}|\u2026)$/, "")
+    .replace(/\s+(?:etc|and more|and so on)\.?$/i, "")
+    .replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "")
+    .trim();
+  if (!t) return null;
   // A stray space inside a word ("P roducing", "m usic") is an extraction artifact, not a two-word skill. Only a single
   // leading capital joined to a lowercase word is repaired: that shape is never a real item, and it is confined to
   // skill items so prose ("I am") is untouched.
