@@ -121,6 +121,10 @@ describe("the request deadline bounds the request", () => {
     // The shape has to be the deadline answer's, or the number below is a span from some other path entirely. With
     // nothing answering at all, that answer is the empty one.
     expect(res.headers.get("x-cm-degraded")).toBe("deadline-empty");
+    // The deadline answer says who it was for as well (owner report, 21 Dec): this request carries no bearer, so it
+    // is a guest answer, and a lane reading this page can now tell that from an unscored signed-in page - the two
+    // look identical on screen and were confused for each other three times in one day.
+    expect(res.headers.get("x-cm-viewer")).toBe("guest");
     const deadlineSpan = Number(/total;dur=(\d+)/.exec(res.headers.get("Server-Timing") ?? "")?.[1] ?? NaN);
     expect(Number.isFinite(deadlineSpan)).toBe(true);
     expect(deadlineSpan).toBeLessThan(DEADLINE_MS - FLAG_MS + 150);

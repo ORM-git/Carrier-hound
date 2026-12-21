@@ -44,6 +44,7 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
+import { VIEWER_HEADER, viewerTierOf, type ViewerTier } from "@/lib/jobs/viewerHeader";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -265,6 +266,10 @@ async function getHandler(
   // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
   // past the answer the reader waits for. The margin covers formatting and assembling the response.
   const responseDeadline = Date.now() + deadlineMs - RESPONSE_ASSEMBLY_MARGIN_MS;
+  // Who this answer is for, published on the response (owner report, 21 Dec). Declared before `respond` because
+  // every answer goes through it, including the ones built before the identity is known; "unknown" until the auth
+  // block sets it, which is what a rate-limited or malformed answer honestly is.
+  let viewer: ViewerTier = "unknown";
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
@@ -272,6 +277,9 @@ async function getHandler(
     // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
     // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
     response.headers.set("Cache-Control", "private, no-store");
+    // A guest answer and an unscored signed-in answer are the same pixels; this is the only witness that says which
+    // one this was. Absent on nothing: every answer through here carries it.
+    response.headers.set(VIEWER_HEADER, viewer);
     return response;
   };
   const log = baseLog.child({ requestId: timing.requestId });
@@ -653,6 +661,10 @@ async function getHandler(
         log.warn("Signed-in block threw in /api/jobs/recommended", { stage: signedInStage, error: thrown });
       }
     }
+    // Decided here, once: a guest is a guest, a signed-in reader is free or pro when the plan read answered, and
+    // "unknown" when a bearer arrived and the plan could not be read. Every answer below - degraded, empty, healthy -
+    // is stamped from this one value.
+    viewer = isSignedIn ? viewerTierOf({ signedIn: true, isPro: resolved.isPro }) : "guest";
 
     // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES). This route
     // keeps its guest-capable preview branch, so the paid-gating matrix and the privacy identity matrix keep the
