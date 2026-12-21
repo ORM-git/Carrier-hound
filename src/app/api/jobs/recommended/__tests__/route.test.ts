@@ -2035,7 +2035,12 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(5);
         for (const job of body.jobs) {
           expect(job.comp_masked).toBe(false);
-          expect(job.applyUrl).toBe("");
+          // 21 Dec: this used to assert `applyUrl === ""` for every row, which WAS the gap - the deadline path's
+          // select had no apply_url, so the five open cards had no link to the employer. The assertion is removed
+          // rather than inverted, because whether a row here has a URL at all depends on this harness's fixture and
+          // asserting it per row would be asserting the fixture, not the behaviour. The field's coverage lives in
+          // deadlineFallbackOpenRows now: an open row carries its own apply_url and its destination, a masked row
+          // carries neither link nor destination.
           expect(job.matchScore).toBeNull();
         }
       } finally {

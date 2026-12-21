@@ -36,16 +36,24 @@ function jobRows(n = ROW_COUNT) {
     source: "direct",
     status: "active",
     is_active: true,
+    apply_url: `https://employer${i + 1}.example/jobs/${i + 1}`,
     posted_at: new Date().toISOString(),
     created_at: new Date().toISOString(),
   }));
 }
 
+const selects: string[] = [];
+
 function fakeClient(rows: any[]) {
   const builder: any = {};
   const read = () => Promise.resolve({ data: rows, count: rows.length, error: null });
   for (const method of ["select", "eq", "in", "or", "order", "range", "limit", "is", "not", "gte", "lte", "ilike", "filter", "match", "returns", "abortSignal"]) {
-    builder[method] = () => builder;
+    builder[method] = (arg?: string) => {
+      // The column list is the half a mock cannot show by returning rows: this fake hands back whole row objects
+      // whatever is selected, so a select that omits apply_url would still pass a cell that only reads the rows.
+      if (method === "select" && typeof arg === "string") selects.push(arg);
+      return builder;
+    };
   }
   builder.maybeSingle = read;
   builder.single = read;
@@ -73,6 +81,7 @@ async function fallback(req: Request, resolved: any, rows = jobRows()) {
 }
 
 beforeEach(() => {
+  selects.length = 0;
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
   process.env.LOCK_LOCATION_SALARY_ENABLED = "true";
 });
@@ -121,8 +130,33 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
     expect(open[0].company).toBe("Company 1");
     expect(open[0].location).toBe("City 1, India");
     expect(open[0].salary).toContain("1,00,000");
+    // And each open card carries its own apply destination, not just a field in a type: the five open cards are real
+    // cards, and without this their apply affordance fell through to the detail page instead of the employer's site.
+    expect(open.map((j: any) => j.applyUrl)).toEqual([
+      "https://employer1.example/jobs/1",
+      "https://employer2.example/jobs/2",
+      "https://employer3.example/jobs/3",
+      "https://employer4.example/jobs/4",
+      "https://employer5.example/jobs/5",
+    ]);
+    // And the destination is the row's own host, not just "something is there": the card draws its affordance from
+    // applyDestination, so a URL with an empty classification would still leave the card with nothing to draw.
+    for (const j of open) {
+      expect(j.applyDestination?.domain, `no destination for ${j.applyUrl}`).toBe(new URL(j.applyUrl).hostname);
+    }
+    // The select asked for it, which the row assertion above cannot prove: the fake client returns whole rows
+    // whatever the column list says, so a select without apply_url would still hand the mapping a value.
+    expect(
+      selects.some((cols) => cols.includes("apply_url")),
+      `no read selected apply_url: ${selects.join(" | ")}`,
+    ).toBe(true);
     // The masked rows carry none of it.
     expect(masked[0].company).toBe("Verified Employer");
+    // Including the apply link, and including its destination: a masked card is not a card a reader can act on, so it
+    // must carry no link AND no affordance - an affordance pointing nowhere is the same lie as a link to the detail
+    // page that pretends to be the employer's site.
+    expect(masked.every((j: any) => j.applyUrl === "")).toBe(true);
+    expect(masked.every((j: any) => j.applyDestination?.kind === "unknown" && j.applyDestination?.domain === null)).toBe(true);
     expect(masked[0].location).toBe("");
     expect(masked[0].salary).toBe("");
   });
