@@ -100,6 +100,8 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "Allows localhost origins in the Netlify functions CORS list outside development." },
   { envVar: "PUBLIC_EDGE_CACHE_DISABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Kill switch for the 120s shared edge cache of the public ticker and anonymous stats payloads. true: skip cache reads and writes (every call hits Supabase)." },
+  { envVar: "CORPUS_COUNT_CACHE_DISABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "Kill switch for the 60s shared cache of the active-jobs corpus count (/api/stats, /api/jobs/top10). true: every read is a miss and every write a no-op, so both routes count on every request exactly as before 21 Dec." },
   { envVar: "NETLIFY_TWIN_RATE_LIMIT_ENABLED", rule: "strict_true", defaultEnabled: false, scope: "server",
     description: "Route audit #1098 P3: the Next ticker/stats/account-delete rate limits on their Netlify twins. OFF: no limiter call." },
   { envVar: "AI_GLOBAL_DISABLE", rule: "truthy_words", defaultEnabled: false, scope: "server",
