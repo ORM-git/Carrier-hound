@@ -180,8 +180,8 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     const full = sharedDisplayBreakdown(row as any, a, true, now)!;
     // The four parts, then the shares the card draws its bars from (owner, 21 Dec): the parts are still whole % of their
     // own maximum, and the shares are points of the printed number that add up to it.
-    // `credited` and `floorApplied` are pulled out so they stay out of `parts`, which is compared whole below; this cell
-    // is about the parts and the shares, so the other two are held out rather than asserted here.
+    // `credited` and `floorApplied` are pulled out so they stay out of `parts`, which is compared whole below. Neither is
+    // left unasserted: the floor flag is covered by the two cells above, and the credited record by the cell that follows.
     const { shares, credited: _credited, floorApplied: _floorApplied, ...parts } = full;
     expect(parts).toEqual({
       skills: b.stated.skills ? pct(b.skillsScore, 35) : null,
@@ -194,6 +194,32 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     expect(shares).toBeTruthy();
     const sum = Object.values(shares!).reduce((n, v) => n + v, 0);
     expect(sum, "the bars must add up to the number the card prints").toBe(sharedDisplayScore(row as any, a, true, now));
+  });
+
+  it("credits exactly the parts the posting did not state (owner, 21 Dec)", async () => {
+    const a = await loadDisplayScoreAnswers(db(prefs), "user");
+    const now = Date.now();
+    // The card draws a credited share in a lighter fill and the detail marks it as credit rather than as a measurement,
+    // so WHICH parts are credited is a visible claim and not a detail of the shape. It is driven off the scorer's own
+    // `stated` record rather than a hand-written list, so the cell holds for any fixture instead of one row's data.
+    const shapes = [
+      row,
+      { ...row, skills: [], description: "" },
+      { ...row, experience: "6+ yrs", seniority: "senior", skills: ["React", "TypeScript"], description: "React TypeScript senior frontend" },
+      { ...row, description: "senior graphql kubernetes dashboards", skills: ["GraphQL", "Kubernetes"] },
+    ];
+    const four = ["skills", "experience", "seniority", "industry"] as const;
+    for (const shape of shapes) {
+      const b = scoreJobRecommendation(shape as any, a!, now).breakdown;
+      const full = sharedDisplayBreakdown(shape as any, a, true, now)!;
+      for (const part of four) {
+        expect(Boolean(full.credited?.[part]), `${part} credited for ${JSON.stringify(shape.skills)}`).toBe(!b.stated[part]);
+      }
+      // A breakdown with nothing credited carries no key at all, so a consumer reading the record cannot mistake an
+      // empty object for "every part is a credit".
+      const everyPartStated = four.every((part) => b.stated[part]);
+      expect("credited" in full, `credited key for ${JSON.stringify(shape.skills)}`).toBe(!everyPartStated);
+    }
   });
 
   it("gives a Free reader the same number as a Pro reader (owner, 15 Dec: the paywall is the skills list, not the arithmetic)", async () => {
