@@ -36,6 +36,12 @@ function valueOf(flag: string): string | undefined {
 
 const isDryRun = process.argv.includes('--dry');
 const ONLY = valueOf('only') || '';
+/**
+ * Which source to walk. Oracle by default because that is the board this pass was measured on and the only one it
+ * has ever run against; another source is allowed so the same exact-match counting can be pointed at a board whose
+ * earlier sample is in doubt, which is the only way to tell "the source has nothing" from "the sample was wrong".
+ */
+const SOURCE = (valueOf('source') || 'oracle').toLowerCase();
 const LIMIT = Number(valueOf('limit') || 0);
 const MINUTES = Number(valueOf('minutes') || 45);
 const BOARD_CAP = Number(valueOf('boards') || 0);
@@ -67,7 +73,7 @@ const sha = (t: string) => createHash('sha256').update(t).digest('hex').slice(0,
 function boards(): SourceConfig[] {
   const file = path.resolve(__dirname, 'config/companies-scheduled.json');
   const all = JSON.parse(fs.readFileSync(file, 'utf-8')) as SourceConfig[];
-  return all.filter((s) => (s.type as string) === 'oracle' && s.enabled !== false);
+  return all.filter((s) => (s.type as string).toLowerCase() === SOURCE && s.enabled !== false);
 }
 
 function boardPrefix(source: SourceConfig): string {
@@ -100,9 +106,9 @@ async function main() {
   process.once('SIGTERM', () => onSignal('SIGTERM'));
   console.error('HANDLERS_READY');
 
-  const adapter: any = getAdapter('oracle' as any);
+  const adapter: any = getAdapter(SOURCE as any);
   if (!adapter) {
-    console.error('no oracle adapter');
+    console.error(`no ${SOURCE} adapter`);
     process.exit(1);
   }
   adapter.maxDetailFetchesPerBoard = Number(valueOf('per-board') || 400);
@@ -121,7 +127,7 @@ async function main() {
       .from('jobs')
       .select('id, source_job_id, description')
       .eq('is_active', true)
-      .eq('source', 'oracle')
+      .eq('source', SOURCE)
       .like('source_job_id', `${boardPrefix(source)}%`)
       .limit(20000);
     if (error) throw new Error(`jobs read failed: ${error.message}`);

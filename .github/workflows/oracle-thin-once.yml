@@ -16,8 +16,13 @@ name: Oracle thin-description pass (dry run only)
 on:
   workflow_dispatch:
     inputs:
+      source:
+        description: 'Source to walk (oracle by default; another source only to count it)'
+        required: false
+        type: string
+        default: 'oracle'
       board:
-        description: 'Board prefix to walk, e.g. ecwr-cx_1. Empty = every oracle board.'
+        description: 'Board prefix to walk, e.g. ecwr-cx_1. Empty = every board of that source.'
         required: false
         type: string
         default: 'ecwr-cx_1'
@@ -57,11 +62,11 @@ jobs:
         run: |
           set -euo pipefail
           # --dry is not an input and not a default: it is the only thing this workflow can pass.
-          ARGS="--dry --minutes=${{ github.event.inputs.minutes }} --per-board=${{ github.event.inputs.per_board }}"
+          ARGS="--dry --source=${{ github.event.inputs.source }} --minutes=${{ github.event.inputs.minutes }} --per-board=${{ github.event.inputs.per_board }}"
           if [ -n "${{ github.event.inputs.board }}" ]; then
             ARGS="$ARGS --only=${{ github.event.inputs.board }}"
           fi
-          echo "dry run, board=${{ github.event.inputs.board }}, args=${ARGS}"
+          echo "dry run, source=${{ github.event.inputs.source }} board=${{ github.event.inputs.board }}, args=${ARGS}"
           # The summary line is the last stdout line and must reach the job summary even when the pass stops itself
           # (exit 6 on a signal, 7 on a collapsed fill rate). Same shape as the description backfill: capture the
           # code, copy the line, then leave with the code.
