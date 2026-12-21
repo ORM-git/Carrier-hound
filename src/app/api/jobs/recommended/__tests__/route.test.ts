@@ -1920,51 +1920,46 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
-    it("a category with no rows answers the empty state, never another category's jobs under that heading", async () => {
+    it("a category with no cheap rows answers 503, never another category's jobs under that heading", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(3);
       try {
-        // Owner, 11 Dec: showing engineering jobs under a logistics heading is a silent lie about what was asked for -
-        // only the header carries the flag and the page renders no banner from it. Owner, 21 Dec: the answer to that is
-        // an empty page, not an error page - the last resort keeps the category, so it cannot fill this heading with
-        // another category's rows, and a category with nothing in it answers the empty state.
+        // Owner, 11 Dec: showing engineering jobs under a logistics heading is a silent lie about what was asked
+        // for - only the header carries the flag and the page renders no banner from it. Retry instead.
         // A real category with no rows in this corpus, not a made-up slug: an unrecognised slug is now a 400
         // (UNKNOWN_CATEGORY) before any query runs, so it would never reach the cheap-read path this test is about.
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5&category=legal", "tok-user-no-answers")
         );
-        expect(res.status).toBe(200);
-        // No retry prompt: the same read costs the same budget next time, so telling the reader to retry would be false.
-        expect(res.headers.get("Retry-After")).toBeNull();
-        expect(res.headers.get("x-cm-degraded")).toBeTruthy();
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
         const body = await res.json();
         expect(body.jobs).toEqual([]);
-        expect(body.hasNextPage).toBe(false);
-        // The rule this cell exists for: nothing from another category, ever.
-        for (const job of body.jobs) expect(job.category).toBe("legal");
+        expect(body.degraded).toBe("pool-timeout-empty");
+        // The read ran, and kept the category. Without this the cell passes whether or not the last resort was reached,
+        // and a cell that passes either way is not evidence: the mark is the proof it ran, the empty page is the proof
+        // it kept the heading rather than filling it from another category.
+        expect(res.headers.get("Server-Timing") || "").toMatch(/lastresort;dur=\d+/);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
       }
     }, 25000);
 
-    it("when every filtered read fails, the country-bounded last resort answers instead of an error page", async () => {
+    it("when the cheap read finds nothing either, the answer is a real 503 so the page offers a retry", async () => {
       process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
       const restore = await hangFirstJobsQueries(4);
       try {
         const res = await recommendedRoute(
           req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers")
         );
-        // The bar changed on purpose (owner, 21 Dec 2026): a reader never gets an error page on the feed while there
-        // are rows that can honestly be served. This reader has no filters to give way, so the last resort's newest
-        // rows are served, marked, and there is no retry prompt.
-        expect(res.status).toBe(200);
-        expect(res.headers.get("Retry-After")).toBeNull();
-        expect(res.headers.get("x-cm-degraded")).toBeTruthy();
-        expect(res.headers.get("Server-Timing") || "").toMatch(/lastresort;dur=\d+/);
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
         const body = await res.json();
-        expect(body.jobs.length).toBeGreaterThan(0);
-        expect(body.error).toBeUndefined();
+        expect(body.jobs).toEqual([]);
+        expect(body.error).toBeTruthy();
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
@@ -2008,11 +2003,9 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       let restore = await hangFirstJobsQueries(4);
       try {
         const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-user-no-answers"));
-        // Owner, 21 Dec 2026: the bar is 200 with the last resort's rows, marked, and never a retry prompt - for the
-        // first page and for a cursor page alike. What this cell still pins is that neither of them 503s.
-        expect(res.status).toBe(200);
-        expect(res.headers.get("Retry-After")).toBeNull();
-        expect(res.headers.get("x-cm-degraded")).toBeTruthy();
+        expect(res.status).toBe(503);
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-empty");
+        expect(res.headers.get("Retry-After")).toBe("2");
       } finally {
         restore();
       }

@@ -2363,10 +2363,10 @@ async function getHandler(
             }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
           }
           log.error("Recommended pool, windowed pool and cheap recent read all failed; continuing with no rows in hand", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
-          // Not a 503 (owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed"). The pipeline
-          // below gets the same chance it gets on any degraded answer: the eligibility top-up first, which is targeted
-          // and cheap, and then the country-and-category last resort at the composition. If both come back empty the
-          // answer is the empty state, which is honest, rather than a retry prompt the caller cannot satisfy.
+          // Not a 503 here: the pipeline below gets the same chance it gets on any degraded answer - the eligibility
+          // top-up first, which is targeted and cheap, then the country-and-category last resort at the composition.
+          // If both come back empty the composition answers 503 with a retry prompt: rows or a retry, never a blank
+          // page (owner, 21 Dec 2026, via main).
           poolDegraded = true;
           poolWindowServed = true;
           degradedReason = "pool-timeout-fallback";
@@ -2465,7 +2465,10 @@ async function getHandler(
     // Nothing in hand survived, so widen to the country and nothing else. This is the case that reached the reader as a
     // 503 in New York: the pool timed out with no rows, the cheap read answered corpus-wide, and the eligibility bound
     // removed every one of its rows - so there was nothing for the widening above to widen.
-    if (rawJobs.length === 0 && degradedReason) {
+    // Only when the reader has a bound to keep. With no country and no category there is nothing to narrow to, so the
+    // read would be the newest rows corpus-wide - the same set the cheap read already failed to serve - and answering
+    // 200 with it would be a page the reader cannot trust. That reader gets the 503 and its retry prompt instead.
+    if (rawJobs.length === 0 && degradedReason && (eligibilityCodes.length > 0 || cheapCategoryValues.length > 0)) {
       const lastResortStart = Date.now();
       const lastResortOutcome = await readCountryBoundedNewest();
       serverTiming.push(`lastresort;dur=${Date.now() - lastResortStart};desc="country"`);
@@ -3756,22 +3759,18 @@ async function getHandler(
       }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
     }
     if (formattedJobs.length === 0 && degradedReason) {
-      // The bar changed on purpose (owner, 21 Dec 2026, via main): a degraded answer that composed to zero rows used to
-      // answer 503 so the client retried. It answers the empty state instead - the last resort above has already run,
-      // so a retry would pay the same budget for the same nothing. `x-cm-degraded` still says why the page is empty.
-      log.warn("Degraded answer composed to zero rows; answering the empty state", { reason: degradedReason });
+      // The rule (owner, 21 Dec 2026, via main): rows or a retry, never a blank page. A degraded answer that composed to
+      // zero rows means every read failed or everything that came back was rejected - either way there is nothing to
+      // serve, and a 200 with no jobs would tell the reader there is nothing for them when the truth is we could not
+      // read it. That is the false "no jobs found" again, so this stays a 503 with a retry prompt. Do not turn this into
+      // an empty state: the last-resort read above is the only thing allowed to rescue this page, and only when it
+      // actually brings rows back.
+      log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
-      return respond({
-        jobs: [],
-        totalCount: null,
-        nextCursor: null,
-        hasNextPage: false,
-        personalized: isPersonalized || hasResume,
-        isPro,
-        page,
-        pageSize,
-        referenceInstant: new Date(scoredAt).toISOString(),
-      }, { headers: { "x-cm-degraded": degradedReason, "x-cm-relaxed": lastResortWidened ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none") : "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
+      return respond(
+        { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
+        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
+      );
     }
     return respond({
       jobs: formattedJobs,
