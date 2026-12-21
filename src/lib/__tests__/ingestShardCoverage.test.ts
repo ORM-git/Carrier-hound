@@ -213,7 +213,11 @@ describe("orderSliceByVisitAge", () => {
   });
 
   it("reads the window as three visits per shard", () => {
-    expect(VISIT_HISTORY_RUNS).toBe(36);
+    // Raised from 36 on 22 Dec: three visits per shard covered ~72 h against a ~24 h cycle and a queue that needs
+    // several cycles, so 71% of shard 11's "never-visited" sources had been visited before the window. The number is
+    // pinned deliberately - a shorter window here would quietly turn served sources back into backlog.
+    expect(VISIT_HISTORY_RUNS).toBe(120);
+    expect(VISIT_HISTORY_RUNS).toBeGreaterThanOrEqual(12 * 4);
   });
 });
 

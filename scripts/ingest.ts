@@ -278,11 +278,20 @@ export function visitOrderEnabled(value: string | undefined | null): boolean {
 }
 
 /**
- * How many recent runs the visit-order pass reads. A fire visits one shard, so 36 runs is three visits per shard: enough
- * to date every source that has been visited in this cycle, at 655 KB for the whole read (measured 13 Dec 2026) - one
- * query per shard, not one per source.
+ * How many recent runs the visit-order pass reads (120, 22 Dec; was 36).
+ *
+ * The old window was three visits per shard, which is enough only if every source is served inside one cycle. It is not:
+ * a fire visits one shard of twelve, so a full cycle is about twelve fires (~24 h) and the never-visited queue takes
+ * several cycles to serve. At 36 runs the window covered about 72 hours, so a source visited three days ago read as
+ * never-visited again. Measured on shard 11 on 21 Dec: of 561 never-visited sources, 401 (71%) had been visited before
+ * the window and fallen out of it, and only 160 had never appeared in any run - so most of the "backlog" was the window
+ * manufacturing it. At 120 runs the window is about ten days, longer than any source's realistic service time, and the
+ * read grows from a measured 655 KB to roughly 2 MB per visit - one query per shard either way, not one per source.
+ *
+ * The durable fix is to record last-visited per shard instead of reconstructing it from run history; that is a schema
+ * change and a decision for the owner, not something this constant can settle.
  */
-export const VISIT_HISTORY_RUNS = 36;
+export const VISIT_HISTORY_RUNS = 120;
 
 /**
  * The most recent attempt time per source id, read from the runs' own per_source_counts.
