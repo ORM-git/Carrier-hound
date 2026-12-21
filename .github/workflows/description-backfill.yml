@@ -89,23 +89,34 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       # A backfill and an ingest fetching the same board at the same time is a 429 waiting to happen, and the
-      # matrix multiplies the chance of it. This skips the fire instead of racing; the next scheduled run picks
-      # the backlog up unchanged, because every write is conditional on the row having no body.
-      - name: Skip while an ingest is running
+      # matrix multiplies the chance of it. This WAITS for a running ingest instead of skipping the day: on
+      # 21 Dec the first matrix fire skipped five of nine sources because an ingest was running, and a skip
+      # costs the whole day's drain for that source. After 20 minutes it still gives up rather than racing.
+      - name: Wait for a running ingest, then continue
         id: ingest_guard
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for wf in ingest.yml python-ingest.yml board-ingest.yml; do
-            running=$(gh run list --workflow "$wf" --status in_progress --limit 1 --json databaseId --jq 'length' 2>/dev/null || echo 0)
-            if [ "${running:-0}" != "0" ]; then
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Skipping this fire: $wf is in progress. A backfill racing an ingest on the same boards is how 429s start."
+          deadline=$(( $(date +%s) + 20*60 ))
+          while :; do
+            busy=""
+            for wf in ingest.yml python-ingest.yml board-ingest.yml; do
+              running=$(gh run list --workflow "$wf" --status in_progress --limit 1 --json databaseId --jq 'length' 2>/dev/null || echo 0)
+              if [ "${running:-0}" != "0" ]; then busy="$wf"; fi
+            done
+            if [ -z "$busy" ]; then
+              echo "skip=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "Skipping after 20 minutes: $busy is still running. A backfill racing an ingest on the same boards is how 429s start."
+              exit 0
+            fi
+            echo "Waiting: $busy is running; retrying in 2 minutes."
+            sleep 120
           done
-          echo "skip=false" >> "$GITHUB_OUTPUT"
 
       - name: Backfill descriptions (${{ matrix.source }})
         if: steps.ingest_guard.outputs.skip != 'true'

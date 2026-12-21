@@ -33,6 +33,7 @@ import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
 import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
+import { isRobotsRequest } from './utils/robotsRequest';
 
 dotenv.config();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,9 +95,19 @@ function client(): SupabaseClient {
  */
 let blocked: string | null = null;
 const realFetch = globalThis.fetch;
+/**
+ * A robots.txt answer is not a refusal of the content.
+ *
+ * This wrapper stops the whole run on the first 429/403/503 so a block is loud instead of being retried through.
+ * But the polite layer fetches robots.txt itself, and it already decides what a non-OK robots answer means: a 4xx
+ * (403 included) is "unavailable", which under RFC 9309 section 2.3.1 means no restriction, so the fetch goes
+ * ahead. Counting that same 403 as a block made the two disagree, and on 20 Dec the oracle job - the largest
+ * description backlog in the corpus, 35,874 active rows - exited 3 having fetched nothing, because
+ * oraclecloud.com answers 403 to robots.txt behind its WAF while serving its job API normally.
+ */
 globalThis.fetch = async (input: any, init?: any) => {
   const res = await realFetch(input, init);
-  if (res.status === 429 || res.status === 403 || res.status === 503) {
+  if ((res.status === 429 || res.status === 403 || res.status === 503) && !isRobotsRequest(input)) {
     blocked = `HTTP ${res.status} from ${String(typeof input === 'string' ? input : input?.url).slice(0, 120)}`;
   }
   return res;
