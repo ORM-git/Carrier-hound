@@ -148,8 +148,11 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
     ).toBe(true);
     // The masked rows carry none of it.
     expect(masked[0].company).toBe("Verified Employer");
-    // Including the apply link: a masked card is not a card a reader can act on.
-    expect(masked[0].applyUrl).toBe("");
+    // Including the apply link, and including its destination: a masked card is not a card a reader can act on, so it
+    // must carry no link AND no affordance - an affordance pointing nowhere is the same lie as a link to the detail
+    // page that pretends to be the employer's site.
+    expect(masked.every((j: any) => j.applyUrl === "")).toBe(true);
+    expect(masked.every((j: any) => j.applyDestination?.kind === "unknown" && j.applyDestination?.domain === null)).toBe(true);
     expect(masked[0].location).toBe("");
     expect(masked[0].salary).toBe("");
   });
