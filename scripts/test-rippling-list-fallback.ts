@@ -14,6 +14,20 @@
  */
 import assert from "assert";
 import { RipplingAdapter, ripplingItemsFromV1, resetRipplingListState } from "./adapters/rippling";
+import { DESCRIPTION_STUB_FLOOR, isStubDescription } from "./adapters/descriptionFetch";
+import { setPoliteTiming } from "./utils/polite-fetch";
+
+// Every wait in this file is zeroed through the polite layer's own setter. A challenged v2 board costs a real 4s +
+// 11s retry pair and each request to a challenged host waits 8s more, so five boards here ran past the suite's
+// per-file timeout (CI killed the head at 120.02s with exit code null). Stubbing setTimeout does not work:
+// throttleDomain re-reads the real clock in a loop, so instant timers spin until the real second passes and the file
+// gets slower. The clock the code reads is the thing that has to change - that is what this setter is for.
+const previousTiming = setPoliteTiming({
+  minDomainIntervalMs: 0,
+  retryBackoffMs: 0,
+  challengeBackoffMs: 0,
+  challengedHostIntervalMs: 0,
+});
 
 // --- the v1 list shape -------------------------------------------------------------------------------------------
 const mapped = ripplingItemsFromV1([
@@ -36,8 +50,20 @@ assert.deepStrictEqual(ripplingItemsFromV1(null), [], "nothing readable means no
 const V1_LIST = JSON.stringify([
   { uuid: "j1", name: "Director of Infrastructure", url: "https://ats.rippling.com/acme/jobs/j1", department: { label: "Engineering" }, workLocation: { label: "Remote (United States)" } },
 ]);
-const DETAIL = (uuid: string) =>
-  JSON.stringify({ uuid, name: uuid, description: { role: "<p>" + "Body for " + uuid + ". ".repeat(40) + "</p>" }, employmentType: { label: "SALARIED_FT" }, createdOn: "2026-12-01T10:00:00.000Z" });
+// A body of an exact length, so a cell can sit one character either side of DESCRIPTION_STUB_FLOOR. The first
+// version of this fixture wrote `"Body for " + uuid + ". ".repeat(40)`, where `.repeat` bound to `". "` alone: the
+// body came out about 96 characters, under the 400 floor, and once the adapter started dropping stubs the board
+// threw as a challenge. That failure read like an adapter regression and was a fixture that had quietly been under
+// the floor all along.
+const bodyOfLength = (n: number) => "x".repeat(n);
+const DETAIL = (uuid: string, bodyLength = 600) =>
+  JSON.stringify({
+    uuid,
+    name: uuid,
+    description: { role: "<p>" + bodyOfLength(Math.max(0, bodyLength - 7)) + "</p>" },
+    employmentType: { label: "SALARIED_FT" },
+    createdOn: "2026-12-01T10:00:00.000Z",
+  });
 
 const calls: string[] = [];
 const realFetch = globalThis.fetch;
@@ -98,10 +124,111 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     "no later board pays a refused request on the challenged host"
   );
 
+  // --- a fallback that carries no body must not write rows ---------------------------------------------------------
+  // 21 Dec, expo: the v2 list was challenged, the v1 list answered, and the per-posting detail pass produced no body
+  // for any of the 15 postings. The adapter returned all 15 and the run wrote 15 rows that can only ever add to the
+  // description hole. A board the fallback cannot give a body for is not readable this run: record it as challenged
+  // and skip it, so the next fire tries v2 again.
+  const BODYLESS_V1 = JSON.stringify([
+    { uuid: "b1", name: "Warehouse Associate", workLocation: { label: "Columbus, OH" } },
+    { uuid: "b2", name: "Shift Lead", workLocation: { label: "Columbus, OH" } },
+  ]);
+  const stubFetch = (bodyFor: (uuid: string) => string) =>
+    (async (input: any) => {
+      const url = String(input);
+      if (url.endsWith("/robots.txt")) {
+        if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+        return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+      }
+      if (url.includes("ats.rippling.com/api/v2/board/")) {
+        return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+      }
+      if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+        const uuid = url.split("/").pop() as string;
+        return new Response(JSON.stringify({ uuid, description: { role: bodyFor(uuid) }, createdOn: "2026-12-01T10:00:00.000Z" }), { status: 200 });
+      }
+      if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(BODYLESS_V1, { status: 200 });
+      return new Response("not mocked", { status: 404 });
+    }) as any;
+
+  // Every detail answers 200 and carries no body: the board is not readable this run. No reset: the first board
+  // already paid the challenge and the v1 fallback is sticky for the rest of the process, so this cell reaches the
+  // guard without a 14-second 403 retry pair.
+  globalThis.fetch = stubFetch(() => "");
+  let threw: any = null;
+  let rows: any[] = [];
+  try {
+    rows = await new RipplingAdapter().fetchJobs({ ...src, id: "z", name: "Bodyless (Rippling)", target: "bodyless" });
+  } catch (err) {
+    threw = err;
+  }
+  assert.ok(threw, "a v1 board with no body for any posting is not returned as rows");
+  assert.strictEqual(threw?.challenge, true, "it is recorded as a challenge, so the board stays in rotation and retries v2");
+  assert.strictEqual(rows.length, 0, "and nothing was written from it");
+
+  // --- the floor's two sides -------------------------------------------------------------------------------------
+  // A description under DESCRIPTION_STUB_FLOOR counts as no body, so the posting is not written. That trade is right
+  // against writing bodyless rows, but it has a cost the other direction never tested: a genuine short description
+  // is silently discarded. Both sides are pinned, one character apart, so the floor cannot move without a cell
+  // saying so.
+  assert.strictEqual(DESCRIPTION_STUB_FLOOR, 400, "the floor this file pins");
+  assert.strictEqual(isStubDescription(bodyOfLength(399)), true, "399 characters is treated as no body");
+  assert.strictEqual(isStubDescription(bodyOfLength(400)), false, "400 characters is a body");
+  assert.strictEqual(isStubDescription(""), true, "empty is no body");
+  assert.strictEqual(isStubDescription("   "), true, "whitespace is no body");
+
+  const BOUNDARY_V1 = JSON.stringify([
+    { uuid: "k1", name: "Kept: long body" },
+    { uuid: "k2", name: "Kept: exactly at the floor" },
+    { uuid: "k3", name: "Dropped: one under the floor" },
+    { uuid: "k4", name: "Dropped: no body" },
+  ]);
+  // The adapter strips the tags before storing, so a body of exactly 400 stored characters is
+  // `<p>` + 400 + `</p>`: measuring the HTML instead of the text would put the cell seven characters over the
+  // floor and test nothing.
+  const askedBoundary: string[] = [];
+  const boundaryBodies: Record<string, string> = {
+    k1: "<p>" + bodyOfLength(600) + "</p>",
+    k2: "<p>" + bodyOfLength(400) + "</p>",
+    k3: "<p>" + bodyOfLength(399) + "</p>",
+    k4: "",
+  };
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+      return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    }
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+      const uuid = url.split("/").pop() as string;
+      askedBoundary.push(uuid);
+      return new Response(JSON.stringify({ uuid, description: { role: boundaryBodies[uuid] ?? "" }, createdOn: "2026-12-01T10:00:00.000Z" }), { status: 200 });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(BOUNDARY_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+
+  const bounded = await new RipplingAdapter().fetchJobs({ ...src, id: "k", name: "Boundary (Rippling)", target: "boundary" });
+  assert.deepStrictEqual(
+    bounded.map((j) => j.source_job_id).sort(),
+    ["boundary-k1", "boundary-k2"],
+    "the posting at the floor is kept and the one a character under it is dropped"
+  );
+  assert.deepStrictEqual(
+    askedBoundary.sort(),
+    ["k1", "k2", "k3", "k4"],
+    "all four postings were asked for a body - the drop happens after the detail pass, not instead of it"
+  );
+
   globalThis.fetch = realFetch;
-  console.log("rippling list fallback test: 13 passed");
+  setPoliteTiming(previousTiming);
+  console.log("rippling list fallback test: 13 + 5 + 6 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
+  setPoliteTiming(previousTiming);
   console.error(err);
   process.exit(1);
 });
