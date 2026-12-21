@@ -1691,6 +1691,9 @@ async function getHandler(
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // The last resort runs after three reads have already failed, so its slice is deliberately smaller: a last resort
+    // that misses the response deadline is the 503 it was meant to prevent.
+    const LAST_RESORT_BUDGET_MS = Math.min(CHEAP_FALLBACK_BUDGET_MS, 900);
     // Owner, 18 Dec (via main): the indexed probe gets a budget of its own, and it is only started when the request can
     // pay for it. It used to be CHEAP_FALLBACK_BUDGET_MS through cappedBy, and cappedBy refuses to shorten a stage when
     // less than CONTINUATION_QUERY_FLOOR_MS of room is left - so on a loaded machine the probe kept a 2,000ms budget the
@@ -1839,6 +1842,31 @@ async function getHandler(
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+    };
+
+    /**
+     * The last read this route has: the newest rows in the reader's own country, with every other filter dropped.
+     *
+     * Owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed." It keeps the two things that
+     * cannot give way - the visibility rule and the reader's country - and gives up category, level, work model,
+     * salary, posted date and the eligibility predicate, which is the widening the ladder already performs. It exists
+     * because the cheap read is corpus-wide: for a reader whose newest rows are all outside their own country, the
+     * cheap read answers, the JS filters remove every row, and the page composes to zero - measured live in New York,
+     * build ff4de768, `cheap;dur=1550` with `poolshape;desc="rows=0,bytes=0,kind=timeout"`.
+     */
+    const readCountryBoundedNewest = async () => {
+      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      if (hasServiceKey) q = q.eq("is_active", true);
+      if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
+      // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
+      // lie as US rows for an India reader, and worse, because the category is a heading the page asserts (main,
+      // 21 Dec, on cell 2). Everything else the reader set gives way; the country and the category do not.
+      if (cheapCategoryValues.length > 0) q = q.in("category", cheapCategoryValues);
+      return withQueryBudget(
+        q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(0, pageSize),
+        LAST_RESORT_BUDGET_MS,
+        cappedBy(Date.now() + LAST_RESORT_BUDGET_MS),
+      );
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
@@ -2334,13 +2362,17 @@ async function getHandler(
               referenceInstant: new Date().toISOString(),
             }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
           }
-          log.error("Recommended pool, windowed pool and cheap recent read all failed; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
-          degradedReason = "pool-timeout-empty";
-
-          return respond(
-            { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: degradedReason },
-            { status: 503, headers: { "x-cm-degraded": degradedReason, "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
-          );
+          log.error("Recommended pool, windowed pool and cheap recent read all failed; continuing with no rows in hand", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
+          // Not a 503 (owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed"). The pipeline
+          // below gets the same chance it gets on any degraded answer: the eligibility top-up first, which is targeted
+          // and cheap, and then the country-and-category last resort at the composition. If both come back empty the
+          // answer is the empty state, which is honest, rather than a retry prompt the caller cannot satisfy.
+          poolDegraded = true;
+          poolWindowServed = true;
+          degradedReason = "pool-timeout-fallback";
+          // No `as any`: casting here un-narrows poolOutcome for every later read of poolOutcome.result, which is
+          // three TS2339s (the pool payload log and the db-paged count). The literal is already assignable.
+          poolOutcome = { kind: "ok", result: { data: [], error: null } };
         }
       }
     }
@@ -2428,6 +2460,28 @@ async function getHandler(
           rawJobs = admitRows(topUpRows);
           log.info("Cheap fallback topped up from the eligibility-narrowed read", { rows: rawJobs.length, candidates: topUpRows.length });
         }
+      }
+    }
+    // Nothing in hand survived, so widen to the country and nothing else. This is the case that reached the reader as a
+    // 503 in New York: the pool timed out with no rows, the cheap read answered corpus-wide, and the eligibility bound
+    // removed every one of its rows - so there was nothing for the widening above to widen.
+    if (rawJobs.length === 0 && degradedReason) {
+      const lastResortStart = Date.now();
+      const lastResortOutcome = await readCountryBoundedNewest();
+      serverTiming.push(`lastresort;dur=${Date.now() - lastResortStart};desc="country"`);
+      const countryRows = lastResortOutcome.kind === "ok" && !lastResortOutcome.result?.error && Array.isArray(lastResortOutcome.result?.data)
+        ? lastResortOutcome.result.data
+        : [];
+      // Inlined rather than admitRows(): that helper is declared below this point, and this block runs before it.
+      const admitted = applyEligibilityFilter(applySkillExclusion(countryRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      if (admitted.length > 0) {
+        rawJobs = admitted;
+        lastResortWidened = true;
+        log.warn("Degraded answer had nothing in hand; serving the newest rows in the reader's own country", {
+          rows: admitted.length,
+          read: countryRows.length,
+          countries: eligibilityCodes.length,
+        });
       }
     }
     timing.rows("candidateRows", rawJobs?.length ?? 0);
@@ -3702,12 +3756,22 @@ async function getHandler(
       }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
     }
     if (formattedJobs.length === 0 && degradedReason) {
-      log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
+      // The bar changed on purpose (owner, 21 Dec 2026, via main): a degraded answer that composed to zero rows used to
+      // answer 503 so the client retried. It answers the empty state instead - the last resort above has already run,
+      // so a retry would pay the same budget for the same nothing. `x-cm-degraded` still says why the page is empty.
+      log.warn("Degraded answer composed to zero rows; answering the empty state", { reason: degradedReason });
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
-      return respond(
-        { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
-        { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
-      );
+      return respond({
+        jobs: [],
+        totalCount: null,
+        nextCursor: null,
+        hasNextPage: false,
+        personalized: isPersonalized || hasResume,
+        isPro,
+        page,
+        pageSize,
+        referenceInstant: new Date(scoredAt).toISOString(),
+      }, { headers: { "x-cm-degraded": degradedReason, "x-cm-relaxed": lastResortWidened ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none") : "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
     }
     return respond({
       jobs: formattedJobs,
