@@ -962,8 +962,22 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
     ? `Professional with background in ${confirmedSkills.slice(0, 5).join(", ")}. Focused on delivering measurable results and collaborating across teams.`
     : "";
 
-  const factualHeadline = headline && !SECTION_HEADING_ONLY.test(headline.trim())
-    ? headline
+  // Row 184, 20 Dec 2026: the profile showed one sentence in both "Target Headline / Title" and "Professional
+  // Summary" - on the review panel and again on /profile - so the page looked like two people had filled it in. The
+  // cause is the header-block rule above: the old loop skipped a section heading and took the line under it, so a
+  // resume whose summary sits under "PROFESSIONAL SUMMARY" had that sentence read as the headline as well. This guard
+  // holds the same line out of the headline wherever else the two could meet.
+  const headlineIsSummary = Boolean(
+    headline &&
+      extractedSummary &&
+      (extractedSummary === headline ||
+        extractedSummary.startsWith(headline) ||
+        headline.startsWith(extractedSummary))
+  );
+  const usableHeadline = headlineIsSummary ? "" : headline;
+
+  const factualHeadline = usableHeadline && !SECTION_HEADING_ONLY.test(usableHeadline.trim())
+    ? usableHeadline
     : experience.length > 0
     ? experience[0].role
     : confirmedSkills.length > 0
