@@ -525,6 +525,27 @@ const PHONE_PATTERNS: RegExp[] = [
   /(?<!\d)\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}(?!\d)/,
 ];
 
+/**
+ * A line from the contact block, never a role.
+ *
+ * Row 213, 20 Dec 2026: the review panel's Headline came back as "+91 98765 43210" - the phone number, read as a job
+ * title - on the same fixture whose skills line was read as a location (row 212). The name loop already refused a line
+ * with a five-digit run, but the headline loop refused only an email, a URL and a section heading, so the phone line
+ * under the email was taken as the role. The onboarding parser has refused contact lines since 11 Dec
+ * (`isHeadlineCandidate` in resumeProfile.ts); this is that rule on the Resume page's parser.
+ */
+const CONTACT_LABEL = /^\s*(?:contact|phone|mobile|tel|telephone|email|e-mail|address|whatsapp|linkedin)\b/i;
+
+function looksLikeContactLine(line: string): boolean {
+  if (CONTACT_LABEL.test(line)) return true;
+  // A phone in any of the shapes extractPhone reads, or any other long digit run: no role carries one.
+  if (/\d{6,}/.test(line)) return true;
+  // A line that is mostly a number, with the digits in short groups: "+91 98765 43210", "(555) 123-4567".
+  const digits = (line.match(/\d/g) || []).length;
+  const letters = (line.match(/[A-Za-z]/g) || []).length;
+  return digits >= 6 && digits > letters;
+}
+
 export function extractPhone(text: string): string {
   for (const pattern of PHONE_PATTERNS) {
     const match = text.match(pattern);
@@ -639,11 +660,14 @@ export function parseResumeText(inputRawText: string): ParsedResumeResult {
   let headline = "";
   for (let i = 0; i < Math.min(5, lines.length); i++) {
     const line = lines[i];
+    // A section heading ends the header block: below it are body lines, and the first of them is not a role. Without
+    // this, refusing the phone line above only promoted the skills line to the headline on the same fixture.
+    if (name && (SECTION_HEADING_ONLY.test(line.trim()) || headingSection(line))) break;
     if (!line.includes("@") && !line.match(/\d{5,}/) && line.length < 50 && !name) {
       name = line.replace(/^(name\s*:\s*|resume\s*of\s*)/i, "").trim();
       continue;
     }
-    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line)) {
+    if (name && !headline && line.length < 80 && !line.includes("@") && !line.includes("http") && !SECTION_HEADING_ONLY.test(line.trim()) && !headingSection(line) && !looksLikeContactLine(line)) {
       headline = line.trim();
       break;
     }
