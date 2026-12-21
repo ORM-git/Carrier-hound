@@ -1336,9 +1336,35 @@ export default function JobDetailView({
               <div className="text-[15px] leading-[24px] text-[#0F172A] max-w-[720px] whitespace-pre-wrap break-words">
                 {jobDescriptionText(job.description)}
               </div>
+            ) : isUnlocked ? (
+              // Row 256. A Pro row with no stored body used to print "Open the linked posting ...", which reads as a
+              // route rather than as a fact: the reader is told to go somewhere instead of being told there is nothing
+              // here. Say the posting has no description, and give the outbound link as the route, which is what the
+              // sentence was promising without a link.
+              <div data-testid="detail-description-absent" className="text-[#475569] text-[15px] leading-[24px] space-y-1">
+                <p>This posting didn&apos;t include a description.</p>
+                {job.applyUrl ? (
+                  <p>
+                    The complete details and application instructions are on{" "}
+                    <a
+                      href={job.applyUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={applyLinkTitle(job.applyUrl)}
+                      className="text-[#2563EB] underline"
+                    >
+                      the linked posting
+                    </a>
+                    .
+                  </p>
+                ) : null}
+              </div>
             ) : (
-              <p className="text-[#475569] text-[15px] leading-[24px]">
-                Open the linked posting to view the complete job details and application instructions.
+              // The same sentence used to cover this state too, and it is not the same state: the server never sends a
+              // description to a non-Pro reader (service.ts:628 gates the field), so on Free and guest every posting
+              // reached this block and was described as if its text lived somewhere else. Name the plan instead.
+              <p data-testid="detail-description-plan" className="text-[#475569] text-[15px] leading-[24px]">
+                Job descriptions are part of Pro.
               </p>
             )}
 
