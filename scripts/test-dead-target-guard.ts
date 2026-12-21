@@ -120,11 +120,21 @@ check(
 );
 check("a 410 is dead", classifyProbeStatus(410) === "dead");
 check("a 200 is alive", classifyProbeStatus(200) === "alive");
-check("a 403 is alive, not dead", classifyProbeStatus(403) === "alive");
-check("a 429 is alive, not dead", classifyProbeStatus(429) === "alive");
+// Rewritten 21 Dec: a 403 is the Rippling bot challenge, and calling it "alive" said a board was fine when nothing had
+// been read. It is neither dead nor alive, and the gate now names it separately instead of counting it as a new failure.
+check("a 403 is blocked, not dead and not alive", classifyProbeStatus(403) === "blocked");
+check("a 429 is blocked, not dead and not alive", classifyProbeStatus(429) === "blocked");
 check("a 500 is alive, not dead", classifyProbeStatus(500) === "alive");
 check("a timeout is unknown, never dead", classifyProbeStatus(null) === "unknown");
 check("a nonsense status is unknown, never dead", classifyProbeStatus(0) === "unknown");
+
+// 52 of the 60 targets the gate could not look at on 21 Dec were Rippling boards, which is why the type has an endpoint now.
+check(
+  "a rippling board has a probe endpoint",
+  probeUrlFor("rippling", "acme") === "https://api.rippling.com/platform/api/ats/v1/board/acme/jobs"
+);
+check("a rippling 404 is dead", classifyProbe("rippling", 404, null) === "dead");
+check("a rippling 403 is blocked, never dead", classifyProbe("rippling", 403, null) === "blocked");
 
 check(
   "the greenhouse probe hits the board API",
