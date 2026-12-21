@@ -59,12 +59,18 @@ function projectRows(rows: any[], cols: string): any[] {
 // only assertion that catches the second read coming back, because both reads return the same profile and the response
 // is identical either way.
 const resumeCalls = vi.hoisted(() => ({ count: 0 }));
+// 21 Dec 2026: the resume read is the one prepool read whose failure changes the pool query (hasResume picks
+// `scoring_inputs` instead of `description`), and until now the answer said nothing about it. These cells drive the
+// three cases through this switch rather than through the database.
+const resumeMode = vi.hoisted(() => ({ mode: "ok" as "ok" | "hang" | "null" }));
 vi.mock("@/lib/onboarding/resumeParse", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {
     ...actual,
     loadResumeProfileForRanking: (...args: any[]) => {
       resumeCalls.count += 1;
+      if (resumeMode.mode === "hang") return new Promise(() => {});
+      if (resumeMode.mode === "null") return Promise.resolve(null);
       return actual.loadResumeProfileForRanking(...args);
     },
   };
@@ -6584,4 +6590,59 @@ describe("a location filter refuses the view", () => {
       process.env.SUPABASE_SERVICE_ROLE_KEY = key;
     }
   }, 30000);
+});
+
+describe("x-cm-resume says which of the three cases the answer is", () => {
+  /* The three cases all reached the caller as the same `null` before this: a read that missed its budget, a read that
+     rejected, and a reader who has no resume. They are not the same answer - `hasResume` picks the pool's column set
+     from it, so two of them ask the database different questions - and nothing on the response said which one a reader
+     was holding. Three words, nothing about the reader. */
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    resumeMode.mode = "ok";
+  });
+  afterEach(() => {
+    resumeMode.mode = "ok";
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+  });
+
+  it("unread when the resume read does not arrive", async () => {
+    resumeMode.mode = "hang";
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-unread", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("unread");
+  }, 25000);
+
+  it("none when the reader has no resume", async () => {
+    resumeMode.mode = "null";
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-none", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("none");
+  }, 25000);
+
+  it("a successful resume read keeps the pool on `description`, not the lean column", async () => {
+    // The sentinel exists to mark a difference, not to move a successful read onto another path: `hasResume` picks the
+    // pool's column set, and if a present profile ever stopped asking for `description` the reader would be ranked on
+    // the lean jsonb instead - same scores in theory, different inputs in practice, and nothing on the wire to say so.
+    state.tables.candidate_profiles = [{
+      user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+      skills: ["React", "TypeScript"], headline: "Senior Frontend Developer",
+      location: "Bhubaneswar, India", experience_json: [], education_json: [],
+    }];
+    state.queries.length = 0;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-cols", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("present");
+    const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(jobQueries.length, "no jobs read was issued, so this cell would prove nothing").toBeGreaterThan(0);
+    expect(jobQueries.some((q) => q.cols.includes("description"))).toBe(true);
+    expect(jobQueries.some((q) => q.cols.includes("scoring_inputs") && !q.cols.includes("description"))).toBe(false);
+  }, 25000);
+
+  it("present when the profile arrives", async () => {
+    state.tables.candidate_profiles = [{
+      user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+      skills: ["React", "TypeScript"], headline: "Senior Frontend Developer",
+      location: "Bhubaneswar, India", experience_json: [], education_json: [],
+    }];
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-present", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("present");
+  }, 25000);
 });
