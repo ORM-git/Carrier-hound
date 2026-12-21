@@ -124,7 +124,7 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -134,8 +134,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
   // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
   if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
+  if (dbTiming.dbQueries === undefined) dbTiming.dbQueries = 0;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
+    // The count matters as much as the duration: at ~210ms a round trip (one indexed row, measured 21 Dec), a handler's
+    // cost is mostly how many times it asks the database, not how heavy any one question is. The number rides on the
+    // `db` mark's description so one read of one page answers both.
+    dbTiming.dbQueries = (dbTiming.dbQueries ?? 0) + 1;
     try {
       return (await pending) as Awaited<T>;
     } finally {
@@ -3018,7 +3023,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0, rateLimitMs: 0 };
+  const timing = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3066,7 +3071,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
-  appendServerTiming(res, "db", timing.dbMs);
+  appendServerTiming(res, "db", timing.dbMs, `q=${timing.dbQueries}`);
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
