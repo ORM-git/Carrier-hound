@@ -42,6 +42,7 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { strictCapMs } from "@/lib/jobs/queryBudget";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
@@ -1570,13 +1571,27 @@ async function getHandler(
     // work to avoid waiting two. Measured the same minute: one four-filter request settled at pool 921-1,388ms in
     // three reads and capped in four others, so the cap sat inside the read's own variance.
     //
-    // It cannot simply be raised to the tail: the tier budget is the query budget minus the fallback reserve, and a cap
-    // equal to it would leave the continuation read - the one that fills a short fallback page - without its floor,
-    // which turned a slow page into a short one in the suite. So the cap is what is left of the tier budget after that
-    // floor, derived rather than typed so a smaller budget cannot leave a cap that outlives it, and ceilinged so a
-    // future larger budget cannot make one read unbounded.
+    // A CEILING, not a subtraction (21 Dec, live regression). The cap was derived as "what is left of the tier budget
+    // after the continuation floor", on the reasoning that a cap equal to the tier budget would starve the continuation
+    // read that fills a short fallback page. That reasoning double-counted the reserve: the continuation read is paid
+    // from FALLBACK_RESERVE_MS, which is already OUTSIDE the tier budget, so subtracting the floor again took it from
+    // the pool instead. With the clamp in place the arithmetic went:
+    //
+    //     budget 6,200 -> reserve 2,066 -> tier 4,134 -> floor 1,500 -> cap min(3,500, 4,134, 4,134 - 1,500) = 2,634
+    //
+    // so the 3,500 ceiling never applied, and a filtered reader read that measures 2,638-2,640ms against a 2,634ms cap
+    // capped on time and just under what the query needs: twelve reads of one live page came back
+    // continuation-timeout with ONE row where the same twelve had served 25 rows before the clamp. The cap fired below
+    // the pool it was raised to clear.
+    //
+    // The invariant the numbers have to satisfy, which this derivation now satisfies and the subtraction did not:
+    //   cap <= tier budget            (a read cannot outlive the tier it belongs to)
+    //   cap + reserve <= budget       (the fallback answer is always affordable: 3,500 + 2,066 = 5,566 <= 6,200)
+    //   cap >= the pool class needs   (3,500 >= the 3,400ms measured for a filtered read on this table)
+    // The continuation floor needs no term here: it is spent from the reserve, which is the money left over after the
+    // cap has already been paid.
     const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || "3500", 10) || 3500);
-    const STRICT_SLOW_MS = Math.min(STRICT_CAP_CEILING_MS, TIER_BUDGET_MS, Math.max(400, TIER_BUDGET_MS - CONTINUATION_QUERY_FLOOR_MS));
+    const STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
