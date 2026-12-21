@@ -24,7 +24,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 | `budgets/performance.json` | Mobile Lighthouse budget (owner-measured baseline 82) | `scripts/check-perf-budget.mjs` | Hand-edited, owner-measured, never auto-written | CI Performance Budget (Lighthouse), non-blocking |
 | `coverage-thresholds.json` | Coverage thresholds per area | `scripts/merge-coverage.ts` | Hand-edited | Coverage merge |
 | `docs/baselines/score-drift-golden.json` | The scorer's distribution over the golden corpus, per profile | `scripts/score-distribution-check.ts`, asserted by `src/lib/eval/__tests__/scoreDistributionCheck.test.ts` | `npx tsx scripts/score-distribution-check.ts --write-golden-baseline` | Unit Tests (vitest) |
-| `scripts/config-drift-baseline.json` | sha256 of the 14 deployment and CI config files listed below | `scripts/check-config-drift.ts` | `npx tsx scripts/check-config-drift.ts --update` | CI, config drift |
+| `scripts/config-drift-baseline.json` | sha256 of every deployment and CI config file listed below | `scripts/check-config-drift.ts` | `npx tsx scripts/check-config-drift.ts --update` | CI, config drift |
 | `scripts/config/dead-targets-baseline.json` | Ingest targets known to be dead | `scripts/check-source-health.ts` | Hand-edited: remove the entry once the board is really alive | Source Health cron |
 | `scripts/typecheck-baseline.json` | Pre-existing `tsc` errors under `tsconfig.scripts.json`; the ratchet only shrinks | `scripts/typecheck-baseline.mjs --check` | `node scripts/typecheck-baseline.mjs --update` | CI |
 | `security/audit-baseline.json` | Baselined high and critical npm advisories | `scripts/check-security-audit.cjs` | Hand-edited, with the advisory id and the reason it is accepted | `.github/workflows/security-scan.yml` |
@@ -32,8 +32,10 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 36 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
-same patch fails the config drift step.
+These 37 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+same patch fails the config drift step. The workflow rows are not a list anyone maintains: `coveredFiles()` scans
+`.github/workflows/`, so a workflow added tomorrow is covered the moment it exists. `EXCLUDED_WORKFLOWS` in
+`scripts/check-config-drift.ts` is the only way out, and each entry carries its reason.
 
 | Path | Why it is covered |
 | --- | --- |
@@ -73,6 +75,7 @@ same patch fails the config drift step.
 | `.github/workflows/source-health-cron.yml` | Source Health Monitoring |
 | `.github/workflows/work-auth-backfill.yml` | Work Authorization Backfill (manual) |
 | `.github/workflows/workflow-failure-alert.yml` | Cron Failure Visibility Alert |
+| `.github/workflows/dead-link-dry-run.yml` | Daily dead-link dry run (read only, writes nothing) |
 
 Adding a workflow means adding it to the covered list in `scripts/check-config-drift.ts` and to this table in the same
 patch, then regenerating the baseline.
