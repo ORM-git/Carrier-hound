@@ -191,8 +191,10 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     const rungOrder = pages.map((b) => b.relaxed?.rungs?.join("+") ?? "").filter(Boolean);
     expect(rungOrder[0]).toBe("job_type+category");
     expect(distinctRungsOnPage(pages[0])).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
-    // And the work model is still not a rung: nothing here names it.
-    expect(pages.every((b) => !b.relaxed.rungs.includes("work_model"))).toBe(true);
+    // And the work model is still not a rung: nothing here names it. A walk can now end on an empty page - the cursor
+    // continues below the oldest row the page served, so the last page is the one with nothing left under it - and a
+    // page with no rows names no rungs.
+    expect(pages.every((b) => !(b.relaxed?.rungs ?? []).includes("work_model"))).toBe(true);
   });
 });
 
