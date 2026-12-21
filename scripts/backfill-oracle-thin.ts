@@ -26,7 +26,7 @@ import path from 'path';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
-import { THIN_MAX, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
+import { THIN_MAX, boardPrefixFor, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
 import { SourceConfig } from './types';
 
 function valueOf(flag: string): string | undefined {
@@ -86,8 +86,7 @@ function boards(): SourceConfig[] {
 }
 
 function boardPrefix(source: SourceConfig): string {
-  const [host, site] = String(source.target).split(':');
-  return `${(host || '').split('.')[0].toLowerCase()}-${(site || '').toLowerCase()}`;
+  return boardPrefixFor(String(source.type), String(source.target));
 }
 
 async function main() {
@@ -156,7 +155,9 @@ async function main() {
         .select('id, source_job_id, description')
         .eq('is_active', true)
         .eq('source', SOURCE)
-        .like('source_job_id', `${boardPrefix(source)}%`)
+        // ilike, because a board name's casing in the config need not match the casing in the stored id
+        // (`BoschGroup:...` against a lowercased target).
+        .ilike('source_job_id', `${boardPrefix(source)}%`)
         .order('id', { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) throw new Error(`jobs read failed: ${error.message}`);

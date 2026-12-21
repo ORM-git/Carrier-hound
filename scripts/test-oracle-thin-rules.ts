@@ -10,7 +10,7 @@
  */
 import assert from 'assert';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
-import { THIN_MAX, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
+import { THIN_MAX, boardOfJobId, boardPrefixFor, classifyReach, isThinRow, shouldReplace } from './backfill-oracle-thin-rules';
 
 const body = (n: number) => 'x'.repeat(n);
 
@@ -46,3 +46,12 @@ assert.deepStrictEqual(classifyReach([], []), { attempted: [], beyondCap: [] }, 
 assert.deepStrictEqual(classifyReach(['a-1'], ['a-1']).beyondCap, [], 'nothing is beyond the cap when everything came back');
 
 console.log('\noracle thin rules test: 20 passed');
+
+// --- board prefixes, for both id formats smartrecruiters uses ------------------------------------------------------
+assert.strictEqual(boardPrefixFor('oracle', 'eofd.fa.us6.oraclecloud.com:CX_1001'), 'eofd-cx_1001', 'oracle: host label + site');
+assert.strictEqual(boardPrefixFor('smartrecruiters', 'AccorHotel'), 'accorhotel', 'a plain board name is the prefix, lowercased');
+assert.strictEqual(boardOfJobId('accorhotel-744000164016360'), 'accorhotel', 'a dash id derives its board');
+assert.strictEqual(boardOfJobId('BoschGroup:744000167098589'), 'boschgroup', 'a colon id derives its board, lowercased');
+assert.strictEqual(boardOfJobId('noseparator'), null, 'an id with neither separator is refused, not guessed');
+assert.strictEqual(boardOfJobId(''), null, 'and so is an empty one');
+console.log('oracle thin rules test: 26 passed');
