@@ -17,6 +17,11 @@ export function shouldReplaceStoredBody(
   const next = (incoming ?? "").trim();
   if (next.length === 0) return false;
   const current = (stored ?? "").trim();
+  // An unchanged body is not a write. The ingest re-reads the stored body on every visit that touches a row, and
+  // the length rule below answered "yes" for an identical body, so every one of those visits re-wrote the full text:
+  // 48 GB of WAL in thirteen days (pg_stat_statements, statement 4630209700373934866) to store the bytes already
+  // there. Comparing the text first costs a string compare and saves the whole write.
+  if (next === current) return false;
   return next.length >= current.length;
 }
 
