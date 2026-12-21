@@ -227,8 +227,13 @@ async function getHandler(req: Request) {
     }
 
     // 2. Authenticated + approved callers: return full corpus metrics
+    // Counted on the table, not the view (21 Dec). `jobs_public` is `SELECT ... FROM jobs CROSS JOIN LATERAL (the
+    // reader's plan) WHERE jobs.is_active = true`, so an exact count through it evaluates the plan lookup per row and
+    // cannot use an index - the database lane measured this statement at 41,638s over 36,906 calls, 1.1s each, 10% of
+    // all database time. The number is identical on the table: the view's own filter is `is_active = true`, which this
+    // query already states, and its other columns are not read by a count.
     const { count: totalActive, error: activeErr } = await supabase
-      .from("jobs_public")
+      .from("jobs")
       .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");

@@ -345,8 +345,11 @@ export async function POST(req: Request) {
     const topRanked = dedupedScoredJobs.slice(0, limit);
 
     // Query exact active count for totalCorpus (same source as /api/stats)
+    // The same count as /api/stats, and the same reason for reading the table rather than the view: an exact count
+    // through `jobs_public` evaluates its per-row plan lookup and cannot use an index. Same number - the view's own
+    // filter is `is_active = true`, which this query already states.
     const { count: totalActiveCount } = await supabaseAdmin
-      .from("jobs_public")
+      .from("jobs")
       .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
       .eq("is_active", true)
       .eq("status", "active");
