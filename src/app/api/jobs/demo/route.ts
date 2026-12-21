@@ -249,7 +249,7 @@ async function serveGuestCorpusPage(args: {
     for (const exclusion of clauses.exclusions) query = query.or(exclusion);
     const anchorClause = demoCorpusAnchorClause(anchor);
     if (anchorClause) query = query.or(anchorClause);
-    const { data, error } = await timed(marks, "db", () =>
+    const { data, error } = await timed(marks, "db", async () =>
       query
         .order("posted_at", { ascending: false, nullsFirst: false })
         .order("id", { ascending: false })
@@ -321,7 +321,7 @@ async function serveGuestCorpusPage(args: {
     cursorSecret
   );
 
-  const budgeted = await spendGuestReadBudget(request, session);
+  const budgeted = await spendGuestReadBudget(request, session, marks);
   if (budgeted) return budgeted;
 
   return json({ jobs, nextCursor, hasMore });
@@ -490,7 +490,7 @@ async function readDemo(request: Request, marks: Marks): Promise<Response> {
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
-  const { data, error } = await timed(marks, "db", () => supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted));
+  const { data, error } = await timed(marks, "db", async () => supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted));
   if (error) {
     log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
     return json({ error: "query_failed" }, 500);
