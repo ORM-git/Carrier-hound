@@ -1761,6 +1761,17 @@ async function getHandler(
       // the table, and the page assembly then sliced `from..to + 1` out of those rows: every degraded request past
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
+      // The reader's salary floor, applied to the query for the same reason and with the same helper the pool uses
+      // (route.ts:1234-1241). Without it this read returns rows the reader's floor excludes, the JS floor filter removes
+      // them, and a reader whose floor excludes the newest rows gets a 503 or a near-empty page - measured on a Pro
+      // account carrying salaryMin=1200000. The deadline fallback already applies the floor to its own read
+      // (deadlineFallback.ts:357), so this is the cheap read catching up with it, not a new rule.
+      if (hasServiceKey) {
+        const cheapFloor = parseInt(strictFilters.salaryMin || "", 10);
+        if (!isNaN(cheapFloor) && cheapFloor > 0) {
+          query = applySalaryMin(query, salaryMinToUsdYearly(cheapFloor, floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)));
+        }
+      }
       const located = strictFilters.location ? applyLocationPoolFilter(query, strictFilters.location) : query;
       return located.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
     };

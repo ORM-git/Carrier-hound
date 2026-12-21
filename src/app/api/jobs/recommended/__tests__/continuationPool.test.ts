@@ -230,3 +230,37 @@ describe("a location filter survives the pool timing out", () => {
     }
   });
 });
+
+describe("a salary floor survives the pool timing out", () => {
+  /* 21 Dec 2026: the cheap recent read carried no salary predicate, so a reader whose floor excludes the newest rows
+     got a page built from rows the floor then removed - a 503, or the near-empty page another lane measured on a Pro
+     account carrying salaryMin=1200000. The pool applies the floor (route.ts:1234-1241) and so does the deadline
+     fallback (deadlineFallback.ts:357); the cheap read was the only one of the three that did not. The fixture is
+     deliberately half below the floor and newer, so an unfiltered read is visibly wrong rather than merely short. */
+  it("serves only rows at or above the reader's floor from the cheap read", async () => {
+    const hour = 3600e3;
+    const mk = (id: string, salary: number, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Bengaluru, India", country_code: "IN", country: "IN",
+      salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "year", salary_text: `$${salary}`,
+      posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    const below = Array.from({ length: 40 }, (_, i) => mk(`low-${i}`, 50000, i + 1));       // newest, all below the floor
+    const above = Array.from({ length: 40 }, (_, i) => mk(`high-${i}`, 150000, i + 100));   // older, all above it
+    const rows = [...below, ...above];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
+    };
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served.filter((id: string) => id.startsWith("low-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});
