@@ -13,6 +13,7 @@
 import * as fs from "node:fs";
 import corpus from "../src/lib/eval/__fixtures__/golden-score-corpus.json";
 import { scoreJobRecommendation } from "../src/lib/jobs/recommendations";
+import { goldenAnswers } from "../src/lib/eval/goldenScoreCorpus";
 import { gradeForScore, MATCH_SCORE_VERSION } from "../src/lib/matcher/scoring";
 
 /** Final (owner, 4 Dec): mean +-3, median (p50) +-5, each label share +-5 percentage points, sample 2000. */
@@ -58,9 +59,28 @@ export function compare(base: Dist, cur: Dist, tol: { mean: number; share: numbe
   return fails;
 }
 
+/**
+ * The distributions for a sample, one per golden profile.
+ *
+ * The answers go through goldenAnswers(), not p.answers (21 Dec 2026). A corpus profile carries its resume as a
+ * CandidateProfile, and the scorer reads a resumeProfile; scoring the raw answers therefore scored every pair 0 and
+ * this function reported four all-zero distributions. The committed golden baseline was written from that output, so
+ * the drift gate compared zeros with zeros and could not move: a change to what the scorer reads left it green. The
+ * corpus's own computeGolden() already maps through this door, and its comment says why - "without it every pair
+ * scored 0 and the whole golden read low, which would have made the gate pass on nothing." This function was the one
+ * place that had not.
+ *
+ * What the gate now pins, and what it does not: with RECOMMENDED_LEAN_SCORING_INPUTS off, a wiring change to the
+ * lean scoring inputs moves nothing here, because no row reaching the scorer carries the field unless the lean block
+ * runs. If that flag is ever turned on, the numbers move and the flag's PR must either bump MATCH_SCORE_VERSION or
+ * regenerate docs/baselines/score-drift-golden.json with `npx tsx scripts/score-distribution-check.ts
+ * --write-golden-baseline` - that regeneration is the gate working, not the gate being silenced.
+ */
 export function profileDistributions(sample: { captured_at: string; jobs: any[] }): Record<string, Dist> {
   const now = Date.parse(sample.captured_at);
-  return Object.fromEntries(corpus.profiles.map((p) => [p.key, distribution(sample.jobs.map((j) => scoreJobRecommendation(j, p.answers as any, now).score))]));
+  return Object.fromEntries(
+    corpus.profiles.map((p) => [p.key, distribution(sample.jobs.map((j) => scoreJobRecommendation(j, goldenAnswers(p, now) as any, now).score))]),
+  );
 }
 
 function main(argv: string[]) {
