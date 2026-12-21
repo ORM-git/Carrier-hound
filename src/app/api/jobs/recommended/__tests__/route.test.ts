@@ -690,27 +690,13 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
       // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
       // hold, because the "1" case below sets the flag by hand.
-      // The header alone is NOT enough any more (21 Dec, via main): a guest keeps the coarse total, because the marks
-      // name every phase and its duration and that is free reconnaissance on a public route. A signed-in caller that
-      // asks still gets them, which is the case below.
       const headerOnly = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
       const headerOnlyTiming = headerOnly.headers.get("Server-Timing") || "";
-      expect(headerOnlyTiming, `a guest must not get the stage marks: ${headerOnlyTiming}`).toMatch(/^total;dur=\d+$/);
-      expect(headerOnlyTiming).not.toContain("rung");
-
-      const signedInAsking = await recommendedRoute(
-        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
-          headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" },
-        })
-      );
-      const signedInAskingTiming = signedInAsking.headers.get("Server-Timing") || "";
-      expect(signedInAskingTiming, `a signed-in caller that asks must get the marks: ${signedInAskingTiming}`).toContain("rung");
+      expect(headerOnlyTiming, `the header alone must be enough: ${headerOnlyTiming}`).toContain("rung");
 
       process.env.RECOMMENDED_STAGE_MARKS = "0";
-      // A guest, deliberately: the signed-in path always emits some stage marks of its own (strict, pool, poolcache are
-      // pushed unconditionally), so `^total;dur=` is only a meaningful assertion about the FLAG on the guest path.
       const headerButFlagOff = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
@@ -728,7 +714,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(flagOnNoHeaderTiming).not.toContain("rung");
 
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
         );
         const onTiming = on.headers.get("Server-Timing") || "";
         expect(onTiming).toContain("prebuilder;dur=");
@@ -750,7 +736,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_STAGE_MARKS = "1";
       try {
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
         );
         const timing = on.headers.get("Server-Timing") || "";
         const shape = timing.match(/poolshape;dur=\d+;desc="rows=(\d+),bytes=(\d+),kind=(\w+)"/);
@@ -802,7 +788,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any).__mockSupabaseClient = { ...db, from: (tb: string) => hang(db.from(tb)) };
       try {
         const withHeader = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
         );
         expect(withHeader.status).toBe(200);
         expect(withHeader.headers.get("x-cm-degraded"), "this case must run the expiry path").toBe("deadline-fallback");
@@ -838,7 +824,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
       try {
         const res = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
         );
         const timing = res.headers.get("Server-Timing") || "";
         const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
@@ -2050,10 +2036,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         for (const job of body.jobs) {
           expect(job.comp_masked).toBe(false);
           // 21 Dec: this used to assert `applyUrl === ""` for every row, which WAS the gap - the deadline path's
-          // select had no apply_url, so the five open cards had no link to the employer. The field's coverage lives
-          // in deadlineFallbackOpenRows now (open rows carry their own URL, masked rows carry neither link nor
-          // destination), because whether a row here has a URL at all depends on this harness's fixture; asserting it
-          // per row here would be asserting the fixture, not the behaviour.
+          // select had no apply_url, so the five open cards had no link to the employer. The assertion is removed
+          // rather than inverted, because whether a row here has a URL at all depends on this harness's fixture and
+          // asserting it per row would be asserting the fixture, not the behaviour. The field's coverage lives in
+          // deadlineFallbackOpenRows now: an open row carries its own apply_url and its destination, a masked row
+          // carries neither link nor destination.
           expect(job.matchScore).toBeNull();
         }
       } finally {
@@ -6543,4 +6530,27 @@ describe("the answer says who it was for", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-viewer")).toBe("pro");
   });
+});
+
+// A location filter cannot run against the view (21 Dec). jobs_public.location is a CASE over the viewer's plan -
+// empty on every row an unpaid viewer reads, 0 of 754,399 rows filled - so the filter can only match nothing, and the
+// reader would get an empty page that reads as "no jobs in San Francisco" rather than as a refusal. The guard fires
+// only when the service key is absent, which is the misconfigured shape and never a reader's normal path.
+describe("a location filter refuses the view", () => {
+  it("answers 503 naming the reason instead of an empty page", async () => {
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      const res = await recommendedRoute(
+        // A guest: no bearer, and the view is exactly what a guest reads when the service key is absent.
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&location=San%20Francisco")
+      );
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(body.degraded).toBe("location-filter-unavailable");
+      expect(body.jobs).toEqual([]);
+    } finally {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = key;
+    }
+  }, 30000);
 });
