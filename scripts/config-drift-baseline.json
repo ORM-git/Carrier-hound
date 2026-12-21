@@ -17,7 +17,7 @@
     ".github/workflows/quality-advisory.yml": "915fd58a520f0178636725a4cfc6d0b924c213d880d6b622f2afaa6c95f023c0",
     ".github/workflows/retention-cron.yml": "7683c6e28e98c806693322ff70e4ef34d934cb8ee44bb6ad23964f9603e0a9cb",
     ".github/workflows/security-scan.yml": "2ea2452a2a9c3be2fa1098f58f15cb3cf6997f0dd8970c288c90f4f096039462",
-    ".github/workflows/backfill-scoring-inputs.yml": "e91827058cfd46972c63e9433907d0f049a9ab56fe696b765baa871f96f529a3",
+    ".github/workflows/backfill-scoring-inputs.yml": "156bda4c2f94631519171b5aec68d9b5f8ed9f4316ac31da77da6dd0b8f36e6d",
     ".github/workflows/category-ai-dry-run.yml": "1588fe163ea4b76e30a67f9762bd1b135f7d0e657a01acbe0a0a90f28a6b1f6c",
     ".github/workflows/category-backfill.yml": "d4c47bf23b23aa214b85c4ce1d540f939b23187f3f0929965736691c274e49d5",
     ".github/workflows/company-industry-backfill.yml": "0ebf1791dce88ff5717e8f786d52a6befd32ffb394ff175d4d2f5e318fe17956",
