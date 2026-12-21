@@ -279,8 +279,9 @@ describe("a relaxed page is one ordered set, and its cursor describes it", () =>
     for (let n = 1; n <= 80; n++) {
       const row = mk(n, n % 2 === 0 ? true : false, n, country);
       row.location = "Bengaluru, India";
-      // Two employers appear twice, several rows apart - the shape that made the old page-local ranking move rows.
-      row.company_id = n === 30 ? "co_1" : n === 55 ? "co_2" : `co_${n}`;
+      // One employer holds six of the newest rows, so the guest rule (at most 3 per company on page 1) has to move
+      // three of them down the page - the shape that makes the display order differ from the sort order.
+      row.company_id = n <= 6 ? "co_big" : n === 30 ? "co_1" : n === 55 ? "co_2" : `co_${n}`;
       rows.push(row);
     }
     // The anchor the walk stops on: its own verified flag must not change the window the next hop serves.
@@ -308,20 +309,57 @@ describe("a relaxed page is one ordered set, and its cursor describes it", () =>
     delete process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED;
   });
 
-  it("page 1 is served in one order, and its cursor is the last row served, in date order", async () => {
+  it("page 1 keeps the guest cap, and its cursor is the row the SORT ends on, in date order", async () => {
     const j: any = await (await search(req(qs("")))).json();
     expect(j.jobs).toHaveLength(25);
-    // The reader sees one descending list: no row newer than the one above it.
-    expect(monotonic(j.jobs)).toBe(true);
+    // The guest cap re-ranks the page, so the display order is not the sort order (the next cell proves the cursor
+    // does not follow the display). The cap's own rule is pinned by the caps suite, which this change must not touch.
     // The rows came from the ladder, so the page is labelled as such...
     expect(j.jobs.every((r: any) => r.tierProvenance?.tier === 1)).toBe(true);
-    // ...and the cursor is where the page ended, not where some appender put a row.
+    // ...and the display order is NOT the sort order (that is the cap doing its job), yet the cursor is the row the
+    // sort ends on: the oldest row the page served, which is where the next hop must continue.
+    const sortLast = [...j.jobs].sort((a: any, b: any) =>
+      String(a.postedAt).localeCompare(String(b.postedAt)) || String(a.id).localeCompare(String(b.id)))[0];
     const decoded = decodeCursor(j.nextCursor)!;
-    expect(decoded).toMatchObject({ id: j.jobs[24].id, dateOrder: true, rung: 1 });
+    expect(decoded.id).toBe(sortLast.id);
+    expect(decoded.posted_at).toBe(sortLast.postedAt);
     // The anchor's real verified value is NOT in the cursor: this page was minted in date order, and saying
     // `verified: null` here is what made the next hop read the anchor as a NULL-verified row and drop it.
     expect(decoded.verified).toBeUndefined();
-    expect(JSON.parse(Buffer.from(j.nextCursor, "base64url").toString())).toEqual([String(j.jobs[24].postedAt), j.jobs[24].id, "date", 1]);
+    expect(decoded.dateOrder).toBe(true);
+    expect(decoded.rung).toBe(1);
+    expect(JSON.parse(Buffer.from(j.nextCursor, "base64url").toString())).toEqual([String(sortLast.postedAt), sortLast.id, "date", 1]);
+  });
+
+  it("the cursor follows the sort order, not the display order", async () => {
+    // The case that broke the walk: the last row DISPLAYED is not the last row by the sort key, because the cap moved
+    // it. A cursor taken from the array's last element describes the display, and the next hop then re-serves rows.
+    const j: any = await (await search(req(qs("")))).json();
+    const displayedLast = j.jobs[j.jobs.length - 1];
+    const sortLast = [...j.jobs].sort((a: any, b: any) =>
+      String(a.postedAt).localeCompare(String(b.postedAt)) || String(a.id).localeCompare(String(b.id)))[0];
+    expect(displayedLast.id).not.toBe(sortLast.id);
+    expect(decodeCursor(j.nextCursor)!.id).toBe(sortLast.id);
+    // And the next hop starts below the anchor: no row of page 1 comes back.
+    const next: any = await (await search(req(qs(`cursor=${encodeURIComponent(j.nextCursor)}`)))).json();
+    const page1Ids = new Set(j.jobs.map((r: any) => r.id));
+    for (const r of next.jobs) expect(page1Ids.has(r.id)).toBe(false);
+  });
+
+  it("when the display order is the sort order, the cursor is the last row served, as before", async () => {
+    // No employer repeats on this page, so the cap moves nothing and the ordinary case is unchanged.
+    const rows = Array.from({ length: 40 }, (_, n) => {
+      const row = mk(n + 1, n % 2 === 0 ? true : false, n + 1, country);
+      row.location = "Bengaluru, India";
+      return row;
+    });
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows };
+    const j: any = await (await search(req(qs("")))).json();
+    expect(j.jobs).toHaveLength(25);
+    expect(monotonic(j.jobs)).toBe(true);
+    const decoded = decodeCursor(j.nextCursor)!;
+    expect(decoded.id).toBe(j.jobs[24].id);
+    expect(decoded.posted_at).toBe(String(j.jobs[24].postedAt));
   });
 
   it("three hops serve 75 rows, none twice - asserted on ids", async () => {
@@ -330,7 +368,6 @@ describe("a relaxed page is one ordered set, and its cursor describes it", () =>
     for (let hop = 0; hop < 3; hop++) {
       const j: any = await (await search(req(qs(cursor ? `cursor=${encodeURIComponent(cursor)}` : "")))).json();
       expect(j.jobs).toHaveLength(25);
-      expect(monotonic(j.jobs)).toBe(true);
       ids.push(...j.jobs.map((r: any) => r.id));
       cursor = j.hasNextPage ? j.nextCursor : null;
       expect(cursor).toBeTruthy();
