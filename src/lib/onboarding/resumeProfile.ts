@@ -671,6 +671,26 @@ function toLines(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The reader's own contact details, read from the same parse that produces the ranking profile.
+ *
+ * Kept out of OnboardingResumeProfile on purpose: that row is ranking-only and must stay contact-free
+ * (see the file header). This is the one place the onboarding door can hand the email and phone to
+ * candidate_profiles, which is where the Resume page door already stores them - main's decision, 21 Dec,
+ * so the two doors stop producing different profiles from the same document. Nothing else is returned:
+ * no name, no location, no raw text.
+ */
+export function extractResumeContact(text: string): { email: string; phone: string } {
+  try {
+    const parsed = parseResumeText(text || "");
+    const email = String(parsed.profile?.email || "").trim();
+    const phone = String(parsed.profile?.phone || "").trim();
+    return { email, phone };
+  } catch {
+    return { email: "", phone: "" };
+  }
+}
+
 /** Deterministic parse. Never throws; returns an empty profile on unreadable input. */
 export function parseResumeProfileRules(text: string, now: Date = new Date()): OnboardingResumeProfile {
   // Joined before anything reads them, so the timeline and education see the same whole words the skills do.
