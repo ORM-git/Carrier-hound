@@ -123,15 +123,26 @@ async function main() {
     stats.boards++;
 
     // The board's stored rows, best-of-both-columns, exactly the way the census measures them.
-    const { data, error } = await supabase
-      .from('jobs')
-      .select('id, source_job_id, description')
-      .eq('is_active', true)
-      .eq('source', SOURCE)
-      .like('source_job_id', `${boardPrefix(source)}%`)
-      .limit(20000);
-    if (error) throw new Error(`jobs read failed: ${error.message}`);
-    const rows = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+    // Paged, because PostgREST caps a page at 1,000 rows and a single `.limit(20000)` read silently returns the
+    // first thousand. On eofd-cx_1001 that made the pass see 1,000 of ~7,600 stored rows and report "522 class
+    // rows" for a board whose class is 7,496 - a rate over a slice, presented as a rate over the board. The drain
+    // pages its reads for the same reason.
+    const rows: Array<{ id: string; source_job_id: string; description: string | null }> = [];
+    const PAGE = 1000;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('jobs')
+        .select('id, source_job_id, description')
+        .eq('is_active', true)
+        .eq('source', SOURCE)
+        .like('source_job_id', `${boardPrefix(source)}%`)
+        .order('id', { ascending: true })
+        .range(from, from + PAGE - 1);
+      if (error) throw new Error(`jobs read failed: ${error.message}`);
+      const page = (data || []) as Array<{ id: string; source_job_id: string; description: string | null }>;
+      rows.push(...page);
+      if (page.length < PAGE) break;
+    }
     const tableText = new Map<string, string>();
     for (let i = 0; i < rows.length; i += 200) {
       const ids = rows.slice(i, i + 200).map((r) => r.id);
@@ -218,7 +229,12 @@ async function main() {
       }
       stats.filled++;
       replacements.push({ board: source.target, id: row.source_job_id, oldLength: textLength(row.stored), oldHash: sha(row.stored), newLength: body.length });
-      console.log(`   ${row.source_job_id}: ${textLength(row.stored)} -> ${body.length} characters${isDryRun ? ' (dry)' : ''}`);
+      // The length says how much was written; the hash says whether two fills are the same text. A board that fills
+      // 338 rows at 4,000 characters each is not the same finding as 338 copies of one templated block, and only a
+      // hash can tell them apart.
+      console.log(
+        `   ${row.source_job_id}: ${textLength(row.stored)} -> ${body.length} characters (sha ${sha(body)})${isDryRun ? ' (dry)' : ''}`
+      );
       if (LIMIT && stats.filled >= LIMIT) break;
       // A collapsing fill rate is information: stop rather than spend the rest of the wave on rows that will not fill.
       const seen = stats.filled + stats.unchanged;
