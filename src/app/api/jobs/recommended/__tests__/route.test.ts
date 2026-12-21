@@ -4521,8 +4521,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
     for (const job of open) expect(job.company).not.toBe("Verified Employer");
     expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
-    // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
-    expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
+    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts); every masked row still
+    // carries none. Two assertions rather than one page-wide "no applyUrl anywhere", so the open half cannot go missing
+    // and the masked half cannot start leaking.
+    expect(open.every((j: any) => /^https?:\/\//.test(j.applyUrl || ""))).toBe(true);
+    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => !j.applyUrl)).toBe(true);
   }, 20000);
 
   it("a hydration read that never settles is cut off at its budget and the page is served", async () => {
