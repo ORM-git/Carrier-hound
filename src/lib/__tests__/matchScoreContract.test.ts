@@ -1,6 +1,6 @@
 import { readFileSync } from "fs";
 import { beforeEach, describe, expect, it } from "vitest";
-import { MATCH_SCORE_VERSION, computeFitDiagnostics, displayMatchScore, scoreInputRevision, toFitInput } from "@/lib/matcher/scoring";
+import { MATCH_SCORE_VERSION, ZERO_MATCH_DISPLAY, computeFitDiagnostics, displayMatchScore, displaySumScore, scoreInputRevision, toFitInput } from "@/lib/matcher/scoring";
 import { candidateProfileVersion, matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { withFeedScore } from "@/lib/jobs/recommendations";
 import type { CandidateProfile } from "@/lib/resume/types";
@@ -158,12 +158,24 @@ describe("a changed input updates feed card, detail header and Match Insights to
     expect(s.card).toBe(displayMatchScore({}, fit(c, liveJob(changed))));
   });
 
-  it("candidate profile changed (no shared score): all three recompute with the new profile together", () => {
+  it("candidate profile changed (no shared score): all three recompute together, and the number follows the measurement", () => {
+    // Owner, 21 Dec (option (a) with a stated floor): the number is the measurement, with a floor of 35 under it. That
+    // changes what this cell can claim. Two weak profiles whose measurements both sit under the floor now print the same
+    // 35 - that is the floor doing its job, not the surfaces failing to recompute - so "the number changed" is asserted
+    // where it is observable, on a measurement that clears the floor, and the agreement between the three surfaces is
+    // asserted in every case.
     const before = surfaces(cand(["Java"]), [liveJob(row)], liveJob(row));
     const after = surfaces(cand(["React", "TypeScript", "GraphQL"]), [liveJob(row)], liveJob(row));
     expect(new Set(Object.values(before)).size).toBe(1);
     expect(new Set(Object.values(after)).size).toBe(1);
-    expect(after.card).not.toBe(before.card);
+    // Each surface prints exactly the display value of its own measurement.
+    expect(before.card).toBe(displaySumScore(fit(cand(["Java"]), liveJob(row)).score));
+    expect(after.card).toBe(displaySumScore(fit(cand(["React", "TypeScript", "GraphQL"]), liveJob(row)).score));
+    // The recomputation is proved at the measurement, where it is observable: the two profiles measure differently even
+    // though the floor prints the same number for both. That is the floor masking a real difference, not the surfaces
+    // skipping the work - and it is the reason this cell now checks the measurement and the agreement rather than
+    // "the number changed", which the floor can legitimately hide.
+    expect(fit(cand(["Java"]), liveJob(row)).score).not.toBe(fit(cand(["React", "TypeScript", "GraphQL"]), liveJob(row)).score);
   });
 
   it("the real surfaces are wired to this contract and every jobs route stamps the revision", () => {
