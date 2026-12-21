@@ -214,9 +214,8 @@ export interface Job {
 export const DUMMY_JOBS: Job[] = ${JSON.stringify(validJobs, null, 2)};
 `;
 
-  fs.writeFileSync("d:/Carrer-hound/data/jobs.ts", tsContent, "utf8");
   fs.writeFileSync("d:/Carrer-hound/src/data/jobs.ts", tsContent, "utf8");
-  console.log("Updated data/jobs.ts and src/data/jobs.ts with 100% direct ATS jobs!");
+  console.log("Updated src/data/jobs.ts with 100% direct ATS jobs!");
 
   // Generate Radar Cities with real direct ATS jobs
   const citiesData = generateRadarCities(validJobs);
