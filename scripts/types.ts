@@ -142,6 +142,24 @@ export interface SourceStats {
    */
   failedStatements?: number;
   /**
+   * Update writes that failed on contention - a lock timeout (55P03) after its retry - rather than on anything about
+   * the row's data (21 Dec). Kept out of `failed` and `failedStatements` on purpose: the write-error budget exists to
+   * catch a source writing bad rows, and a row another writer held says nothing about the source. Retried once at the
+   * end of the shard; a row still contended after that is recorded here and left.
+   */
+  contended?: number;
+  /**
+   * Of `contended`, the rows still contended when the end-of-shard retry ran. Counted apart from `contended` so one row
+   * is never counted twice, and reported in the retry log line rather than in `failed`: a row left behind by a lock is
+   * still not evidence about the source.
+   */
+  stillContended?: number;
+  /**
+   * The contended rows themselves, kept with their payloads so the end-of-shard retry can write them without fetching
+   * the source again. Bounded by the contended count, which is the number that used to be `failed`.
+   */
+  contendedRows?: Array<{ id: string; item: any; original: any }>;
+  /**
    * Of `failed`, the rows that failed their heartbeat and are therefore already inside `unchanged`. Counted once:
    * adding them again would grow the budget by exactly the failure volume, and a source whose every heartbeat
    * failed would then sit exactly at its own budget instead of over it.
