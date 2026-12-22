@@ -3912,6 +3912,11 @@ async function getHandler(
             // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
             degraded: "tail-unavailable",
             degradedRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+            // "Retry this read" said explicitly (22 Dec). Until now the only way to say it was to hand back nothing
+            // while promising more, and the client's own stall check reads that shape as the end of the list - two rules
+            // that each looked right alone and together stop the feed with no Load More and no end marker. A field
+            // cannot be mistaken for a stall, so this is the signal now.
+            retryRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
           }
         : {}),
       // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
