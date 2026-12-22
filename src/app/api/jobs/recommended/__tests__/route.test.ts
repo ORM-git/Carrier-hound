@@ -3844,6 +3844,37 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   // and merges them. The arms overlap on a remote job that also carries a saved country code, so the merge
   // must dedupe by id; without that, the duplicate eats a slot and a row that belongs in the pool goes
   // missing (measured: 47 rows short of the or() shape before the dedupe, 0 after).
+  it("neither arm settling reaches the ladder, never an empty page (22 Dec)", async () => {
+    // The negative for the arm hedge, and the cell a careless hedge fails: a hedge that resolves with nothing when nothing has
+    // arrived turns a 503 into a fast 200 with zero rows, which is worse - an empty list claims the corpus has nothing. Both
+    // arms hang here, so the hedge has nothing to offer and the fallback ladder must answer instead.
+    //
+    // The hedge's own three facts (fast arm wins and is MARKED, nothing arrives so it does not resolve, healthy pool never
+    // issues the hedged read) are pinned in src/lib/jobs/__tests__/poolArmHedge.test.ts, where a slow arm can be expressed
+    // without teaching this harness a per-read delay seam the whole suite would carry.
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
+      state.tables.jobs = [inBoth, countryOnly];
+      state.tables.jobs_public = [inBoth, countryOnly];
+      let poolReads = 0;
+      state.hangWhen = (table: string, cols: string) => {
+        if (table.startsWith("jobs") && !/companies\(/.test(cols ?? "")) {
+          poolReads += 1;
+          return poolReads <= 2;   // both arms hang; anything after them (the ladder) answers
+        }
+        return false;
+      };
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN));
+      const body = await res.json();
+      // A successful answer with no rows is the shape this forbids. An honest 503 is allowed; silence about a failed read is not.
+      expect(res.status === 200 && (body.jobs?.length ?? 0) === 0, `status=${res.status} rows=${body.jobs?.length} body=${JSON.stringify(body).slice(0, 200)}`).toBe(false);
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  }, 30000);
+
   it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
