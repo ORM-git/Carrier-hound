@@ -198,5 +198,12 @@
     "source": 1139528,
     "title": "When Vitest UI server is listening, arbitrary file can be read and executed",
     "reason": "The Vitest UI server is never started - CI runs `vitest run`, not the UI - and the mocker path is test-time only. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "severity": "high",
+    "title": "domutils: Nested feed items multiply media objects in getFeed()",
+    "reason": "domutils 3.2.2 is reachable only through critters (htmlparser2 ^8, css-select ^5), the critical-CSS inliner Next.js runs at build time; it has no runtime surface on the Cloudflare Pages build and the getFeed() path this advisory describes is never called at request time. CVSS is availability-only (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H): no confidentiality or integrity impact. No in-range fix exists: domutils 4.1.2 is the fixed line, and htmlparser2/css-select only pull ^4 from 12.0.0 / 7.0.0, which critters own ranges (^8.0.2 / ^5.1.0) do not allow, so reaching it needs a critters major. Review by 2027-01-15. NOT accepted as a permanent state."
   }
 ]
