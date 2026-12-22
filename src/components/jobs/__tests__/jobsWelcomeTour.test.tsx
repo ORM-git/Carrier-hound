@@ -5,7 +5,13 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import FirstJobsWelcome from "../FirstJobsWelcome";
-import JobsProductTour, { TOUR_STEPS, FILTERS_STEP_LOCKED_DESCRIPTION } from "../JobsProductTour";
+import JobsProductTour, {
+  TOUR_STEPS,
+  FILTERS_STEP_LOCKED_DESCRIPTION,
+  COMPANY_STEP_MASKED_DESCRIPTION,
+  FACTS_STEP_MASKED_DESCRIPTION,
+  SCORE_STEP_PREVIEW_DESCRIPTION,
+} from "../JobsProductTour";
 import {
   shouldShowFirstJobsWelcome,
   consumeFirstRunMarker,
@@ -659,6 +665,78 @@ describe("the filters step, when filters are locked", () => {
   });
 });
 
+// Live, 20 Dec 2026: a guest's demo screen showed 3 open cards and 30 masked ones reading "Verified Employer" with
+// dots, while steps 3 and 4 promised that every card names the company and carries location, work model, level,
+// experience and salary. The tour is the part that was wrong, because a guest's cards are masked by design.
+describe("steps 3 and 4, when the feed masks cards", () => {
+  afterEach(cleanup);
+
+  function mountTour(cardsMasked?: boolean) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} cardsMasked={cardsMasked} />);
+  }
+
+  it("does not promise that every card names the company", () => {
+    mountTour(true);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText("Company and role")).toBeInTheDocument();
+    expect(screen.getByText(COMPANY_STEP_MASKED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/Each card names the company and the role up front/)).not.toBeInTheDocument();
+  });
+
+  it("says which cards carry location, work model, level, experience and salary", () => {
+    mountTour(true);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText("Job details on the card")).toBeInTheDocument();
+    expect(screen.getByText(FACTS_STEP_MASKED_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/sit on the card itself, so the first pass needs no click/)).not.toBeInTheDocument();
+  });
+
+  it("an unmasked reader keeps the original lines", () => {
+    mountTour(false);
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+    expect(screen.getByText(/Each card names the company and the role up front/)).toBeInTheDocument();
+    expect(screen.queryByText(COMPANY_STEP_MASKED_DESCRIPTION)).not.toBeInTheDocument();
+  });
+});
+
+// Live, 21 Dec 2026: step 1 said the score lets "you see how close a role is to your profile before you open it" to a
+// reader with no profile. The demo's open cards all read "PREVIEW SCORE", and a reader with no scorable resume has no
+// score at all - the same defect as steps 3 and 4, in the step that points at the number.
+describe("step 1, when the score is an example or absent", () => {
+  afterEach(cleanup);
+
+  function mountTour(scoreIsPreview?: boolean) {
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      document.body.appendChild(el);
+    }
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} scoreIsPreview={scoreIsPreview} />);
+  }
+
+  it("does not promise a score against a profile the reader has not given yet", () => {
+    mountTour(true);
+    expect(screen.getByText("Your compatibility score")).toBeInTheDocument();
+    expect(screen.getByText(SCORE_STEP_PREVIEW_DESCRIPTION)).toBeInTheDocument();
+    expect(screen.queryByText(/how close a role is to your profile before you open it/)).not.toBeInTheDocument();
+  });
+
+  it("a reader whose score is really theirs keeps the original line", () => {
+    mountTour(false);
+    expect(screen.getByText(/so you can see how close a role is to your profile before you open it/)).toBeInTheDocument();
+    expect(screen.queryByText(SCORE_STEP_PREVIEW_DESCRIPTION)).not.toBeInTheDocument();
+  });
+});
+
 // Live, 14 Dec, reproduced twice: with the demo feed still painting, every step's anchor was missing at activation,
 // the tour skipped each one and completed itself - and in the demo completion is the sign-up hand-off, so a guest
 // went from "pick a category" to /signup having seen nothing.
@@ -700,3 +778,4 @@ describe("/jobs hands the tour its guest-only ending", () => {
   // pinned and both controls are driven in src/app/jobs/__tests__/guestDemoFunnel.test.tsx, where the tour and the
   // line are rendered together and a click is what is measured.
 });
+
