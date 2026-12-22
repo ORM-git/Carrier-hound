@@ -823,6 +823,9 @@ describe("a rung read that does not answer", () => {
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
+    // And it says so explicitly (22 Dec): "no cursor, hasNextPage true" is also the shape of a cursor that never
+    // advanced, so the client's stall check read this page as the end of the list. The field is the signal now.
+    expect(failed.retryRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
     // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand back the cursor it was
     // given - the same rung at the same anchor, byte for byte - and following it re-served 25 rows the reader already
@@ -1014,8 +1017,9 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     expect(body.degraded).toBe("tail-unavailable");
     expect(body.jobs).toHaveLength(0);
-    // A read that did not answer is not evidence of the end.
+    // A read that did not answer is not evidence of the end, and the field names which read to retry (22 Dec).
     expect(body.hasNextPage).toBe(true);
+    expect(body.retryRead).toBe(body.degradedRead);
     // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand the reader's own cursor
     // back, on the 16 Dec reasoning that a retry at the same position is not a repeat. The live walk showed what that
     // costs - the client read the handed-back cursor as the next page, got 25 rows it already had, deduped them to
@@ -1064,6 +1068,9 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
+    // And it says so explicitly (22 Dec): "no cursor, hasNextPage true" is also the shape of a cursor that never
+    // advanced, so the client's stall check read this page as the end of the list. The field is the signal now.
+    expect(failed.retryRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
     // Same rule as the case above: a page that served nothing hands back no cursor.
     expect(failed.nextCursor).toBeUndefined();
