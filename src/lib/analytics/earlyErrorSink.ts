@@ -10,6 +10,10 @@
  * between the capture and the drain - errors from before they agreed. The head script therefore stamps every entry
  * with whether consent was present at that moment, and this sink drops anything not stamped true. An unstamped entry
  * (a script cached from a build before the stamp existed) is dropped too: it cannot be shown to be post-consent.
+ *
+ * Errors recorded before 22 Dec 2026 are rejection records, not error records. Until the `$exception_list` fix that
+ * day, PostHog's ingestion rejected every `$exception` this sink sent (`serde error: missing field $exception_list`),
+ * so what PostHog stored was the rejection. Read an early-error count from before that date as a count of rejections.
  */
 import { phCapture } from "@/lib/analytics/posthog";
 
