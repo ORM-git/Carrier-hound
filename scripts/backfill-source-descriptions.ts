@@ -29,6 +29,8 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { getAdapter } from './adapters';
+import { FetchContext } from './adapters/types';
+import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
@@ -364,6 +366,18 @@ async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string
  * fields and dropped `scoring_inputs`, so the fill's guard read undefined in every real run and re-derived a value for
  * rows that already had one. A test that hands writeDescriptions a hand-built row cannot see that; this can.
  */
+/**
+ * What "came back with no body at the source" is allowed to count.
+ *
+ * An adapter returns every posting it listed (rule 1 of the SourceAdapter contract) and says separately which rows it
+ * never consulted and which bodies it fetched and rejected under the floor. Those two are not the source staying
+ * silent, so they come out of the count. Clamped at zero because the counters and the returned rows are reported by
+ * the same adapter and a bug there must not print a negative number that looks like a measurement.
+ */
+export function countEmptyAtSource(rawNoBody: number, unfetched: number, belowFloor: number): number {
+  return Math.max(0, rawNoBody - Math.max(0, unfetched) - Math.max(0, belowFloor));
+}
+
 export function descriptionUpdatesFor(
   jobs: ReadonlyArray<{ source_job_id?: string | null; description?: string | null }>,
   stored: Map<string, StoredRow>
@@ -543,6 +557,19 @@ type SourceSummary = {
   /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
   empty_at_source: number;
   /**
+   * Listing rows a board saw and did not consult for a body this run, with the reason it stopped. Reported by the
+   * adapter (`ctx.report.unfetched`) and SUBTRACTED from empty_at_source: a row we never looked at is not a row the
+   * source refused to describe, and reading the cap as the source is how 1,446 softgarden rows came back "empty" on
+   * 22 Dec when they had never been fetched.
+   */
+  unfetched: number;
+  unfetched_reason: string | null;
+  /**
+   * Postings whose body was fetched and rejected for being under DESCRIPTION_STUB_FLOOR. Not empty at the source - the
+   * floor said no - so it is its own number and is subtracted from empty_at_source with `unfetched`.
+   */
+  below_floor: number;
+  /**
    * Rows a board refused to give a body for, because the fallback path carried none at all. Neither progress nor a
    * failure: the source has nothing for those rows this run, and writing empty rows instead is what the refusal
    * exists to stop. Counted separately so a source that only ever refuses does not read as a failed run.
@@ -559,6 +586,8 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
+    (stats.unfetched ? `, ${stats.unfetched} not fetched${stats.unfetched_reason ? ` (${stats.unfetched_reason})` : ''}` : '') +
+    (stats.below_floor ? `, ${stats.below_floor} fetched but under the ${DESCRIPTION_STUB_FLOOR}-character floor` : '') +
     (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
     (stats.boards_refused ? `, ${stats.boards_refused} boards answered with no body` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
@@ -643,6 +672,9 @@ async function main() {
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
+      unfetched: 0,
+      unfetched_reason: null,
+      below_floor: 0,
       refused_no_body: 0,
       boards_refused: 0,
     });
@@ -705,8 +737,11 @@ async function main() {
         });
       }
       let jobs;
+      // The adapter writes its counters onto this context, so the same object has to outlive the call: `unfetched`
+      // and `belowFloor` are the difference between "we stopped at a cap" and "there was nothing there".
+      const fetchCtx: FetchContext = { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter };
       try {
-        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
+        jobs = await adapter.fetchJobs(source, fetchCtx);
       } catch (err) {
         const refusal = err as Error & { noBodyAtSource?: boolean };
         if (refusal.noBodyAtSource) {
@@ -738,7 +773,13 @@ async function main() {
       // A posting whose fetch succeeded and carried no body is empty at the source, not a failed fetch.
       // Rippling measured ~43% of these on expo; if the share is high across the second-fetch sources,
       // the request count understates what the backfill costs per row it actually fills.
-      stats.empty_at_source += jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
+      const noBody = jobs.filter((j) => hasNoBodyAtAll(j.description)).length;
+      const unfetched = Math.max(0, fetchCtx.report?.unfetched?.count ?? 0);
+      const belowFloor = Math.max(0, fetchCtx.report?.belowFloor ?? 0);
+      stats.empty_at_source += countEmptyAtSource(noBody, unfetched, belowFloor);
+      stats.unfetched += unfetched;
+      if (fetchCtx.report?.unfetched?.reason) stats.unfetched_reason = fetchCtx.report.unfetched.reason;
+      stats.below_floor += belowFloor;
 
       const updates = descriptionUpdatesFor(jobs, stored);
       stats.attempted += updates.length;
