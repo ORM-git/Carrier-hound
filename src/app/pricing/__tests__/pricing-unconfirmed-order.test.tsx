@@ -110,7 +110,13 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     // The notice states the facts rather than commanding the reader (live, 20 Dec: it said "Do not pay again" above
     // three enabled Buy buttons). Buying stays open, so the sentence may not tell them what to do.
     expect(container!.textContent).toContain("has not been confirmed yet");
-    expect(container!.textContent).toContain("a duplicate is refundable, so the choice is yours");
+    // 22 Dec, later: the site may not promise money the published policy does not promise. The policy refunds only a
+    // "duplicate or failed-but-debited payment", defines a duplicate as multiple debits for the same order, and calls
+    // even that a review inside 5-7 business days - so a second checkout paid twice is not it, and the sentence now
+    // offers the support route instead of a refund.
+    expect(container!.textContent).toContain("if both went through, contact support and we will sort it out");
+    expect(container!.textContent).not.toContain("refundable");
+    expect(container!.textContent).not.toContain("may be refundable");
     expect(container!.textContent).not.toContain("Do not pay again");
     // 21 Dec: nothing checks a payment, so no branch may say something is being checked.
     expect(container!.textContent).not.toContain("being checked");
@@ -170,7 +176,7 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
 
     // Same body sentence at 30 minutes and at 30 days: the age branch is gone, only the "Check again" button differs.
     // The stamp inside the sentence is the order's own time, so the comparison starts at the fixed phrase.
-    const tail = (t: string) => (t.match(/has not been confirmed yet\.[\s\S]*?choice is yours\./) || [""])[0];
+    const tail = (t: string) => (t.match(/has not been confirmed yet\.[\s\S]*?sort it out\./) || [""])[0];
     expect(tail(fresh)).not.toBe("");
     expect(tail(old)).toBe(tail(fresh));
     // The only age-dependent element left is the re-read control: it can change the answer only inside the window.
@@ -189,6 +195,9 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     // The claim is not merely unreachable - it is not in the file, so no future age branch can bring it back unnoticed.
     expect(src).not.toContain("was never completed");
     expect(src).not.toContain("Nothing has been added");
+    // And no money promise: the policy's refund is a reviewed exception for a duplicate debit on one order, not an
+    // entitlement a pricing page can announce.
+    expect(src).not.toContain("a duplicate is refundable");
     // And the copy is not branched on created_at at all: one sentence, rendered for every row.
     expect(src).not.toContain("? `A checkout you started");
   });

@@ -116,6 +116,15 @@ provider, and `decideSweep` treats a failed read as `PROVIDER_ERROR`, never as z
 support the claim, and the banner does not make a provider call per render, so every row is stated in the uncertain
 register: "has not been confirmed yet", plus the support route if the reader was debited.
 
+The same change removed a money promise. The copy used to end "if the first one also went through, a duplicate is
+refundable, so the choice is yours". The published policy (`src/app/refund-policy/page.tsx`) refunds only "a duplicate
+or failed-but-debited payment", defines a duplicate as "multiple debits for the same order due to a network glitch or
+checkout timeout", and describes even that as reviewed and paid "within 5-7 business days" - so a second checkout paid
+twice is not the case it names, and the case it names is a review rather than an entitlement. A payment screen may not
+announce money the policy does not promise, so the sentence now offers the route instead: "if both went through,
+contact support and we will sort it out". The pricing cell asserts the rendered notice contains no "refundable" and
+the component source contains no "a duplicate is refundable", so the promise cannot come back quietly.
+
 ## What this does not do
 
 - No new table, no migration, no RPC change.

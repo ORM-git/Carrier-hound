@@ -147,9 +147,17 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
           PROVIDER_ERROR rather than zero. The banner cannot evaluate that guard without a provider call per render,
           so it does not claim non-completion at all: every row is stated in the uncertain register, which is true
           whatever the provider would say. `pastSweepWindow` survives only to decide whether "Check again" could change the
-          answer, because nothing writes to a row past the sweep window. */}
+          answer, because nothing writes to a row past the sweep window.
+
+          22 Dec 2026, later the same day: this sentence used to end "if the first one also went through, a duplicate is
+          refundable, so the choice is yours". The published policy (src/app/refund-policy/page.tsx) promises a refund
+          only for "a duplicate or failed-but-debited payment", defines a duplicate as "multiple debits for the same
+          order", and says it is "reviewed and refunded ... within 5-7 business days" - so a second checkout paid twice
+          is not the case it names, and even the case it names is a review, not an entitlement. A payment screen must
+          not promise money the policy does not promise, and a hedge ("may be refundable") reads worse than silence, so
+          the promise is gone from the source and the support route carries it. */}
       <p>
-        {`A checkout you started ${formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if the first one also went through, a duplicate is refundable, so the choice is yours.`}
+        {`A checkout you started ${formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if both went through, contact support and we will sort it out.`}
       </p>
       <p className="text-xs break-all">
         Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)}
