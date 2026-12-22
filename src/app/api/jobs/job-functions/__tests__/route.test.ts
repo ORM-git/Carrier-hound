@@ -198,38 +198,51 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(landed, "and the write it waited for actually landed").toBe(true);
   });
 
-  it("hands the store to waitUntil instead of holding the response when the platform offers one", async () => {
-    // The other side of the same rule: where a request context exists the write must not be added to the reader's
-    // latency. Held open the same way, so this cannot pass because the machine was quick.
-    const handed: Promise<unknown>[] = [];
-    const ctxModule = await import("@cloudflare/next-on-pages");
-    vi.spyOn(ctxModule, "getRequestContext").mockImplementation(
-      () => ({ env: h.env, ctx: { waitUntil: (p: Promise<unknown>) => handed.push(p) } }) as any,
-    );
-    let release!: () => void;
-    let landed = false;
-    cache.put = vi.fn(
-      (r: Request, res: Response) =>
-        new Promise<void>((resolve) => {
-          release = () => {
-            landed = true;
-            cache.store.set(r.url, res);
-            resolve();
-          };
-        }),
-    );
+  it("stores a copy the Workers cache can honour, while the client keeps the route's own header", async () => {
+    // `stale-while-revalidate` is documented as unsupported by `cache.put`/`cache.match`, and a Cache-Control the cache
+    // reads as "do not store" turns the write into a silent 413. The stored copy carries `max-age`; the client still gets
+    // the route's header. Remove the swap and the stored header assertion fails.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    const stored = cache.store.get("https://careermonke.com/api/jobs/job-functions");
+    expect(stored, "the answer was stored").toBeTruthy();
+    expect(stored!.headers.get("Cache-Control")).toBe("public, max-age=600");
+    expect(res.headers.get("Cache-Control")).toBe("public, s-maxage=600, stale-while-revalidate=300");
+  });
+
+  it("says so when the cache refuses the write, instead of looking like it stored", async () => {
+    // The defect that cost a night: `cache.put` resolves to undefined whether or not it stored, and the rejection was
+    // caught and dropped, so a cache that never stored anything read as healthy. Remove the catch-and-report and this
+    // cell reads `stored` on a refused write.
+    cache.put = vi.fn(async () => {
+      const err: any = new Error("response too large");
+      err.status = 413;
+      throw err;
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     try {
       const res = await call();
+
       expect(res.status).toBe(200);
-      expect(handed, "the write is handed to waitUntil").toHaveLength(1);
-      expect(landed, "and the response did not wait for it").toBe(false);
-      release();
-      await handed[0];
-      expect(landed).toBe(true);
+      expect(res.headers.get("x-cm-cache-store")).toBe("refused:413:response too large");
+      expect(res.headers.get("Server-Timing") || "").toContain("cachestore;dur=");
+      expect(logged).toHaveBeenCalled();
     } finally {
-      vi.restoreAllMocks();
+      logged.mockRestore();
     }
+  });
+
+  it("marks a served answer as a hit", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const first = await call();
+    expect(first.headers.get("x-cm-cache-store")).toBe("stored");
+
+    const second = await call();
+
+    expect(second.headers.get("x-cm-cache-store")).toBe("hit");
   });
 
   it("leaves no deadline timer behind when the read answers first", async () => {

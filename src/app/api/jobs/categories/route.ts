@@ -81,7 +81,12 @@ export async function GET(request: Request) {
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
-      if (hit) return hit;
+      if (hit) {
+        // A hit says so (22 Dec): a cache that is asked and never answers looks identical to one that is never asked.
+        const served = new Response(hit.body, { status: hit.status, headers: new Headers(hit.headers) });
+        served.headers.set("x-cm-cache-store", "hit");
+        return served;
+      }
     } catch {
       // A cache that cannot be read is not a reason to answer nothing: count and store as usual.
     }
@@ -135,22 +140,25 @@ export async function GET(request: Request) {
   });
   // A failed read is never stored: a blip must not be served for the rest of the TTL.
   if (cache && !degraded) {
-    const store = cache.put(cacheKey, response.clone()).catch(() => {});
-    // A store nobody waits on is cancelled when the response ends. Measured on the preview, 22 Dec: from one colo, one
-    // cold read in three never populated the cache - same URL, same TTL - so a reader who arrived next paid the full scan
-    // again. `waitUntil` is the right place for the write when the platform hands us one; when it does not (Pages often
-    // has no request context), the response has to carry the write to completion instead of firing it and forgetting.
-    let handedOff = false;
+    // Awaited and reported, for the same two measured reasons as the facets route (22 Dec): a write nobody waits on is
+    // cancelled when the response ends, and `cache.put` resolves to undefined whether or not it stored - so a refusal
+    // that is caught and dropped reads as healthy. This answer says what happened instead.
+    const storeStarted = Date.now();
+    let outcome = "stored";
     try {
-      const ctx = getRequestContext() as any;
-      if (typeof ctx?.ctx?.waitUntil === "function") {
-        ctx.ctx.waitUntil(store);
-        handedOff = true;
-      }
-    } catch {
-      // No request context (tests, or a prerender): the write is awaited below.
+      await cache.put(cacheKey, response.clone());
+    } catch (err: any) {
+      const status = err?.status ?? err?.code ?? "error";
+      const message = String(err?.message ?? err).replace(/"/g, "'").slice(0, 80);
+      outcome = `refused:${status}:${message}`;
+      log.error("categories cache store refused", { outcome, key: cacheKey.url });
     }
-    if (!handedOff) await store;
+    response.headers.set("x-cm-cache-store", outcome);
+    const prior = response.headers.get("Server-Timing");
+    response.headers.set(
+      "Server-Timing",
+      `${prior ? `${prior}, ` : ""}cachestore;dur=${Date.now() - storeStarted};desc="${outcome.replace(/"/g, "'")}"`,
+    );
   }
   return response;
 }
