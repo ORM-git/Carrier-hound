@@ -1,0 +1,43 @@
+name: Leak bisect probe (throwaway, never merged)
+
+# Finds the file whose leftovers make deadlineFallbackOpenRows see a rotated served order.
+# Each pair run is one vitest invocation of two files in one worker, in both orders.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - run: npm ci
+      - name: Control - the file alone
+        continue-on-error: true
+        run: |
+          echo "=== CONTROL: failing file alone"
+          npx vitest run --reporter=basic src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts 2>&1 | tail -25
+      - name: Control - the whole recommended directory
+        continue-on-error: true
+        run: |
+          echo "=== DIR: the whole recommended __tests__ directory"
+          npx vitest run --reporter=basic src/app/api/jobs/recommended/__tests__ 2>&1 | tail -40
+      - name: Pairs - failing file after each neighbour, and before it
+        continue-on-error: true
+        run: |
+          FAIL=src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts
+          for f in src/app/api/jobs/recommended/__tests__/*.test.ts; do
+            [ "$f" = "$FAIL" ] && continue
+            for order in after before; do
+              if [ "$order" = "after" ]; then FILES="$f $FAIL"; else FILES="$FAIL $f"; fi
+              OUT=$(npx vitest run --reporter=basic $FILES 2>&1 | grep -E "opens the first five|Tests +[0-9]" | tr '\n' ' ')
+              echo "=== PAIR $order: $(basename $f) :: $OUT"
+            done
+          done
