@@ -24,3 +24,15 @@ gh workflow run ci.yml --ref <branch>
 3. **Say in the PR that it was dispatched and why**, so the next reader does not conclude the PR triggered CI normally and start trusting the absence.
 
 This reads as paranoia until it happens to a branch that matters, which is why it is written down rather than remembered.
+
+### It happened twice, on the same PR (22 Dec 2026)
+
+The drop above is not a one-off. #3201 was closed and reopened the same afternoon to force a fresh `pull_request` event, and again **no run appeared** - same PR, same head SHA `5c73dedb`, two drops on one pull request.
+
+What did produce runs on that head:
+
+- `workflow_dispatch` on the branch ref - a real run, but on the branch alone, not on the tree GitHub would merge;
+- a **push** to the branch - this created a `pull_request` run immediately (`51050657416`), so the trigger is not broken for pushes.
+
+So the pattern is worth knowing in both directions: an open or a reopen can silently produce nothing, and a push to the same branch reliably does. If a PR needs a run against current `main`, push the refreshed head rather than reopening the PR, and do not read a reopen as "CI was asked for and passed".
+
