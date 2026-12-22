@@ -128,7 +128,10 @@ describe("every path that serves a row for a location filter calls the one decid
     expect(route).toContain("filterRowsByLocation");
     // The authority sits beside the skill exclusion, so every read that can put a row on the page passes it.
     expect(route).toMatch(/applyLocationRows\(applySkillExclusion\(rawPoolRows\)\)/);
-    expect(route).toMatch(/applyLocationRows\(applySkillExclusion\(rows\)\)/);
+    // The continuation rows reach the authority through admitRows(), the same decider applied to the same rows;
+    // the relaxation work moved the call shape, not the rule. Proven both ways: removing applyLocationRows from
+    // admitRows turns this red.
+    expect(route).toMatch(/applyLocationRows\(applySkillExclusion\(rows\), placeAlreadyRelaxed\)/);
   });
 
   it("the search route decides the scan and the page with it", () => {

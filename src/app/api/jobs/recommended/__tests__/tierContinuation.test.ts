@@ -206,7 +206,9 @@ describe("ladder off: an explicit false only", () => {
       // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a per-response clock, not a paging field.
       // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
       // it is not a ladder field. Everything the ladder could add is still absent.
-      expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+      // `order` is the answer's own contract field (22 Dec), not a ladder field: it is present on every answer, flag or no
+      // flag, so the ladder being off must not remove it - and nothing else may join it.
+      expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
       expect(typeof body.hasNextPage).toBe("boolean");
       for (const j of body.jobs) expect(j).not.toHaveProperty("tierProvenance");
     }
@@ -823,6 +825,9 @@ describe("a rung read that does not answer", () => {
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
+    // And it says so explicitly (22 Dec): "no cursor, hasNextPage true" is also the shape of a cursor that never
+    // advanced, so the client's stall check read this page as the end of the list. The field is the signal now.
+    expect(failed.retryRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
     // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand back the cursor it was
     // given - the same rung at the same anchor, byte for byte - and following it re-served 25 rows the reader already
@@ -910,7 +915,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
     state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
-    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
     const firstBody = await first.json();
     expect(firstBody.nextCursor).toBeTruthy();
 
@@ -936,7 +941,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
     state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
-    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
     const firstBody = await first.json();
     expect(firstBody.nextCursor).toBeTruthy();
 
@@ -970,7 +975,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
     state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
-    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
     const firstBody = await first.json();
     expect(firstBody.nextCursor).toBeTruthy();
 
@@ -993,7 +998,7 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     process.env.TIER_CONTINUATION_ENABLED = "true";
     const rows = Array.from({ length: 30 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
     state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
-    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1", { headers: { Authorization: "Bearer tok-free" } }));
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
     const firstBody = await first.json();
     expect(firstBody.nextCursor).toBeTruthy();
     // Nothing left below the anchor: the strict continuation finds no rows, so the tail read is the one that decides.
@@ -1014,8 +1019,9 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     expect(body.degraded).toBe("tail-unavailable");
     expect(body.jobs).toHaveLength(0);
-    // A read that did not answer is not evidence of the end.
+    // A read that did not answer is not evidence of the end, and the field names which read to retry (22 Dec).
     expect(body.hasNextPage).toBe(true);
+    expect(body.retryRead).toBe(body.degradedRead);
     // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: this page used to hand the reader's own cursor
     // back, on the 16 Dec reasoning that a retry at the same position is not a repeat. The live walk showed what that
     // costs - the client read the handed-back cursor as the next page, got 25 rows it already had, deduped them to
@@ -1064,6 +1070,9 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(failed.jobs).toHaveLength(0);
     expect(failed.degraded).toBe("tail-unavailable");
     expect(failed.degradedRead).toBe("rung");
+    // And it says so explicitly (22 Dec): "no cursor, hasNextPage true" is also the shape of a cursor that never
+    // advanced, so the client's stall check read this page as the end of the list. The field is the signal now.
+    expect(failed.retryRead).toBe("rung");
     expect(failed.hasNextPage).toBe(true);
     // Same rule as the case above: a page that served nothing hands back no cursor.
     expect(failed.nextCursor).toBeUndefined();
@@ -1284,5 +1293,58 @@ describe("owner 16 Dec: a full read with rows filtered out is not the end of the
     const second = await get(first.nextCursor);
     expect(second.jobs.map((j: any) => j.id)).toEqual([uuid(5)]);
     expect(second.jobs[0].tierProvenance?.relaxations ?? []).toEqual([]);
+  });
+});
+
+// Main, 22 Dec 2026: a reader in a place with no inventory was served a bare empty list - no rows, no cursor, and
+// `x-cm-relaxed: none` (live on build 4c47db88da8c: /api/jobs/recommended?location=Kohima answered 0 rows). A place
+// with nothing in it is not a broken feed, so page one now steps the ladder in the same answer instead of ending the
+// list. The walk starts at the ladder's first rung, never at the place by name: the order is the ladder's.
+describe("page one of a place with no inventory", () => {
+  const ask = (qs: string) => GET(new Request(`http://localhost/api/jobs/recommended?pageSize=50${qs}`, {
+    headers: { Authorization: "Bearer tok-free" },
+  }));
+
+  it("widens once, serves rows, and names the rung that gave way", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const r = await ask("&location=Kohima&country_code=IN&country=IN");
+    const body = await r.json();
+
+    // Before this change the same request was a 200 with `jobs: []`, no cursor and `x-cm-relaxed: none`.
+    expect(r.status, JSON.stringify(body)).toBe(200);
+    expect(body.jobs.length, "rows, not an empty list").toBeGreaterThan(0);
+    expect(r.headers.get("x-cm-relaxed")).toBe("place");
+    expect(body.relaxed?.rungs).toEqual(["place"]);
+    expect(body.relaxed?.labels).toEqual(["Location"]);
+    // The rows say it too, so the card can: a widened row that reads as a strict one is the silent widening.
+    for (const j of body.jobs) expect(j.tierProvenance?.relaxations ?? []).toEqual(["place"]);
+  });
+
+  it("leaves a place that has rows exactly as it was", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const r = await ask("&location=Bengaluru&country_code=IN&country=IN");
+    const body = await r.json();
+
+    expect(body.jobs.map((j: any) => j.id).sort()).toEqual(["t0-known", "t0-unknown"]);
+    expect(r.headers.get("x-cm-relaxed")).toBe("none");
+    expect(body.relaxed).toBeUndefined();
+  });
+
+  it("opens the softer rung first when the reader set one, and keeps the place", async () => {
+    // A reader who set a job type AND a place: the ladder opens the job type first and the place stays. Serving the
+    // rows the place was hiding here would be answering a question the reader did not ask, and it is the exact
+    // failure the deadline path's own cell pins ("gives way to the softer rung first, and keeps the city").
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const kohima = job("t9-kohima", { title: "Frontend Developer", location: "Kohima, Nagaland, India", country_code: "IN", country: "IN", job_type: "full-time" });
+    state.tables.jobs = [KNOWN, UNKNOWN, GEO, OCC, OCC_US, kohima];
+    state.tables.jobs_public = state.tables.jobs;
+
+    const r = await ask("&location=Kohima&country_code=IN&country=IN&jobType=contract");
+    const body = await r.json();
+
+    expect(r.status, JSON.stringify(body)).toBe(200);
+    expect(body.jobs.map((j: any) => j.id)).toEqual(["t9-kohima"]);
+    expect(r.headers.get("x-cm-relaxed")).toBe("job_type");
+    expect(body.relaxed?.rungs).toEqual(["job_type"]);
   });
 });

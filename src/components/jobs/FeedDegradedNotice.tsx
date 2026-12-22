@@ -20,6 +20,7 @@ export default function FeedDegradedNotice({
   windowDays,
   onRetry,
   needsResume = false,
+  resumeUnknown = false,
   scored = false,
 }: {
   reason?: string | null;
@@ -34,6 +35,15 @@ export default function FeedDegradedNotice({
    * one, and this line says the same thing instead of the other story. Recovery stays either way.
    */
   needsResume?: boolean;
+  /**
+   * The resume read has not landed, so the page does not yet know whether this reader has a scorable resume.
+   * Owner walk, 22 Dec: a reader with no resume at all was told the list "could not be ranked in time" - a claim
+   * about the clock that nothing on the page measured. While the presence read is still in flight the ranking
+   * story cannot be ruled out either, so the line takes the one sentence that is true whichever way it settles:
+   * this is the newest set of jobs, not the reader's ranked list. The timeout sentence is kept for a reader we
+   * know could have been ranked.
+   */
+  resumeUnknown?: boolean;
   /**
    * The rows on this page carry a score. Owner walk, 19 Dec: the deadline answer scores every row it serves, so
    * "could not be ranked in time" was false while the cards printed 68/68/56. The other half of the sentence is still
@@ -59,7 +69,7 @@ export default function FeedDegradedNotice({
         <span data-testid="feed-degraded-deadline">
           {needsResume
             ? "This list shows recent jobs instead, and the match score needs your resume."
-            : scored
+            : scored || resumeUnknown
               ? "This list shows the newest jobs rather than your ranked matches."
               : "This list could not be ranked in time, so it shows recent jobs instead."}
         </span>

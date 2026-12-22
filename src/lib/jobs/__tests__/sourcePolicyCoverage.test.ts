@@ -13,9 +13,10 @@ const SITES: Record<string, number> = {
   "src/app/api/jobs/search/route.ts": 2,
   "src/app/api/jobs/pro/route.ts": 4,
   "src/app/api/jobs/top10/route.ts": 2,
-  // 7, not 6: the country-and-category last resort (readCountryBoundedNewest, #3131) is a seventh read and it carries
-  // VISIBLE_SOURCE_FILTER like the rest. The guard follows the read; no filter was lost.
-  "src/app/api/jobs/recommended/route.ts": 7,
+  // 4 since 22 Dec, down from 7. The drop is not a lost filter: the section/pill filter made the route serve both the
+  // table and the filter RPC from one place, feedSource(), and the three reads that used to name the table now call it.
+  // A count of 4 would hide them, so the block below follows feedSource() the same way this map follows .from().
+  "src/app/api/jobs/recommended/route.ts": 4,
   "src/lib/jobs/deadlineFallback.ts": 1,
   "src/app/api/jobs/suggest/route.ts": 1,
   // 0 since 21 Dec: the corpus count moved into src/lib/jobs/activeJobsCount.ts, listed below. The route no longer
@@ -44,10 +45,34 @@ describe("every app read of jobs applies the source policy", () => {
         // The filter must follow this read's select(...) before the statement ends.
         const tail = src.slice(m.index!, m.index! + 1200);
         const stmt = tail.slice(0, tail.search(/;\s*\n/) + 1 || tail.length);
+        // One line may name the table without the filter, and only one: the body of the recommended route's
+        // feedSource() factory, which returns the table read its callers then filter. The next block proves every
+        // caller does, and the exact-literal match means any other unfiltered read still fails here.
+        if (stmt === ".from(targetTable);") continue;
         expect(stmt, `${file}: ${stmt.slice(0, 80)}`).toContain(".or(VISIBLE_SOURCE_FILTER)");
       }
     });
   }
+});
+
+// feedSource() is the recommended route's single source for a page read: the filter RPC when a job-function filter is
+// active, the table otherwise. A count of direct .from() reads cannot see a read that goes through it, so it is
+// followed here in its own right. Both halves matter: the count catches a read that skips the source, and the filter
+// assertion catches a source whose caller dropped VISIBLE_SOURCE_FILTER.
+describe("the recommended route's feedSource() reads are filtered", () => {
+  const file = "src/app/api/jobs/recommended/route.ts";
+  const src = readFileSync(path.join(ROOT, file), "utf8");
+  const reads = Array.from(src.matchAll(/feedSource\(\)/g));
+
+  it("every read that goes through feedSource() applies the source policy", () => {
+    // 4, and each one is a page read: the deadline fallback, the by-id refill, the cheap plan and its sibling.
+    expect(reads.length).toBe(4);
+    for (const m of reads) {
+      const tail = src.slice(m.index!, m.index! + 1200);
+      const stmt = tail.slice(0, tail.search(/;\s*\n/) + 1 || tail.length);
+      expect(stmt, `${file}: ${stmt.slice(0, 80)}`).toContain(".or(VISIBLE_SOURCE_FILTER)");
+    }
+  });
 });
 
 // The retained-today count is deliberately raw (no source/active/status filter). Pin that exemption to the one
