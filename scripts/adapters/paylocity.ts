@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailWanted, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
@@ -108,6 +108,7 @@ export class PaylocityAdapter implements SourceAdapter {
         else stats.reused++;
         continue;
       }
+      if (!detailWanted(ctx, `${guid}-${jobId}`)) continue;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

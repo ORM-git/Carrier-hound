@@ -23,3 +23,23 @@ export const DETAIL_MODE_SOURCES = [
 export const LIST_MODE_SOURCES = ['workable', 'breezy'] as const;
 
 export const BACKFILL_SOURCE_ORDER: string[] = [...DETAIL_MODE_SOURCES, ...LIST_MODE_SOURCES];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const GOLDEN_RATIO_CONJUGATE = 0.6180339887498949;
+
+/**
+ * The same boards, starting somewhere else on every fire.
+ *
+ * A fire stops on its row limit or its clock long before it reaches the end of a source, and it always started at
+ * the first board of the config file. The fires of 21 and 22 Dec 2026 both walked oracle's first 23 visited boards,
+ * ACI Worldwide to Chubb, out of 432; the boards after them were never opened by either. The start is a function of
+ * the clock, so nothing has to be stored: the time of day spreads the fires of one day across the list, and a
+ * golden-ratio step moves every day's starts, so a drain that only fires once a day still reaches all of it.
+ */
+export function boardsForFire<T>(boards: readonly T[], nowMs: number): T[] {
+  if (boards.length < 2) return [...boards];
+  const day = Math.floor(nowMs / DAY_MS);
+  const timeOfDay = (nowMs % DAY_MS) / DAY_MS;
+  const start = Math.floor(((day * GOLDEN_RATIO_CONJUGATE + timeOfDay) % 1) * boards.length);
+  return [...boards.slice(start), ...boards.slice(0, start)];
+}

@@ -32,7 +32,7 @@ import { getAdapter } from './adapters';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
 import { scoringInputsForLateBody } from '../src/lib/jobs/scoringInputs';
-import { BACKFILL_SOURCE_ORDER } from '../src/lib/ingest/backfillSourceOrder';
+import { BACKFILL_SOURCE_ORDER, boardsForFire } from '../src/lib/ingest/backfillSourceOrder';
 import { blocksTheRun } from './utils/robotsRequest';
 
 dotenv.config();
@@ -250,6 +250,17 @@ async function writePostedAt(supabase: SupabaseClient, fills: Array<{ id: string
     else written++;
   }
   return written;
+}
+
+/**
+ * The postings a detail request can help: stored rows with no body. Everything else on the board's list - a posting
+ * that is not stored, or a row whose text descriptionUpdatesFor will not replace - would be fetched and thrown away.
+ * On 22 Dec smartrecruiters spent 2,466 detail requests to obtain 165 bodies it could write, and oracle 4,379 for 2,560.
+ */
+export function idsNeedingBody(stored: Map<string, StoredRow>): Set<string> {
+  const ids = new Set<string>();
+  for (const [key, row] of stored) if (hasNoBodyAtAll(row.description)) ids.add(key);
+  return ids;
 }
 
 /**
@@ -526,7 +537,7 @@ async function main() {
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
-    for (const source of boards) {
+    for (const source of boardsForFire(boards, startedAt)) {
       if (blocked) break;
       if (MAX_BOARDS && stats.boards >= MAX_BOARDS) break;
       if (LIMIT && stats.written >= LIMIT) break;
@@ -583,7 +594,11 @@ async function main() {
       }
       let jobs;
       try {
-        jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
+        jobs = await adapter.fetchJobs(source, {
+          timeoutMs: BOARD_BUDGET_MS,
+          knownJobs: knownForAdapter,
+          detailOnly: idsNeedingBody(stored),
+        });
       } catch (err) {
         const refusal = err as Error & { noBodyAtSource?: boolean };
         if (refusal.noBodyAtSource) {

@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailWanted, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -130,6 +130,7 @@ export class OracleCloudAdapter implements SourceAdapter {
         else stats.reused++;
         continue;
       }
+      if (!detailWanted(ctx, `${slug}-${id}`)) continue;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

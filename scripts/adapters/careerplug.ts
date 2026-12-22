@@ -3,7 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
 import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailWanted, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -170,6 +170,7 @@ export class CareerPlugAdapter implements SourceAdapter {
         else stats.reused++;
         continue;
       }
+      if (!detailWanted(ctx, `${slug}-${j.id}`)) continue;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

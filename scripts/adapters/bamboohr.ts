@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailWanted, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   normalizeDate,
   cleanText,
@@ -106,6 +106,7 @@ export class BambooHRAdapter implements SourceAdapter {
         else stats.reused++;
         continue;
       }
+      if (!detailWanted(ctx, `${slug}-${jobId}`)) continue;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

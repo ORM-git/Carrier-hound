@@ -33,6 +33,12 @@ export interface FetchContext {
   timeoutMs?: number;
   /** Rows already stored for this source, keyed by source_job_id. Filled only for adapters that declare preloadsKnownJobs. */
   knownJobs?: Map<string, KnownJob>;
+  /**
+   * When set, the only source_job_ids worth a detail request of their own. The description backfill sets it to the
+   * stored rows that still have no body: a detail fetched for any other posting is dropped on arrival, and it spends
+   * the same per-board budget. Absent (the hourly ingest) means every unseen posting may be fetched, as before.
+   */
+  detailOnly?: ReadonlySet<string>;
   /** Injectable clock, so a deadline can be tested without waiting for it. */
   now?: () => number;
   /**
