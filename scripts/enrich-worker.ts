@@ -364,10 +364,18 @@ async function main(): Promise<void> {
     counts.written++;
   }
 
-  // Anything claimed but never reached goes back to pending, so the next run picks it up instead of it ageing out.
+  /**
+   * Anything claimed but never reached gets its attempt back.
+   *
+   * The claim increments attempts for the whole batch up front, and the loop breaks on the first provider refusal. Those
+   * unreached rows were never sent to a model, so a refusal that interrupts three runs in a row would push up to
+   * WORKER_LIMIT x 3 untouched rows to the attempt ceiling, after which claim_extraction_row will not offer them again:
+   * good rows, quietly lost, with a provider outage recorded as their fault. markState wrote status and last_error only,
+   * which left the attempt spent.
+   */
   for (const row of batch) {
     if (processed.has(row.job_id)) continue;
-    await markState(row.job_id, 'pending', 'released: run stopped early');
+    await releaseAttempt(row.job_id, 'released: run stopped before this row was reached');
     counts.released = (counts.released ?? 0) + 1;
   }
 
