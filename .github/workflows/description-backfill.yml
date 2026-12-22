@@ -35,11 +35,19 @@ name: Job description backfill
 
 on:
   schedule:
-    # Every 6 hours at :40 UTC. Measured 21 Dec: ingest.yml fires every 2 hours at :17 and each run takes ~100
-    # minutes, so the ingest occupies ~83% of the clock and the only gaps are 20 minutes wide. A drain that needs
-    # 100 minutes can never fit in a gap, so waiting for one is a skip with extra steps. Four fires a day at
-    # per-source limits sized to ~90 minutes is what actually drains a backlog.
-    - cron: '40 0-23/6 * * *'
+    # Every 3 hours at :40 UTC - eight slots a day.
+    #
+    # WHY 3 AND NOT 6 (22 Dec 2026). The scheduler is not punctual for this repository and the expression is not
+    # the reason. The six-hourly cron produced two fires in the five slots after it landed, and 27 of the 36 slots
+    # in the nine days before it left no run record at all. A dropped slot leaves nothing behind, which is how it
+    # differs from a concurrency collision: that leaves a cancelled record. Every scheduled run here starts hours
+    # off its slot - the old daily 02:00 cron landed at 07:05-07:50Z, db-health-probe's Monday 02:13 slot ran at
+    # 08:47Z, source-health's daily 04:30 slot ran between 10:15 and 21:12Z - so the delay is longer than a
+    # six-hour interval and consecutive fires collapse into one. The answer to a scheduler that drops most events
+    # is more events to drop from, not a better-timed single one: eight slots against one survivor is a different
+    # week from four against one. The concurrency block below still serialises a burst, and the timeout is
+    # unchanged.
+    - cron: '40 0-23/3 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -74,9 +82,11 @@ jobs:
     # 150, not 120. Oracle finished the 00:40Z fire at 111.6 minutes - 8.4 minutes inside the old wall - and it is
     # the largest description backlog in the corpus, so the next slow board would have cancelled it at the wall and
     # lost its summary. On 21 Dec four jobs (oracle, careerplug, paylocity, bamboohr) were cut at exactly 120 minutes
-    # after writing steadily until then, and none could report what it did. The cadence is 6 hours and max-parallel
-    # is 9, so the matrix is one wave: the worst case is 150 minutes inside a 360-minute gap, and the only thing the
-    # extra 30 minutes costs is runner time on a genuinely hung job.
+    # after writing steadily until then, and none could report what it did. The cadence is 3 hours and max-parallel
+    # is 9, so the matrix is one wave: the worst case is 150 minutes inside a 180-minute gap, and the only thing the
+    # extra 30 minutes costs is runner time on a genuinely hung job. At 150 minutes a fire, eight slots a day cannot
+    # all run, which is what the concurrency block is for: a run that arrives while one is in flight waits its turn
+    # instead of doubling the fleet.
     timeout-minutes: 150
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
@@ -129,20 +139,21 @@ jobs:
           if [ "$EVENT_NAME" = "schedule" ]; then
             SOURCE="${{ matrix.source }}"
           fi
-          # Per-source limits, derived from what each source actually reached before the 120-minute wall rather
-          # than from a rate estimate. Measured on two fires - 21 Dec run #8 and 20 Dec run #7 - as rows written
-          # per source inside the 120-minute job: oracle 3,066 (#8; #7 died on the robots 403 before fetching),
-          # careerplug 2,198 (#8) and 2,351 (#7), paylocity 1,771 (#8) and 2,275 (#7), bamboohr 1,991 (#8) and
-          # 3,151 (#7). Each limit is about three quarters of the SLOWER of that source's two fires, so the limit
-          # lands before the wall instead of at it: 3,066/2,198/1,771/1,991 -> 2,300/1,650/1,330/1,500. Taking the
-          # slower fire rather than the mean is deliberate - the failure mode is a job cancelled at the wall with
-          # no summary, and the slower fire is the one that says where the wall is.
+          # Per-source limits, sized to spend the 150-minute budget instead of stopping short of it.
+          #
+          # The first cut took three quarters of the SLOWER of two 120-minute fires, which was right for a
+          # 120-minute wall. The wall is 150 now, and the measured fire shows the limit binding long before the
+          # clock: on 22 Dec oracle wrote 2,560 rows and finished at 111.6 minutes of 150, so about 38 minutes went
+          # unspent while 66,982 rows waited. Each limit below is that fire's observed rate carried to roughly 140
+          # minutes, rounded down for a slower board mix: 2,300/1,650/1,330/1,500 -> 2,900/2,050/1,650/1,850. The
+          # margin is deliberate - the failure mode is a job cancelled at the wall with no summary. Exit 6 exists
+          # for the fire that does stop early, but a fire that never reaches the wall is still the better one.
           case "${SOURCE}" in
-            oracle) DEFAULT_LIMIT=2300 ;;
-            careerplug) DEFAULT_LIMIT=1650 ;;
-            paylocity) DEFAULT_LIMIT=1330 ;;
-            bamboohr) DEFAULT_LIMIT=1500 ;;
-            *) DEFAULT_LIMIT=1000 ;;
+            oracle) DEFAULT_LIMIT=2900 ;;
+            careerplug) DEFAULT_LIMIT=2050 ;;
+            paylocity) DEFAULT_LIMIT=1650 ;;
+            bamboohr) DEFAULT_LIMIT=1850 ;;
+            *) DEFAULT_LIMIT=1250 ;;
           esac
           LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
           ARGS="--source=${SOURCE} --limit=${LIMIT}"
