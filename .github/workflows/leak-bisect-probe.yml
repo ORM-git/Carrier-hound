@@ -3,6 +3,8 @@ name: Leak bisect probe (throwaway, never merged)
 # Finds the file whose leftovers make deadlineFallbackOpenRows see a rotated served order.
 # Each pair run is one vitest invocation of two files in one worker, in both orders.
 on:
+  push:
+    branches: [ probe/leak-bisect ]
   workflow_dispatch:
 
 permissions:
