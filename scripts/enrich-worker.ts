@@ -137,15 +137,38 @@ async function claimBatch(limit: number): Promise<QueueRow[]> {
 }
 
 async function claimBatchInner(limit: number, started: number): Promise<QueueRow[]> {
-  const { data, error } = await db()
-    .from('job_enrichment_queue')
-    .select('job_id, body_text, missing_count')
-    .order('missing_count', { ascending: false })
-    .order('first_seen_at', { ascending: true })
-    .limit(limit * 4);
+  /**
+   * Candidates come from candidate_extraction_rows(field_group, n), not from job_enrichment_queue.
+   *
+   * The view joins job_enrichment on field_group = 'job_core', and this pass writes job-extraction-v1, so for every row
+   * this pass owns the join found nothing: finished and exhausted rows stayed eligible, the claim RPC refused them, and
+   * a run could spend its whole window claiming zero and reporting "claimed 0" - indistinguishable from an empty queue.
+   * The function is the same join with the field group as a parameter.
+   *
+   * The view read is kept as a fallback for a database where the function is not deployed yet, and says so when it is
+   * used, because the fallback over-offers rows and that must not look like normal operation.
+   */
+  let data: { job_id: string; body_text: string | null }[] | null = null;
+  let error: { message: string } | null = null;
+  const viaFunction = await db().rpc('candidate_extraction_rows', { p_field_group: FIELD_GROUP, p_limit: limit * 4 });
+  if (!viaFunction.error) {
+    data = (viaFunction.data ?? []) as { job_id: string; body_text: string | null }[];
+  } else if (/candidate_extraction_rows/.test(viaFunction.error.message) || viaFunction.error.code === 'PGRST202') {
+    console.warn('[worker] candidate_extraction_rows is not deployed; falling back to job_enrichment_queue, which over-offers rows this pass has finished');
+    const fallback = await db()
+      .from('job_enrichment_queue')
+      .select('job_id, body_text, missing_count')
+      .order('missing_count', { ascending: false })
+      .order('first_seen_at', { ascending: true })
+      .limit(limit * 4);
+    data = (fallback.data ?? []) as { job_id: string; body_text: string | null }[];
+    error = fallback.error;
+  } else {
+    error = viaFunction.error;
+  }
   if (error) throw new ClaimUnavailable(`queue read failed after ${Date.now() - started}ms: ${error.message}`, Date.now() - started);
 
-  const candidates = (data ?? []) as { job_id: string; body_text: string | null }[];
+  const candidates = data ?? [];
   const claimed: QueueRow[] = [];
   for (const candidate of candidates) {
     if (claimed.length >= limit) break;
