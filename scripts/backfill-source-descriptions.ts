@@ -534,6 +534,20 @@ async function main() {
       try {
         jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
       } catch (err) {
+        const refusal = err as Error & { noBodyAtSource?: boolean };
+        if (refusal.noBodyAtSource) {
+          // The board was read and carries no body for any posting it still needs. That is the source having nothing
+          // for these rows, not a failed fetch, and it must not be counted as rows this run failed to fill: it gets
+          // its own number, and the empty-run rule below subtracts it. The adapter's message says which shape the
+          // refusal is - nothing at all, or text under the 400-character floor - so the log repeats it rather than
+          // guessing.
+          stats.refused_no_body += missing;
+          stats.still_missing += missing;
+          console.log(
+            `   ${source.id}: refused, ${refusal.message}; ${missing} rows needed a body, nothing written, not a failure`
+          );
+          continue;
+        }
         console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
         continue;
       }

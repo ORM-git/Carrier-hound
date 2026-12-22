@@ -174,6 +174,38 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   );
   assert.strictEqual(rows.length, 0, "and nothing was written from it");
 
+  // The refusal says which shape it is: a board whose postings all carry text under the floor is a different
+  // question from one whose postings carry nothing, and the message has to be able to tell them apart.
+  const SHORT_V1 = JSON.stringify([{ uuid: "s1", name: "Short one" }, { uuid: "s2", name: "Short two" }]);
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+      return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    }
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+      const uuid = url.split("/").pop() as string;
+      return new Response(JSON.stringify({ uuid, description: { role: "<p>" + bodyOfLength(399) + "</p>" } }), { status: 200 });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(SHORT_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+  let shortRefusal: any = null;
+  try {
+    await new RipplingAdapter().fetchJobs({ ...src, id: "s", name: "Short (Rippling)", target: "short" });
+  } catch (err) {
+    shortRefusal = err;
+  }
+  assert.ok(shortRefusal?.noBodyAtSource, "a board whose every posting is under the floor is refused too");
+  assert.strictEqual(shortRefusal?.underFloor, 2, "and the refusal counts how many carried text under the floor");
+  assert.ok(
+    /2 of them carried text under the 400-character floor/.test(String(shortRefusal?.message)),
+    `the message names the shape, not just the absence: ${shortRefusal?.message}`
+  );
+
   // --- the floor's two sides -------------------------------------------------------------------------------------
   // A description under DESCRIPTION_STUB_FLOOR counts as no body, so the posting is not written. That trade is right
   // against writing bodyless rows, but it has a cost the other direction never tested: a genuine short description
@@ -233,7 +265,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
 
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
-  console.log("rippling list fallback test: 13 + 5 + 6 + 1 passed");
+  console.log("rippling list fallback test: 13 + 5 + 6 + 1 + 3 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
