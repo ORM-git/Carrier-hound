@@ -4,7 +4,7 @@ name: Repair heading skill items (one-off)
 # `apply` input is required and defaults to no. Refuses to write if any change is more than a split rejoined.
 on:
   push:
-    branches: [ chore/repair-split-skill-items, chore/repair-heading-skill-items-apply ]
+    branches: [ chore/repair-heading-skill-items, chore/repair-heading-skill-items-apply ]
   workflow_dispatch:
     inputs:
       apply:
