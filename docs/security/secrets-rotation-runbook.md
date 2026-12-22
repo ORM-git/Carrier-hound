@@ -34,6 +34,8 @@ Added 2026-12-22, after an outage caused by a one-flag change. "Touch single key
 
 That combination is how a preview flag change blanked 16 production secrets (and 8 in preview) on 22 Dec: the body had to carry production to satisfy the parity check, production was copied from a read, and every secret in it went in empty. The 9 Dec incident was the same shape with 17 secrets.
 
+The shape that is safe, proven 22 Dec by the recovery PATCH: **a body carrying only the keys you intend to set, with values taken from a source of truth.** Omission preserves a key, `null` deletes it, and an empty string blanks it - so a body built from a read of `env_vars` is the one shape that must never be sent.
+
 Rules:
 
 1. **A preview env change on this project is a production env change.** Do not begin one without every secret's value in hand.
