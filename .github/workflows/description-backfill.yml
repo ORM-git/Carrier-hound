@@ -108,14 +108,39 @@ jobs:
       matrix:
         # Detail sources first: they hold the rows with no body at all.
         source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy, softgarden]
-    # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
-    # every matrix job run that one source - ten concurrent passes over the same boards on 23 Dec 2026, at ten
-    # times the per-domain request rate the pacing below is designed for. A job-level condition, not a step: a
-    # step that exits 0 does not stop the steps after it, and gating every one of them would spread this rule
-    # across the file. A scheduled run has no inputs.source, so the scheduled path is untouched.
-    if: github.event_name != 'workflow_dispatch' || github.event.inputs.source == '' || github.event.inputs.source == 'all' || contains(format(',{0},', github.event.inputs.source), format(',{0},', matrix.source))
     steps:
       - uses: actions/checkout@v7
+
+      # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
+      # every matrix job run that one source - ten concurrent passes over the same boards on 23 Dec 2026, at ten
+      # times the per-domain request rate the pacing below is designed for. It is a step rather than a job-level
+      # `if:` because the matrix context is not available at job level (the first attempt at this guard was a
+      # job-level condition that GitHub refused to parse: the workflow ran with zero jobs). A scheduled run has
+      # no inputs.source, so the scheduled path is untouched.
+      - name: Stand down when this job is not the dispatched source
+        id: guard
+        env:
+          DISPATCH_SOURCE: ${{ github.event.inputs.source }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          want="${DISPATCH_SOURCE:-}"
+          if [ -z "$want" ] || [ "$want" = "all" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case ",$want," in
+            *",${{ matrix.source }},"*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::dispatch asked for $want; this job is ${{ matrix.source }} - standing down"
+              ;;
+          esac
 
       - uses: actions/setup-node@v4
         with:
@@ -123,6 +148,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       # No ingest guard. It waited for a gap that does not exist: ingest.yml runs ~100 minutes of every 120,
@@ -130,9 +156,11 @@ jobs:
       # that works is the per-domain 1 req/s pacing inside the script and its stop-on-429. The jitter below keeps
       # nine jobs from landing at the same instant, which is the only part of the collision a guard could fix.
       - name: Stagger this source's start
+        if: steps.guard.outputs.run == 'true'
         run: sleep $(( RANDOM % 600 ))
 
       - name: Backfill descriptions (${{ matrix.source }})
+        if: steps.guard.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
