@@ -114,6 +114,21 @@ The same trap sits in the other direction: an index the planner cannot see does 
 
 A second trap from the same file: a function declared `SET search_path TO ''` does not inline, so the caller's `LIMIT` and `ORDER BY` never reach the query inside it and a 34-row answer is built by scanning the table. Schema-qualify the body and drop the `SET` clause.
 
+## 8. A new or changed workflow file ships with its baseline entry, in the same commit
+
+`scripts/check-config-drift.ts` runs in `Static, Type & Policy Checks` and compares `.github/workflows/**`, `next.config.mjs`, `netlify.toml`, `package.json` and the other pinned files against `scripts/config-drift-baseline.json`. A workflow file that is not in the baseline, or whose contents changed without its pin moving, fails the row.
+
+The failure is not local to the change. The static row runs on every PR, so one unpinned workflow turns **every** branch red, including doc-only ones, and the red looks like each branch's own problem. On 22 Dec `6d082a40f` added `payments-pack-pr.yml` without the pin and nothing could merge until a separate PR regenerated the baseline.
+
+Ship the pin with the change:
+
+```
+npx tsx scripts/check-config-drift.ts --update
+git diff scripts/config-drift-baseline.json   # expect exactly the files you touched
+```
+
+Read that diff before committing. `--update` rewrites every pin, so if it moves a file you did not touch, something else is uncommitted in your tree and you are about to bless it.
+
 ---
 
 ## Before you push: the local gate
