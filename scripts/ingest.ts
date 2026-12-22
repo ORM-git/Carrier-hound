@@ -99,6 +99,8 @@ import {
   boardCompanySlug,
   isEmployerAtsSourceType,
   stripBoardTypeSuffix,
+  isSingleEmployerPageSourceType,
+  sameEmployerName,
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
@@ -991,6 +993,18 @@ const logoRepairQueue = new Set<string>();
 /** Companies queued for the logo repair worker in this run (read-only view, for tests and summaries). */
 export const pendingLogoRepairIds = (): string[] => Array.from(logoRepairQueue);
 
+/** One company by exact slug. A read that fails is retried once and then thrown, so it can never look like a miss. */
+async function findCompanyBySlug(
+  supabase: SupabaseClient,
+  slug: string
+): Promise<{ id: string; name: string | null } | null> {
+  const read = () => supabase.from('companies').select('id, name').eq('slug', slug).maybeSingle();
+  let { data, error } = await read();
+  if (error) ({ data, error } = await read());
+  if (error) throw new Error(`${slug}: ${error.message}`);
+  return data as { id: string; name: string | null } | null;
+}
+
 // Resolve or create company record in companies table
 export async function getOrCreateCompany(
   supabase: SupabaseClient,
@@ -998,7 +1012,15 @@ export async function getOrCreateCompany(
   slug: string,
   atsType: string,
   _sampleApplyUrl?: string, // kept for callers; logo resolution moved to the repair worker
-  opts?: { boardTarget?: string; slugIndex?: Map<string, string> }
+  opts?: {
+    boardTarget?: string;
+    slugIndex?: Map<string, string>;
+    /**
+     * Look the company up and never insert one. A match must also carry the same employer name: these sources have no
+     * board token of their own, so the slug alone could be another employer's.
+     */
+    lookupOnly?: boolean;
+  }
 ): Promise<string | null> {
   if (!hasCompaniesTable || !slug) return null;
 
@@ -1018,12 +1040,13 @@ export async function getOrCreateCompany(
   // only under the exact slug it exists under. Caching a row under the derived slug as well would
   // hand that slug to whichever board is processed next, which is another employer's row wherever
   // one board's target is another board's name-derived slug.
-  const cached = companyCache.get(lookupSlugs[0]);
+  // A lookup-only source skips the cache and the index: neither carries the name it has to match.
+  const cached = opts?.lookupOnly ? undefined : companyCache.get(lookupSlugs[0]);
   if (cached) return cached;
 
   // The shard prefetches every board's company in a handful of queries, so the common case needs no
   // round trip here at all. Misses fall through to the exact lookups below.
-  if (opts?.slugIndex) {
+  if (opts?.slugIndex && !opts.lookupOnly) {
     for (const candidate of lookupSlugs) {
       const known = opts.slugIndex.get(candidate);
       if (known) {
@@ -1035,20 +1058,21 @@ export async function getOrCreateCompany(
 
   try {
     for (const candidate of lookupSlugs) {
-      const { data: existing } = await supabase
-        .from('companies')
-        .select('id, logo_url, domain')
-        .eq('slug', candidate)
-        .maybeSingle();
+      // supabase-js returns an error instead of throwing it. Read as "no such company", a timeout here used to fall
+      // through to an insert that the unique slug rejected, and every new job of the board was stored without a company.
+      const existing = await findCompanyBySlug(supabase, candidate);
 
       if (existing?.id) {
+        if (opts?.lookupOnly && !sameEmployerName(existing.name, companyName)) continue;
         companyCache.set(candidate, existing.id);
         logoRepairQueue.add(existing.id); // SQL enqueue keeps only companies without an eligible logo
         return existing.id;
       }
     }
 
-    const { data: inserted } = await supabase
+    if (opts?.lookupOnly) return null;
+
+    const { data: inserted, error: insertError } = await supabase
       .from('companies')
       .insert([
         {
@@ -1069,6 +1093,15 @@ export async function getOrCreateCompany(
       logoRepairQueue.add(inserted.id);
       return inserted.id;
     }
+    if (insertError?.code === '23505') {
+      // Another run created this slug between the lookup and the insert: that row is this board's company.
+      const winner = await findCompanyBySlug(supabase, slug);
+      if (winner?.id) {
+        companyCache.set(slug, winner.id);
+        return winner.id;
+      }
+    }
+    if (insertError) throw new Error(`${slug}: ${insertError.message}`);
   } catch (err) {
     // A board with no company row loses its company_id and its logo: degraded, not silent.
     recordDegradation('company resolution', err);
@@ -3934,7 +3967,9 @@ async function main() {
           // Resolve company_id if companies table exists
           let companyId: string | null = null;
           const isAts = isAtsSource(source.type);
-          if (isAts && hasCompaniesTable) {
+          // A generic scraper's careers page also has one employer, but a scraped name must not create a company row.
+          const lookupOnly = !isAts && isSingleEmployerPageSourceType(source.type);
+          if ((isAts || lookupOnly) && hasCompaniesTable) {
             const companyName = stripBoardTypeSuffix(source.name);
             // source_url is declared `string | null`, so the fallback can be null and `||` propagates it;
             // the primary apply_url is non-nullable. getOrCreateCompany takes `string | undefined`, and a null
@@ -3950,6 +3985,7 @@ async function main() {
               // even when the insert slug has to come from the name.
               boardTarget: source.target,
               slugIndex: companyState.slugIndex,
+              lookupOnly,
             });
           }
 
