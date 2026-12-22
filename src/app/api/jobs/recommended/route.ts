@@ -108,6 +108,7 @@ import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -3805,7 +3806,7 @@ async function getHandler(
         const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
         return withLockedFields({
           id: row.id,
-          title: row.title || "Untitled Position",
+          title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
           company: row.company || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
@@ -3864,7 +3865,7 @@ async function getHandler(
       const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
