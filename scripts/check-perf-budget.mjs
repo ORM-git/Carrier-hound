@@ -14,7 +14,10 @@
  * Usage:
  *   node scripts/check-perf-budget.mjs [--dir out] [--runs 3] [--url http://host:port/path]
  *
- * Exit codes: 0 = within budget, 1 = below budget (or measurement failed).
+ * Three runs by default, and the median is the verdict; every run is printed beside it so the spread stays visible. The
+ * step in CI is advisory (continue-on-error), so the below-floor line says so instead of reading like a hard failure.
+ *
+ * Exit codes: 0 = within budget, 1 = below the hard floor (or measurement failed).
  */
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
@@ -22,6 +25,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import lighthouse from "lighthouse";
 import * as chromeLauncher from "chrome-launcher";
+import { perfVerdict } from "./lib/perfBudgetVerdict.mjs";
 
 const ROOT = resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
 const BUDGET_PATH = join(ROOT, "budgets", "performance.json");
@@ -104,12 +108,6 @@ function startStaticServer(dir) {
   });
 }
 
-function median(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
 async function measure(url, runs) {
   const chrome = await chromeLauncher.launch({ chromeFlags: ["--headless", "--no-sandbox", "--disable-dev-shm-usage"] });
   const scores = [];
@@ -155,25 +153,20 @@ async function main() {
 
   try {
     const { scores, audits } = await measure(targetUrl, opts.runs);
-    const perf = Math.round(median(scores));
-    console.log(`performance score: ${perf} (runs: ${scores.join(", ")})`);
+    const floor = budget.budget.categories.performance.minScore;
+    const baseline = budget.measuredBaseline.performanceScore;
+    const verdict = perfVerdict({ scores, floor, baseline });
+
     console.log(`LCP p-run values (ms): ${audits.lcp.map((v) => Math.round(v)).join(", ")}`);
     console.log(`CLS p-run values: ${audits.cls.map((v) => v.toFixed(3)).join(", ")}`);
     console.log(`TBT p-run values (ms): ${audits.tbt.map((v) => Math.round(v)).join(", ")}\n`);
 
-    const floor = budget.budget.categories.performance.minScore;
-    const baseline = budget.measuredBaseline.performanceScore;
-    if (perf < floor) {
-      console.error(`FAIL: performance ${perf} is below the hard floor ${floor}.`);
-      process.exitCode = 1;
-    } else if (perf < baseline) {
-      // Below the owner's locally-measured baseline but within flake
-      // tolerance: warn only (exit 0) until a CI-runner median is measured
-      // and the budget is retightened to (CI median - tolerance).
-      console.warn(`WARNING: performance ${perf} is below the measured baseline ${baseline} (floor ${floor}). Investigate when convenient; not gating until a CI median exists.`);
-    } else {
-      console.log(`PASS: performance ${perf} meets the measured baseline ${baseline}.`);
-    }
+    // The verdict names its own status: this step carries continue-on-error in
+    // .github/workflows/ci.yml and cannot fail the build, so it must not print a
+    // line that reads like a hard failure. See scripts/lib/perfBudgetVerdict.mjs.
+    if (verdict.level === "pass") console.log(verdict.line);
+    else console.warn(verdict.line);
+    process.exitCode = verdict.exitCode;
   } finally {
     server?.close();
   }

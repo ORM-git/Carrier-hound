@@ -55,6 +55,7 @@ export const SUITES: SuiteSpec[] = [
   // The payments pack has its own vitest project (tests/payments/vitest.config.ts); the root config collects only
   // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
   { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
+  { name: "scripts/test-perf-budget-verdict.mjs", command: "node scripts/test-perf-budget-verdict.mjs", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
   { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
