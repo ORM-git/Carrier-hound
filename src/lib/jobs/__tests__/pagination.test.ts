@@ -138,7 +138,12 @@ describe("nextContinuation", () => {
   });
   it("a true end and a first page with nothing to continue are not missing", () => {
     expect(nextContinuation("c2", { hasNextPage: false, nextCursor: null })).toEqual({ cursor: null, missing: false });
-    expect(nextContinuation(null, { hasNextPage: true, nextCursor: null })).toEqual({ cursor: null, missing: false });
+    // 22 Dec 2026: this asserted `missing: false`, which is the hole that let the page counter advance with no cursor
+    // to carry. The shape is the degraded continuation-timeout answer from api/jobs/recommended (route.ts: `hasNextPage:
+    // true` with no nextCursor), and on a first continuation - nothing sent - it walked bare page=N requests until the
+    // offset bound refused one. A server that says "there is more" and hands nothing is a broken continuation either way.
+    expect(nextContinuation(null, { hasNextPage: true, nextCursor: null })).toEqual({ cursor: null, missing: true });
+    expect(nextContinuation(null, { hasNextPage: true })).toEqual({ cursor: null, missing: true });
   });
 });
 

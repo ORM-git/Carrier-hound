@@ -172,11 +172,19 @@ export function isStalledCursor(
  * request goes out with no cursor, which the server answers as the first rung (a reset). So the held cursor is KEPT and
  * the load is reported as `missing`: the page shows Retry at this same continuation, never an endless spinner and never a
  * restart. A first page (nothing sent) with no cursor is just a list with nothing to continue, and is not `missing`.
+ *
+ * 22 Dec 2026: that last sentence was only true when the server did not also say there was more. `hasNextPage: true`
+ * with no cursor is a broken continuation whatever the client sent before it, and the first continuation is exactly the
+ * one with nothing to send - so treating it as fine only when nothing had been sent let the page counter advance with no
+ * cursor to carry, and the client walked bare `page=N` requests until the offset bound refused one. The degraded
+ * `continuation-timeout` answer (api/jobs/recommended/route.ts) produces that shape. A missing continuation is now
+ * missing whether or not a cursor was sent: the counter does not advance, the held cursor stays, and the reader gets
+ * Retry rather than an error or a dead end.
  */
 export function nextContinuation(
   sent: string | null,
   res: { hasNextPage?: boolean; nextCursor?: string | null }
 ): { cursor: string | null; missing: boolean } {
-  const missing = Boolean(res.hasNextPage) && !res.nextCursor && sent !== null;
+  const missing = Boolean(res.hasNextPage) && !res.nextCursor;
   return { cursor: missing ? sent : (res.nextCursor ?? null), missing };
 }

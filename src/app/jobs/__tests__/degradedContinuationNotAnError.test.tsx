@@ -140,4 +140,42 @@ describe("a degraded answer that carries rows", () => {
     expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
     expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
   });
+  it("a first continuation that says there is more but hands no cursor stops the walk, with no bare page request (22 Dec)", async () => {
+    h.user = USER;
+    h.candidateProfile = async () => ({ confirmedAt: "2026-12-01T00:00:00.000Z" });
+    // The shape the route produces when a continuation read runs out of budget: `hasNextPage: true` with no nextCursor
+    // (api/jobs/recommended/route.ts, the continuation-timeout branch). Before this fix the page counter advanced with
+    // no cursor to carry, so the next request went out as a bare page number - and past the offset bound the route
+    // refuses a bare number with a 400, which is a dead end for a reader who was only scrolling.
+    const calls: Array<{ page?: number; cursor?: string | null }> = [];
+    h.transport = async (req: any) => {
+      calls.push({ page: req?.page, cursor: req?.cursor ?? null });
+      return page(range(1, 25).map((i) => fixtureJob(i)), true, 100, null);
+    };
+
+    render(<JobsPage />);
+    await act(async () => {
+      await flush();
+    });
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
+
+    await act(async () => {
+      window.dispatchEvent(new WheelEvent("wheel", { deltaY: 100 }));
+      fire((el) => el.dataset.testid === "jobs-load-more-sentinel");
+    });
+    await flush();
+
+    // The first continuation is expected to be page 2 - that is the ordinary load-ahead. The defect was what came
+    // AFTER an answer that says "there is more" and hands nothing: the counter advanced anyway and the next request
+    // went out as a bare page number with no cursor, and repeat that and the client walks into the offset bound.
+    // So the assertion is the ceiling, not the first step: nothing above page 2, and nothing that carries no cursor
+    // beyond the one continuation the server's own answer invited.
+    const pages = calls.map((c) => c.page ?? 1);
+    expect(Math.max(...pages)).toBeLessThanOrEqual(2);
+    expect(calls.filter((c) => (c.page ?? 1) >= 3 && !c.cursor)).toEqual([]);
+    // The list did not blank and nothing was reported as an error: a broken continuation is a state, not a crash.
+    expect(document.querySelectorAll("[data-job-id]").length).toBeGreaterThan(0);
+    expect(vi.mocked(reportClientError)).not.toHaveBeenCalled();
+  });
+
 });
