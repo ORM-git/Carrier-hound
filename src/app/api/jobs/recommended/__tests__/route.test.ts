@@ -4950,6 +4950,46 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(victims.some((id) => hydrate.ids.includes(id))).toBe(false);
   });
 
+  // 23 Dec: the refill was handed `cappedJobs.slice(to + 1)` - every ranked row after the page - so replacing one
+  // ineligible row meant a second hydration carrying the whole remaining pool to put one card back. These two cells
+  // pin the ask to the shortfall; the victims test above still pins that the page fills to its full length, so the
+  // narrower ask cannot be bought by serving a short page.
+  const refillAsk = async (victims: string[]) => {
+    state.queries = [];
+    const origPush = state.queries.push.bind(state.queries);
+    let changed = false;
+    state.queries.push = ((q: any) => {
+      if (!changed && !isHydrate(q)) {
+        for (const id of victims) state.tables.jobs.find((j: any) => j.id === id).is_active = false;
+        changed = true;
+      }
+      return origPush(q);
+    }) as any;
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    expect(changed).toBe(true);
+    return state.queries.filter(isHydrate).map((q: any) => q.ids.length);
+  };
+
+  it("a refill asks for exactly the row the page is short, not every row after the page", async () => {
+    const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
+    const ask = await refillAsk([before.jobs[0].id]);
+    // Two calls: the page, then a refill of the one row that is missing. The first ask is asserted as a band rather
+    // than an exact count because the fixture's page slice can sit one row under the page when a row is already
+    // ineligible before ranking - what this cell is about is the size of the second ask.
+    expect(ask).toHaveLength(2);
+    expect(ask[0]).toBeGreaterThanOrEqual(20);
+    expect(ask[1]).toBe(1);
+  }, 20000);
+
+  it("a refill that loses three rows asks for three, not the rest of the pool", async () => {
+    const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
+    const ask = await refillAsk([before.jobs[0].id, before.jobs[9].id, before.jobs[24].id]);
+    expect(ask).toHaveLength(2);
+    expect(ask[0]).toBeGreaterThanOrEqual(20);
+    expect(ask[1]).toBe(3);
+  }, 20000);
+
   it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     state.tables.jobs.find((j: any) => j.id === before.jobs[2].id).is_active = false;
