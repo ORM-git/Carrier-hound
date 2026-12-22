@@ -318,19 +318,37 @@ export class RipplingAdapter implements SourceAdapter {
       });
     }
     // A v1-listed board carries no body in its list, so every body here comes from the per-posting detail pass.
-    // On 21 Dec that pass produced nothing for any of expo's 15 postings and the adapter still returned them:
-    // 15 rows were written that can only ever add to the description hole, and the next fire repeats the same
-    // detail request against the same endpoint. A board whose fallback yields no body at all is not readable this
-    // run - record it as challenged and skip it, so the v2 list is what the next fire tries.
+    //
+    // That pass is a subset of the board by construction: postings the pipeline already holds are skipped (the 24h
+    // reuse window), and the cap and the deadline stop it early. Returning that subset as if it were the board is how
+    // disappearance detection came to expire live rows - 22 Dec, the Rippling re-read: 124 rows expired as "verified
+    // removed from the source" while still on their boards, 62 of them refreshed an hour earlier by the first pass.
+    // Three rules follow, and the first two are the reason this block no longer returns a filtered list:
+    //   1. The board is declared a partial listing, so nothing is expired against it this run.
+    //   2. Every listed posting is still returned, with a null body where this run fetched none. A row we already hold
+    //      must be heartbeated; dropping it from the return would leave it unseen and let the 7-day cleanup expire it.
+    //   3. "No body at all" is a statement about REQUESTS, not about the return: the refusal fires only when postings
+    //      were actually asked for and every one of them came back without a body. A board whose postings were all
+    //      already known is a success with unchanged rows, not a block.
     if (listSource === 'v1') {
+      if (ctx) ctx.partialListing = true;
+      const requested = stats.fetched;
+      // A body under the floor is not written - the owner's stub rule - but the posting is still returned. Dropping
+      // the row instead is what left it unheartbeated and invisible to the next run's expiry decision.
+      const underFloor = out.filter((j) => String(j.description ?? '').trim().length > 0).length;
+      for (const j of out) {
+        if (isStubDescription(j.description)) {
+          j.description = null;
+          j.descriptionFull = null;
+        }
+      }
       const withBody = out.filter((j) => !isStubDescription(j.description));
-      if (withBody.length === 0 && out.length > 0) {
+      if (withBody.length === 0 && out.length > 0 && requested > 0) {
         // "No body" has two shapes and the difference decides what to do about it: a posting that answered with
         // nothing at all, and one whose body is real but shorter than the 400-character floor. Measured on expo
         // (22 Dec): 8 of 16 postings carry 2,486-4,972 characters and the other 8 carry a 177-185 character styled
         // placeholder with no text. A board of the first kind is a source with nothing for those rows; a board of
         // the second is the floor discarding genuine short descriptions, which is a different question.
-        const underFloor = out.filter((j) => String(j.description ?? '').trim().length > 0).length;
         const err: Error & { challenge?: boolean } = new Error(
           `rippling: the v1 list fallback produced no body for any of ${out.length} postings on ${slug}` +
             (underFloor ? ` (${underFloor} of them carried text under the ${DESCRIPTION_STUB_FLOOR}-character floor)` : '')
@@ -346,10 +364,10 @@ export class RipplingAdapter implements SourceAdapter {
       }
       if (withBody.length < out.length) {
         console.warn(
-          `   [Rippling] ${slug}: the v1 list fallback carried no body for ${out.length - withBody.length} of ` +
-            `${out.length} postings; those rows were not written rather than added to the description hole.`
+          `   [Rippling] ${slug}: the v1 list fallback filled a body for ${withBody.length} of ${out.length} ` +
+            `postings; the other ${out.length - withBody.length} are returned unchanged rather than dropped, and this ` +
+            `board is not used for expiry this run.`
         );
-        return withBody;
       }
     }
     return out;
