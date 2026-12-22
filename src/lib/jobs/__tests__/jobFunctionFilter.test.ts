@@ -92,6 +92,11 @@ describe("job function v2", () => {
         // unchanged and still enforced below: no user text, no quote, no comma inside a value.
         expect(c).toMatch(/^(category\.eq\.[a-z0-9-]+|title\.ilike\.%[a-z0-9 -]+%|title\.imatch\.\\y[a-z0-9 ]+\\y|title\.imatch\.\([a-z0-9 |]+\)|title\.imatch\.\\y\([a-z0-9 |]+\)\\y)$/);
         expect(c).not.toMatch(/"/);
+        // Reviewer's addition (22 Dec): the comma is what separates one predicate from the next in `or=(...)`, and after
+        // the alternation was admitted it is excluded only by the character classes above admitting none. That is an
+        // accident waiting for a widened class, so the guarantee gets its own assertion rather than riding on the
+        // allowlist. Not the lane's change: added by review, as the test the fold had to keep.
+        expect(c).not.toMatch(/,/);
       }
     }
   });
