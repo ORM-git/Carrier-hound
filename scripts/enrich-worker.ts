@@ -43,9 +43,21 @@ const MAX_ATTEMPTS = 3;
 const PROVIDER = (process.env.EXTRACT_PROVIDER || 'space').toLowerCase();
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 
-const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-  auth: { persistSession: false },
-});
+/**
+ * Built on first use, after the provider guard has run. Constructing it at import time meant a missing Supabase
+ * variable crashed the process before the guard could say "the model is down", which is the more useful message and
+ * the one that must arrive before anything is claimed.
+ */
+let client: ReturnType<typeof createClient> | null = null;
+function db() {
+  if (!client) {
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing');
+    }
+    client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  }
+  return client;
+}
 
 interface QueueRow { job_id: string; body_text: string | null; attempts: number }
 interface SpaceResponse {
@@ -90,7 +102,7 @@ async function claimBatch(limit: number): Promise<QueueRow[]> {
   const claimed: QueueRow[] = [];
   for (const candidate of candidates) {
     if (claimed.length >= limit) break;
-    const { data: owned, error: claimError } = await supabase.rpc('claim_extraction_row', {
+    const { data: owned, error: claimError } = await db().rpc('claim_extraction_row', {
       p_job_id: candidate.job_id, p_field_group: FIELD_GROUP, p_worker: WORKER_ID, p_max_attempts: MAX_ATTEMPTS,
     });
     if (claimError) throw new Error(`claim failed for ${candidate.job_id}: ${claimError.message}`);
@@ -101,13 +113,23 @@ async function claimBatch(limit: number): Promise<QueueRow[]> {
   return claimed;
 }
 
+/**
+ * The one place a body becomes the text the model reads AND the validator checks against. Stored bodies carry raw HTML
+ * (36% of them on the 500-row sample), and a model reading `<li>An<span style="...">alyze` quotes the rendered
+ * sentence "Analyze requirements" - correct to a reader, absent to a string match. Normalising in two places would let
+ * the two drift, and this class of failure then looks like the model inventing a quote. Found on job 00013629.
+ */
+function normalizeBody(raw: string): string {
+  return jobDescriptionText(raw, true);
+}
+
 async function resolveText(row: QueueRow): Promise<{ text: string; source: 'queue' | 'stored' | 'page' }> {
-  if (row.body_text && row.body_text.length >= MIN_BODY_CHARS) return { text: row.body_text, source: 'queue' };
-  const { data } = await supabase.from('job_descriptions').select('description_text').eq('job_id', row.job_id).maybeSingle();
-  const stored = (data?.description_text as string | null) ?? '';
+  if (row.body_text && row.body_text.length >= MIN_BODY_CHARS) return { text: normalizeBody(row.body_text), source: 'queue' };
+  const { data } = await db().from('job_descriptions').select('description_text').eq('job_id', row.job_id).maybeSingle();
+  const stored = normalizeBody((data?.description_text as string | null) ?? '');
   if (stored.length >= MIN_BODY_CHARS) return { text: stored, source: 'stored' };
 
-  const { data: job } = await supabase.from('jobs').select('apply_url').eq('id', row.job_id).maybeSingle();
+  const { data: job } = await db().from('jobs').select('apply_url').eq('id', row.job_id).maybeSingle();
   const url = (job?.apply_url as string | null) ?? null;
   if (!url) return { text: '', source: 'page' };
   try {
@@ -116,7 +138,7 @@ async function resolveText(row: QueueRow): Promise<{ text: string; source: 'queu
       signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
     });
     if (!res.ok) return { text: '', source: 'page' };
-    return { text: jobDescriptionText(await res.text(), true), source: 'page' };
+    return { text: normalizeBody(await res.text()), source: 'page' };
   } catch {
     return { text: '', source: 'page' };
   }
@@ -180,7 +202,7 @@ async function callModel(text: string): Promise<SpaceResponse> {
 
 /** The queue is a view, so a row's state lives in job_enrichment, not in the queue. */
 async function markState(jobId: string, status: 'pending' | 'failed' | 'skipped' | 'ok', error?: string): Promise<void> {
-  await supabase.from('job_enrichment')
+  await db().from('job_enrichment')
     .update({ status, last_error: error ?? null, updated_at: new Date().toISOString() })
     .eq('job_id', jobId)
     .eq('field_group', FIELD_GROUP);
@@ -199,7 +221,7 @@ async function record(
     tokensOut: number;
   },
 ): Promise<void> {
-  const { error } = await supabase.from('job_enrichment').upsert(
+  const { error } = await db().from('job_enrichment').upsert(
     {
       job_id: row.job_id,
       field_group: FIELD_GROUP,

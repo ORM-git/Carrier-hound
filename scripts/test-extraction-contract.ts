@@ -241,6 +241,45 @@ const codes = (payload: unknown) => {
   );
   assert.strictEqual(healthy.remainingQuota, 99);
 }
-console.log('extraction contract: 17 cells passed');
+// Cells 18-19 - the ugly cases the corpus actually has, not a tidy fixture.
+{
+  const { jobDescriptionText } = require('../src/lib/jobs/descriptionText') as typeof import('../src/lib/jobs/descriptionText');
+
+  // 18 - a span inside a word. The rendered sentence is what a model quotes; the raw body cannot match it. The
+  // normalised body is the only text both sides may see.
+  const html = '<ul><li>An<span style="color: rgb(0, 0, 0);">alyze requirements, user stories, and wireframes in a cross-functional agile team</span></li></ul>';
+  const normalized = jobDescriptionText(html, true);
+  const quoted = 'Analyze requirements, user stories, and wireframes in a cross-functional agile team';
+  const payload: any = {
+    contract_version: EXTRACTION_CONTRACT_VERSION,
+    sections: { responsibilities: [{ text: quoted, evidence: [{ line: 1, quote: quoted }] }], required: [], preferred: [], benefits: [] },
+    keywords: ['Requirements Analysis', 'Wireframes', 'User Stories', 'Agile Delivery', 'Cross Functional', 'Backend Engineering'].map((term) => ({
+      term, evidence: [{ line: 1, quote: quoted }],
+    })),
+    summary: 'A'.repeat(240),
+    facts: Object.fromEntries(['location', 'employment_type', 'work_model', 'seniority_band', 'salary', 'years_experience', 'travel_percent'].map((k) => [k, { value: null, confidence: 'unknown' }])),
+  };
+  // Against the raw body the quote is absent - this is the failure we saw in production on job 00013629.
+  const raw = validateExtraction(payload, html);
+  assert.ok(!raw.ok && raw.issues.some((i) => i.code === 'not_in_source'), 'raw HTML must fail the quote check');
+  // Against the normalised body the same quote validates.
+  const fixed = validateExtraction(payload, normalized);
+  assert.ok(fixed.ok, `normalised body should validate, got ${JSON.stringify(!fixed.ok && fixed.issues)}`);
+
+  // 19 - a quote that wraps across a line break, and one that is cut by the cap. Wrapped must pass; half-there must not.
+  const wrapped = 'Responsibilities\n- Own the ingest pipeline end to end\n  across three services and two teams\n- Review adapter changes';
+  const wrappedPayload: any = JSON.parse(JSON.stringify(payload));
+  wrappedPayload.sections.responsibilities[0] = {
+    text: 'Own the ingest pipeline end to end across three services and two teams',
+    evidence: [{ line: 2, quote: 'Own the ingest pipeline end to end across three services and two teams' }],
+  };
+  wrappedPayload.keywords.forEach((k: any) => { k.evidence = [{ line: 2, quote: 'Own the ingest pipeline end to end across three services and two teams' }]; });
+  assert.ok(validateExtraction(wrappedPayload, wrapped).ok, 'a quote spanning a wrapped line must pass');
+
+  const capped = wrapped.slice(0, wrapped.indexOf('two teams') + 3); // the sentence is cut mid-way, as at the cap
+  const cut = validateExtraction(wrappedPayload, capped);
+  assert.ok(!cut.ok && cut.issues.some((i) => i.code === 'not_in_source'), 'a quote cut by the cap must fail');
+}
+console.log('extraction contract: 19 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 
