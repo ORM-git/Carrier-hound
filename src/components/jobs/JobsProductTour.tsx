@@ -167,6 +167,15 @@ export default function JobsProductTour({
    * straight from "pick a category" to /signup without showing them anything. Reproduced live twice on 14 Dec.
    */
   const hasShownStepRef = useRef(false);
+  /**
+   * Which step has already moved the page to its anchor.
+   *
+   * updateTargetPosition runs on every scroll event, so an unguarded scrollIntoView here re-centres the anchor on each
+   * tick and the reader can never scroll away: measured live on /jobs (build fbcf7fa86fbc, 22 Dec), step 2 called
+   * scrollIntoView 33-38 times in about a second and the page decayed 3000 -> 1711 -> 352 -> 45 -> 0. The tour moves
+   * the page once per step and then leaves the reader's scroll alone.
+   */
+  const scrolledStepRef = useRef<string | null>(null);
 
   // Helper to determine if element is visible and connected
   const isElementVisible = useCallback((el: Element | null): boolean => {
@@ -316,6 +325,7 @@ export default function JobsProductTour({
       previousFocusRef.current = document.activeElement as HTMLElement | null;
     } else {
       hasShownStepRef.current = false;
+      scrolledStepRef.current = null;
       if (previousFocusRef.current?.focus) {
         previousFocusRef.current.focus();
       }
@@ -356,7 +366,10 @@ export default function JobsProductTour({
       rect.bottom <= (window.innerHeight || document.documentElement.clientHeight) &&
       rect.right <= (window.innerWidth || document.documentElement.clientWidth);
 
-    if (!inViewport && el.scrollIntoView) {
+    // Move the page once per step, never on the scroll events this handler is listening to.
+    const stepKey = `${currentStepIndex}:${activeStep.anchorSelector}`;
+    if (!inViewport && el.scrollIntoView && scrolledStepRef.current !== stepKey) {
+      scrolledStepRef.current = stepKey;
       el.scrollIntoView({ behavior: "smooth", block: "center" });
     }
 
