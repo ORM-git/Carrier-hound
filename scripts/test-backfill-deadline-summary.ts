@@ -204,7 +204,11 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     const fs = await import('fs');
     const wf = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/description-backfill.yml'), 'utf8');
     assert.ok(/rc=\$\{PIPESTATUS\[0\]\}/.test(wf), 'the workflow captures the script exit code from the pipe');
-    assert.ok(/set \+e[\s\S]{0,200}PIPESTATUS[\s\S]{0,300}GITHUB_STEP_SUMMARY[\s\S]{0,120}exit \$rc/.test(wf), 'and copies the summary line before leaving with that code');
+    assert.ok(/set \+e[\s\S]{0,200}PIPESTATUS[\s\S]{0,2000}GITHUB_STEP_SUMMARY[\s\S]{0,120}exit \$rc/.test(wf), 'and copies the summary line before leaving with that code');
+    // Exit 6 is a fire that stopped on its own terms and reported, so the workflow treats it as complete - but only
+    // when the gate finds both halves of the record in the log. Checked, not trusted: a silent 6 stays red.
+    assert.ok(/bash scripts\/backfill-exit-gate\.sh \/tmp\/backfill\.log/.test(wf), 'the workflow gates exit 6 on the record being present');
+    assert.ok(/"\$rc" = "6"[\s\S]{0,500}rc=0/.test(wf), 'and turns a gated 6 into success instead of a red job');
   } finally {
     empty.close();
     hang.close();
