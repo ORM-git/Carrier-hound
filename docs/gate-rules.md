@@ -1,0 +1,133 @@
+# Gate Rules for Patches
+
+**Status**: REQUIRED READING before a patch is cut
+**Scope**: anyone cutting a patch against this repo, whether by hand or in a lane
+**Why this file exists**: on 22 Dec 2026, three patches produced five red gate rows in one night. Every one of those rows was invisible in the lane's own harness and visible only in CI. That is not bad luck; it is a missing document. Read this first, run the checks below before you push, and a patch arrives green.
+
+---
+
+## 1. A route file exports only route fields
+
+`src/app/api/**/route.ts` may export only the fields Next.js understands: the HTTP verbs (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`), `dynamic`, `revalidate`, `runtime`, `preferredRegion`, `maxDuration`, `dynamicParams`, `fetchCache`, `generateStaticParams`, and the other members of Next's route segment config. Anything else, including a `const` you share with a test, is a build-time type error at the gate.
+
+```ts
+// WRONG - the build rejects this
+export const MY_ROUTE_FIELDS = ["jobs", "cursor"] as const;
+export async function GET() { /* ... */ }
+```
+
+```ts
+// RIGHT - the constant lives beside the route, not in it
+// src/app/api/jobs/_lib/route-fields.ts
+export const MY_ROUTE_FIELDS = ["jobs", "cursor"] as const;
+```
+
+Put shared constants in a module under `_lib/` (or wherever the feature keeps them) and import them from both the route and its test.
+
+## 2. `react/no-unescaped-entities` is an error at the gate and a warning in the Cloudflare build
+
+`.eslintrc.json` currently sets the rule to `warn`, and the Cloudflare Pages build reports it as a warning, so a local build and a deployed preview will both pass with a bare apostrophe in JSX.
+
+CI runs `npm run lint`, which is `scripts/run-lint.cjs`: a per-file, per-rule ratchet against the committed `.eslint-baseline.json`, not a total-warning ceiling. That distinction decides the outcome. An existing warning costs nothing, and a branch pays only for the warnings it adds, so a single new `react/no-unescaped-entities` warning in a file that had none is enough to fail `Run Linter`. Do not read "the rule is only a warning" as "this is allowed": read the baseline.
+
+```tsx
+// WRONG - passes the Cloudflare build, fails the gate
+<p>You're all set</p>
+
+// RIGHT
+<p>You&apos;re all set</p>
+```
+
+Treat every warning as an error before you push: run `npm run lint` and require a clean exit, not a clean-looking one.
+
+## 3. A route that stores its answer in `caches.default` must declare it in the cache-posture catalog
+
+`docs/cache-posture.md` is not prose, it is a guard's input. `scripts/test-cache-posture.ts` scans the source statically and cross-checks it against that catalog, and it runs inside `Script Test Suites`. A route that calls `caches.default.put` without a matching catalog entry fails the suite.
+
+When you add or change cache behaviour, update `docs/cache-posture.md` in the same patch: the route path, the directive it sends, the key it uses, the TTL, and whether the entry is shared or per-caller. The catalog is also where a route's *absence* of caching is recorded, so a `no-store` answer belongs there too.
+
+## 4. `toBeTruthy()` does not narrow; write the narrowing assertion
+
+TypeScript does not narrow a type from a `expect(...).toBeTruthy()` call. Reading `.body` off the value afterwards is `TS18048: '...' is possibly 'undefined'`, and `Static, Type & Policy Checks` fails on it even though the test passes at runtime.
+
+```ts
+// WRONG - compiles as a warning-free test but fails tsc, and crashes on undefined at runtime
+const crossing = pages.find(p => p.body.orderDepth === "past-ranked-pool");
+expect(crossing, "the walk crosses the pool's depth").toBeTruthy();
+expect(crossing.body.order).toBe("recency");
+
+// RIGHT - a guard with a message: narrows, and says what was expected when it does not hold
+const crossing = pages.find(p => p.body.orderDepth === "past-ranked-pool");
+expect(crossing, "the walk crosses the pool's depth").toBeTruthy();
+if (!crossing) throw new Error("expected one page in five to report orderDepth 'past-ranked-pool'");
+expect(crossing.body.order).toBe("recency");
+```
+
+A non-null assertion (`crossing!`) silences the compiler and leaves the crash. Use the guard.
+
+## 5. The vendor name may not appear in source
+
+Two suites scan the jobs list and job detail source for prohibited brand and feature terms: `scripts/test-card-hover-match.ts` and `scripts/test-jobs-list-detail.ts` (the same term list is applied in `scripts/test-job-detail-redesign.ts`). The current list:
+
+```
+/jobright/i
+/coaching/i
+/\bagent\b/i
+/interview (?:prep|coaching|copilot|autofill)/i
+/autofill/i
+/referral/i
+/upsell/i
+```
+
+plus `monke-agent` in `test-card-hover-match.ts`.
+
+These match comments as readily as code. A comment explaining that a tree mirrors the competitor's taxonomy fails the suite exactly as a rendered string would. Write "the taxonomy tree" or "the job-function tree". This is not only about shipped copy: the guard reads the file.
+
+Before pushing a change to `src/app/jobs/page.tsx`, `src/app/jobs/**`, or any job-detail component, run both scripts:
+
+```
+npx tsx scripts/test-card-hover-match.ts
+npx tsx scripts/test-jobs-list-detail.ts
+```
+
+## 6. Cut against the current release head, and carry only the files your change owns
+
+Two separate failures, one rule.
+
+- **Cut against the current head of the branch you are targeting**, fetched at cut time. A patch cut against a head that has moved drags stale copies of files the branch has already changed. On 22 Dec a patch reverted a type-narrowing guard that had landed hours earlier, and the gate went red on a defect that was already fixed.
+- **Carry only the files your change owns.** One patch carried seven files from another branch. A reviewer cannot tell which files are the change and which are freight, and neither can the gate: the red rows land on the wrong change and the lane gets blamed for a defect it never wrote.
+
+If you need a change from another branch, say so and let it land first. Do not smuggle it in a patch.
+
+---
+
+## Before you push: the local gate
+
+Run these, and do not call a patch ready on a subset:
+
+```
+npm run type-check                      # tsconfig.json; note it does NOT read scripts/
+NODE_OPTIONS=--max-old-space-size=6144 npm run typecheck:scripts   # the wider config
+npm run lint                            # scripts/run-lint.cjs, against .eslint-baseline.json
+npx tsx scripts/test-card-hover-match.ts
+npx tsx scripts/test-jobs-list-detail.ts
+npx tsx scripts/test-cache-posture.ts   # only if you touched caching
+npx vitest run <the suites your change touches>
+```
+
+`type-check` and `typecheck:scripts` need the repo's memory settings; a container with a low heap will OOM at the default, and that is a harness limit, not a passing build. Where you cannot run a check locally, say which one in the patch and let CI be the first to run it - but say it, so nobody reads silence as green.
+
+## What the gate actually runs
+
+`.github/workflows/ci.yml`, the rows that decide a patch:
+
+| Job | What it proves |
+| --- | --- |
+| `Static, Type & Policy Checks` | typecheck, scripts typecheck baseline, lint, error-budget policy, sub-processor inventory, API versioning, release versioning, schema dump freshness, config drift, admin errors contract, suite-runner integrity, shard assignment integrity |
+| `Python Scraper Suites` | the scraper suites |
+| `Build & Budgets` | the production build and the performance budget |
+| `Script Test Suites` (3 shards) | the `scripts/*.ts` guards, including brand purity and cache posture |
+| `Unit Tests (vitest)` (2 shards) | the vitest suites |
+| `Coverage Gate (merged from 2 shards)` | the coverage floor |
+
+A patch is ready when every row on **its own head** is concluded green. A row that has not started is not green, and a lane's local suite is not the gate.
