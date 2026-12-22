@@ -29,8 +29,11 @@ describe("row 78 fetch-evidence SQL is applied, and recorded", () => {
 
   it("the proposal file says APPLIED and points at the migration", () => {
     const sql = read(APPLY);
-    expect(sql).toMatch(/APPLIED/);
-    expect(sql).not.toMatch(/NOT APPLIED/);
+    const header = sql.split("\n").slice(0, 4).join("\n");
+    // The header must claim APPLIED. Elsewhere the file legitimately names a DIFFERENT migration as NOT APPLIED
+    // (20261116b), so the assertion is on the header, not on the whole file.
+    expect(header).toMatch(/APPLIED/);
+    expect(header).not.toMatch(/NOT APPLIED/);
     expect(sql).toContain("supabase/migrations/20261222a_job_fetch_evidence.sql");
   });
 
