@@ -18,6 +18,13 @@
  * 4. Write the extraction and its evidence to job_enrichment, never to the job row.
  *
  * Run: npx tsx scripts/enrich-worker.ts
+ *
+ * Exit codes, so a green run means what it says:
+ *   0  ran to the end of its batch
+ *   1  fatal, anything unhandled
+ *   2  the provider guard refused before a single row was claimed
+ *   3  the queue could not be read or claimed from (see outcome 'claim_unavailable')
+ *   4  the provider refused mid-batch; the run is incomplete and must not read as success
  */
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
@@ -372,7 +379,14 @@ async function main(): Promise<void> {
   }
 
   if (providerStopped) console.error('[worker] stopped early on a provider refusal; the row was released unspent and the remaining rows are pending.');
-  console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'ran', ...counts }, null, 1));
+  // A refusal is not a success. This used to return normally, so a batch cut short by a dead or refusing provider
+  // finished green and the cron alert never fired: an alert that reports success when the provider refused is worse
+  // than no alert, because it says the lane is healthy while nothing is being extracted.
+  console.log(JSON.stringify({
+    worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION,
+    outcome: providerStopped ? 'provider_refused' : 'ran', ...counts,
+  }, null, 1));
+  if (providerStopped) process.exit(4);
 }
 
 main().catch((err) => {
