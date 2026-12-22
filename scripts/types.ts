@@ -71,6 +71,12 @@ export interface NormalizedJob {
   job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other' | null;
   seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
   description?: string | null;
+  /**
+   * The same body, cleaned but NOT cut to the 4,000-character storage cap. Used only to derive the score's
+   * inputs (skills, stated years) so a qualification listed past 4,000 characters is not invisible.
+   * Never written to the database: job_descriptions keeps `description`. Absent means "same as description".
+   */
+  descriptionFull?: string | null;
   skills?: string[];
   apply_url: string;
   source_url?: string | null;
@@ -142,6 +148,24 @@ export interface SourceStats {
    */
   failedStatements?: number;
   /**
+   * Update writes that failed on contention - a lock timeout (55P03) after its retry - rather than on anything about
+   * the row's data (21 Dec). Kept out of `failed` and `failedStatements` on purpose: the write-error budget exists to
+   * catch a source writing bad rows, and a row another writer held says nothing about the source. Retried once at the
+   * end of the shard; a row still contended after that is recorded here and left.
+   */
+  contended?: number;
+  /**
+   * Of `contended`, the rows still contended when the end-of-shard retry ran. Counted apart from `contended` so one row
+   * is never counted twice, and reported in the retry log line rather than in `failed`: a row left behind by a lock is
+   * still not evidence about the source.
+   */
+  stillContended?: number;
+  /**
+   * The contended rows themselves, kept with their payloads so the end-of-shard retry can write them without fetching
+   * the source again. Bounded by the contended count, which is the number that used to be `failed`.
+   */
+  contendedRows?: Array<{ id: string; item: any; original: any }>;
+  /**
    * Of `failed`, the rows that failed their heartbeat and are therefore already inside `unchanged`. Counted once:
    * adding them again would grow the budget by exactly the failure volume, and a source whose every heartbeat
    * failed would then sit exactly at its own budget instead of over it.
@@ -149,7 +173,27 @@ export interface SourceStats {
   failedUnchanged?: number;
   warnings?: number;
   duplicateSkipped?: number;
+  /** Rows whose write the gate deferred: never ran, not a failure, and reported so a quiet deferral is visible. */
+  deferredForGate?: number;
   error?: string;
+  /**
+   * The first per-row write failure's reason, kept apart from `error`.
+   *
+   * `error` is a source-level verdict - the fetch failed, or the site blocked us - and it stayed null on a source
+   * whose rows failed to write, so a report could say "300 errors" and never say why. The write errors are counted in
+   * `failed` and their messages went only to the console, which the artifact does not keep. One sample is enough to
+   * name the class (a lock timeout reads nothing like a constraint violation), and the first one is kept rather than
+   * the last so a cascade cannot hide the cause behind its own noise.
+   */
+  writeErrorSample?: string;
+  /**
+   * Source-level block: the site answered with a bot challenge rather than failing. Kept apart from `warnings`
+   * and `failed` so a blocked board is not read as a dead one, does not count toward the disable-after-three-
+   * failures rule, and stays in rotation. `error` carries the message for a block as well as for a failure.
+   */
+  blocked?: number;
+  /** How the block was recognised: `declared` by the site, or `inferred` from a cloudflare-fronted 403/503. */
+  blockKind?: 'declared' | 'inferred';
 }
 
 export interface IngestionRunSummary {
@@ -169,12 +213,27 @@ export interface IngestionRunSummary {
   /** Failed writes recorded inside the budget: the source kept ingesting and the shard still succeeds. */
   toleratedWriteErrors?: number;
   totalWarnings?: number;
+  /** Sources this run found blocked by a bot challenge (kept in rotation, not counted as failures). */
+  totalBlocked?: number;
   totalDuplicateSkipped?: number;
+  /**
+   * What the write gate did this run. `statements` ran one at a time; `deferredStatements`/`deferredRows` never
+   * started because the writer ahead held the gate past the wait bound, and are left for the next visit.
+   */
+  writeGate?: { statements: number; deferredStatements: number; deferredRows: number; maxInFlight: number };
+  /** Rows the gate deferred, summed across sources. */
+  totalDeferredForGate?: number;
   sources: SourceStats[];
   cleanup: {
     markedExpired: number;
     permanentlyDeleted: number;
   };
+  /**
+   * Boards this run declined to judge for disappearance (22 Dec 2026): the listing was capped, partial or failed, so
+   * no stored row was expired against it. Carried on the run and in the artifact because declining is the correct
+   * behaviour and must still be visible - a run that skips four hundred boards otherwise reads as a clean success.
+   */
+  expirySkipped?: Array<{ source_key: string; type: string; target: string; reason: 'incomplete' }>;
   /** Ingest-side AI enrichment (category only): rows the model covered, rows left on rules, and why it stopped. */
   aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */

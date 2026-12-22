@@ -95,7 +95,7 @@ describe("a feed with more rows than one page cannot stop growing", () => {
     await flush();
     await idle();
 
-    const button = screen.getByRole("button", { name: "Load More Verified Positions" });
+    const button = screen.getByRole("button", { name: "Load More Positions" });
     const before = h.calls.length;
     fireEvent.click(button);
     await flush(20);
@@ -219,7 +219,7 @@ describe("a page that renders nothing does not take the way forward with it", ()
 });
 
 // Owner, 17 Dec, via main, from the live walk on build 32a3acfe: the feed ended honestly at 417 cards - hasNextPage
-// false, no cursor - and the tail still showed "Load More Verified Positions". Pressing it issued nothing, which is
+// false, no cursor - and the tail still showed "Load More Positions". Pressing it issued nothing, which is
 // correct and still wrong: a control offering a way forward that does not exist is the same lie as a page promising
 // more with no cursor, in a different place.
 describe("a list that has honestly ended", () => {

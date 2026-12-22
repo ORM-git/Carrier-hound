@@ -45,6 +45,10 @@ function makeChain(table: string) {
   const chain: any = {};
   const terminal = () => {
     if (table === "jobs") {
+      // A head request is a count, and /api/stats counts the active corpus on the table now rather than through the
+      // view (21 Dec). The aggregate is 2 either way - the view was counting the same rows - so the number stays the
+      // endpoint's number and only the table it comes from moved.
+      if (head) return { data: null, error: null, count: 2 };
       // Raw table sentinel: if any route reads it, the real name is right there to leak.
       return { data: [{ id: "raw1", company: h.REAL_CORP }], error: null, count: 1 };
     }

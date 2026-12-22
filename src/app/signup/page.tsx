@@ -54,6 +54,15 @@ export default function SignupPage() {
   const [emailSent, setEmailSent] = useState(false);
   // Owner order 6 Dec: signup is blocked until the user confirms they read the Terms and Privacy Policy.
   const [termsAccepted, setTermsAccepted] = useState(false);
+  /**
+   * Whether the reader has engaged with the form at all (owner's call, 21 Dec 2026).
+   *
+   * The terms sentence explains a disabled button, and it is shown as soon as the reader is actually filling the form -
+   * a keystroke in either field, a submit attempt, or a tick and then an untick. What it no longer does is greet a guest
+   * who has just arrived and touched nothing: live on 21 Dec the signup page opened with a red "Please tick the box" on
+   * a pristine form, which reads as an error the reader has already caused. Same sentence, same colour, same place.
+   */
+  const [termsEngaged, setTermsEngaged] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
   // Set when /auth/callback sent the user here because their confirmation link was unusable:
   // they already signed up, so offer an email-only resend instead of a second signup.
@@ -126,6 +135,7 @@ export default function SignupPage() {
     e.preventDefault();
     const cleanEmail = email.trim();
     if (!termsAccepted) {
+      setTermsEngaged(true);
       setError(TERMS_REQUIRED_MESSAGE);
       return;
     }
@@ -249,6 +259,7 @@ export default function SignupPage() {
   // Real Supabase Google OAuth
   const handleGoogle = async () => {
     if (!termsAccepted) {
+      setTermsEngaged(true);
       setError(TERMS_REQUIRED_MESSAGE);
       return;
     }
@@ -286,12 +297,17 @@ export default function SignupPage() {
    * The tick is the only thing standing between a filled form and a working button, so say so while that is true.
    * The button keeps the product rule it has always had (submit stays disabled until the box is ticked, pinned by
    * scripts/test-auth-presentation.ts); what was missing is the reason, and the reason already has a sentence.
-   * Not shown on an empty form: nothing is missing yet, and an empty form has no disabled button to explain.
+   *
+   * When it appears changed twice. Live walk, 18 Dec: at 390 the button was disabled with nothing on screen saying why,
+   * and the old gate needed BOTH fields filled before it explained itself - so the sentence was shown for as long as it
+   * was the reason, including on arrival. Live, 21 Dec: that meant every guest met a red "Please tick the box" on a
+   * pristine form, reading as an error they had already caused at the moment the demo hands them to signup.
+   *
+   * Owner's call, 21 Dec 2026: nothing on a pristine arrival, and the sentence from the first engagement - a keystroke
+   * in either field, a submit attempt, or a tick and then an untick. It is still an error about an attempted submit, so
+   * it is announced as one (role="alert") rather than as a status, and only once it is actually being shown.
    */
-  /* Live walk, 18 Dec: at 390 the button was disabled with nothing on screen saying why. The old gate needed BOTH
-     fields filled before it explained itself, so the state a reader actually lands in - empty form, unticked box,
-     dead button - said nothing. The reason is now shown for as long as it is the reason. */
-  const showTermsHint = !termsAccepted;
+  const showTermsHint = !termsAccepted && termsEngaged;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-between relative overflow-x-hidden">
@@ -459,6 +475,7 @@ export default function SignupPage() {
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
+                      setTermsEngaged(true);
                       if (error) setError("");
                     }}
                     placeholder="Email"
@@ -472,6 +489,7 @@ export default function SignupPage() {
                     value={password}
                     onChange={(v) => {
                       setPassword(v);
+                      setTermsEngaged(true);
                       if (error) setError("");
                     }}
                     autoComplete="new-password"
@@ -488,6 +506,8 @@ export default function SignupPage() {
                     checked={termsAccepted}
                     onChange={(e) => {
                       setTermsAccepted(e.target.checked);
+                      // Unticking after a tick is an engagement: the reader has now seen the box and left it unticked.
+                      if (!e.target.checked) setTermsEngaged(true);
                       if (error) setError("");
                     }}
                     required
@@ -507,7 +527,7 @@ export default function SignupPage() {
                   <p
                     id="signup-terms-hint"
                     data-testid="signup-terms-hint"
-                    role="status"
+                    role="alert"
                     className="mt-1.5 text-[13px] leading-snug text-[#B91C1C]"
                   >
                     {TERMS_REQUIRED_MESSAGE}
@@ -521,7 +541,7 @@ export default function SignupPage() {
                 <button
                   type="submit"
                   disabled={loading || googleLoading || !termsAccepted}
-                  aria-describedby={!termsAccepted ? "signup-terms-hint" : undefined}
+                  aria-describedby={showTermsHint ? "signup-terms-hint" : undefined}
                   className="au-go"
                 >
                   {loading ? (

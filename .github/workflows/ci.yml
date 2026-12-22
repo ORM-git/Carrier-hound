@@ -103,6 +103,11 @@ jobs:
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
+      - name: Admin Errors Contract Check
+        # Reads the migration, the schema dump, the admin route and page, and exercises
+        # src/lib/monitoring/errorEvents.ts through tsx. Offline, about two seconds.
+        run: node scripts/check-admin-errors.cjs
+
       - name: Suite-runner Integrity
         run: npx tsx scripts/test-suite-runner-integrity.ts
 
@@ -209,16 +214,17 @@ jobs:
     name: Script Test Suites (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # The build job uploads the static export two registered suites read. Without this the shard starts before the
-    # artifact exists and download-artifact fails with "Artifact not found for name: static-export".
-    needs: build
+    # Shards 1 and 2 run no suite that reads the static export, so they no longer wait for the build job: the two
+    # registered suites that read `out/` - test-url-state-assertions.ts and test-zoom-reflow.ts - both land in shard 3,
+    # which is the job below and still waits for the artifact. Nothing else here depended on the build. The suite split
+    # itself is unchanged: three shards, same membership, scripts/test-suite-shards.ts still proves the coverage.
 
     strategy:
       # Report every shard's result even when one fails: a red shard should not
       # hide whether the other two were green.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
 
     steps:
       - name: Checkout Code
@@ -243,17 +249,50 @@ jobs:
         # through `python3 -m pytest`. The old single job had pytest installed before it reached the suites.
         run: pip install pytest
 
+      - name: Run Test Suite shard (test:suite)
+        # Every registered suite still runs exactly once per run; the shard only
+        # decides which job runs it. scripts/test-suite-shards.ts proves the
+        # split covers the list with no gap and no duplicate.
+        run: npm run test:suite -- --shard ${{ matrix.shard }}/3
+
+  script-suites-export:
+    name: Script Test Suites (shard 3/3, static export)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    # Shard 3 holds the only two registered suites that read the built export: scripts/test-url-state-assertions.ts
+    # serves pages out of `out/`, and scripts/test-zoom-reflow.ts fails outright when `out/` is missing. It is a
+    # separate job so shards 1 and 2 above do not wait for the build to finish before they start.
+    needs: build
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Setup Python & pytest
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pytest
+        run: pip install pytest
+
       - name: Download the static export
         uses: actions/download-artifact@v4
         with:
           name: static-export
           path: out/
 
-      - name: Run Test Suite shard (test:suite)
-        # Every registered suite still runs exactly once per run; the shard only
-        # decides which job runs it. scripts/test-suite-shards.ts proves the
-        # split covers the list with no gap and no duplicate.
-        run: npm run test:suite -- --shard ${{ matrix.shard }}/3
+      - name: Run Test Suite shard 3 (test:suite)
+        run: npm run test:suite -- --shard 3/3
 
   unit-tests:
     name: Unit Tests (vitest, shard ${{ matrix.shard }}/2)
@@ -345,7 +384,7 @@ jobs:
     # nobody is merging. `!cancelled()` keeps the gate honest for real failures and
     # quiet for deliberate cancellations.
     if: ${{ !cancelled() }}
-    needs: [static-checks, python-scraper, build, script-suites, unit-tests, coverage-gate]
+    needs: [static-checks, python-scraper, build, script-suites, script-suites-export, unit-tests, coverage-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 

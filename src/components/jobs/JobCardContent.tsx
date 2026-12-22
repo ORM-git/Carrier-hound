@@ -14,6 +14,7 @@ import { applicantLabel } from "@/lib/jobs/applicantLabel";
 import { MATCH_TIER_CARD_LABEL, matchTier } from "@/lib/jobs/matchLabel";
 import { scoreIsComputed } from "@/lib/jobs/scoreBasis";
 import { formatWholeNumber } from "@/lib/formatWholeNumber";
+import { MASKED_COMPANY_PLACEHOLDER } from "@/lib/jobs/radarCompanies";
 
 
 export interface JobCardContentProps {
@@ -146,6 +147,15 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // (a real 0 included) is an answer, and an unknown plan is a different state that a resume cannot change. The ring
   // keeps its short state; this line is the sentence, at a width that holds it without an ellipsis.
   const showResumePrompt = Boolean(signedIn && resumeMissing && !scoreUnavailable && !scoreIsComputed(matchScore, job.scoreBasis));
+  /* Owner report, 20 Dec: on a Free account one card showed 86% under a PREVIEW band while the two below it said
+     "Not scored yet" and "Upload your resume to get the score", so the list read as a scorer that had failed on two
+     rows. The 86 is the demo's example number, printed only on the rows the demo window has opened; the rows below it
+     are unscored by construction. While that example framing is on screen, the empty slot says what is actually true -
+     this card's own number comes with the resume - instead of reporting a failure. A reader past the demo, with no
+     example on the page, keeps the original sentence, because for them it is accurate. */
+  const exampleScoreFraming = Boolean(scoreDescription);
+  const unscoredLabel = scoreUnavailable ? "Plan unconfirmed" : exampleScoreFraming ? "Score needs your resume" : "Not scored yet";
+  const resumePromptText = exampleScoreFraming ? "Add your resume for your own score." : "Upload your resume to get the score.";
   // The phone chip holds 115px of text at 360; "Ahmedabad, Gujarat, India" needs 183px and was cut to "Ahmedabad, G...".
   // The chip prints the city and the detail keeps the full place (Main, 14 Dec). Never blank: the city, then the
   // country the row carries, then the row's own first place, then facts.location's "Unlisted".
@@ -182,7 +192,11 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   // objected to. The blurred placeholder is the treatment the demo's own masked rows already use, so the two surfaces
   // read the same, and the value still never reaches the DOM because it was never in the payload.
   const maskedRow = job.comp_masked === true;
-  const identityVisible = !maskedRow && (isPro || demoUnlocked === true || serverOpenedRow);
+  // The server's mask sentinel is not a company name: it is the value jobs_public substitutes when it withholds the
+  // employer. Treating it as an identity is how a Free reader's card came to print "Verified Employer" as if it were a
+  // check (row 191). Owner, 20 Dec 20:18, on the recommendation to drop the badge: remove it, reword the pricing line.
+  const companyIsMaskSentinel = job.company === MASKED_COMPANY_PLACEHOLDER;
+  const identityVisible = !maskedRow && !companyIsMaskSentinel && (isPro || demoUnlocked === true || serverOpenedRow);
   const canSeeSalary = !hidePlanSlots && (demoUnlocked === true || (salaryVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   const canSeeLocation = !hidePlanSlots && (demoUnlocked === true || (locationVisible ?? isPro) || serverOpenedRow) && job.comp_masked !== true;
   // The place cell draws whenever the reader may read it, and always when they may not: a withheld place is a
@@ -234,12 +248,30 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
   const [whyOpen, setWhyOpen] = React.useState(false);
   // Owner, 14 Dec (second shape): the same four parts the score is made of, in the same order as the detail panel.
   // A part the job does not state is left out of the sentence rather than read as 0%.
-  const whyBars: Array<{ label: string; value: number }> = [];
+  // Owner, 21 Dec (option (a)): each bar is the part's SHARE of the number above it, so the bars add up to the number
+  // and a reader can check the arithmetic. It used to be the part as a percentage of its own maximum, drawn beside a
+  // number computed through two display curves, which is how a card could read 93% and expand to one bar at 100%.
+  const whyBars: Array<{ label: string; value: number; credited?: boolean }> = [];
   if (job.matchBreakdown) {
-    if (typeof job.matchBreakdown.skills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.skills });
-    if (typeof job.matchBreakdown.experience === "number") whyBars.push({ label: "Experience", value: job.matchBreakdown.experience });
-    if (typeof job.matchBreakdown.seniority === "number") whyBars.push({ label: "Seniority", value: job.matchBreakdown.seniority });
-    if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
+    const shares = job.matchBreakdown.shares;
+    if (shares) {
+      const credited = job.matchBreakdown.credited || {};
+      const labels = { skills: "Skills", experience: "Experience", seniority: "Seniority", industry: "Industry" } as const;
+      for (const key of ["skills", "experience", "seniority", "industry"] as const) {
+        const value = shares[key];
+        if (typeof value !== "number") continue;
+        // A part the posting does not state is drawn too: its share is the credit the scorer gave it, in a lighter fill,
+        // so the reader sees what the silence was worth instead of a part that quietly vanished.
+        if (value === 0 && !credited[key] && job.matchBreakdown[key] === null) continue;
+        whyBars.push({ label: labels[key], value, credited: Boolean(credited[key]) });
+      }
+    } else {
+      // Rows served before the shares existed still draw their own parts, so an old cached response is not a blank panel.
+      if (typeof job.matchBreakdown.skills === "number") whyBars.push({ label: "Skills", value: job.matchBreakdown.skills });
+      if (typeof job.matchBreakdown.experience === "number") whyBars.push({ label: "Experience", value: job.matchBreakdown.experience });
+      if (typeof job.matchBreakdown.seniority === "number") whyBars.push({ label: "Seniority", value: job.matchBreakdown.seniority });
+      if (typeof job.matchBreakdown.industry === "number") whyBars.push({ label: "Industry", value: job.matchBreakdown.industry });
+    }
   }
   const whySentence = whyBars.length
     ? `You match this job on ${whyBars.map((b) => `${b.label.toLowerCase()} ${formatWholeNumber(b.value)}%`).join(" and ")}.`
@@ -263,7 +295,13 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
             <div key={bar.label} className="flex items-center gap-2">
               <span className="w-[112px] shrink-0 text-[11px] text-[#475569]">{bar.label}</span>
               <span className="h-1.5 flex-1 rounded-full bg-[#E2E8F0] overflow-hidden">
-                <span className="block h-full rounded-full bg-[#2563EB]" style={{ width: `${bar.value}%` }} />
+                {/* A credited share is drawn in the lighter fill: the length is what the posting's silence was worth,
+                    and the shade is what says it was credit rather than a measurement (owner, 21 Dec). */}
+                <span
+                  className={`block h-full rounded-full ${bar.credited ? "bg-[#93C5FD]" : "bg-[#2563EB]"}`}
+                  style={{ width: `${bar.value}%` }}
+                  data-credited={bar.credited ? "true" : undefined}
+                />
               </span>
               <span className="w-9 shrink-0 text-right text-[11px] font-semibold text-[#0F172A]">{formatWholeNumber(bar.value)}%</span>
             </div>
@@ -331,7 +369,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         now truncates and the pills keep their width. */}
                                     <div className="flex items-center gap-1.5 text-[13px] text-[#475569] min-w-0 h-5">
                                       <span className={`inline-flex items-center h-5 leading-none min-w-0 ${!identityVisible ? "filter blur-[4px] select-none font-medium text-[#334155]" : "font-medium text-[#334155]"}`}>
-                                        <span className="truncate">{(identityVisible && job.company) || "Verified Employer"}</span>
+                                        <span className="truncate">{identityVisible ? job.company : "Company hidden"}</span>
                                       </span>
                                       {companyPills.length > 0 && (
                                         <div className="inline-flex items-center gap-1.5 min-w-0 shrink-0" data-testid="job-card-category-pills">
@@ -462,7 +500,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       href="/resume"
                                       className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
                                     >
-                                      Upload your resume to get the score.
+                                      {resumePromptText}
                                     </Link>
                                   </p>
                                 )}
@@ -536,6 +574,24 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
+                                  ) : serverOpenedRow && job.applyUrl ? (
+                                    // A row the server opened carries the employer's own apply destination. The condition
+                                    // reads the card's own open marker (serverOpenedRow, above) as well as the field, so a
+                                    // masked row can never render a destination even if a payload or a fixture hands it
+                                    // one; the server blanks it too, at the same mask that sets comp_masked. Without this
+                                    // branch the card offered to apply and then answered with the paywall: the card asking
+                                    // for money for something it had just offered (live, 21 Dec 2026).
+                                    <a
+                                      href={job.applyUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      data-testid="card-open-apply"
+                                      className="w-[120px] h-8 min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition shadow-none focus:outline-none focus:ring-2 focus:ring-[#93C5FD] focus:ring-offset-1 cursor-pointer"
+                                    >
+                                      <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </a>
                                   ) : (
                                     <button
                                       type="button"
@@ -580,7 +636,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                           longer explanation lives in the detail panel, which already says "Match details
                                           aren't available for this job yet" - no new copy is invented here. */}
                                       <span className="text-[11px] font-bold uppercase tracking-wider text-slate-200">
-                                        {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                        {unscoredLabel}
                                       </span>
                                     </div>
                                   );
@@ -622,9 +678,17 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       // without contradicting the ring.
                                       const tier = matchTier(cardScore);
                                       const verdict = tier ? MATCH_TIER_CARD_LABEL[tier] : null;
-                                      return verdict
-                                        ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div>
-                                        : null;
+                                      // Owner, 21 Dec (option (a) with a stated floor): when the number is the display
+                                      // minimum rather than the measured sum, the card says so. An unstated floor is what
+                                      // would invert the order - a rejected 35 above a genuine 16 - and a stated one is a
+                                      // route from the explanation to the number.
+                                      const floored = job.matchBreakdown?.floorApplied === true;
+                                      return (
+                                        <>
+                                          {verdict ? <div data-testid="card-score-verdict" className="text-[11px] font-bold uppercase tracking-wider text-slate-100 mt-2">{verdict}</div> : null}
+                                          {floored ? <div data-testid="card-score-floor" className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 mt-0.5">minimum</div> : null}
+                                        </>
+                                      );
                                     })()}
 
                                     {/* Ticked lines live INSIDE the panel, under the band, where the reference puts
@@ -671,7 +735,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   <div className="min-w-0 flex-1" data-tour={index === 0 ? "tour-company" : undefined}>
                                     <div className="flex items-center gap-1.5 text-[14px] text-[#475569] truncate h-5">
                                       <span className={`inline-flex items-center h-5 leading-none ${!identityVisible ? "filter blur-[4px] select-none font-semibold text-[#0F172A]" : "font-semibold text-[#0F172A]"}`}>
-                                        {(identityVisible && (mobilePreviewCompany || job.company)) || "Verified Employer"}
+                                        {identityVisible ? (mobilePreviewCompany || job.company) : "Company hidden"}
                                       </span>
                                     </div>
                                     {job.category ? (
@@ -697,9 +761,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span
                                           data-testid="mobile-card-score-unavailable"
                                           className="h-[30px] px-2.5 rounded-full border border-slate-300 bg-slate-100 flex items-center justify-center text-[11px] font-bold text-slate-500"
-                                          title={scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                          title={unscoredLabel}
                                         >
-                                          {scoreUnavailable ? "Plan unconfirmed" : "Not scored yet"}
+                                          {unscoredLabel}
                                         </span>
                                       );
                                     }
@@ -722,6 +786,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">PREVIEW</span>
                                       ) : mobileVerdict ? (
                                         <span data-testid="mobile-card-score-band" className="text-[8px] font-bold uppercase tracking-wider text-[#475569] leading-none">{mobileVerdict}</span>
+                                      ) : null}
+                                      {/* Same rule as the laptop panel: a floored number says it is a minimum. */}
+                                      {job.matchBreakdown?.floorApplied === true ? (
+                                        <span data-testid="mobile-card-score-floor" className="text-[8px] font-semibold uppercase tracking-wider text-[#94A3B8] leading-none">minimum</span>
                                       ) : null}
                                     </div>
                                     );
@@ -828,7 +896,7 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                     href="/resume"
                                     className="inline-flex items-center h-6 px-2 rounded-md bg-[#F1F5F9] text-[12px] font-semibold text-[#1E293B]"
                                   >
-                                    Upload your resume to get the score.
+                                    {resumePromptText}
                                   </Link>
                                 </p>
                               )}
@@ -884,6 +952,20 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                       <span>Apply</span>
                                       <ArrowRight className="w-3.5 h-3.5" />
                                     </button>
+                                  ) : serverOpenedRow && job.applyUrl ? (
+                                    // Same rule as the desktop button above: an open row's apply goes to the employer.
+                                    <a
+                                      href={job.applyUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => e.stopPropagation()}
+                                      data-mobile-list-apply="true"
+                                      data-testid="card-open-apply"
+                                      className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] rounded-full bg-[#d8ff49] hover:bg-[#c6f02e] active:bg-[#b3e019] text-[#1A2E05] text-xs font-bold transition cursor-pointer"
+                                    >
+                                      <span>Apply</span>
+                                      <ArrowRight className="w-3.5 h-3.5" />
+                                    </a>
                                   ) : (
                                     <button
                                       type="button"

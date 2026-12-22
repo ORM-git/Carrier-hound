@@ -86,7 +86,9 @@ function run() {
   // Early applicant pill: strictly derived from real data under 24h with matching CM-blue tint
   const hasEarlyPill = cardCode.includes("data-testid=\"job-card-early-tag\"") &&
     cardCode.includes("isRecent ?") &&
-    jobsPageCode.includes("isPostedUnder24Hours") &&
+    // The 24h bound lives inside isEarlyApplicant now (first_seen_at: 24h with applicant data, 6h without). The page's
+    // own isPostedUnder24Hours parser was deleted with it - it parsed the posted_at label the card no longer prints.
+    jobsPageCode.includes("isEarlyApplicant(job)") &&
     cardCode.includes("Early applicant") &&
     cardCode.includes("className=\"h-[22px] px-2 py-0.5 rounded text-[11px] font-medium bg-[#EFF6FF] text-[#1E40AF] border border-[#93C5FD] shadow-[0_0_0_1px_rgba(37,99,235,0.18),0_1px_9px_rgba(37,99,235,0.42)] inline-flex items-center\"");
   if (!hasEarlyPill) {

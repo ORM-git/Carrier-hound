@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { matchScoreSnapshot, recallMatchScore, reconcileFeedWithDetail, rememberMatchScores } from "@/lib/matcher/scoreCache";
 import { scoreJobRecommendation, withFeedScore, type OnboardingAnswers } from "@/lib/jobs/recommendations";
+import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { sharedDisplayScore } from "@/lib/jobs/displayScore";
 import type { CandidateProfile } from "@/lib/resume/types";
 
@@ -116,7 +117,22 @@ describe("salary_period is a paid score input", () => {
     const recommended = readFileSync("src/app/api/jobs/recommended/route.ts", "utf8");
     const pro = readFileSync("src/app/api/jobs/pro/route.ts", "utf8");
     const search = readFileSync("src/app/api/jobs/search/route.ts", "utf8");
-    expect(recommended).toMatch(/"id, title, company, company_id,[^"]*salary_max, salary_period,/);
+    // Asserted by membership, not by the literal shape of the route's source: the pool's select is built by
+    // poolSelectColumns() now, and a guard anchored on the text reddens the next time anyone edits that list - which is
+    // the edit this assertion exists to survive. The fact under test is that salary_period rides along with the salary
+    // range, not the order the columns happen to sit in.
+    expect(recommended).toContain("poolSelectColumns(");
+    for (const options of [
+      { hasServiceKey: true, hasResume: false, leanScoringInputsOn: false, isPro: false, hasPreferredSkills: false, needsSkillsForExclusion: false },
+      { hasServiceKey: true, hasResume: true, leanScoringInputsOn: false, isPro: false, hasPreferredSkills: false, needsSkillsForExclusion: false },
+      { hasServiceKey: true, hasResume: true, leanScoringInputsOn: true, isPro: false, hasPreferredSkills: false, needsSkillsForExclusion: true },
+      { hasServiceKey: true, hasResume: false, leanScoringInputsOn: false, isPro: true, hasPreferredSkills: true, needsSkillsForExclusion: false },
+    ]) {
+      const poolColumns = poolSelectColumns(options).split(",").map((column) => column.trim());
+      expect(poolColumns).toContain("salary_min");
+      expect(poolColumns).toContain("salary_max");
+      expect(poolColumns).toContain("salary_period");
+    }
     for (const sel of pro.match(/\.select\("[^"]*"\)/g) || []) if (sel.includes("salary_min")) expect(sel).toContain("salary_period");
     expect(search).toMatch(/\(isPro && hasServiceKey\)\s*\?\s*"\*, companies/);
     // Same row object (list) and a re-read of it (detail, different key order) hash identically

@@ -8,20 +8,108 @@ import { captureRawBody, rawCaptureActive } from "./rawSnapshotCapture";
 const USER_AGENT = 'CareerMonkeBot/1.0';
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_RETRIES = 2;
-const MIN_DOMAIN_INTERVAL_MS = 1000; // 1 request per second per domain
+/**
+ * The waits in this layer, in one object so a test can run a challenged board without paying real seconds.
+ *
+ * Production never calls the setter: the defaults are the measured behaviour - one request per second per
+ * registrable domain, a 1.5s retry base for a dropped connection and a 5s base for a bot challenge, both doubled
+ * per attempt and jittered. A test that stubs `setTimeout` instead of these does not work, and this was learned the
+ * hard way: `throttleDomain` re-reads the real clock in a loop, so instant timers spin until the real second passes
+ * instead of sleeping through it. The clock the code reads is what has to change.
+ */
+export const politeTiming = {
+  /** Floor between two requests to the same registrable domain. */
+  minDomainIntervalMs: 1000,
+  /** Base for the retry backoff on a failed request; doubled per attempt, then jittered. */
+  retryBackoffMs: 1500,
+  /** Base for the retry backoff on a bot challenge; doubled per attempt, then jittered. */
+  challengeBackoffMs: 5000,
+  /** Floor between requests to a host that has already challenged us. */
+  challengedHostIntervalMs: 8000,
+};
+
+/** Test-only: change the waits for the rest of the process. Returns the previous values so a caller can restore. */
+export function setPoliteTiming(overrides: Partial<typeof politeTiming>): Partial<typeof politeTiming> {
+  const previous: Partial<typeof politeTiming> = {};
+  for (const key of Object.keys(overrides) as Array<keyof typeof politeTiming>) {
+    previous[key] = politeTiming[key];
+    const value = overrides[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) politeTiming[key] = value;
+  }
+  return previous;
+}
 // Hosts that get a slower per-process floor than the default (one page GET per board, many boards on one host).
 // Each shard process throttles on its own, so the aggregate across parallel shards is still higher than this per-process rate.
 export const HOST_MIN_INTERVAL_MS: Record<string, number> = {
   'recruiting.paylocity.com': 2000,
   'www.comeet.com': 2000,
   'api.manatal.com': 2000,
+  // 20 Dec 2026: 494 rippling boards and 6,401 active rows had not been refreshed since 17 Dec, and the two runs that
+  // recorded blocks blocked different boards with no overlap - a fixed blocklist names the same boards every time, a
+  // rotating set is throttling. Slower per-process floor, on top of the cool-off below.
+  'ats.rippling.com': 2500,
 };
 export function minIntervalForHost(hostname: string, requestedMs?: number): number {
-  return Math.max(requestedMs || MIN_DOMAIN_INTERVAL_MS, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
+  return Math.max(requestedMs || politeTiming.minDomainIntervalMs, HOST_MIN_INTERVAL_MS[hostname.toLowerCase()] || 0);
 }
 
 // Track timestamp of last request per domain (keyed on registrable domain)
 export const lastRequestByDomain = new Map<string, number>();
+
+/**
+ * Hosts that answered a bot challenge, and how long we keep asking them slowly (20 Dec, corrected 21 Dec).
+ *
+ * 20 Dec read the rotating block as throttling and answered it by refusing to ask a challenged host again for fifteen
+ * minutes. The next run's report shows what that did: the first rippling board collected the 403, and every board
+ * after it was recorded blocked *without a request* - "not asking rippling.com again for another 900s" - so one
+ * refusal cost the whole host. That is the abandonment this now forbids.
+ *
+ * 21 Dec measured the host directly: ats.rippling.com answered 403 (`cf-mitigated: challenge`) to eight requests
+ * spaced 2.5s apart with a browser User-Agent and a cookie jar, while api.rippling.com answered 200 to eight rapid
+ * requests from the same address. A challenge that every paced request meets is not a rate limit, so waiting longer
+ * cannot clear it and no board may be written off on its first refusal.
+ *
+ * The cool-off therefore slows a host down instead of silencing it: while it runs, requests to that host start at
+ * least CHALLENGED_HOST_INTERVAL_MS apart, and every board still gets its own attempt. Per process on purpose, so a
+ * new run starts with a clean slate.
+ */
+export const HOST_BLOCK_COOLDOWN_MS = 15 * 60_000;
+
+/** The floor a challenged host is held to while its cool-off runs. Still asked, just one request at a time. */
+export const CHALLENGED_HOST_INTERVAL_MS = 8000;
+
+/**
+ * The extra per-host floor a live challenge imposes, or 0 when the host has not challenged us.
+ *
+ * Read by the fetch loop below, which asks anyway. Nothing in this module turns a cool-off into a skipped request.
+ */
+export function hostPacingFloorMs(hostname: string, now: number = Date.now()): number {
+  return hostBlockRemainingMs(hostname, now) > 0 ? politeTiming.challengedHostIntervalMs : 0;
+}
+/** The cool-off is keyed on the registrable domain: a rate limit on rippling.com applies to ats. and api. alike. */
+function coolOffKey(hostname: string): string {
+  const host = (hostname || "").toLowerCase();
+  return getRegistrableDomain(host) || host;
+}
+export const hostBlockedUntil = new Map<string, { until: number; kind: BlockKind }>();
+
+export function noteHostBlock(hostname: string, now: number = Date.now(), cooldownMs: number = HOST_BLOCK_COOLDOWN_MS, kind: BlockKind = 'declared'): void {
+  const host = coolOffKey(hostname);
+  const until = now + cooldownMs;
+  const existing = hostBlockedUntil.get(host);
+  if (!existing || existing.until < until) hostBlockedUntil.set(host, { until, kind });
+}
+
+export function hostBlockRemainingMs(hostname: string, now: number = Date.now()): number {
+  const entry = hostBlockedUntil.get(coolOffKey(hostname));
+  if (!entry) return 0;
+  return Math.max(0, entry.until - now);
+}
+
+/** Test and run-reset helper: forget every cool-off. */
+export function clearHostBlocks(): void {
+  hostBlockedUntil.clear();
+}
 
 // Cache robots.txt disallow rules per registrable domain
 export const robotsCache = new Map<string, string[]>();
@@ -94,7 +182,7 @@ export function sleep(ms: number): Promise<void> {
 const domainThrottleTails = new Map<string, Promise<void>>();
 
 /** Serializes request starts within this process, independently per domain. */
-export async function throttleDomain(hostnameOrDomain: string, intervalMs = MIN_DOMAIN_INTERVAL_MS): Promise<void> {
+export async function throttleDomain(hostnameOrDomain: string, intervalMs = politeTiming.minDomainIntervalMs): Promise<void> {
   if (!Number.isFinite(intervalMs) || intervalMs < 0 || intervalMs > 60_000) {
     throw new Error('Invalid throttle interval (expected 0..60000 milliseconds)');
   }
@@ -868,6 +956,8 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
     ...rest
   } = options;
 
+  // A host that challenged us earlier is still asked: the cool-off raises its floor below, and refusing the request
+  // here is what lost every board behind the first one on 20 Dec.
   if (!skipRobotsCheck) {
     const allowed = await isAllowedByRobotsTxt(url);
     if (!allowed) {
@@ -881,7 +971,8 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
   let lastError: Error | null = null;
 
   while (attempt <= retries) {
-    await throttleDomain(regDomain, minIntervalForHost(parsedUrl.hostname, rateLimitMs));
+    const hostFloor = Math.max(minIntervalForHost(parsedUrl.hostname, rateLimitMs), hostPacingFloorMs(parsedUrl.hostname));
+    await throttleDomain(regDomain, hostFloor);
 
     try {
       const controller = new AbortController();
@@ -917,6 +1008,16 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
         // board answering 404, the first response said so in 0.2s and the retry ladder took 4.7s to say
         // the same thing.
         if (status >= 400 && status < 500 && status !== 408 && status !== 429 && status !== 403) err.nonRetryable = true;
+        err.httpStatus = status;
+        // A challenge is a block, not a failure: the caller classifies it so a working board is never counted dead.
+        const kind = blockKindOf(response);
+        if (kind) {
+          err.challenge = true;
+          err.blockKind = kind;
+          // Stop asking this host for the rest of the run: the next board's request would meet the same wall and
+          // push a soft rate limit into a hard one.
+          noteHostBlock(getRegistrableDomain(parsedUrl.hostname) || parsedUrl.hostname, Date.now(), HOST_BLOCK_COOLDOWN_MS, kind);
+        }
         throw err;
       }
 
@@ -926,7 +1027,11 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
       if (err?.nonRetryable) throw err;
       attempt++;
       if (attempt <= retries) {
-        const backoffMs = withJitter(1500 * Math.pow(2, attempt - 1));
+        // A challenge is the site telling us to go away, so it gets a longer wait than a dropped connection. Both are
+        // retried: the board is not abandoned on the first refusal (21 Dec).
+        const backoffMs = err?.challenge
+          ? withJitter(politeTiming.challengeBackoffMs * Math.pow(2, attempt - 1))
+          : withJitter(politeTiming.retryBackoffMs * Math.pow(2, attempt - 1));
         console.warn(
           `[politeFetch] Attempt ${attempt} failed for ${url} (${err.message}). Retrying in ${backoffMs}ms...`
         );
@@ -941,6 +1046,38 @@ export async function politeFetch(url: string, options: PoliteFetchOptions = {})
 /**
  * Convenient wrapper to fetch and parse JSON with politeFetch.
  */
+/**
+ * True when a non-OK response is a bot challenge rather than the site being broken or gone.
+ *
+ * 20 Dec 2026: ats.rippling.com answered every board with a Cloudflare challenge (403, `Just a moment...`) and the
+ * ingest recorded it as a source failure on thirteen working boards. A challenge says the fetcher was turned away,
+ * not that the board is dead, so it must not count toward a board being disabled.
+ */
+export type BlockKind = 'declared' | 'inferred';
+
+/**
+ * How a challenge was recognised, not merely that it was.
+ *
+ * `declared` is the site telling us: Cloudflare's `cf-mitigated: challenge` header names the challenge outright.
+ * `inferred` is us guessing from a 403/503 behind a cloudflare server header, which is the broad reading that keeps a
+ * working board in rotation but can also be wrong about a board that really is gone. Keeping the two apart is what
+ * lets the report age them differently - an inferred block that persists is the one case worth a person's attention.
+ */
+export function blockKindOf(response: { status: number; headers?: { get(name: string): string | null } }): BlockKind | null {
+  if (response.status !== 403 && response.status !== 503) return null;
+  const headers = response.headers;
+  if (!headers || typeof headers.get !== 'function') return null;
+  const mitigated = headers.get('cf-mitigated');
+  if (mitigated && /challenge/i.test(mitigated)) return 'declared';
+  const server = (headers.get('server') || '').toLowerCase();
+  return server.includes('cloudflare') ? 'inferred' : null;
+}
+
+/** Kept for callers that only need the yes/no; the kind is what the report uses. */
+export function isBotChallenge(response: { status: number; headers?: { get(name: string): string | null } }): boolean {
+  return blockKindOf(response) !== null;
+}
+
 export async function politeFetchJson<T>(url: string, options?: PoliteFetchOptions): Promise<T> {
   const res = await politeFetch(url, options);
   if (!rawCaptureActive()) return (await res.json()) as T; // snapshots off: unchanged path

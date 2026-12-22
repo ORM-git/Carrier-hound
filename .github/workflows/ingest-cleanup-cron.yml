@@ -10,6 +10,24 @@ name: Corpus Cleanup (daily)
 #
 # --cleanup-only returns before any source selection (scripts/ingest.ts:1279), so there is nothing here that
 # depends on a shard having run first.
+#
+# TWO JOBS, AND THE SPLIT IS THE SAFETY (21 Dec 2026).
+#
+# On 20 Dec a dispatch that was meant to be a dry run went LIVE: the dialog's dry_run control was a boolean
+# checkbox that submitted both `false` and `true`, GitHub took the first, and the run started deleting. It was
+# cancelled about twenty seconds in, after 23 jobs out of 752,784 had been expired (run 50640082813).
+#
+# So the dry path is not a flag any more, it is a job:
+#   * `dry-run` is the only job a scheduled fire can reach, because a schedule carries no inputs, and it writes
+#     `--dry` into its own command with no conditional around it.
+#   * `live` cannot run unless the event is a workflow_dispatch AND mode is live AND the typed `confirm` input
+#     equals RUN CLEANUP LIVE. A schedule satisfies none of those, so it cannot reach a live run at all.
+#   * scripts/test-cleanup-workflow-live-guard.ts reads this file and fails if any step that can reach
+#     scripts/ingest.ts without --dry sits in a job a scheduled fire could reach. It is written against the file
+#     as shipped, not against a copy of this logic, so deleting a condition turns it red.
+#
+# A live run is therefore a deliberate act with a typed phrase, and the daily fire reports counts and deletes
+# nothing. If the daily fire is ever wanted live, that is a decision to make with a person, not a default to flip.
 
 on:
   schedule:
@@ -19,11 +37,19 @@ on:
     - cron: '41 21 * * *' # daily at 03:11 IST
   workflow_dispatch:
     inputs:
-      dry_run:
-        description: 'Run in dry-run mode (counts only, no deletes)'
+      mode:
+        description: 'dry = count only, nothing written; live = expire and permanently delete'
+        required: true
+        type: choice
+        options:
+          - dry
+          - live
+        default: dry
+      confirm:
+        description: 'Type RUN CLEANUP LIVE to arm the live job. Any other value leaves it unrun.'
         required: false
-        type: boolean
-        default: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -33,8 +59,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  cleanup:
-    name: Run Corpus Cleanup
+  dry-run:
+    name: Corpus Cleanup (dry run, counts only)
+    # A schedule carries no inputs, so a scheduled fire can only ever land here.
+    if: github.event_name == 'schedule' || github.event.inputs.mode == 'dry'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -50,7 +78,47 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Global Job Cleanup
+      - name: Count what cleanup would expire and delete
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          set -euo pipefail
+          CYCLE_ID="cleanup-dry-${{ github.run_id }}-${{ github.run_attempt }}"
+          # --dry is written here, in the job a live intent cannot reach, with no condition around it.
+          ARGS="--cleanup-only --cycle-id $CYCLE_ID --scheduled --total-shards 12 --dry"
+          HAS_URL=0
+          HAS_KEY=0
+          if [ -n "${NEXT_PUBLIC_SUPABASE_URL:-}" ] || [ -n "${SUPABASE_URL:-}" ]; then HAS_URL=1; fi
+          if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ] || [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then HAS_KEY=1; fi
+          if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
+            echo "::warning title=No Supabase secrets::Cleanup ran in offline dry-run mode; nothing was deleted."
+          fi
+          npx tsx scripts/ingest.ts $ARGS
+
+  live:
+    name: Corpus Cleanup (live)
+    # Three conditions, and a scheduled fire satisfies none of them: it is not a workflow_dispatch, it carries no
+    # mode input, and it carries no confirm input. This is the only place a live cleanup can start.
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'live' && github.event.inputs.confirm == 'RUN CLEANUP LIVE'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Global Job Cleanup (live)
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
@@ -60,19 +128,12 @@ jobs:
           set -euo pipefail
           CYCLE_ID="cleanup-${{ github.run_id }}-${{ github.run_attempt }}"
           ARGS="--cleanup-only --cycle-id $CYCLE_ID --scheduled --total-shards 12"
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry"
-          fi
           HAS_URL=0
           HAS_KEY=0
           if [ -n "${NEXT_PUBLIC_SUPABASE_URL:-}" ] || [ -n "${SUPABASE_URL:-}" ]; then HAS_URL=1; fi
           if [ -n "${SUPABASE_SERVICE_ROLE_KEY:-}" ] || [ -n "${SUPABASE_SERVICE_KEY:-}" ]; then HAS_KEY=1; fi
           if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
-            if [[ "$ARGS" == *"--dry"* ]]; then
-              echo "::warning title=No Supabase secrets::Cleanup ran in offline dry-run mode; nothing was deleted."
-            else
-              echo "::error title=Missing GitHub Repository Secrets::Live cleanup requires Supabase credentials; nothing was purged."
-              exit 1
-            fi
+            echo "::error title=Missing GitHub Repository Secrets::Live cleanup requires Supabase credentials; nothing was purged."
+            exit 1
           fi
           npx tsx scripts/ingest.ts $ARGS

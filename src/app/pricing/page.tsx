@@ -16,13 +16,14 @@ import { createClient } from "@/lib/supabase/client";
 import type { User, Session, AuthChangeEvent } from "@supabase/supabase-js";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
 import { handleProCheckout, openRazorpaySubscription } from "@/lib/billing/checkout";
+import { mayStartAutoRenewCheckout, needsAutoRenewConsent } from "@/lib/billing/autorenewConsent";
 import { phCapture } from "@/lib/analytics/posthog";
 import {getRazorpayKeyMode} from "@/lib/billing/mode";
 import PaymentProcessingNotice, {type PendingPayment} from "@/components/billing/PaymentProcessingNotice";
 import UnconfirmedOrdersNotice from "@/components/billing/UnconfirmedOrdersNotice";
 import PricingOffer from "@/components/billing/PricingOffer";
 import { getOwnedPlan, OWNED_PLAN_RANK, type OwnedPlan, type OwnedPlanState } from "@/lib/billing/ownedPlan";
-import { safeInternalPath } from "@/lib/billing/returnTo";
+import { listReturnPath, safeInternalPath } from "@/lib/billing/returnTo";
 import { DEMO_MARKER_PARAM, DEMO_MARKER_VALUE, demoOnboardingHref, isDemoOriginTarget } from "@/lib/demo/demoFunnel";
 import { toast } from "react-toastify";
 
@@ -33,7 +34,7 @@ const JOB_LISTING_FEATURES = [
   "Fewer applicants per role, so you stand out",
   "Better odds of hearing back for interviews",
   "Send your application straight to the people hiring",
-  "Every listing checked to be a genuine opening",
+  "Listings link to the employer's own posting",
   "Filters for role, location and job type",
   "Salary data where available",
 ];
@@ -465,13 +466,22 @@ export default function PricingPage() {
       return;
     }
 
-    if (planCode === "monthly" && isAutoRenewEnabled && !offer) {
-      if (!autoRenewConsent) {
-        resetLock();
-        toast.error("Please authorize auto-renewal before subscribing.");
-        return;
-      }
+    /* Consent decision (20 Dec): the disabled prop on the plan button and this early return read the same function, so
+       a change to the rule cannot leave one of the two doors open. */
+    const consentInput = {
+      planCode,
+      isAutoRenewEnabled,
+      hasOffer: Boolean(offer),
+      consent: autoRenewConsent,
+    };
 
+    if (!mayStartAutoRenewCheckout(consentInput)) {
+      resetLock();
+      toast.error("Please authorize auto-renewal before subscribing.");
+      return;
+    }
+
+    if (needsAutoRenewConsent(consentInput)) {
       const consentRecord = {
         agreed: true,
         version: "2026-11-autorenew-v1",
@@ -626,7 +636,10 @@ export default function PricingPage() {
             one, otherwise the jobs feed. */}
         <div className="mb-2 md:mb-4 text-left">
           <Link
-            href={returnTo || "/jobs"}
+            // Back means the list the reader came from, never the job they tapped: ?next carries that job's path
+            // because a confirmed payment returns to it, and honouring it here reopened the detail instead of the
+            // feed (owner, 20 Dec 2026). listReturnPath drops the id and keeps the filters.
+            href={listReturnPath(returnTo)}
             data-testid="pricing-back-to-jobs"
             // The offer drawer's scrim is fixed inset-0 at z-9000 with pointer-events auto, so it swallowed this link:
             // a full-viewport overlay that does not look like it is doing anything, sitting on a navigation control.
@@ -642,7 +655,7 @@ export default function PricingPage() {
           Plans and pricing
         </h1>
         <p className="mt-2 md:mt-4 text-base text-slate-600 dark:text-slate-400 leading-relaxed">
-          <span className="">Full access to verified jobs you won't find on regular job boards.</span>{" "}
+          <span className="">Full access to jobs you won't find on regular job boards.</span>{" "}
           <span className="hidden whitespace-normal break-words ">
             {isAutoRenewEnabled ? `Flat ${formatPriceINR(PLAN_PRICING.monthly.price_inr)}/mo monthly auto-renew, cancel anytime.` : "One-time payment, no auto-renewal."}
           </span>
@@ -670,7 +683,12 @@ export default function PricingPage() {
           className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
         >
           {isJobReturnPath(returnTo)
-            ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
+            ? user
+              ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
+              /* Live, 20 Dec 2026: a signed-out reader who tapped a job in the demo got the line above, which
+                 promises a return to a job on an account they do not have yet. Say the true route instead: the
+                 account comes first, then the payment, then the job. */
+              : "You came here from a job. Sign in or create an account first, then the payment unlocks it and takes you back to it."
             : "Once the payment is confirmed you pick up where you left off."}
         </p>
       )}
@@ -918,7 +936,16 @@ export default function PricingPage() {
                   <button
                     type="button"
                     data-plan-code={plan.id}
-                    disabled={isCheckoutLocked || planLocked || (isPopular && isAutoRenewEnabled && !offer && !autoRenewConsent)}
+                    disabled={
+                      isCheckoutLocked ||
+                      planLocked ||
+                      !mayStartAutoRenewCheckout({
+                        planCode: plan.id,
+                        isAutoRenewEnabled,
+                        hasOffer: Boolean(offer),
+                        consent: autoRenewConsent,
+                      })
+                    }
                     onClick={() => handleBuyPlan(plan.id)}
                     className={cnTokens(
                       "w-full min-h-[48px] rounded-xl font-semibold text-sm flex items-center justify-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed min-[0px]:bg-[#2563EB] min-[0px]:text-white min-[0px]:hover:bg-[#1D4ED8] min-[0px]:dark:bg-[#2563EB] min-[0px]:dark:text-white",

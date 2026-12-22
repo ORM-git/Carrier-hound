@@ -9,7 +9,12 @@ describe("arrivalAgeLabel (the card's age at every viewport)", () => {
     expect(arrivalAgeLabel(ago(30_000), NOW)).toBe("Just now");
     expect(arrivalAgeLabel(ago(5 * 3_600_000), NOW)).toBe("5 hours ago");
     expect(arrivalAgeLabel(ago(4 * 86_400_000), NOW)).toBe("4 days ago");
-    expect(arrivalAgeLabel(ago(45 * 86_400_000), NOW)).toBe("1 mo ago");
+    expect(arrivalAgeLabel(ago(45 * 86_400_000), NOW)).toBe("");
+  });
+
+  it("shows card arrival labels through day five, then omits the tag", () => {
+    expect(arrivalAgeLabel(ago(5 * 86_400_000), NOW)).toBe("5 days ago");
+    expect(arrivalAgeLabel(ago(6 * 86_400_000), NOW)).toBe("");
   });
 
   it("unknown, blank, unparseable or future arrival renders nothing, never an invented age", () => {
@@ -40,7 +45,11 @@ describe("postedAgeLabel (posted_at surfaces, clamped)", () => {
 
   it("keeps the posted wording for a real date", () => {
     expect(postedAgeLabel(ago(90 * 60_000), NOW)).toBe("1 hour ago");
-    expect(postedAgeLabel(ago(45 * 86_400_000), NOW)).toBe("Posted recently");
+    // Owner, 20 Dec 2026 (via main): past thirty days the label carries the REAL age, never "Posted recently".
+    expect(postedAgeLabel(ago(45 * 86_400_000), NOW)).toBe("Posted 1 mo ago");
+    expect(postedAgeLabel(ago(400 * 86_400_000), NOW)).toBe("Posted 13 mo ago");
+    expect(postedAgeLabel(ago(29 * 86_400_000), NOW)).toBe("29 days ago");
+    expect(postedAgeLabel(ago(30 * 86_400_000), NOW)).toBe("Posted 1 mo ago");
     expect(postedAgeLabel("", NOW)).toBe("");
   });
 

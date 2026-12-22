@@ -4,8 +4,8 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -15,6 +15,7 @@ import {
   formatSalary,
   formatSalaryUnlessUnknown,
 } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 export interface GreenhousePayInputRange {
   min_cents?: number | null;
@@ -22,6 +23,18 @@ export interface GreenhousePayInputRange {
   currency_type?: string | null;
   title?: string | null;
   blurb?: string | null;
+}
+
+/**
+ * A Greenhouse board states a posting's employment type in `metadata`, under a label the board picks
+ * ("Employment Type", "Job Type", "Type"). Only a label that names the type is read; anything else is
+ * left unstated rather than guessed from a neighbouring field.
+ */
+function statedEmploymentType(metadata: GreenhouseJob['metadata']): unknown {
+  const entry = (metadata || []).find(
+    (m) => m && typeof m.name === 'string' && /employ|job\s*type|^type$/i.test(m.name),
+  );
+  return entry ? entry.value : undefined;
 }
 
 export interface GreenhouseJob {
@@ -72,8 +85,9 @@ export class GreenhouseAdapter implements SourceAdapter {
         const title = cleanText(j.title);
         const location = cleanText(j.location?.name || 'Unspecified');
         const remote = detectRemote(title, location);
-        const jobType = detectJobType(title);
+        const jobType = sourceEmploymentType(title, statedEmploymentType(j.metadata));
         const description = cleanAndTruncateDescription(j.content, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.content);
 
         // Structured pay transparency extraction
         let salaryText: string | null = null;
@@ -167,6 +181,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+        descriptionFull: descriptionFull,
           apply_url: j.absolute_url,
           source_url: `https://boards.greenhouse.io/${slug}`,
           salary_text: salaryText,

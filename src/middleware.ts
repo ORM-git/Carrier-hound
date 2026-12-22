@@ -6,6 +6,7 @@ import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
+import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
 import {
   DEMO_CATEGORY_PHASE,
   DEMO_PHASE_PARAM,
@@ -72,7 +73,6 @@ export const PUBLIC_ROUTES: readonly string[] = [
   "/",
   "/job-search",
   "/job-detail",
-  "/remote",
   "/worldwide",
   "/login",
   "/signup",
@@ -93,7 +93,6 @@ export function isProtectedRoute(pathname: string): boolean {
 
 export function isPublicRoute(pathname: string): boolean {
   if (pathname === "/") return true;
-  if (pathname.startsWith("/remote")) return true;
   if (pathname.startsWith("/auth")) return true;
   if (pathname.startsWith("/api")) return true;
   if (pathname.startsWith("/_next")) return true;
@@ -155,6 +154,18 @@ export function retiredJobsPathRedirect(
   if (pathname.replace(/\/+$/, "") === "/jobs") return null;
   if (isKnownJobsSubroute(pathname, known)) return null;
   return "/jobs";
+}
+
+/**
+ * Destination for a retired /remote link, or null when the path is not one. The Resources section - the guide
+ * hub, the five category guides, the three article pages and the role title guides - was removed on the owner's
+ * call, 21 Dec 12:18 ("Sara hata doo .. woo resource sab Hata doo"). Links, search results and old shares still
+ * point into it, so every /remote path goes to the feed instead of a 404. A .html alias is not redirected here,
+ * for the same reason the /jobs rule leaves it alone: it is an alias of a route and is gated as that route.
+ */
+export function retiredResourcesPathRedirect(pathname: string): "/jobs" | null {
+  if (pathname === "/remote" || pathname.startsWith("/remote/")) return "/jobs";
+  return null;
 }
 
 export function isGatedHtmlAlias(pathname: string): boolean {
@@ -707,6 +718,15 @@ async function middlewareImpl(request: NextRequest) {
     return NextResponse.redirect(new URL(`${retiredJobsPath}${search}`, request.url), 301);
   }
 
+  // 1a-ter. The retired Resources section: /remote, /remote/<article>, /remote/<role>/titles and
+  // /remote/jobs/<category> are all gone, so an old link into any of them lands on the feed.
+  const retiredResourcesPath = pathname.toLowerCase().endsWith(".html")
+    ? null
+    : retiredResourcesPathRedirect(pathname.toLowerCase());
+  if (retiredResourcesPath) {
+    return NextResponse.redirect(new URL(`${retiredResourcesPath}${search}`, request.url), 301);
+  }
+
   // 1b. CSRF same-origin barrier (Backend sheet rank 60): reject mutating
   // /api requests whose Origin header names a different host. Browsers always
   // send Origin on cross-site POSTs; Origin-less requests (webhooks, cron,
@@ -937,6 +957,10 @@ async function middlewareImpl(request: NextRequest) {
         }
         return response;
       }
+      // No service-role client: the gate cannot run at all, so this is a deploy fault rather than a reader state.
+      // The page is still served (fail open, exactly as for a failed read), but this case reports an error event -
+      // a deploy that cannot gate must be loud, not quiet. See lib/auth/onboardingGateConfig.ts.
+      reportOnboardingGateOpen(request, "unconfigured");
     }
   }
 

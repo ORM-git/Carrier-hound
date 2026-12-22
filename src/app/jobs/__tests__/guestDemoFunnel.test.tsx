@@ -199,7 +199,7 @@ describe("the demo's entry", () => {
     expect(screen.getAllByText(/78/).length).toBeGreaterThan(0);
     // And still masked: the employer is the blurred label, not the row's own company name.
     expect(screen.queryByText("Demo Company 1")).toBeNull();
-    expect(screen.getAllByText("Verified Employer").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Company hidden").length).toBeGreaterThan(0);
   });
 });
 
@@ -474,6 +474,21 @@ describe("the controls around the tour", () => {
     expect(h.router.push).not.toHaveBeenCalledWith("/signup?next=%2Fjobs");
   });
 
+  it("a guest tapping an open demo card is asked to sign up, not to pay", { timeout: 25000 }, async () => {
+    // Owner, 18 Dec 2026 (app chat), on the demo's open cards: "not signed in -> sign in; signed up -> pricing".
+    // Read live on 20 Dec: a guest tapping an open card landed on
+    // /pricing?next=%2Fjobs%3Fcategory%3Dengineering%26id%3D...&demo=1 with the signed-in line about coming back to a
+    // job, so the first thing the product asked of someone with no account was money.
+    render(<JobsPage />);
+    await pickCategory();
+    const cards = await screen.findAllByTestId("job-card", {}, { timeout: 6000 });
+    fireEvent.click(cards[0]);
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(demoGuestSignupHref());
+    const pushed = (h.router.push as unknown as { mock: { calls: [string][] } }).mock.calls.map((c) => c[0]);
+    expect(pushed.some((url) => url.startsWith("/pricing"))).toBe(false);
+  });
+
   it("the phone filter sheet hands a guest on the demo the funnel's entry, not /jobs", { timeout: 25000 }, async () => {
     // The third control of the same class (row 157): at phone width the Filters tap opens this sheet for a guest, and
     // its "Sign in" link is the only way to an account from there. Live on d1ff6df167c3 it carried
@@ -488,11 +503,12 @@ describe("the controls around the tour", () => {
     expect(links.some((link) => link.getAttribute("href") === "/signup?next=%2Fjobs")).toBe(false);
   });
 
-  it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
-    // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
-    // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),
-    // and that visit hands them to onboarding. The 18 Dec exit looped back to the marked chooser; this is what
-    // replaced it.
+  it("ends a signed-in reader's finished tour on the feed, not on payment", { timeout: 25000 }, async () => {
+    // Owner, 21 Dec 2026 (via main): "after step 5, it is skipping directly to payment page. we need to let people
+    // scroll and play around instead of jumping to payment." The account is behind this reader, so the last step now
+    // closes the tour where they are: the feed stays, scrollable, with the same locked cards and filters, and payment
+    // is reached only by tapping something locked (the 17 Dec rule). The 19 Dec behaviour this replaces pushed the
+    // demo's own pricing visit; against that code this cell fails on the first expectation.
     h.user = { id: "user-pay", email: "reader@example.com" } as never;
     render(<JobsPage />);
     await pickCategory();
@@ -506,12 +522,12 @@ describe("the controls around the tour", () => {
     const last = await screen.findByRole("button", { name: /^Done$/i }, { timeout: 6000 });
     fireEvent.click(last);
     await flush();
-    // The demo's own pricing visit: the marker that makes it the demo's, and the return state in its own next.
-    expect(h.router.push).toHaveBeenCalledWith(
-      `/pricing?next=${encodeURIComponent("/demo?category=engineering&phase=post_pricing")}&demo=1`
-    );
-    // And never back to the chooser, which is where it used to go.
+    // No pricing visit on completion, and no trip back to the chooser either.
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/pricing/));
     expect(h.router.push).not.toHaveBeenCalledWith("/demo?demo=1");
+    // The tour is gone and the demo's own done mark is written, so the feed is the reader's for the rest of the visit.
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
   it("brings a signed-in reader who pressed Exit back to the one-open state, not a tour phase with no overlay", { timeout: 25000 }, async () => {

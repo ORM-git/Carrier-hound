@@ -14,11 +14,14 @@ import {
   getLatestResumeFile,
 } from "@/lib/resume/storage";
 import { fetchOnboardingResumePresence } from "@/lib/resume/presence";
+import { MAX_RESUME_UPLOAD_BYTES, RESUME_ACCEPT_ATTR, RESUME_FORMATS_COPY } from "@/lib/resume/parser";
 import { CandidateProfile } from "@/lib/resume/types";
 import { getAuthUser } from "@/lib/auth/session";
 import { getProAccessStatus } from "@/lib/billing/subscription";
 import { downloadAtsResumeDocx, downloadAtsResumeText } from "@/lib/resume/tailor";
 import type { User } from "@supabase/supabase-js";
+import { phCapture } from "@/lib/analytics/posthog";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import {
   FileText,
   Download,
@@ -51,6 +54,7 @@ function ResumeSkeleton({ user, isPro }: { user?: User | null; isPro?: boolean }
         <div className="h-28 w-full bg-white rounded-[16px] ring-1 ring-[#E2E8F0] animate-pulse" />
       </div>
       </div>
+
     </LoggedInAppShell>
   );
 }
@@ -183,7 +187,12 @@ export default function ResumePage() {
       getAuthUser().then((u) => {
         if (u) {
           setUser(u);
-          loadData(u.id);
+          // Row 199, 20 Dec 2026: this re-read ran with the page already out of its skeleton, so a reader who had
+          // just uploaded and confirmed saw "Add your resume" for as long as the read took - a save that succeeded
+          // reading as a save that vanished. The skeleton is the same state the first load shows; there is no empty
+          // state while a read is in flight.
+          setLoading(true);
+          void loadData(u.id);
         }
       });
     };
@@ -191,14 +200,17 @@ export default function ResumePage() {
     return () => window.removeEventListener("careermonke_profile_updated", handleUpdate);
   }, [router, loadData]);
 
+  const [confirmingDeleteFacts, setConfirmingDeleteFacts] = useState(false);
+
+  const askDeleteProfile = () => {
+    phCapture("destructive_action_pressed", { action: "resume_facts_delete", surface: "resume" });
+    setConfirmingDeleteFacts(true);
+  };
+
+  /* Row 249: an in-page confirmation instead of window.confirm - a native dialog is invisible to replay, blocks
+     the main thread while it is up, and is auto-answered false once a browser suppresses dialogs. Same words, one
+     confirm step, and the press itself is recorded. */
   const handleDeleteProfile = async () => {
-    if (
-      !window.confirm(
-        "Are you sure you want to delete your confirmed resume facts? This will reset all personalized match scores."
-      )
-    ) {
-      return;
-    }
     // The message says only what happened, and only after it happened. The old one claimed the resume facts were
     // deleted and the scores reset whether or not the delete had removed anything.
     try {
@@ -362,7 +374,12 @@ export default function ResumePage() {
                   <thead>
                     <tr className="h-[49px] border-b border-[#E2E8F0] text-[13px] font-semibold text-[#0F172A] bg-white">
                       <th className="py-3 px-3 sm:px-6 font-semibold">Resume</th>
-                      <th className="py-3 px-4 font-semibold hidden md:table-cell">Target Job Title</th>
+                      {/* The role the resume itself states. This column said "Target Job Title" and printed the
+                          summary sentence, because there is no target-title field to read: CandidateProfile carries a
+                          headline, a summary, skills, experience, education and certifications, and nothing else. Live,
+                          20 Dec 2026, the cell read "Backend engineer with four years building Python services and data
+                          pipelines." under that heading. A target title would need a field first. */}
+                      <th className="py-3 px-4 font-semibold hidden md:table-cell">Current Role</th>
                       <th className="py-3 px-4 font-semibold hidden lg:table-cell">Last Modified</th>
                       <th className="py-3 px-4 font-semibold hidden sm:table-cell">Created</th>
                       <th className="py-3 px-3 sm:px-6 text-right font-semibold">
@@ -426,10 +443,10 @@ export default function ResumePage() {
                         </div>
                       </td>
 
-                      {/* Column 2: Target Job Title */}
+                      {/* Column 2: Current Role - the most recent role the resume states, never the summary. */}
                       <td className="py-2.5 px-4 align-middle hidden md:table-cell text-[13px] text-[#475569]">
                         <span className="truncate block max-w-[180px]">
-                          {candidate.headline || candidate.experience?.[0]?.role || "—"}
+                          {candidate.experience?.[0]?.role || "—"}
                         </span>
                       </td>
 
@@ -473,7 +490,7 @@ export default function ResumePage() {
 
                           <button
                             type="button"
-                            onClick={handleDeleteProfile}
+                            onClick={askDeleteProfile}
                             title="Delete resume facts"
                             aria-label="Delete resume"
                             className="p-1.5 rounded-full text-[#475569] hover:text-[#DC2626] hover:bg-[#FEE2E2] transition cursor-pointer"
@@ -722,7 +739,9 @@ export default function ResumePage() {
             </div>
             {/* The parse's own status line ("Reading your resume...") lives in ResumeUploadAndConfirm, which renders
                 as soon as a file is chosen; this card only needs to stop inviting a second upload and show it is busy. */}
-            <p className="text-xs text-slate-500">PDF, DOCX, TXT or MD. Up to 10MB.</p>
+            <p className="text-xs text-slate-500">
+              {RESUME_FORMATS_COPY}. Up to {Math.round(MAX_RESUME_UPLOAD_BYTES / (1024 * 1024))}MB.
+            </p>
           </div>
           )
         )}
@@ -789,12 +808,26 @@ export default function ResumePage() {
         </div>
       )}
 
-      <input ref={fileInputRef} type="file" accept=".pdf,.docx,.txt" aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
+      <input ref={fileInputRef} type="file" accept={RESUME_ACCEPT_ATTR} aria-label="Choose resume file" className="hidden" onChange={event => { const file = event.target.files?.[0]; if (file) setSelectedFile(file); event.target.value = ""; }} />
       {selectedFile && <section aria-label="Review uploaded resume" className="w-full max-w-4xl mx-auto px-4 py-4">
         <ResumeUploadAndConfirm key={`${selectedFile.name}-${selectedFile.lastModified}-${selectedFile.size}`} reviewOnly selectedFile={selectedFile} isPro={isProDefinitive ? isPro : undefined} onProfileConfirmed={handleProfileConfirmed} onParsingChange={setIsParsing} />
       </section>}
 
       </div>
+
+      <ConfirmDialog
+        open={confirmingDeleteFacts}
+        testId="confirm-delete-resume-facts"
+        title="Delete your resume facts?"
+        message="Are you sure you want to delete your confirmed resume facts? This will reset all personalized match scores."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmingDeleteFacts(false)}
+        onConfirm={() => {
+          setConfirmingDeleteFacts(false);
+          void handleDeleteProfile();
+        }}
+      />
     </LoggedInAppShell>
   );
 }

@@ -12,7 +12,8 @@ import {
   signOutUser,
 } from "@/lib/auth/session";
 import { UserPreferences } from "@/lib/auth/types";
-import { trackFunnelEvent } from "@/lib/analytics/funnel";
+import { hasAnalyticsConsent, trackFunnelEvent } from "@/lib/analytics/funnel";
+import { markOnboardingStartPending, watchOnboardingStartConsent } from "@/lib/analytics/onboardingStartFlush";
 import { phCapture } from "@/lib/analytics/posthog";
 import { Loader2, AlertCircle } from "lucide-react";
 import { toast } from "react-toastify";
@@ -113,11 +114,20 @@ function OnboardingPageInner() {
   // Funnel tracking: onboarding started on mount. Editing saved preferences is not onboarding,
   // so edit mode emits no funnel events (keeps the signup -> onboarding funnel honest).
   useEffect(() => {
-    if (!isEditMode) {
-      trackFunnelEvent("onboarding_started", { path: "/onboarding" });
-      phCapture("onboarding_started");
+    if (isEditMode) return;
+    // Without consent nothing is sent - phCapture drops rather than queues, so the arrival is held in memory and
+    // flushed when the banner is answered, carrying the time the reader actually arrived.
+    if (!hasAnalyticsConsent()) {
+      markOnboardingStartPending("/onboarding");
+      return;
     }
+    trackFunnelEvent("onboarding_started", { path: "/onboarding" });
+    phCapture("onboarding_started");
   }, [isEditMode]);
+
+  // The banner's answer, for as long as this page is mounted. It drops the held arrival on unmount so a later
+  // visit cannot inherit it.
+  useEffect(() => watchOnboardingStartConsent(), []);
 
   // Which step the reader actually reached (18 Dec). onboarding_started and onboarding_completed bound the whole flow,
   // and between them the drop could only be read from button clicks - 123 people started it and 81 finished, with no way

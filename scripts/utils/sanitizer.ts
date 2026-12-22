@@ -1,4 +1,4 @@
-import { normalizeDateWithProvenance } from '@/lib/jobs/dateProvenance';
+import { normalizeDateWithProvenance, resolveNamedZone } from '@/lib/jobs/dateProvenance';
 import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
 /**
  * Text and metadata sanitization & normalization utilities
@@ -98,6 +98,14 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
   return cleaned.slice(0, maxLength - 3).trimEnd() + '...';
 }
 
+/** UTF-16 surrogate halves, so a truncation can be kept on a code-point boundary. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 /**
  * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
  * Prevents bloated database storage for 100k jobs scale.
@@ -108,8 +116,18 @@ export function cleanAndTruncateDescription(raw: string | null | undefined, maxC
   let text = stripHtml(stripScriptAndStyleBlocks(raw));
   if (!text) return null;
   if (text.length > maxChars) {
-    const cut = Math.max(0, maxChars - 3);
-    return text.substring(0, cut).trim() + '...';
+    let cut = Math.max(0, maxChars - 3);
+    // Never cut between the two halves of a surrogate pair. The half left behind is a lone surrogate, JSON.stringify
+    // escapes it as \udXXX, and Postgres refuses the whole request body with "invalid input syntax for type json".
+    // Measured 22 Dec 2026: bamboohr kintiga, koltin and euna plus workable huzzle all truncated at 3,997 in the
+    // middle of an emoji, and every fire lost those boards' whole batch - 102 rows in one fire, the same boards on
+    // 20, 21 and 22 Dec, while the jobs reported success around them. A description that is a code unit shorter is
+    // not a loss; a batch that cannot be written at all is.
+    if (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1)) && isLowSurrogate(text.charCodeAt(cut))) cut -= 1;
+    let kept = text.substring(0, cut).trim();
+    // Belt and braces: a source that already carries half a pair must not hand one on either.
+    if (kept.length > 0 && isHighSurrogate(kept.charCodeAt(kept.length - 1))) kept = kept.slice(0, -1);
+    return kept + '...';
   }
   return text;
 }
@@ -135,6 +153,44 @@ export function cleanAndTruncateDescription(raw: string | null | undefined, maxC
  *   "Data Entry" is strictly excluded from matching entry.
  * - unknown: default fallback.
  */
+/**
+ * What we STORE per posting. Unchanged since the description offload: 4,000 characters keeps
+ * job_descriptions bounded at ~2.1 GB for ~710k rows.
+ */
+export const DESCRIPTION_STORED_MAX_CHARS = 4000;
+
+/**
+ * What extraction may READ per posting. Deliberately larger than what we store, and only a safety
+ * bound: measured 22 Dec on 37 live postings, full text is p50 3,846, p90 9,761, max 29,429 chars, and
+ * 8-18% of the postings that hit the stored cap name a technology only past it. The cap belongs on
+ * storage, not on what the parser is allowed to see.
+ *
+ * 12,000 rather than open-ended: it covers p90 of the measured postings, and it bounds what one shard
+ * holds in memory to ~3x today's 4,000 per job instead of ~5x (a 50,000-row shard at p90 would otherwise
+ * carry several hundred MB more than it does now).
+ */
+export const DESCRIPTION_EXTRACT_MAX_CHARS = 12000;
+
+/**
+ * The cleaned body at extraction length: same cleaning as cleanAndTruncateDescription, no storage cap.
+ * Callers keep storing cleanAndTruncateDescription(raw) exactly as today; this value is carried
+ * alongside as `descriptionFull` and is used only to derive skills and stated years.
+ */
+export function cleanDescriptionForExtraction(
+  raw: string | null | undefined,
+  maxChars = DESCRIPTION_EXTRACT_MAX_CHARS
+): string | null {
+  if (!raw || !raw.trim()) return null;
+  const text = stripHtml(stripScriptAndStyleBlocks(raw));
+  if (!text) return null;
+  if (text.length <= maxChars) return text;
+  let cut = Math.max(0, maxChars - 3);
+  // Same rule as cleanAndTruncateDescription: never cut between the halves of a surrogate pair, or Postgres
+  // refuses the whole batch with "invalid input syntax for type json".
+  while (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1))) cut -= 1;
+  return text.slice(0, cut).trimEnd() + '...';
+}
+
 export function detectSeniority(title: string = ''): 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown' {
   if (!title || typeof title !== 'string') return 'unknown';
   const t = title.trim();
@@ -1289,6 +1345,15 @@ const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
 function parseLegacyDateInUtc(input: string): Date | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
+  // Row 168: a named zone V8 does not know ("… 10:30 IST") is rewritten to the offset it names before
+  // parsing. Without this the whole string was Invalid Date and the last resort below was Invalid too, so
+  // an India-first board lost posted_at on every row it dated this way. An unknown abbreviation is not
+  // resolved here and still ends as null rather than a guessed instant.
+  const namedZone = resolveNamedZone(trimmed);
+  if (namedZone) {
+    const named = new Date(namedZone.rewritten);
+    if (!isNaN(named.getTime())) return named;
+  }
   const withZone = EXPLICIT_ZONE_SUFFIX.test(trimmed) ? trimmed : `${trimmed} UTC`;
   const parsed = new Date(withZone);
   if (!isNaN(parsed.getTime())) return parsed;

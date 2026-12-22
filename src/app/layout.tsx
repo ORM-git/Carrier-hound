@@ -29,7 +29,7 @@ export const viewport: Viewport = {
 
 const siteTitle = "Career Monke — Unindexed Jobs & Remote Career Discovery";
 const siteDescription =
-  "Discover remote engineering, design, marketing, and data roles from verified employers.";
+  "Discover remote engineering, design, marketing, and data roles from employers.";
 
 const ogImageUrl = "https://careermonke.com/og-careermonke.png";
 
@@ -39,9 +39,6 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://careermonke.com"),
   alternates: {
     canonical: "/",
-    types: {
-      "application/rss+xml": "/feed.xml",
-    },
   },
   openGraph: {
     title: siteTitle,

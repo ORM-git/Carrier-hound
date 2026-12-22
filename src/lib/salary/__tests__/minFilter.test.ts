@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { applySalaryMin, salaryMinOrExpression, salaryMinNormalizedEnabled } from "../minFilter";
+import { applySalaryMin, salaryMinOrExpression, salaryMinNormalizedEnabled, salaryMinToUsdYearly } from "../minFilter";
 
 // Evaluate the generated `or` expression against a row, so the test checks behavior, not strings.
 function matches(expr: string, row: { currency: string | null; salary_period: string | null; salary_min: number }) {
@@ -85,5 +85,49 @@ describe("applySalaryMin flag behavior", () => {
     }
     // The feed's salary minimum carries the currency it was entered in, so it is converted before it is applied.
     expect(readFileSync("src/app/api/jobs/search/route.ts", "utf8")).toContain("applySalaryMin(query, minUsdYearly,");
+  });
+});
+
+// The floor a reader actually sets is not $50k: the owner's own is INR 12,00,000 a year. These cases run at that
+// floor, because the boundary is the whole question - INR 12L lands exactly on the converted threshold, so whether
+// it passes depends on the `gte` and on roundUp2, and nothing above tests either.
+const inr12l = salaryMinOrExpression(salaryMinToUsdYearly(1_200_000, "INR"));
+
+describe("the INR 12L floor, the floor a reader actually sets", () => {
+  it("INR 12L a year is USD 14,285.71, and the threshold it produces is exactly 12,00,000", () => {
+    expect(salaryMinToUsdYearly(1_200_000, "INR")).toBeCloseTo(14285.71, 1);
+    expect(inr12l).toContain("and(currency.eq.INR,salary_period.eq.yearly,salary_min.gte.1200000)");
+  });
+  it("INR yearly at the boundary passes, one rupee below fails", () => {
+    expect(matches(inr12l, { currency: "INR", salary_period: "yearly", salary_min: 1_200_000 })).toBe(true);
+    expect(matches(inr12l, { currency: "INR", salary_period: "yearly", salary_min: 1_199_999 })).toBe(false);
+  });
+  it("INR monthly: 1,00,000 a month passes (12L a year), 99,999 fails", () => {
+    expect(matches(inr12l, { currency: "INR", salary_period: "monthly", salary_min: 100_000 })).toBe(true);
+    expect(matches(inr12l, { currency: "INR", salary_period: "monthly", salary_min: 99_999 })).toBe(false);
+  });
+  it("USD yearly: 14,285.72 passes, 14,285.71 fails", () => {
+    expect(matches(inr12l, { currency: "USD", salary_period: "yearly", salary_min: 14285.72 })).toBe(true);
+    expect(matches(inr12l, { currency: "USD", salary_period: "yearly", salary_min: 14285.71 })).toBe(false);
+  });
+  it("USD monthly: 1,190.48 passes, 1,190.47 fails", () => {
+    expect(matches(inr12l, { currency: "USD", salary_period: "monthly", salary_min: 1190.48 })).toBe(true);
+    expect(matches(inr12l, { currency: "USD", salary_period: "monthly", salary_min: 1190.47 })).toBe(false);
+  });
+  it("USD hourly: 6.87/h passes (14,289/yr), 6.86 fails", () => {
+    expect(matches(inr12l, { currency: "USD", salary_period: "hourly", salary_min: 6.87 })).toBe(true);
+    expect(matches(inr12l, { currency: "USD", salary_period: "hourly", salary_min: 6.86 })).toBe(false);
+  });
+  it("EUR yearly: 13,142.86 passes, 13,142.85 fails", () => {
+    expect(matches(inr12l, { currency: "EUR", salary_period: "yearly", salary_min: 13142.86 })).toBe(true);
+    expect(matches(inr12l, { currency: "EUR", salary_period: "yearly", salary_min: 13142.85 })).toBe(false);
+  });
+  it("a currency without a static rate is excluded at this floor too, however large the number", () => {
+    expect(matches(inr12l, { currency: "PLN", salary_period: "yearly", salary_min: 5_000_000 })).toBe(false);
+    expect(matches(inr12l, { currency: "JPY", salary_period: "yearly", salary_min: 99_000_000 })).toBe(false);
+  });
+  it("null currency and period still read as USD yearly at this floor", () => {
+    expect(matches(inr12l, { currency: null, salary_period: null, salary_min: 14286 })).toBe(true);
+    expect(matches(inr12l, { currency: null, salary_period: null, salary_min: 14285 })).toBe(false);
   });
 });

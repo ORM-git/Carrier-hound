@@ -64,6 +64,9 @@ describe("the tracker's events", () => {
     render(<TrackerPage />);
     await waitFor(() => expect(screen.getAllByTitle("Remove application").length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByTitle("Remove application")[0]);
+    // Row 249: Remove opens the in-page confirm instead of the native dialog, so the delete happens on the confirm
+    // press. The extra step is the behaviour under test, not test friction.
+    fireEvent.click(await screen.findByTestId("confirm-remove-application-confirm"));
     await waitFor(() => expect(h.deleteApp).toHaveBeenCalled());
     await waitFor(() => expect(calls("tracker_application_deleted")).toHaveLength(1));
     expect((calls("tracker_application_deleted")[0][1] as any).app_id).toBe("app-1");
@@ -94,4 +97,34 @@ describe("the tracker's events", () => {
     await waitFor(() => expect(calls("tracker_application_created")).toHaveLength(1));
     expect(calls("tracker_application_created")[0][1]).toMatchObject({ company: "Acme Corp", has_url: false });
   }, 20000);
+});
+
+describe("one added application, one card (live defect, 20 Dec 2026)", () => {
+  // Live: Add application on /tracker rendered the same card twice and the count read 2 until a reload showed 1.
+  // addApplicationToTracker writes storage, which fires careermonke_tracker_updated, whose listener reloads the list;
+  // the create handler then prepended the same row on top of that reload. This cell models both halves in the order
+  // the defect took them: the row lands in the store, the event fires, and only then does the create promise resolve.
+  it("does not render a second card when the storage event already reloaded the row", async () => {
+    render(<TrackerPage />);
+    await waitFor(() => expect(screen.getAllByTestId("tracker-card").length).toBe(2));
+
+    const added = row("app-3", "Design Lead");
+    h.add.mockImplementation(async () => {
+      h.apps = [added, ...h.apps];
+      window.dispatchEvent(new Event("careermonke_tracker_updated"));
+      // The reload the event starts has to land before the create promise resolves, which is the order the live
+      // defect took: the listener's own read finished first, and the prepend then added a second copy on top.
+      await new Promise((r) => setTimeout(r, 40));
+      return added;
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /add application/i }));
+    fireEvent.change(screen.getByPlaceholderText("e.g. Stripe, Airbnb, Datadog"), { target: { value: "Acme" } });
+    fireEvent.change(screen.getByPlaceholderText("e.g. Senior Full-Stack Engineer"), { target: { value: "Design Lead" } });
+    fireEvent.click(screen.getByRole("button", { name: /save application/i }));
+
+    await waitFor(() => expect(screen.getAllByTestId("tracker-card").length).toBe(3));
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(screen.getAllByTestId("tracker-card").length).toBe(3);
+  });
 });

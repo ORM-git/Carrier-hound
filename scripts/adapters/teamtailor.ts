@@ -5,14 +5,15 @@ import { politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
-  detectJobType,
   detectCategory,
   detectSeniority,
   detectCountryCode,
   detectRemoteEligibility,
   normalizeDate,
 } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 function parseXmlTag(xml: string, tag: string): string {
   const regex = new RegExp(`<${tag}[^>]*>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?<\\/${tag}>`, 'i');
@@ -71,8 +72,9 @@ export class TeamtailorAdapter implements SourceAdapter {
         const locParts = [city, country].filter(Boolean);
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
-        const jobType = detectJobType(title);
+        const jobType = sourceEmploymentType(title, undefined);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);
@@ -98,6 +100,7 @@ export class TeamtailorAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: link,
           source_url: link,
           salary_text: null,

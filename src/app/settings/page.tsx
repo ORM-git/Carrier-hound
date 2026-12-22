@@ -21,6 +21,8 @@ import PaymentHistory from "@/components/billing/PaymentHistory";
 import { createClient } from "@/lib/supabase/client";
 import { awaitWithBound, hardNavigate, TERMINAL_BOUND_MS } from "@/lib/navigation/hardNavigate";
 import { setFlashMessage } from "@/lib/ui/flashMessage";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import { phCapture } from "@/lib/analytics/posthog";
 import {
   DELETION_FAILED_MESSAGE,
   interpretDeletionAnswer,
@@ -57,6 +59,20 @@ function lastSignInProvider(user: User | null | undefined): string | null {
 // One locale and timezone for every date on this page, so the render matches on server and client.
 const formatDate = (value: string | number | Date) =>
   new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+
+/**
+ * When this account last signed in, or null when the session does not say.
+ *
+ * The line under the account read "Last sign-in:" and printed the method - "Email & password" - which is not a time.
+ * Live, 20 Dec 2026, on both a Free and a Pro account: a label promising a value with nothing after it, which reads as
+ * a page that failed to load something. A session without the stamp gets a label that matches what it does show.
+ */
+function lastSignInDate(user: User | null | undefined): string | null {
+  const at = user?.last_sign_in_at;
+  if (!at) return null;
+  const parsed = new Date(at);
+  return Number.isNaN(parsed.getTime()) ? null : formatDate(parsed);
+}
 
 function SettingsPageInner() {
   const { isExpanded } = useSidebarMode();
@@ -274,10 +290,22 @@ function SettingsPageInner() {
     toast.success("Exported your complete account data as JSON.");
   };
 
+  const [confirmingDestructive, setConfirmingDestructive] = useState<"resume" | "account" | null>(null);
+
+  const askDeleteResume = () => {
+    phCapture("destructive_action_pressed", { action: "resume_delete", surface: "settings" });
+    setConfirmingDestructive("resume");
+  };
+
+  const askDeleteAccount = () => {
+    phCapture("destructive_action_pressed", { action: "account_delete", surface: "settings" });
+    setConfirmingDestructive("account");
+  };
+
+  /* Row 249: the confirmation is in the page, not in window.confirm. A native dialog is invisible to session
+     replay, blocks the main thread while it is up, and is answered false without asking once a browser suppresses
+     dialogs - so the control could look dead and the press left no trace. Same words, same single step. */
   const handleDeleteResume = async () => {
-    if (!window.confirm("Are you sure you want to permanently delete your resume facts? This cannot be undone.")) {
-      return;
-    }
     // Say only what happened: the delete reports its own failures now instead of swallowing them.
     try {
       await deleteCandidateProfile();
@@ -289,13 +317,6 @@ function SettingsPageInner() {
   };
 
   const handleDeleteAccount = async () => {
-    if (
-      !window.confirm(
-        "WARNING: This will permanently delete your account, authentication identity, saved resume facts, preferences, and application history. This action cannot be undone. Are you sure?"
-      )
-    ) {
-      return;
-    }
 
     try {
       const supabase = createClient();
@@ -442,7 +463,9 @@ function SettingsPageInner() {
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-slate-600">
-                <span className="text-slate-500">Last sign-in:</span>
+                <span className="text-slate-500">
+                  {lastSignInDate(user) ? `Last sign-in: ${lastSignInDate(user)}` : "Sign-in method:"}
+                </span>
                 {lastSignInProvider(user) === "google" ? (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800 text-xs font-semibold border border-slate-200">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
@@ -854,7 +877,7 @@ function SettingsPageInner() {
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={handleDeleteAccount}
+                      onClick={askDeleteAccount}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-[#F23D5E] hover:bg-[#FFECEF] text-[#F23D5E] text-xs font-bold transition cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -899,7 +922,7 @@ function SettingsPageInner() {
                 </div>
                 <button
                   type="button"
-                  onClick={handleDeleteResume}
+                  onClick={askDeleteResume}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#F23D5E] hover:bg-[#FFECEF] text-[#F23D5E] text-xs font-bold transition shadow-2xs cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -917,7 +940,7 @@ function SettingsPageInner() {
                 </div>
                 <button
                   type="button"
-                  onClick={handleDeleteAccount}
+                  onClick={askDeleteAccount}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-2xs cursor-pointer shrink-0"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -928,6 +951,34 @@ function SettingsPageInner() {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmingDestructive === "resume"}
+        testId="confirm-delete-resume"
+        title="Delete your resume facts?"
+        message="Are you sure you want to permanently delete your resume facts? This cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setConfirmingDestructive(null)}
+        onConfirm={() => {
+          setConfirmingDestructive(null);
+          void handleDeleteResume();
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmingDestructive === "account"}
+        testId="confirm-delete-account"
+        title="Delete your account?"
+        message="WARNING: This will permanently delete your account, authentication identity, saved resume facts, preferences, and application history. This action cannot be undone. Are you sure?"
+        confirmLabel="Delete account"
+        destructive
+        onCancel={() => setConfirmingDestructive(null)}
+        onConfirm={() => {
+          setConfirmingDestructive(null);
+          void handleDeleteAccount();
+        }}
+      />
     </LoggedInAppShell>
   );
 }

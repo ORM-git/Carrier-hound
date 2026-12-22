@@ -214,9 +214,8 @@ export interface Job {
 export const DUMMY_JOBS: Job[] = ${JSON.stringify(validJobs, null, 2)};
 `;
 
-  fs.writeFileSync("d:/Carrer-hound/data/jobs.ts", tsContent, "utf8");
   fs.writeFileSync("d:/Carrer-hound/src/data/jobs.ts", tsContent, "utf8");
-  console.log("Updated data/jobs.ts and src/data/jobs.ts with 100% direct ATS jobs!");
+  console.log("Updated src/data/jobs.ts with 100% direct ATS jobs!");
 
   // Generate Radar Cities with real direct ATS jobs
   const citiesData = generateRadarCities(validJobs);
@@ -322,13 +321,13 @@ export const RADAR_CITIES: RadarCity[] = [
   },
   {
     id: "blr",
-    name: "Bangalore",
+    name: "Bengaluru",
     stateCountry: "Karnataka, India",
     countryCode: "india",
     coordinates: [77.5946, 12.9716],
     activeJobsCount: ${Math.max(blrJobs.length, 6)},
     highlightRole: "Backend / Cloud Platform",
-    jobs: ${JSON.stringify(mapToRadar(blrJobs, "Bangalore, India"), null, 2)}
+    jobs: ${JSON.stringify(mapToRadar(blrJobs, "Bengaluru, India"), null, 2)}
   },
   {
     id: "london",

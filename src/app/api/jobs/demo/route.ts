@@ -36,6 +36,32 @@ export const runtime = "edge";
 
 const log = createLogger({ context: { route: "/api/jobs/demo" } });
 
+
+
+/**
+ * Stage marks for this route's Server-Timing (21 Dec 2026).
+ *
+ * The mint route has carried these since the 25.5s hang; this route is the other half of the funnel and had none. The
+ * cost of that was measured, not hypothetical: the warm-up run on build f098977 recorded a 1.885s guest read and
+ * nothing in the answer could say whether that was the rate-limit store, the corpus read or a cold start, so it took a
+ * curl from outside to show the steady cost is 0.36-0.76s. Three lanes drew wrong conclusions from unmarked demo
+ * endpoints in one week; a mark is the cheap permanent answer.
+ *
+ * Durations only, written on every answer, and they never change a status, a body or a cache directive. Marks
+ * accumulate rather than replace, because the corpus path reads in a loop and the sum is the cost, not the last
+ * iteration. Names: `session` the token verify, `sample` the pinned sample read, `rl` the shared rate limit and the
+ * guest budget, `db` a corpus read, `total` the whole request.
+ */
+type Marks = Record<string, number>;
+
+async function timed<T>(marks: Marks, name: string, work: () => PromiseLike<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    marks[name] = (marks[name] ?? 0) + (Date.now() - started);
+  }
+}
 const NOT_FOUND = { error: "not_found" };
 
 /**
@@ -143,21 +169,24 @@ async function serveGuestCorpusPage(args: {
   session: { category: string; ids: string[]; sessionId?: string };
   secret: string;
   cursorRaw: string;
+  marks: Marks;
 }): Promise<NextResponse> {
-  const { request, cfEnv, session, secret, cursorRaw } = args;
+  const { request, cfEnv, session, secret, cursorRaw, marks } = args;
 
   const clientIp = getClientIpFromRequest(request);
-  const limited = await checkSharedRateLimit(
-    `demo-corpus:ip:${clientIp}`,
-    DEMO_CORPUS_RATE_LIMIT.maxRequests,
-    DEMO_CORPUS_RATE_LIMIT.windowSeconds,
-    () =>
-      checkRateLimit(
-        `demo-corpus:${clientIp}`,
-        searchRateLimitStore,
-        DEMO_CORPUS_RATE_LIMIT.maxRequests,
-        DEMO_CORPUS_RATE_LIMIT.windowSeconds * 1000
-      )
+  const limited = await timed(marks, "rl", () =>
+    checkSharedRateLimit(
+      `demo-corpus:ip:${clientIp}`,
+      DEMO_CORPUS_RATE_LIMIT.maxRequests,
+      DEMO_CORPUS_RATE_LIMIT.windowSeconds,
+      () =>
+        checkRateLimit(
+          `demo-corpus:${clientIp}`,
+          searchRateLimitStore,
+          DEMO_CORPUS_RATE_LIMIT.maxRequests,
+          DEMO_CORPUS_RATE_LIMIT.windowSeconds * 1000
+        )
+    )
   );
   if (!limited.allowed) {
     const retryAfter = Math.max(1, limited.retryAfter);
@@ -220,10 +249,12 @@ async function serveGuestCorpusPage(args: {
     for (const exclusion of clauses.exclusions) query = query.or(exclusion);
     const anchorClause = demoCorpusAnchorClause(anchor);
     if (anchorClause) query = query.or(anchorClause);
-    const { data, error } = await query
-      .order("posted_at", { ascending: false, nullsFirst: false })
-      .order("id", { ascending: false })
-      .limit(remaining + 1);
+    const { data, error } = await timed(marks, "db", async () =>
+      query
+        .order("posted_at", { ascending: false, nullsFirst: false })
+        .order("id", { ascending: false })
+        .limit(remaining + 1)
+    );
     if (error) {
       log.error("demo corpus: read failed", { error: String(error?.message || error) });
       return json({ error: "read_failed" }, 503);
@@ -290,7 +321,7 @@ async function serveGuestCorpusPage(args: {
     cursorSecret
   );
 
-  const budgeted = await spendGuestReadBudget(request, session);
+  const budgeted = await spendGuestReadBudget(request, session, marks);
   if (budgeted) return budgeted;
 
   return json({ jobs, nextCursor, hasMore });
@@ -305,7 +336,8 @@ async function serveGuestCorpusPage(args: {
  */
 async function spendGuestReadBudget(
   request: Request,
-  session: { category?: string | null }
+  session: { category?: string | null },
+  marks: Marks
 ): Promise<NextResponse | null> {
   // Counted here, on the read that actually returns rows, so a mint the guest abandons costs nothing.
   // The guest budget is a guest guard. A signed-in reader's window is bounded by the token and by the account's own
@@ -319,22 +351,24 @@ async function spendGuestReadBudget(
   // One bucket for the whole demo when the session names no category: the guest budget is per IP, and the per-category
   // dedupe only ever existed to make re-touring a category free.
   const budgetCategory = session.category || "all";
-  const firstUseOfCategory = await checkSharedRateLimit(
-    `demo-used:ip:${clientIp}:cat:${budgetCategory}`,
-    1,
-    DEMO_USED_SESSION_WINDOW_SECONDS,
-    // Same key string as the shared counter, prefixed: the bare client IP is what the mint route's memory fallback
-    // already uses, and sharing it would count mints as used sessions.
-    () =>
-      checkRateLimit(
-        `demo-used:${clientIp}:cat:${budgetCategory}`,
-        searchRateLimitStore,
-        1,
-        DEMO_USED_SESSION_WINDOW_SECONDS * 1000
-      )
+  const firstUseOfCategory = await timed(marks, "rl", () =>
+    checkSharedRateLimit(
+      `demo-used:ip:${clientIp}:cat:${budgetCategory}`,
+      1,
+      DEMO_USED_SESSION_WINDOW_SECONDS,
+      // Same key string as the shared counter, prefixed: the bare client IP is what the mint route's memory fallback
+      // already uses, and sharing it would count mints as used sessions.
+      () =>
+        checkRateLimit(
+          `demo-used:${clientIp}:cat:${budgetCategory}`,
+          searchRateLimitStore,
+          1,
+          DEMO_USED_SESSION_WINDOW_SECONDS * 1000
+        )
+    )
   );
   if (firstUseOfCategory.allowed) {
-    const budget = await checkSharedRateLimit(
+    const budget = await timed(marks, "rl", () => checkSharedRateLimit(
       `demo-used:ip:${clientIp}`,
       DEMO_USED_SESSION_MAX,
       DEMO_USED_SESSION_WINDOW_SECONDS,
@@ -345,7 +379,7 @@ async function spendGuestReadBudget(
           DEMO_USED_SESSION_MAX,
           DEMO_USED_SESSION_WINDOW_SECONDS * 1000
         )
-    );
+    ));
     if (!budget.allowed) {
       const retryAfter = Math.max(1, budget.retryAfter);
       log.info("demo read: used-session budget reached", { retryAfter });
@@ -360,7 +394,7 @@ async function spendGuestReadBudget(
   return null;
 }
 
-export async function GET(request: Request) {
+async function readDemo(request: Request, marks: Marks): Promise<Response> {
   let cfEnv: Record<string, any> | undefined;
   try {
     const ctx = getRequestContext();
@@ -378,7 +412,7 @@ export async function GET(request: Request) {
   }
 
   const url = new URL(request.url);
-  const session = await verifyDemoSession(url.searchParams.get("token") || "", { secret });
+  const session = await timed(marks, "session", () => verifyDemoSession(url.searchParams.get("token") || "", { secret }));
   if (!session) {
     return json({ error: "invalid_token" }, 401);
   }
@@ -404,9 +438,10 @@ export async function GET(request: Request) {
         session: { category: session.category, ids: session.ids, sessionId: session.sessionId },
         secret,
         cursorRaw,
+        marks,
       });
     }
-    const sample = await readDemoSample(cfEnv);
+    const sample = await timed(marks, "sample", async () => readDemoSample(cfEnv));
     if (!sample) return json(NOT_FOUND, 404);
     const stored = new Map(sample.rows.map((row) => [row.id, row]));
     const openCardsForGuest = typeof session.openCards === "number" ? session.openCards : wanted.length;
@@ -447,7 +482,7 @@ export async function GET(request: Request) {
         return { ...card, score: demoDummyScore(index) };
       });
     if (guestJobs.length === 0) return json(NOT_FOUND, 404);
-    const limited = await spendGuestReadBudget(request, session);
+    const limited = await spendGuestReadBudget(request, session, marks);
     if (limited) return limited;
     // `corpus: true` is the sample page saying the list does not end here: the next call is `corpus=1`, and every page
     // after it carries the cursor this one does not have yet. Nothing in this response promises how many pages follow.
@@ -455,7 +490,7 @@ export async function GET(request: Request) {
   }
 
   const supabaseAdmin = getSupabaseAdminClient(cfEnv);
-  const { data, error } = await supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted);
+  const { data, error } = await timed(marks, "db", async () => supabaseAdmin.from("jobs").select(DEMO_COLUMNS).in("id", wanted));
   if (error) {
     log.error("demo read: row query failed", { error: String((error as any)?.message || error) });
     return json({ error: "query_failed" }, 500);
@@ -516,7 +551,24 @@ export async function GET(request: Request) {
     return json({ error: "no_demo_jobs" }, 404);
   }
 
-  const limited = await spendGuestReadBudget(request, session);
+  const limited = await spendGuestReadBudget(request, session, marks);
   if (limited) return limited;
   return json({ jobs });
+}
+
+/**
+ * GET /api/jobs/demo
+ *
+ * The handler is `readDemo`; this wraps it so every answer - a page of cards, a 401, a 404, a 429 - carries the same
+ * stage marks the mint route carries. Nothing about the answer changes: the body, the status and every directive the
+ * inner handler set are passed through untouched, and only a `server-timing` header is added.
+ */
+export async function GET(request: Request): Promise<Response> {
+  const started = Date.now();
+  const marks: Marks = {};
+  const response = await readDemo(request, marks);
+  const headers = new Headers(response.headers);
+  const parts = Object.entries(marks).map(([name, ms]) => `${name};dur=${Math.round(Math.max(0, ms))}`);
+  headers.set("server-timing", [...parts, `total;dur=${Date.now() - started}`].join(", "));
+  return new Response(response.body, { status: response.status, headers });
 }

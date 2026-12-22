@@ -2,7 +2,8 @@ import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Job list embedded as JSON in an employer's own careers page (server-rendered app state), e.g. "jobs":[{"id":..,"title":..}].
 // target = "host/path" (same narrow shape as jsonld). One GET per run. Only title, id, location and an own-host link are read;
@@ -108,7 +109,7 @@ export class EmbeddedJsonAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, ''),
+        job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description: '',
         apply_url: it.url,

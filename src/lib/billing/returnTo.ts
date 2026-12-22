@@ -19,3 +19,27 @@ export function safeInternalPath(raw: unknown): string | null {
   if (/[\u0000-\u001f\u007f\s]/.test(path)) return null;
   return path;
 }
+
+/**
+ * The feed a reader came from, for a control that says "Back to jobs".
+ *
+ * Owner, 20 Dec 2026, after tapping a card, landing on pricing and tapping back: "back to jobs me tap hoga to /jobs me
+ * jahan tap kiya tha wahan ana chyiye". The control honoured ?next, and ?next is the job's own path (`/jobs?id=<job>`)
+ * because that is what a confirmed payment returns to - so "back" reopened the job detail instead of the list, which is
+ * the opposite of going back. The id is the only thing that makes the page a detail: drop it, keep every other filter
+ * the reader had, and the feed's own snapshot restores the rows and the scroll offset they left (jobsBackRestore).
+ */
+export function listReturnPath(raw: unknown): string {
+  // The feed restores the rows and the offset the reader left at, and needs to be told this arrival is a return: a Link
+  // is a push, which replaces the history entry its snapshot is tagged on, so the marker rides in the link rather than
+  // in a storage helper the pricing route would have to import (see feedBackRestore). Every way back is a return,
+  // including the one that carries no next at all.
+  const path = safeInternalPath(raw);
+  const [base, query = ""] = (path || "").split("?");
+  if (!path || base !== "/jobs") return "/jobs?resume=1";
+  const params = new URLSearchParams(query);
+  params.delete("id");
+  params.delete("jobId");
+  const rest = params.toString();
+  return `/jobs?${rest ? `${rest}&` : ""}resume=1`;
+}

@@ -158,9 +158,9 @@ describe("one reader, one first tour", () => {
     await waitFor(() => expect(card("one-tour-1")?.textContent).toContain("Fixturecorp 1"), { timeout: 5000 });
     expect(card("one-tour-4")?.textContent).toContain("Fixturecorp 4");
     // Masked rows: the mask, and no pay.
-    expect(card("one-tour-5")?.textContent).toContain("Verified Employer");
+    expect(card("one-tour-5")?.textContent).toContain("Company hidden");
     expect(card("one-tour-5")?.textContent).not.toContain("Fixturecorp 5");
-    expect(card("one-tour-6")?.textContent).toContain("Verified Employer");
+    expect(card("one-tour-6")?.textContent).toContain("Company hidden");
   }, 20000);
 
   it("gives a reader who is not eligible the welcome, and the demo never starts", async () => {

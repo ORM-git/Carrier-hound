@@ -212,22 +212,15 @@ async function verifyTask3_WorldwideDirectoryRealData() {
   }
   console.log("✅ PASS: Zero fake preset companies (CloudVanguard Systems, etc.) found in companies data.");
 
-  // Verify tsconfig.json reorders paths so src/data comes first
+  // Verify tsconfig.json resolves @/data/* under src/data only, so a module in
+  // the root data/ directory can never be imported as @/data/<name>.
   const tsconfig = JSON.parse(fs.readFileSync(path.join(__dirname, '../tsconfig.json'), 'utf-8'));
   const dataPaths = tsconfig.compilerOptions?.paths?.["@/data/*"];
-  if (!dataPaths || dataPaths[0] !== "./src/data/*") {
-    console.error("❌ FAIL: tsconfig.json does not prioritize ./src/data/* over ./data/*!");
+  if (!dataPaths || dataPaths.length !== 1 || dataPaths[0] !== "./src/data/*") {
+    console.error("❌ FAIL: tsconfig.json does not resolve @/data/* to ./src/data/* alone!");
     return false;
   }
-  console.log("✅ PASS: tsconfig.json correctly prioritizes ./src/data/* before ./data/*.");
-
-  // Verify data/companies.ts exports real companies
-  const rootCompaniesFile = fs.readFileSync(path.join(__dirname, '../data/companies.ts'), 'utf-8');
-  if (rootCompaniesFile.includes('CloudVanguard Systems')) {
-    console.error("❌ FAIL: data/companies.ts still contains hardcoded CloudVanguard Systems!");
-    return false;
-  }
-  console.log("✅ PASS: data/companies.ts replaced with real ingested company data.");
+  console.log("✅ PASS: tsconfig.json resolves @/data/* to ./src/data/* only.");
 
   // Sample check database counts vs companies.json (worldwide-remote roles)
   const topCompanies = ["OpenAI", "Harvey", "Plaid", "Cohere", "Supabase"];

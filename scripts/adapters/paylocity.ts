@@ -2,7 +2,8 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
-import { cleanText, cleanAndTruncateDescription, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
 // `window.pageData = {..., "Jobs": [...]}` in the server-rendered HTML. target = the tenant GUID. One GET per run. robots.txt is read from
@@ -97,6 +98,7 @@ export class PaylocityAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<number, string>();
+    const descriptionFullById = new Map<number, string>();
     for (const j of jobs) {
       const jobId = Number(j.JobId);
       if (!jobId) continue;
@@ -114,7 +116,9 @@ export class PaylocityAdapter implements SourceAdapter {
       try {
         const page = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/Details/${jobId}`);
         const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 4000);
+        const descFull = cleanDescriptionForExtraction(parsePaylocityDetail(page || ''));
         if (desc) descriptionById.set(jobId, desc);
+        if (descFull) descriptionFullById.set(jobId, descFull);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
@@ -145,9 +149,10 @@ export class PaylocityAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(location, remote),
-        job_type: detectJobType(title, ''),
+        job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description: descriptionById.get(Number(j.JobId)) || '',
+        descriptionFull: descriptionFullById.get(Number(j.JobId)) ?? null,
         apply_url: url,
         source_url: url,
         salary_text: null,

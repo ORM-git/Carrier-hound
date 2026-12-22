@@ -211,7 +211,7 @@ async function main() {
       "Pricing page must define single shared checkoutLockRef"
     );
     assert.ok(
-      pricingSrc.includes("disabled={isCheckoutLocked"),
+      /disabled=\{\s*isCheckoutLocked/.test(pricingSrc),
       "Plan buttons must be disabled when isCheckoutLocked is true"
     );
     assert.ok(

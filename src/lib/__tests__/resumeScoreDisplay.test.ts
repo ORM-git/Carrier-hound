@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ZERO_MATCH_DISPLAY, remapResumeScore } from "@/lib/matcher/scoring";
-import { boostBelow80, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { ZERO_MATCH_DISPLAY, boostBelow80, displaySumScore, remapResumeScore } from "@/lib/matcher/scoring";
+import { sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { scoreJobRecommendation } from "@/lib/jobs/recommendations";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
 
@@ -64,6 +64,9 @@ describe("+15 below 80, decayed to zero at the boundary (owner, 13 Dec)", () => 
     expect(remapResumeScore(boostBelow80(79))).toBeLessThan(remapResumeScore(boostBelow80(80)));
   });
 
+  // Owner, 21 Dec (option (a)): the +15 is out of the printed number entirely - the number is the sum of the parts - so
+  // "applied exactly once" becomes "applied never, and the display transform is applied exactly once". The cells below
+  // keep their intent: a transform the call site owns must not be applied twice on the way to the card.
   it("is applied exactly once - a decay fades a second time, so the call site owns that", () => {
     const raw = 65;
     const once = boostBelow80(raw);
@@ -78,9 +81,12 @@ describe("+15 below 80, decayed to zero at the boundary (owner, 13 Dec)", () => 
       category: "engineering", description: "Node.js services. 3+ years of experience.", posted_at: new Date(now).toISOString(),
     };
     const computed = scoreJobRecommendation(row as never, answers, now).score;
+    // The ordering key is the computed score itself now: the +15 is gone from the path, so there is nothing left to
+    // apply twice and the sort sees exactly what the scorer produced.
     const shown = sharedRawScore(row, answers, true, now)!;
-    expect(shown).toBeCloseTo(boostBelow80(computed), 6);
-    expect(shown).not.toBeCloseTo(boostBelow80(boostBelow80(computed)), 6);
+    expect(shown).toBeCloseTo(computed, 6);
+    // The display transform is the one that must be applied once: displaySumScore of the same raw total.
+    expect(sharedDisplayScore(row, answers, true, now)).toBe(displaySumScore(computed));
   });
 
   it("is what sharedRawScore returns, so the sort and the card both see it", () => {
@@ -96,8 +102,10 @@ describe("+15 below 80, decayed to zero at the boundary (owner, 13 Dec)", () => 
     const raw = scoreJobRecommendation(row as never, answers, now).score;
     expect(raw).toBeGreaterThan(0);
     expect(raw).toBeLessThan(80);
-    expect(sharedRawScore(row, answers, true, now)).toBeCloseTo(boostBelow80(raw), 6);
-    expect(sharedDisplayScore(row, answers, true, now)).toBeCloseTo(remapResumeScore(boostBelow80(raw)), 6);
+    // Owner, 21 Dec: the sort key and the card are the same number now. The sort sees the raw total, and the card prints
+    // displaySumScore of that same total, so no curve sits between what the feed ordered by and what the reader reads.
+    expect(sharedRawScore(row, answers, true, now)).toBeCloseTo(raw, 6);
+    expect(sharedDisplayScore(row, answers, true, now)).toBe(displaySumScore(raw));
   });
 
   it("keeps the page's order equal to the number on the card", () => {

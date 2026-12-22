@@ -1,7 +1,6 @@
 "use client";
 
 import { logoProjectOrigin } from "@/lib/companies/logoEligibility";
-import { staticLogoFor, withStaticCandidate } from "@/lib/companies/staticLogoFallback";
 import React, { useCallback, useEffect, useState } from "react";
 import { isAtsHost, isAtsImageUrl } from "../lib/companies/atsImageHosts";
 
@@ -131,12 +130,9 @@ export function logoCandidatesFor(input: LogoCandidateInput): { domain: string; 
     extractDomainFromUrl(applyUrl) ||
     extractDomainFromUrl(sourceUrl);
   const unavatarUrl = domain ? `https://unavatar.io/${domain}?fallback=false` : null;
-  const candidates = withStaticCandidate(
-    [companyLogoUrl, logoUrl, unavatarUrl]
-      .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
-      .filter((u): u is string => Boolean(u)),
-    process.env.NEXT_PUBLIC_STATIC_LOGO_FALLBACK === "true" ? staticLogoFor(domain) : null
-  );
+  const candidates = [companyLogoUrl, logoUrl, unavatarUrl]
+    .map((u) => (u && u === logoUrl && isAtsImageUrl(u) ? null : u))
+    .filter((u): u is string => Boolean(u));
   return { domain, candidates };
 }
 
@@ -168,9 +164,6 @@ export default function CompanyLogo({
   // before the resolver policy existed.
   // The array literal is the fallback contract (stored -> job -> domain); the #795 policy then
   // nulls the job-logo slot when it is ATS-hosted. Keep the literal intact (guard-grepped).
-  // Mirrored same-origin logo (NEXT_PUBLIC_STATIC_LOGO_FALLBACK, OFF by default): the LAST candidate, after the
-  // domain service, so it is only tried when that mark fails to load. staticLogoFor also refuses mirrored files
-  // that are wordmarks rather than marks, so a wide banner can never land in the tile.
   const [, bumpFailures] = useState(0);
   // The image is in the DOM before its dimensions are known, and a browser paints it as soon as it decodes: on the
   // live feed a 15x15 feed favicon was on screen from 2879ms to 5005ms before the floor rejected it. "Before paint"

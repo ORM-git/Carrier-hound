@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { boostBelow80, clampMatchScore, displayMatchScore, remapResumeScore, scoreInputRevision } from "@/lib/matcher/scoring";
+import { clampMatchScore, displayMatchScore, displaySumScore, scoreInputRevision } from "@/lib/matcher/scoring";
 import { reconcileFeedWithDetail, scoreRevisionCheck } from "@/lib/matcher/scoreCache";
 import { getFlagDefinition } from "@/lib/flags/flags";
 import { getMatchThresholdLabel, panelOverallScore } from "@/components/dashboard/WhyMatchPanel";
@@ -106,9 +106,20 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
 
   it("search list and Pro detail call the same score and revision functions at one reference instant", () => {
     const search = src("src/app/api/jobs/search/route.ts"), pro = src("src/app/api/jobs/pro/route.ts");
-    expect(search).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
-    expect(search).toContain("matchScore: sharedDisplayScore(row, displayAnswers, isPro, scoredAt),");
-    expect(pro).toContain("scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    // 21 Dec 2026 (#3068): the revision is now stamped only where the row carries a score, so the literal this check
+    // used to look for no longer exists. The property it guards is unchanged - one number and one revision from the
+    // same inputs at one instant - so the assertion follows the call site: whitespace is flattened and the gate itself
+    // is what has to be there, on both routes. Dropping the check would have made this file pass by checking nothing.
+    const flat = (t: string) => t.replace(/\s+/g, " ");
+    // Two sites in this route, and both are asserted: the single/detail branch, whose row is `jobRow` and whose lane
+    // comes from `isPro`, and the widened Pro row, which takes the one-line form. The first version of this assertion
+    // named a shape the route no longer had, which is exactly the brittleness the comment below warns about - the fix
+    // is to follow every call site, not to loosen the check.
+    expect(flat(search)).toContain("scoreRevision: (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers) : null,");
+    expect(flat(search)).toContain("scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    expect(flat(search)).toContain("matchScore: (isPro || userId) ? sharedDisplayScore(row, displayAnswers, isPro, scoredAt) : null,");
+    expect(flat(pro)).toContain("scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),");
+    expect(flat(pro)).toContain("...scoreFields,");
     // #2175 moved the Pro detail off sharedDisplayScore and onto the same raw scorer plus the same remap. The
     // property this guards is unchanged - one number from the same inputs at one instant - so the assertion follows
     // the call site rather than being dropped: the detail still scores through sharedRawScore and still remaps with
@@ -119,7 +130,9 @@ describe("rows 12/43: server list and detail stamp the same number and revision"
     expect(pro).toContain("sharedRawScore(row, answers, true, scoredAt)");
     // Main, 19 Dec: the Pro detail prints the resume score on its own display map (remapResumeScore), not on the
     // preference band remapMatchScore was built for. Same property: the detail still remaps the list's own raw value.
-    expect(pro).toContain("const matchScore = raw == null ? null : remapResumeScore(raw);");
+    // Owner, 21 Dec (option (a)): the detail still remaps the list's own raw value, with the one display transform the
+    // list uses - the claim is unchanged, the function under it moved with the curve.
+    expect(pro).toContain("const matchScore = raw == null ? null : displaySumScore(raw);");
     expect(pro).toContain("return { matchScore, scoreBasis: scoreBasisOf(matchScore) };");
   });
 });
@@ -201,7 +214,10 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
 
   // Panel OFF reference. Owner 13 Dec: the fit score is the resume scale, so every surface puts it through the resume
   // map and the +15-below-80 decay, then clamps. This is the one number the card, the detail and the panel print.
-  const legacyPanel = (d: { score: number } | null) => (d ? clampMatchScore(remapResumeScore(boostBelow80(d.score))) : null);
+  // The panel's OFF-path number: the fit fallback through the one display transform. Owner, 21 Dec: the transform is
+  // displaySumScore now, and this helper stays because the claim below is about the FLAG (OFF ignores the server score),
+  // not about the transform.
+  const legacyPanel = (d: { score: number } | null) => (d ? clampMatchScore(displaySumScore(d.score)) : null);
   const grid: Array<[number | null | undefined, { score: number } | null]> = [
     [88, { score: 41 }], [64, { score: 30 }], [70.5, null], [3, { score: 120 }], [Number.NaN, { score: 77.2 }],
     [undefined, { score: 41 }], [null, null], [undefined, null], [140, { score: 69.5 }], [49.5, { score: 9 }],
@@ -216,16 +232,10 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
       const card = displayMatchScore({}, { score: fit });
       const panel = panelOverallScore({}, { score: fit }, false);
       // top10/route.ts computes its shown score with exactly this expression; both surfaces clamp it for display.
-      const top10 = clampMatchScore(remapResumeScore(boostBelow80(fit)));
+      const top10 = clampMatchScore(displaySumScore(fit));
       expect(card, `card vs top10 at fit ${fit}`).toBe(top10);
       expect(panel, `panel vs top10 at fit ${fit}`).toBe(top10);
     }
-  });
-
-  it("top10 actually applies the boost before the resume map", () => {
-    const top10 = src("src/app/api/jobs/top10/route.ts");
-    // A secondary guard only: the cell above is the behavioural proof, this catches the call site being moved back.
-    expect(top10).toContain("remapResumeScore(boostBelow80(shared.score))");
   });
 
   it("panel flag OFF: byte-identical to today's number (server score ignored) for every case", () => {
@@ -255,7 +265,15 @@ describe("rows 12/43: owner decisions 4 Dec (labels kept, panel uses the server 
     // The fallback now lives in one helper (displayAnswersFor) so the printed score and the stamped revision always use
     // the same answers object, which is the whole point of the stricter revision.
     expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const baseDisplayAnswers = displayAnswers || (isPersonalized || hasResumeSignals(answers.resumeProfile) ? answers : null);");
-    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),");
+    // 20 Dec: the route computes a row's score ONCE and stamps both matchScore and scoreBasis from it, in both row
+    // shapes, so the number and the basis cannot disagree. The property this guards is unchanged - the recommended
+    // route still scores through sharedDisplayScore over displayAnswersFor(row) - so the assertion follows the call
+    // site rather than being dropped.
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("matchScore: servedRowScore,");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(servedRowScore),");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;");
+    expect(src("src/app/api/jobs/recommended/route.ts")).toContain("scoreBasis: scoreBasisOf(maskedRowScore),");
     expect(src("src/app/api/jobs/pro/route.ts")).not.toContain("displayAnswers ||");
   });
 });

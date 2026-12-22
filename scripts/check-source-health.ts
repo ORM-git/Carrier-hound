@@ -21,8 +21,10 @@ import {
 import { deadFromProbe, probeTargets } from "./lib/dead-target-probe";
 import { dispatchAppsScriptMail } from "../src/lib/early-access/gmail";
 import { sendSourceHealthAlert, type SourceHealthAlertKind } from "../src/lib/observability/sourceHealthEmail";
-import { evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { evaluateBlockedBoards, evaluateCronRuns, evaluateSourceFreshness, evaluateSourceHealth, evaluateSuccessGaps } from "../src/lib/observability/sourceHealth";
+import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRuns";
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
+import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
 import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
 
@@ -151,7 +153,7 @@ async function readEvidenceWindow(
 
 type DeadTargetScan = {
   dead: DeadTarget[];
-  probed: { failing: number; known: number; probed: number; dead: number; alive: number; unknown: number };
+  probed: { failing: number; known: number; probed: number; dead: number; alive: number; blocked: number; unknown: number; couldNotLook: number };
   candidates: DeadTarget[];
   /** False when the window held no fetch evidence at all: then nothing can be called recovered. */
   evidence: boolean;
@@ -170,7 +172,7 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
   const candidates = findDeadEnabledTargets(failures, targets);
   const empty: DeadTargetScan = {
     dead: [],
-    probed: { failing: 0, known: 0, probed: 0, dead: 0, alive: 0, unknown: 0 },
+    probed: { failing: 0, known: 0, probed: 0, dead: 0, alive: 0, blocked: 0, unknown: 0, couldNotLook: 0 },
     candidates: [],
     evidence: failures.length > 0,
   };
@@ -194,15 +196,34 @@ async function findDeadTargets(client: any, knownDead: string[]): Promise<DeadTa
   // Only a gone board is dead. A timeout, a 5xx, a 429 or no answer at all is not evidence of
   // death, and calling a slow board dead is worse than no guard: it pages about a working source.
   const probed = await probeTargets(toProbe.map((c) => ({ id: c.id, type: c.source, target: c.board })));
-  const counts = { failing: failing.length, known: knownFailing, probed: toProbe.length, dead: 0, alive: 0, unknown: 0 };
-  for (const r of probed) counts[r.outcome] += 1;
+  // "Could not look" is its own count (21 Dec). 60 of 62 new targets were reported as "unknown or unprobed" because their
+  // type has no probe endpoint - the probe never asked, so the line read as 62 problems when two were real. A gate that
+  // reports what it did not look at in the same breath as what it found teaches its reader to skip both.
+  const counts = { failing: failing.length, known: knownFailing, probed: toProbe.length, dead: 0, alive: 0, blocked: 0, unknown: 0, couldNotLook: 0 };
+  for (const r of probed) {
+    if (r.outcome === "unknown" && r.url === null) counts.couldNotLook += 1;
+    else counts[r.outcome] += 1;
+  }
+  const unprobeableTypes = Array.from(
+    new Set(probed.filter((r) => r.outcome === "unknown" && r.url === null).map((r) => String(r.subject.type).toLowerCase()))
+  ).sort();
   console.log(
     `[DEAD-TARGETS] ${counts.failing} failing enabled target(s): ${counts.known} already in the baseline (not probed), ` +
-      `${counts.probed} new. Of the new: ${counts.dead} gone (404/410), ${counts.alive} answered, ${counts.unknown} unknown or unprobed.`
+      `${counts.probed} new. Of the new: ${counts.dead} gone (404/410) - the only thing that fails this gate - ` +
+      `${counts.alive} answered, ${counts.blocked} blocked by a challenge (403/429), ` +
+      `${counts.unknown} tried and inconclusive, ${counts.couldNotLook} could not be looked at` +
+      (unprobeableTypes.length ? ` (no probe endpoint for ${unprobeableTypes.join(", ")})` : "") +
+      `.`
   );
   // Keep unknown targets visible without calling them dead. Use only registry IDs and probe metadata,
   // never response bodies. An ID lets an operator check the real adapter endpoint before retiring a target.
   for (const r of probed) {
+    if (r.outcome === "blocked") {
+      // A challenge is not a death sentence and not a clean bill of health. Named separately so the Rippling 403s stop
+      // reading as "new failures" beside the blocked-boards gate, which already reports the same fact.
+      console.log(`[DEAD-TARGET-BLOCKED] ${JSON.stringify({ id: r.subject.id, result: r.status === null ? "no_http_status" : `http_${r.status}` })}`);
+      continue;
+    }
     if (r.outcome !== "unknown") continue;
     const result = r.url === null ? "no_probe_endpoint" : r.status === null ? "no_http_status" : `http_${r.status}`;
     console.log(`[DEAD-TARGET-UNKNOWN] ${JSON.stringify({ id: r.subject.id, result })}`);
@@ -226,24 +247,64 @@ async function main() {
 
   const client = createClient(url, key);
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
-  const { data, error } = await client
-    .from("ingest_runs")
-    .select("started_at,finished_at,status,per_source_counts")
-    .gte("finished_at", since)
-    .order("finished_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(`ingest_runs query failed: ${error.message}`);
+  // The whole window, not the newest page of it. `.limit(50)` here was a sample: on 20 Dec the window held 153 and 159
+  // runs and the newest 50 reached back only ~2.3 days, so a family whose last write sat at rank 62 was reported as
+  // never seen while its own 48-hour rule said it was inside the window. See sourceHealthRuns.ts for the read.
+  const data = await fetchIngestRunsInWindow(client, since);
+
+  // The cron jobs write their own outcome and nothing read it (21 Dec): a failed retention run did nothing at all - no
+  // exit code, no job name, no alert. Read in the same window, and read the client's error rather than throwing it:
+  // an unreadable table has to come back as `unknown` with its reason, never as a pass.
+  const cronRead = await client
+    .from("cron_run_logs")
+    .select("job_type,status,started_at,completed_at,error_message")
+    .gte("started_at", since)
+    .order("started_at", { ascending: false })
+    .limit(500);
+  // One row anywhere, so "predates the window" can be said with a date instead of a shrug. Sparse table: a handful of
+  // rows per fire, so 500 in a seven-day window is the whole window, not a sample.
+  // The newest rows anywhere, so "this job has not run in the window" can be said with a date. Sparse table: four jobs
+  // per fire, so 200 rows reach back several weeks.
+  const cronRecent = await client
+    .from("cron_run_logs")
+    .select("job_type,started_at")
+    .order("started_at", { ascending: false })
+    .limit(200);
+  const knownJobTypes = new Map<string, string>();
+  for (const row of (cronRecent.data ?? []) as any[]) {
+    const job = String(row?.job_type ?? "").trim();
+    const at = String(row?.started_at ?? "");
+    if (!job || !at) continue;
+    if (!knownJobTypes.has(job)) knownJobTypes.set(job, at);
+  }
+  const cronRuns = evaluateCronRuns(cronRead.data as any, {
+    now: new Date().toISOString(),
+    windowStart: since,
+    readError: cronRead.error ? String(cronRead.error.message ?? cronRead.error) : null,
+    newestAnywhere: knownJobTypes.size
+      ? [...knownJobTypes.values()].sort().slice(-1)[0]
+      : null,
+    knownJobTypes: [...knownJobTypes.entries()].map(([jobType, newestAt]) => ({ jobType, newestAt })),
+  });
 
   // A run that is in flight has finished_at null, so the window above (which filters on finished_at) cannot see it: an
   // empty window during a run would read as "no data" when the truth is "the run is happening". Ask for in-flight rows
   // directly and let that be the verdict when nothing has completed yet.
   const { data: inFlightRows } = await client
     .from("ingest_runs")
-    .select("started_at,status")
+    .select("started_at,status,finished_at")
     .eq("status", "running")
     .order("started_at", { ascending: false })
     .limit(5);
-  const inFlight = (inFlightRows ?? []).filter((r: any) => r && r.status === "running");
+  // A `running` row older than the job timeout is a row a dead process left open, not a run in progress (21 Dec). The
+  // same module answers the backfill gate, so the two readers cannot drift apart.
+  const { live: inFlight, stale: staleRunning } = partitionRunningRows((inFlightRows ?? []) as any[], new Date());
+  if (staleRunning.length > 0) {
+    console.log(
+      `[STALE-RUNNING] ${staleRunning.length} row(s) say running but started before the ${STALE_RUN_MINUTES}-minute bound; ` +
+        `not counted as in flight: ${staleRunning.map((r: any) => String(r.started_at)).join(", ")}`
+    );
+  }
 
   const nowIso = new Date().toISOString();
   const result =
@@ -274,6 +335,9 @@ async function main() {
     .filter((v: any) => typeof v === "string")
     .sort()
     .pop();
+  // What the newest completed cycle lost to bot challenges. The count has been on the row since 1db4a143 and nothing
+  // read it, which is how 494 Rippling boards stayed at zero through three green gates (21 Dec).
+  const blockedBoards = evaluateBlockedBoards(data ?? []);
   const radarFreshness = evaluateRadarFreshness({
     payloadDataAsOf: await readRadarDataAsOf(),
     newestIngestFinishedAt: newestCompleted ?? null,
@@ -290,6 +354,8 @@ async function main() {
       unknownSourceKeyCount: familyRuns.unknownKeys.length,
       successGaps,
       radarFreshness,
+      blockedBoards,
+      cronRuns,
     })
   );
 
@@ -299,6 +365,8 @@ async function main() {
     expectedSourceCount: EXPECTED_SOURCES.length,
     successGaps,
     radarFreshness,
+    blockedBoards,
+    cronRuns,
   });
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.

@@ -791,7 +791,18 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * scoring. Only the number changes: the breakdown a Free read returns keeps its hidden tiles, and no skills list is
  * shown. The number a row gets changes for a Free viewer, so a cached row scored under 11 cannot be reused under 12.
  */
-export const MATCH_SCORE_VERSION = 13;
+/**
+ * 15 (owner, 22 Dec 2026, option 2 of the seniority-scale question put to him on 15 Dec): the seniority part is a 0-100
+ * scale of its own - the reader's own level is 100 and two levels above it is 50 - in place of the curve that put a
+ * two-level stretch at 29. A level match is unchanged at full credit; every mismatch moves up, most of all the
+ * two-level stretch, which the old curve punished hardest. Measured on one fixture with all four parts stated: a
+ * Director row 86 -> 90 and a Staff row 89 -> 92, against a Senior match that stays 99. The first level above the
+ * reader costs the most (40 points, so one up is 60 and two up is the 50 he named), which is also what keeps a stated
+ * one-level stretch from out-earning a row whose level nobody stated. The number a row gets changes
+ * for every row whose title and the reader's titles disagree on level, so a cached row scored under 14 cannot be
+ * reused under 15.
+ */
+export const MATCH_SCORE_VERSION = 15;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {
@@ -878,7 +889,7 @@ export function isMatchScoreSuppressed(job: MatchScoreEvidence): boolean {
 export function displayMatchScore(job: MatchScoreEvidence & { matchScore?: number | null }, fallback: { score: number } | null): number | null {
   if (isMatchScoreSuppressed(job)) return null;
   if (typeof job.matchScore === "number" && !Number.isNaN(job.matchScore)) return clampMatchScore(job.matchScore);
-  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? clampMatchScore(remapResumeScore(boostBelow80(fallback.score))) : null;
+  return fallback && typeof fallback.score === "number" && !Number.isNaN(fallback.score) ? displaySumScore(fallback.score) : null;
 }
 
 /** Display clamp shared by every match-score surface (cards, detail, Match Insights). Idempotent on a remapped score. */
@@ -931,6 +942,30 @@ export function clampMatchScore(score: number): number {
  */
 export const ZERO_MATCH_DISPLAY = 35;
 
+/**
+ * Owner, 21 Dec, option (a), on a card that read 93% and expanded to a single "industry 100%" line: the number a card
+ * prints is the sum of the parts shown beside it, so there is no curve between the two any more. This is that one
+ * arithmetic, for every surface that prints a number from a raw total (the feed, search, the pro list, Top Ten, the
+ * page cut's displayed value, the dashboard panel and the browser fit fallback).
+ *
+ *  - A positive total prints rounded, and a non-zero under 1 prints 1: a near miss is a measurement, not a zero.
+ *  - Nothing prints below ZERO_MATCH_DISPLAY (35). That is a DISPLAY MINIMUM and not arithmetic: on a row whose parts
+ *    add up to less, the number prints 35 and the surface marks it as a minimum, so the reader is never shown 35 as
+ *    though the parts had added up to it. Owner, 14 Dec ("zero to nhi rakhna he 30 40 hi dedo") and 16 Dec ("Nhi 35
+ *    rakho pro k liye") on a page where 23 of 25 cards were floored: a floor on every card is what he asked for twice.
+ *    An unstated floor would invert the order (a rejected row at 35 above a genuine 16), which is why it is stated.
+ *  - Nothing prints above MATCH_SCORE_CEIL, and nothing prints a decimal.
+ *
+ * boostBelow80 and remapResumeScore are no longer part of a printed number. They were what let a card print 93 above a
+ * single 100% part: industry alone is 12 points of the mix, so the printed number could not be reproduced from the
+ * parts, which is the defect the owner reported.
+ */
+export function displaySumScore(raw: number): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return ZERO_MATCH_DISPLAY;
+  if (!(raw > 0)) return ZERO_MATCH_DISPLAY;
+  return Math.max(ZERO_MATCH_DISPLAY, Math.min(MATCH_SCORE_CEIL, Math.round(raw)));
+}
+
 export function remapMatchScore(raw: number): number {
   if (typeof raw !== "number" || Number.isNaN(raw)) return MATCH_SCORE_FLOOR;
   const r = Math.max(0, Math.min(100, raw));
@@ -960,7 +995,7 @@ export function remapMatchScore(raw: number): number {
  */
 export function displayScoreFromRankedRow(r: { matchScore?: unknown; _matchScore?: unknown }): number | null {
   const raw = r.matchScore ?? r._matchScore;
-  return typeof raw === "number" && Number.isFinite(raw) ? remapResumeScore(boostBelow80(raw)) : null;
+  return typeof raw === "number" && Number.isFinite(raw) ? displaySumScore(raw) : null;
 }
 
 /**

@@ -29,7 +29,7 @@ import {
   EducationItem,
   ParsedResumeResult,
 } from "@/lib/resume/types";
-import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile } from "@/lib/resume/parser";
+import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile, RESUME_ACCEPT_ATTR } from "@/lib/resume/parser";
 import { unionSectionSkills } from "@/lib/resume/skillsSectionUnion";
 import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
 import {
@@ -462,7 +462,7 @@ export default function ResumeUploadAndConfirm({
         ref={fileInputRef}
         type="file"
         aria-label="Upload resume file"
-        accept=".pdf,.docx,.txt"
+        accept={RESUME_ACCEPT_ATTR}
         onChange={handleFileUpload}
         className="hidden"
         id="resume-file-input"

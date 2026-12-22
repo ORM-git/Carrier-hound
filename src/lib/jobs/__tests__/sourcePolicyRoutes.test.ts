@@ -205,12 +205,14 @@ describe("counts and other lists", () => {
     await GET(req("/api/stats", "tok-pro"));
     const reads = jobReads();
     // Retained-today read (lib/api/retainedJobsToday): raw public.jobs, no source/active/status filter by design.
-    const raw = reads.filter((q) => q.table === "jobs");
+    // Identified by its FILTERS, not by its table: the active corpus count moved from jobs_public to jobs on 21 Dec
+    // (it was counting through a view whose per-row plan lookup cost a second), so "the raw one is the jobs read" is
+    // no longer true - there are two jobs reads now and only one of them is unfiltered.
+    const raw = reads.filter((q) => q.ors.length === 0 && q.eqs.length === 0);
     expect(raw.length).toBe(1);
-    expect(raw[0].ors).toEqual([]);
-    expect(raw[0].eqs).toEqual([]);
-    // Every other jobs read (the active corpus count) must keep the source policy.
-    const filtered = reads.filter((q) => q.table !== "jobs");
+    expect(raw[0].table).toBe("jobs");
+    // Every other jobs read (the active corpus count) must keep the source policy, whichever table serves it.
+    const filtered = reads.filter((q) => q !== raw[0]);
     expect(filtered.length).toBeGreaterThan(0);
     expect(filtered.every((q) => q.ors.includes(VISIBLE_SOURCE_FILTER))).toBe(true);
   });

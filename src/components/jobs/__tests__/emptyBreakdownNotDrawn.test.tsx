@@ -76,6 +76,43 @@ describe("an empty breakdown is not drawn", () => {
     expect(screen.queryAllByText("Location").length).toBe(0);
   });
 
+  it("draws the shares the card draws, and marks a credited one (owner, 21 Dec, option (a))", () => {
+    // The panel and the card are one arithmetic: each bar is the part's share of the number above it, so the four bars
+    // add up to the headline, and a part the posting does not state is drawn as credit rather than as a measurement.
+    const sharedJob: LiveJob = {
+      ...base,
+      matchScore: 61,
+      matchBreakdown: { skills: 100, experience: 100, seniority: 100, industry: 0, recency: 0, shares: { skills: 30, experience: 20, seniority: 11, industry: 0 }, credited: { industry: true } },
+    };
+    render(detail(sharedJob, true));
+    const bars = screen.getAllByRole("progressbar").filter((el) => /sub-score$/.test(el.getAttribute("aria-label") || ""));
+    expect(bars.length).toBe(4);
+    const shown = bars.map((el) => Number(el.getAttribute("aria-valuenow")));
+    // The bars add up to the number, which is the whole point of the change.
+    expect(shown.reduce((n, v) => n + v, 0)).toBe(sharedJob.matchScore);
+    // And the credited part is marked as credit, not drawn as a measurement.
+    const industryBar = bars.find((el) => (el.getAttribute("aria-label") || "").startsWith("Industry"));
+    expect(industryBar?.querySelector("[data-credited='true']")).not.toBeNull();
+    const skillsBar = bars.find((el) => (el.getAttribute("aria-label") || "").startsWith("Skills"));
+    expect(skillsBar?.querySelector("[data-credited='true']")).toBeNull();
+  });
+
+  it("states the floor when the number is the minimum rather than the measured sum (owner, 21 Dec)", () => {
+    // A row whose parts add up to 16 prints 35. The card has to say the number is a minimum, or the reader is shown a
+    // floor as though the parts had added up to it - and an unstated floor is what would invert the order.
+    const floored: LiveJob = {
+      ...base,
+      matchScore: 35,
+      matchBreakdown: { skills: 0, experience: 0, seniority: 0, industry: 16, recency: 0, shares: { skills: 0, experience: 0, seniority: 0, industry: 16 }, floorApplied: true },
+    };
+    render(detail(floored, true));
+    expect(screen.queryByTestId("desktop-match-score-floor")).not.toBeNull();
+    cleanup();
+    // And a number that is its own sum carries no such mark.
+    render(detail(realJob, true));
+    expect(screen.queryByTestId("desktop-match-score-floor")).toBeNull();
+  });
+
   it("the mobile tile row is suppressed for Pro too", () => {
     render(detail(zeroJob, true));
     expect(screen.queryByTestId("mobile-pref-score")).toBeNull();

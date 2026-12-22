@@ -3,7 +3,7 @@ import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/cont
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { MIN_RESPONSE_DEADLINE_MS, RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { MIN_RESPONSE_DEADLINE_MS, RECOMMENDED_DEADLINE_ENV, forceDeadlineRequested, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -16,7 +16,10 @@ import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { leanProListFields } from "@/lib/jobs/leanList";
+import { poolSelectColumns } from "@/lib/jobs/poolSelect";
+import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
+import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -27,6 +30,7 @@ import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edg
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
 import { eligibilityIndexedFilter, eligibilityOrFilter } from "@/lib/jobs/eligibilityPredicate";
+import { applyReaderClauses, readerClausePlan } from "@/lib/jobs/readerClauses";
 import {
   buildRankedListKey, decodeRankedListValue, encodeRankedListValue, entryFreshness, filterSignature, valueMatchesKey,
   CONTRACT_VERSION as RANKED_LIST_CONTRACT, type RankedListKeyInput, type RankedRowProvenance,
@@ -40,8 +44,12 @@ import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
+import { OPEN_ROW_HYDRATE_COLUMNS } from "@/lib/jobs/openRowHydrate";
+import { strictCapMs } from "@/lib/jobs/queryBudget";
+import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { cardKey } from "@/lib/jobs/openingsByCard";
-import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS } from "@/lib/jobs/deadlineFallback";
+import { cheapDegradedResponse, EXCLUSION_OVERFETCH_ROWS, FALLBACK_ALLOWANCE_MS, FEED_ANSWERS_CACHE_TTL_SECONDS } from "@/lib/jobs/deadlineFallback";
+import { VIEWER_HEADER, viewerTierOf, type ViewerTier } from "@/lib/jobs/viewerHeader";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -63,7 +71,7 @@ import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { readScoringInputs, leanScoringRow } from "@/lib/jobs/scoringInputs";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
 import { buildExperienceLevelOrClause, parseExperienceLevels, EARLY_CAREER_OR_CLAUSE } from "@/lib/jobs/experienceLevels";
-import { jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
+import { jobTypeEqualityValues, jobTypeOrClause, workModelOrClause } from "@/lib/jobs/jobFilters";
 import { combineLevelClause, levelExceptionClause, levelExceptionTerms } from "@/lib/jobs/contradictoryFilters";
 import { normalizeUserCountries as normalizeEligibleCountries } from "@/lib/jobs/eligibility";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
@@ -84,6 +92,7 @@ import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from 
 import { expandCategoryFilter } from "@/lib/taxonomy";
 import { hydrateProPage } from "@/lib/jobs/proHydrate";
 import { orderPageRows } from "@/lib/jobs/pageOrder";
+import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 
@@ -124,6 +133,22 @@ export const runtime = "edge";
  * where that continuation starts, it does not remove rows from the feed.
  */
 const RECOMMENDED_POOL_SIZE = 500;
+/**
+ * The pool's row count for THIS request (21 Dec 2026). The constant above is the default and the ceiling: a deploy with
+ * no env set behaves exactly as before, and the env can only ask for fewer rows, never more. Server-side only - there is
+ * deliberately no query parameter, because a caller choosing its own pool size is a caller choosing how much of the
+ * database to read.
+ *
+ * Why it exists: a location-filtered cold pool costs ~4s (San Francisco 4,134ms against 667ms with no location, same 500
+ * rows), and the rows a reader's city can actually use are a fraction of what the pool fetches - 10.6% for San Francisco
+ * measured on the newest 1,000 US rows. Shrinking the pool is the lever; this is the switch that lets it be measured on
+ * a real build before it is turned on for anyone.
+ */
+function poolRowsFromEnv(env: string | undefined): number {
+  const raw = Number.parseInt(String(env ?? "").trim(), 10);
+  if (!Number.isFinite(raw) || raw <= 0) return RECOMMENDED_POOL_SIZE;
+  return Math.max(25, Math.min(RECOMMENDED_POOL_SIZE, raw));
+}
 // How long a HEALTHY pool stays cached. 45s meant any quiet minute was a cold read: measured on 86bb87f92dd6, a read
 // wrote the entry and a read 50 seconds later missed it, while a read 1 second later hit it in 5-9ms. The ads shape
 // straddles the 1800ms strict cap, so most of its reads that miss the cap store nothing and the next reader pays the
@@ -197,8 +222,17 @@ const NULL_SEGMENT_HEAD = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 
 
 // How long the deadline path may reuse the answers the main path resolved. A reader's answers change when they edit
-// their profile, not between two page loads.
-const ANSWERS_CACHE_TTL_SECONDS = 60;
+// their profile, not between two page loads - which is why this is hours and not the one minute it started as: a minute
+// meant a slow spell longer than a minute emptied the cache, and the degraded page then had nothing to score with.
+const ANSWERS_CACHE_TTL_SECONDS = FEED_ANSWERS_CACHE_TTL_SECONDS;
+/**
+ * What the answers cache write may spend when the handler lost the deadline race (20 Dec).
+ *
+ * A late handler's own block budget is already spent, so `retryRoom()` is 0 and the write would be skipped - which is
+ * the case the write exists for. A cache put is a single platform call, not a database round trip; 400ms is generous
+ * for it and it costs the reader nothing, because the response has already gone out.
+ */
+const ANSWERS_LATE_WRITE_MS = 400;
 /**
  * Owner, 10 Dec: tier-continuation queries run at most this many at a time. Eight simultaneous 1,000-row queries
  * per short-pool request is a load shape nobody has measured; three waves still removes two thirds of the wall
@@ -246,20 +280,47 @@ async function getHandler(
   // is a snapshot: marks appended afterwards are post-deadline events no reader waited for, which is exactly why the
   // wrapper must read them synchronously and must never wait for or drain them. Waiting would turn a deadline into a
   // slow response, which is the thing this page exists to prevent.
-  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
 ) {
   let responseStatus = 500;
   // The request's one wall-clock ceiling, from the deadline the wrapper in GET enforces. Every stage below takes
   // whichever deadline is sooner - its own budget or the room left under this ceiling - so the stages cannot add up
   // past the answer the reader waits for. The margin covers formatting and assembling the response.
   const responseDeadline = Date.now() + deadlineMs - RESPONSE_ASSEMBLY_MARGIN_MS;
+  // Who this answer is for, published on the response (owner report, 21 Dec). Declared before `respond` because
+  // every answer goes through it, including the ones built before the identity is known; "unknown" until the auth
+  // block sets it, which is what a rate-limited or malformed answer honestly is.
+  let viewer: ViewerTier = "unknown";
+  // Three words, nothing about the reader (21 Dec). A resume read that missed its budget and one that found no resume
+  // both arrive here as `null`, and `hasResume` then asks the pool for a different column set (`scoring_inputs` instead
+  // of `description`) - so two different pool queries for the same account, with nothing in the answer saying which one
+  // the caller is holding. `unread` is the read that did not arrive, `none` is a reader who has no resume, `present` is
+  // both the read and the profile. The sentinel below is what makes the first two distinguishable at all.
+  let resumeHeaderWord: "unread" | "present" | "none" = "none";
+  // Hoisted out of the prepool block (21 Dec): the sentinel's verdict has to reach the header assignment below, and
+  // carrying it on the answers object meant widening a type the scorer owns for a value the scorer never reads.
+  let resumeUnread = false;
+  /**
+   * A third attempt at the resume profile, started only when the first two missed and collected after the pool.
+   *
+   * Owner report, 22 Dec 2026: a Pro session on /jobs?category=engineering drew every card as "NOT SCORED YET". Every
+   * row's number is computed over answers that carry the reader's resume, and that resume arrives through one budgeted
+   * read; when it misses twice the route used to answer 200 with a full page of rows and no numbers on any of them.
+   * Starting the third attempt here and collecting it after the pool means the retry overlaps work the request was
+   * doing anyway, so a healthy request never pays for it and a missed one usually recovers for free.
+   */
+  let lateResumeRead: Promise<unknown> | null = null;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    response.headers.set("x-cm-resume", resumeHeaderWord);
     // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
     // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
     response.headers.set("Cache-Control", "private, no-store");
+    // A guest answer and an unscored signed-in answer are the same pixels; this is the only witness that says which
+    // one this was. Absent on nothing: every answer through here carries it.
+    response.headers.set(VIEWER_HEADER, viewer);
     return response;
   };
   const log = baseLog.child({ requestId: timing.requestId });
@@ -327,17 +388,27 @@ async function getHandler(
     const onNet = (durationMs: number) => {
       if (marks.on) marks.stage.push(`net${++netSeq};dur=${Math.round(durationMs)}`);
     };
+    const hasServiceKey = Boolean(
+      getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
+      getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
+    );
+    const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
+    // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
+    // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
+    // production carries: this is the misconfigured shape, and an honest 503 beats a silent empty list.
+    if (locationFilterNeedsTheTable(targetTable, new URL(req.url).searchParams.get("location"))) {
+      return respond(
+        { error: "A location filter needs the jobs table, and this request did not reach it.", jobs: [], totalCount: null, degraded: LOCATION_VIEW_REFUSAL },
+        { status: 503 }
+      );
+    }
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet });
     // The relaxation ladder (owner 13 Dec). Read once, here, so every branch below asks the same question: the cache
     // bypass, the tier block and the terminal continuation. src/lib/jobs/relaxationLadder.ts owns the order.
     const tierContinuationOn = ladderEnabled({ TIER_CONTINUATION_ENABLED: getRuntimeEnv("TIER_CONTINUATION_ENABLED", cfEnv) });
     // Owner decision 5 Dec: location and salary withheld from guests and Free (flag OFF = unchanged payloads).
     const lockOn = lockLocationSalaryEnabled(getRuntimeEnv(LOCK_LOCATION_SALARY_FLAG, cfEnv));
-    const hasServiceKey = Boolean(
-      getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv) ||
-      getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
-    );
-    const targetTable = hasServiceKey ? "jobs" : "jobs_public";
 
     // Check optional Pro entitlement and user preferences via Bearer token
     let isPro = false;
@@ -354,6 +425,10 @@ async function getHandler(
     // timeout, which is the shape of the 29.8s stall measured on 12 Dec. This settles a read within a budget and
     // hands back the caller's fallback when it misses - the same discipline the query stages already use, applied
     // to the reads that run outside them.
+    // A distinct value for "the resume read did not arrive", because `settleWithin` answers a timeout and a rejection
+    // with the same fallback a successful empty read returns - three cases, one spelling. Only the resume read uses it:
+    // entitlement must fail closed and the preferences row has no equivalent second meaning.
+    const RESUME_UNREAD = { resumeUnread: true } as const;
     const settleWithin = async <T>(work: Promise<T> | PromiseLike<T>, ms: number, fallback: T): Promise<T> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       // Assimilated first: a Supabase builder is a thenable with only .then (no .catch), so calling .catch on the
@@ -375,9 +450,22 @@ async function getHandler(
     // Long enough for a warm read, short enough that a stalled one cannot hold the feed. Decoration reads (display
     // answers, preferences, resume profile) simply arrive empty; entitlement fails closed.
     const PREPOOL_READ_BUDGET_MS = prepoolReadBudgetMs(cfEnv);
+    // The retry block's ceilings (20 Dec). The retries below exist because a missed budget is common, and a reader
+    // without preferences gets a worse feed - so they stay. What they may not do is run unbounded: they are four
+    // sequential reads in front of the pool query, on the signed-in path only, and that is the shape that turns a
+    // 750ms guest read into a 6.8s signed-in one. Each retry gets RETRY_READ_BUDGET_MS, the block as a whole gets
+    // RETRY_BLOCK_BUDGET_MS, and a miss proceeds with what it has - the same discipline the group above already uses.
+    // Both are env-overridable for a measurement, with floors so a misconfigured value cannot make every retry miss.
+    const RETRY_READ_BUDGET_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BUDGET_MS", cfEnv) || "600", 10) || 600);
+    const RETRY_BLOCK_BUDGET_MS = Math.max(300, parseInt(getRuntimeEnv("RECOMMENDED_RETRY_BLOCK_BUDGET_MS", cfEnv) || "1200", 10) || 1200);
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
+    // How long the late resume read may hold the page while it is collected (22 Dec). Short on purpose: the read has
+    // already had the prepool budget, its retry, and the pool's own time by the moment it is collected, so this is a
+    // grace period, not a third wait. A page that cannot be scored must still arrive as a page, and the retry block's
+    // own ceilings are what keep a slow database from becoming a slow request.
+    const LATE_RESUME_COLLECT_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_LATE_RESUME_MS", cfEnv) || "400", 10) || 400);
     // One primary-key read for the one open card's company mark. Small enough that a slow database is simply not
     // waited on: the card keeps its letter tile rather than the page arriving late.
     const OPEN_ROW_LOGO_BUDGET_MS = Math.max(100, parseInt(getRuntimeEnv("RECOMMENDED_OPEN_ROW_LOGO_BUDGET_MS", cfEnv) || "400", 10) || 400);
@@ -399,18 +487,61 @@ async function getHandler(
     let prepoolDoorAMs: number | null = null;
     let prepoolDoorBMs: number | null = null;
     const handlerStart = Date.now();
+    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
+    // deadline fired. Nothing else about these arrays changes.
+    //
+    // Declared HERE, not next to the pool deadlines where it used to live (20 Dec): the signed-in block below pushes a
+    // mark, and a `const` declared further down the same function is in its temporal dead zone at that point. A push
+    // there threw a ReferenceError that the block's own catch swallowed, so the request answered 200 with a silently
+    // degraded page and the mark never appeared - the failure mode this declaration position removes.
+    const serverTiming: string[] = marks.server;
+    // Marks that name a REASON rather than a phase duration. These are published for every reader, because a guest
+    // already receives the same facts in `x-cm-degraded` and `x-cm-degraded-source`; only the phase timings are for a
+    // confirmed reader. Aliased here so the code that pushes them does not have to thread the whole collector.
+    const timingReasons: string[] = (marks.reasons ||= []);
     // The per-phase Server-Timing marks (strict, windowed, cheapprobe, poolcache) name how this route is built, which
     // is internal. A resolved reader keeps the full split - the perf lane measures through it, walking as the QA
     // account - and anyone else gets one coarse total. Owner, 16 Dec.
     let timingReader = false;
     // The saved eligibility preference, read with the other prefs. Undefined means "never chose", which is on.
     let eligibilityFilterPref: boolean | undefined;
+    // The marks decision belongs HERE, before auth and the prepool group, not after the pool work where it used to be.
+    // A signed-in request can spend its whole deadline in auth and the prepool reads; a decision taken at the end of
+    // the handler is a decision the expiry response never sees, so the deadline answer - the one this instrument was
+    // built for - came back with no marks at all. Reading the header and the flag up front lets the marks collected
+    // before the deadline be the marks the deadline answer carries.
+    //
+    // `marks.on` still turns on only when the identity is CONFIRMED, below. An unconfirmed or still-in-flight auth is
+    // a guest for this purpose: publishing on "presented a token" would be the hole with extra steps.
+    marks.requested = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
+    const marksRequested =
+      marks.requested &&
+      isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
+        RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
+      });
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
-      const token = authHeader.replace("Bearer ", "").trim();
+    const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
+    // The reader is the bearer's user OR the user of the session cookie the browser is holding (owner report, 22 Dec
+    // 2026). This route knew only the bearer, so a browser request that carried the cookie alone was answered as a
+    // guest: isPro false, "Verified Employer", an empty salary, and - because a guest has no resume - no score on any
+    // card, all while the page in that same session was signed in as a comped Pro reader. It is the finding
+    // /api/jobs/search was fixed for on 20 Dec, fixed there and not here; both now read the session through
+    // src/lib/auth/cookieSession.ts so the two cannot disagree. Reading the cookie only makes this route see the person
+    // the page already sees; it does not widen who may see what, and a cookie that reads no session stays a guest.
+    // The token the request carries, from whichever credential: the bearer when there is one, otherwise the session
+    // cookie (unchunked or chunked, base64- or URI-encoded - see src/lib/auth/cookieSession.ts). One identity, one
+    // verification call below.
+    const readerToken = bearerToken || readSessionCookieToken(req);
+    if (hasServiceKey && readerToken) {
+      // Which part of this block was running when something threw. A missed budget and a thrown exception are
+      // different events: the reads above already answer a miss with their fallback, so anything that reaches the
+      // catch is a bug, and the log line has to say where it happened (20 Dec).
+      let signedInStage = "auth";
       try {
         const authStart = Date.now();
-        const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        // A cookie-identified request resolves the same user the bearer would, through the same call: only the place
+        // the token came from differs.
+        const { data: { user } } = await supabaseAdmin.auth.getUser(readerToken);
         prepoolAuthMs = Date.now() - authStart;
         if (user) {
           timingReader = true;
@@ -420,6 +551,9 @@ async function getHandler(
         }
         if (user) {
           isSignedIn = true;
+          // The identity is confirmed, so the marks the request asked for may be collected from here on. Everything
+          // after this point - prepool, the rungs, the pool shape - lands in the arrays the expiry path snapshots.
+          marks.on = marksRequested;
           signedInUserId = user.id;
           // The deadline answer needs the reader's identity to find the answers it cached (owner, 15 Dec).
           resolved.userId = user.id;
@@ -437,6 +571,7 @@ async function getHandler(
           // request paid up to four sequential queries inside this 1500ms budget - measured live 14 Dec: prepool
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
+          signedInStage = "prepool";
           const readsStart = Date.now();
           // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
           // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
@@ -446,6 +581,7 @@ async function getHandler(
               (value) => { settleMarks[key] = Date.now() - readsStart; return value; },
               (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
             );
+          // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
@@ -467,10 +603,12 @@ async function getHandler(
                     if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
                   }),
                   PREPOOL_READ_BUDGET_MS,
-                  null
+                  RESUME_UNREAD as any
                 ), "resume")
               : Promise.resolve(null),
           ]);
+          resumeUnread = resumeProfile === (RESUME_UNREAD as any);
+          if (resumeUnread) resumeProfile = null;
           prepoolReadsMs = Date.now() - readsStart;
           prepoolEntitlementMs = settleMarks.ent ?? null;
           prepoolPrefsMs = settleMarks.prefs ?? null;
@@ -482,22 +620,58 @@ async function getHandler(
           // minute had personalized:true and 10 of 10 scored at the same value - the only difference was this read
           // missing its budget, and nothing retried it. A reader who is already waiting on a slow pool must not also
           // lose the answers that give their cards a number.
+          // The block's clock starts here, not at the request's start: the group above has already spent its own
+          // budget, and this is what the retries and the answers read may spend on top of it.
+          signedInStage = "answers";
+          const retryBlockStart = Date.now();
+          const retryBlockDeadline = retryBlockStart + RETRY_BLOCK_BUDGET_MS;
+          const retryRoom = () => Math.max(0, Math.min(RETRY_READ_BUDGET_MS, retryBlockDeadline - Date.now()));
           if (!prefsResult.data) {
-            const retriedPrefs = await supabaseAdmin
-              .from("user_preferences")
-              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
-              .eq("user_id", user.id)
-              .maybeSingle();
+            const retriedPrefs = await settleWithin<{ data: any; error: any }>(
+              supabaseAdmin
+                .from("user_preferences")
+                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              retryRoom(),
+              { data: null, error: null }
+            );
             if (retriedPrefs?.data) prefsResult = retriedPrefs;
           }
-          if (!resumeProfile && isOnboardingStep2EnabledServer(cfEnv)) {
-            resumeProfile = await loadResumeProfileForRanking(supabaseAdmin, user.id);
+          // The sentinel is why this condition is written the long way: a missed budget must still be retried, and
+          // `!resumeProfile` alone would be false for a sentinel that had not been unwrapped yet.
+          if ((resumeUnread || !resumeProfile) && isOnboardingStep2EnabledServer(cfEnv)) {
+            resumeProfile = await settleWithin(
+              loadResumeProfileForRanking(supabaseAdmin, user.id),
+              retryRoom(),
+              null
+            );
+            // The retry is the second chance: a profile that arrived clears the verdict, and one that did not leaves it
+            // standing, because a null from here is again "did not arrive" as far as this request can tell.
+            if (resumeProfile) resumeUnread = false;
+          }
+          // Still missing after the retry, and the number on every card depends on it: start the third attempt now and
+          // collect it after the pool (see the late-collect block below). Never started on the healthy path, so a
+          // request whose reads answered pays nothing for it.
+          if (resumeUnread && isOnboardingStep2EnabledServer(cfEnv)) {
+            lateResumeRead = Promise.resolve(loadResumeProfileForRanking(supabaseAdmin, user.id)).catch(() => null);
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
+          // Named, because it sits between the group and the pool and nothing measured it (21 Dec). `prepool 838` on
+          // build 69609d368ef3 was made of prepoolauth 220 plus a per-user group whose slowest member was resume 611 -
+          // and this call, which runs AFTER the group and BEFORE the pool, had no mark at all. If it reads anything,
+          // that read is on the critical path of every signed-in feed load and no phase accounted for it.
+          const displayAnswersStart = Date.now();
           const loadedDisplayAnswers = prefsResult.data
-            ? await loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile })
+            ? await settleWithin(
+                loadDisplayScoreAnswers(supabaseAdmin, user.id, cfEnv, { row: prefsResult.data, resumeProfile }),
+                retryRoom(),
+                null
+              )
             : null;
+          serverTiming.push(`prepooldisplay;dur=${Date.now() - displayAnswersStart}`);
+
           // Unknown is not Free. When both reads failed the page keeps its own entitlement answer (the client already
           // resolved one) and the rows stay unscored, rather than being reported as a Free verdict.
           entitlementUnknown = entitlement === null;
@@ -534,9 +708,26 @@ async function getHandler(
           // and in a one-minute cache for the next request, whose own reads may be the thing that ran out of time. A
           // reader's answers change when they edit their profile, not between two page loads.
           resolved.answers = loadedDisplayAnswers;
-          if (loadedDisplayAnswers && !abandoned.value) {
-            await writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS);
+          if (loadedDisplayAnswers) {
+            // The answers cache is the ONE write a handler that lost the deadline race must still make (20 Dec). Every
+            // other cache on this route is gated on `!abandoned` because a late handler must not write a page a healthy
+            // reader will be served from - but this entry is not a page. It is the reader's own scoring input, nobody
+            // else is ever served it, and it is the only source the deadline fallback can score from: where the
+            // fallback runs, this handler's answers were cut off, so a write gated on `!abandoned` is exactly the case
+            // that never warms it. Measured live: 0 of 25 rows scored on a cold degraded read while the same reader
+            // scored 25 of 25 on a read whose entry was warm.
+            // `retryRoom()` is spent by the time a late handler arrives here, so a late write gets its own ceiling.
+            const writeBudgetMs = abandoned.value ? ANSWERS_LATE_WRITE_MS : retryRoom();
+            await settleWithin(
+              writeEdgePayload(edgeCacheKey(req.url, `feedanswers:v1:${user.id}`), loadedDisplayAnswers, ANSWERS_CACHE_TTL_SECONDS),
+              writeBudgetMs,
+              null
+            );
           }
+          // What the answers cost: from the block's start to the last read that builds them. `prepoolreads` covers the
+          // group above; nothing covered the retries and the display answers, which is the span the 20 Dec budget work
+          // is about. It starts at `retryBlockStart`, the same instant the block's own ceiling is measured from.
+          serverTiming.push(`answers;dur=${Date.now() - retryBlockStart}`);
           const prefs = prefsResult.data;
           // Owner, 13 Dec: the eligibility filter is the reader's to turn off, and /api/jobs/search already honours
           // that preference (eligibility_filter, plus the eligibility=on|off param). The recommended feed used to
@@ -568,10 +759,26 @@ async function getHandler(
           // no boost (and nothing derived from hidden skills reorders the feed).
           dbAnswers.preferredSkills = isPro ? (displayAnswers?.preferredSkills ?? []) : [];
         }
-      } catch (authErr) {
-        log.warn("Auth check failed in /api/jobs/recommended", { error: authErr });
+      } catch (signedInErr) {
+        // This catch used to say "Auth check failed" whatever had failed, and log the error as `{ error: err }` -
+        // which the logger's context walk serialises to `{}` for an Error, because `message` and `stack` are not
+        // enumerable (row 245). A thrown bug therefore produced a 200, a differently ordered page, and a log line
+        // naming a stage that had not failed. Name the stage that was running and the error's own fields, so the next
+        // silent degradation leaves a trace that can be read.
+        const thrown = signedInErr instanceof Error
+          ? {
+              name: signedInErr.name,
+              message: signedInErr.message,
+              stack: (signedInErr.stack || "").split("\n").slice(1).map((line) => line.trim()).filter(Boolean).slice(0, 3).join(" | "),
+            }
+          : { name: typeof signedInErr, message: String(signedInErr) };
+        log.warn("Signed-in block threw in /api/jobs/recommended", { stage: signedInStage, error: thrown });
       }
     }
+    // Decided here, once: a guest is a guest, a signed-in reader is free or pro when the plan read answered, and
+    // "unknown" when a bearer arrived and the plan could not be read. Every answer below - degraded, empty, healthy -
+    // is stamped from this one value.
+    viewer = isSignedIn ? viewerTierOf({ signedIn: true, isPro: resolved.isPro }) : "guest";
 
     // Owner, 13 Dec 15:04: "login jaroori he" is enforced on the /jobs page (middleware PROTECTED_ROUTES). This route
     // keeps its guest-capable preview branch, so the paid-gating matrix and the privacy identity matrix keep the
@@ -682,19 +889,12 @@ async function getHandler(
     // Candidate columns: only what ranking, capping and the Free card read. status/is_active/last_seen_at are
     // filtered in SQL, never read here. Pro-only payload columns are hydrated for the returned page only.
     const hasResume = hasResumeSignals(answers.resumeProfile);
+    resumeHeaderWord = resumeUnread ? "unread" : hasResume ? "present" : "none";
     // Owner, 16 Dec: description is the expensive column and it rides in the pool only for a reader with a resume,
     // because the score needs it to extract the skills a posting evidences. Those inputs are derived once per job at
     // ingest (scoring_inputs), so the pool can carry the small jsonb instead of the text. Flag off by default: the
     // backfill is still filling the column, and the per-row fallback below is what makes a partial corpus safe.
     const leanScoringInputsOn = /^(1|true|on|yes)$/i.test((getRuntimeEnv("RECOMMENDED_LEAN_SCORING_INPUTS", cfEnv) || "").trim());
-    const selectColsBase = hasServiceKey
-      ? "id, title, company, company_id, location, remote, remote_scope, remote_eligibility, job_type, salary_text, salary_min, salary_max, salary_period, currency, first_seen_at, posted_at, created_at, category, country, country_code" +
-        (hasResume
-          ? leanScoringInputsOn
-            ? ", scoring_inputs, skills" // the derived inputs, not the text they were derived from
-            : ", description, skills"
-          : isPro && (answers.preferredSkills?.length ?? 0) > 0 ? ", skills" : "") // resume matching (and Pro preferred skills) read them
-      : "id, title, location, remote, remote_scope, remote_eligibility, job_type, first_seen_at, last_seen_at, posted_at, created_at, status, is_active, category, country, country_code";
     const PRO_HYDRATE_COLS = "id, apply_url, description, skills, logo_url, companies(logo_url, domain)";
 
     // No count: nothing reads it, and an exact count over the filtered table is extra DB work on every request.
@@ -715,7 +915,14 @@ async function getHandler(
     // list it is filtered on. Measured free: a 300-row select costs the same with skills as without. (The readiness
     // flag does not gate this: with it off the filter still runs, and never answers a 503 - owner, 14 Dec.)
     const needsSkillsForExclusion = excludedSkillKeys.length > 0;
-    const selectCols = needsSkillsForExclusion && !selectColsBase.includes("skills") ? `${selectColsBase}, skills` : selectColsBase;
+    const selectCols = poolSelectColumns({
+      hasServiceKey,
+      hasResume,
+      leanScoringInputsOn,
+      isPro,
+      hasPreferredSkills: (answers.preferredSkills?.length ?? 0) > 0,
+      needsSkillsForExclusion,
+    });
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
     // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
@@ -1096,8 +1303,14 @@ async function getHandler(
     }
 
     // 5. Job type hard filter
-    const jobTypeClause = jobTypeOrClause(filters.jobType);
-    if (jobTypeClause) query = query.or(jobTypeClause);
+    // Equality-only selections use `.in(...)` so the planner can use job_type as an index condition;
+    // a selection that needs a substring match still takes the `.or()` form (see jobTypeEqualityValues).
+    const jobTypeValues = jobTypeEqualityValues(filters.jobType);
+    if (jobTypeValues) query = query.in("job_type", jobTypeValues);
+    else {
+      const jobTypeClause = jobTypeOrClause(filters.jobType);
+      if (jobTypeClause) query = query.or(jobTypeClause);
+    }
 
     // 6. Level hard filter, with the saved roles the level would exclude admitted as exceptions
     if (filters.level && filters.level.trim() && filters.level.toLowerCase() !== "all") {
@@ -1259,8 +1472,8 @@ async function getHandler(
           : dbPaging
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
             : rung?.limit
-              ? Math.min(rung.limit, RECOMMENDED_POOL_SIZE) - 1
-              : RECOMMENDED_POOL_SIZE - 1) + Math.max(0, overfetchRows)
+              ? Math.min(rung.limit, poolRowCount) - 1
+              : poolRowCount - 1) + Math.max(0, overfetchRows)
       );
     };
 
@@ -1431,8 +1644,20 @@ async function getHandler(
     // times in series and the client aborted at ~14-20s. Every pool query (strict included) gets only
     // the time left in this budget; on expiry we serve what was fetched, or the plain pool, with
     // x-cm-degraded: pool-timeout - never a 5xx for a slow query.
+    // The clamp (21 Dec). This was a typed 8,000 against a 6,500 deadline, so the query timer could never fire before
+    // the wrapper answered for it: measured on build 7eb675f77fb2, a Free read spent 6,092ms of a 6,500 deadline and
+    // fell back to the deadline answer holding rows it had already found. The budget is now the request's own deadline
+    // minus the assembly margin this handler already reserves (300ms, line 223), so it expires while there is still
+    // time to answer with what it has, and an override of the deadline moves it with it. A configured
+    // RECOMMENDED_QUERY_BUDGET_MS is clamped DOWN to that ceiling rather than honoured: an override that outlives the
+    // deadline is the same defect from a different origin. Tests that set it lower than the ceiling are unaffected -
+    // that is how the timeout paths are reached.
     // Env override is for tests (slow-mock budget assertions); prod never sets it.
-    const TOTAL_QUERY_BUDGET_MS = Math.max(500, parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000);
+    const QUERY_BUDGET_CEILING_MS = Math.max(500, deadlineMs - RESPONSE_ASSEMBLY_MARGIN_MS);
+    const TOTAL_QUERY_BUDGET_MS = Math.max(500, Math.min(
+      parseInt(getRuntimeEnv("RECOMMENDED_QUERY_BUDGET_MS", cfEnv) || "8000", 10) || 8000,
+      QUERY_BUDGET_CEILING_MS,
+    ));
     // Reserve the tail of the budget for the windowed last resort. Without it the tiers can spend the whole budget
     // and the request ends as 200-with-nothing (measured 10 Dec: 8.7s and 9.1s, {"jobs":[],"degraded":"pool-timeout"})
     // when one cheap recent-slice query would have filled the page.
@@ -1460,17 +1685,50 @@ async function getHandler(
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
-    // Owner, 15 Dec: 2750ms was most of a page's budget spent on a query we then abandon, and a timed-out pool is
-    // never cached, so a reader whose pool reaches the budget pays it again on every load. Measured on the live build
-    // (73a49102), same reader, Server-Timing: the strict arm's SUCCESSFUL loads were 758-859ms on fifteen anonymous
-    // loads, 737-1262ms on the app's own feed requests, and its failed ones were cut at 2755 in every personalized load
-    // measured. So the success range ends a little above 1.3s and the failures never land between it and 2750: the cut
-    // belongs above the last successful arm, not in the low hundreds of ms - a low cut would abandon queries that were
-    // about to answer. 1800ms keeps every successful arm measured, and takes 950ms off every load that would time out.
-    const STRICT_SLOW_MS = Math.min(1800, Math.floor(TIER_BUDGET_MS / 3));
+    // The strict cap (21 Dec). It now applies to EVERY strict read, the filtered-db-paging path included: that path
+    // used to be raced against nothing at all (`dbPaging ? undefined : STRICT_SLOW_MS`), so a filtered request - the
+    // class a reader produces the moment they touch the filter bar - was bounded only by the 6,500ms deadline. Measured
+    // on a reader's SF query: 3 of 12 reads carried no `pool` and no `poolcache` mark at all, which can only mean the
+    // pool was still in flight when the deadline fired; the nine that answered settled at 3.4s. Every read either has
+    // a bound or is the bound.
+    // The strict cap (21 Dec). It was 1,800, chosen on 15 Dec when the arms ran 758-1,262ms; on 21 Dec the same arms
+    // run 2,570-3,345ms and a filtered read on this table completes at up to 3,400ms, so 1,800 was abandoning reads
+    // that were about to answer, and the ladder then paid the arms plus a second full read - four to five seconds of
+    // work to avoid waiting two. Measured the same minute: one four-filter request settled at pool 921-1,388ms in
+    // three reads and capped in four others, so the cap sat inside the read's own variance.
+    //
+    // A CEILING, not a subtraction (21 Dec, live regression). The cap was derived as "what is left of the tier budget
+    // after the continuation floor", on the reasoning that a cap equal to the tier budget would starve the continuation
+    // read that fills a short fallback page. That reasoning double-counted the reserve: the continuation read is paid
+    // from FALLBACK_RESERVE_MS, which is already OUTSIDE the tier budget, so subtracting the floor again took it from
+    // the pool instead. With the clamp in place the arithmetic went:
+    //
+    //     budget 6,200 -> reserve 2,066 -> tier 4,134 -> floor 1,500 -> cap min(3,500, 4,134, 4,134 - 1,500) = 2,634
+    //
+    // so the 3,500 ceiling never applied, and a filtered reader read that measures 2,638-2,640ms against a 2,634ms cap
+    // capped on time and just under what the query needs: twelve reads of one live page came back
+    // continuation-timeout with ONE row where the same twelve had served 25 rows before the clamp. The cap fired below
+    // the pool it was raised to clear.
+    //
+    // The invariant the numbers have to satisfy, which this derivation now satisfies and the subtraction did not:
+    //   cap <= tier budget            (a read cannot outlive the tier it belongs to)
+    //   cap + reserve <= budget       (the fallback answer is always affordable: 3,500 + 2,066 = 5,566 <= 6,200)
+    //   cap >= the pool class needs   (3,500 >= the 3,400ms measured for a filtered read on this table)
+    // The continuation floor needs no term here: it is spent from the reserve, which is the money left over after the
+    // cap has already been paid.
+    // The ceiling IS the tier budget (21 Dec, second live measurement). A typed 3,500 sat exactly on the line: the SF
+    // query needs 3,430-3,505ms, so the cap fired inside its own variance and 7 of 12 reads came back with no rows.
+    // Nothing above the tier budget is allowed - cap + reserve must stay inside the request budget, and with the tier
+    // budget as the cap that sum is exactly 4,134 + 2,066 = 6,200. An explicit RECOMMENDED_STRICT_CAP_MS still clamps
+    // down for tests; it can no longer raise the cap above the tier.
+    const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS);
+    const STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
+    // The last resort runs after three reads have already failed, so its slice is deliberately smaller: a last resort
+    // that misses the response deadline is the 503 it was meant to prevent.
+    const LAST_RESORT_BUDGET_MS = Math.min(CHEAP_FALLBACK_BUDGET_MS, 900);
     // Owner, 18 Dec (via main): the indexed probe gets a budget of its own, and it is only started when the request can
     // pay for it. It used to be CHEAP_FALLBACK_BUDGET_MS through cappedBy, and cappedBy refuses to shorten a stage when
     // less than CONTINUATION_QUERY_FLOOR_MS of room is left - so on a loaded machine the probe kept a 2,000ms budget the
@@ -1499,9 +1757,6 @@ async function getHandler(
     const queryDeadline = cappedBy(Date.now() + TOTAL_QUERY_BUDGET_MS, CHEAP_FALLBACK_BUDGET_MS);
     // Tiers stop here; the remainder belongs to the windowed last resort, then to the cheap read.
     const tierDeadline = cappedBy(Date.now() + TIER_BUDGET_MS);
-    // Filled into the caller's array, so the wrapper's expiry path can see what this request collected before the
-    // deadline fired. Nothing else about these arrays changes.
-    const serverTiming: string[] = marks.server;
     /**
      * The header value: the full split for a resolved reader, one coarse number for anyone else.
      *
@@ -1517,21 +1772,16 @@ async function getHandler(
     // resolved-reader gate above excludes. Every value is a real elapsed time measured with Date.now() at the two
     // ends; none is derived.
     //
-    // Read through the flag registry rather than as a string compare against "1": the registry is where a flag's
-    // default lives, and a direct compare makes that entry a description of behaviour nothing consults. The env record
-    // is resolved first so the Cloudflare binding and process.env both reach it, and "0" still turns the marks off
-    // without a deploy.
-    const flagEnv = { RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv) };
     // AND the caller asks for them. Owner, 18 Dec, through main: an anonymous reader gets one number, so the marks
     // are not on by default for anyone - they are on for a caller that sends `x-cm-timing: full`. A header rather than
     // a query param because it does not land in logs or in a shared link, and a measuring client already controls its
     // headers. It reveals phase names and durations to whoever sends it, which is what a resolved reader already sees
     // and nothing more. Absent, this route behaves exactly as it did before the marks existed.
-    const askedForMarks = (req.headers.get("x-cm-timing") || "").trim().toLowerCase() === "full";
-    const stageMarksOn = askedForMarks && isFlagEnabled("RECOMMENDED_STAGE_MARKS", flagEnv);
+    // Decided up front (see marksRequested above the auth block) and switched on only once the identity is confirmed.
+    // A guest keeps the one coarse total, and so does a request whose auth has not answered yet.
+    const stageMarksOn = marks.on;
     // Recorded on the collector as well: the wrapper builds the expiry response and needs the same decision, and
     // recomputing it there would mean passing the request and the CF env into a function that should not have them.
-    marks.on = stageMarksOn;
     const stageMarks: string[] = marks.stage;
     // An explicit counter, not a count of the marks already pushed. Each rung emits two marks - its duration and its
     // settled/abandoned marker - so counting them made the header read rung1, rung3, rung5, which looks like rungs were
@@ -1540,15 +1790,40 @@ async function getHandler(
     const markStage = (name: string, fromMs: number) => {
       if (stageMarksOn) stageMarks.push(`${name};dur=${Math.round(Date.now() - fromMs)}`);
     };
+    /**
+     * What a pool read brought back, on the mark for that read (20 Dec, main: "what is the strict pool read actually
+     * waiting on, if not the query?"). The SQL is 44-115ms and the phase costs 1,800ms; nothing in the response said how
+     * many rows or bytes the read moved, so transfer against JS was an inference wearing a number.
+     *
+     * Cost when the header is absent: nothing. The whole body is behind stageMarksOn, which is false unless the caller
+     * sent `x-cm-timing: full` AND the flag is on, so a reader's request does not even allocate the string. When it IS
+     * on, the stringify is timed and published as the mark's own dur, so the instrument's cost is visible in the same
+     * header it is measuring and can be subtracted rather than assumed small.
+     */
+    const markPoolShape = (name: string, outcome: { kind: string; result?: any }) => {
+      if (!stageMarksOn) return;
+      const data = Array.isArray(outcome?.result?.data) ? outcome.result.data : null;
+      const rows = data ? data.length : 0;
+      const shapeStart = Date.now();
+      let bytes = 0;
+      if (data) { try { bytes = JSON.stringify(data).length; } catch { bytes = -1; } }
+      stageMarks.push(`${name}shape;dur=${Date.now() - shapeStart};desc="rows=${rows},bytes=${bytes},kind=${outcome?.kind ?? "unknown"}"`);
+    };
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
     const timingHeaderValue = (builderMs: number) =>
       timingReader
-        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`].join(", ")
+        // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
+        // with them - never reached the path they were built to measure: a signed-in request that asked for
+        // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
+        // gate as everywhere else), and a reader that does not send the header sees exactly what it saw before.
+        ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
         : stageMarksOn
-          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks].join(", ")
-          : `total;dur=${Math.round(builderMs)}`;
+          ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
+          : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
+    // Every site below reads this one value, so no site can disagree with another about how big the pool is.
+    const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
     let poolDegraded = false;
     // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
     // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
@@ -1568,10 +1843,29 @@ async function getHandler(
       return slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     })();
     const buildCheapRecentQuery = (withCategory: boolean, eligibilityFilter?: string) => {
+      // The plan, not a list of ifs: which of the reader's filters this read carries, and in what order, is decided
+      // in readerClauses.ts and recorded there (cheap: seniority, work model and date are dropped and named). The
+      // clauses themselves still come from the shared builders, so the assembled query is unchanged.
+      const cheapPlan = readerClausePlan("cheap", {
+        eligibility: eligibilityFilter ? (q: any) => q.or(eligibilityFilter) : undefined,
+        category: withCategory && cheapCategoryValues.length > 0 ? (q: any) => q.in("category", cheapCategoryValues) : undefined,
+        salary: hasServiceKey && parseInt(strictFilters.salaryMin || "", 10) > 0
+          ? (q: any) => applySalaryMin(q, salaryMinToUsdYearly(parseInt(strictFilters.salaryMin || "0", 10), floorCurrencyOf()), salaryMinNormalizedEnabled(getRuntimeEnv(SALARY_MIN_NORMALIZED_FLAG, cfEnv)))
+          : undefined,
+        job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
+        location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
+      });
       let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
-      if (eligibilityFilter) query = query.or(eligibilityFilter);
-      if (hasServiceKey) query = query.eq("is_active", true);
-      if (withCategory && cheapCategoryValues.length > 0) query = query.in("category", cheapCategoryValues);
+      // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
+      // built, so it is inserted there rather than moved to one end.
+      query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
+      // The reader's location, applied to the QUERY, exactly as the deadline fallback applies it to its own read
+      // (deadlineFallback.ts:355). Without it this read returns the newest rows in the corpus, the JS location filter
+      // then removes every one of them, and the "a degraded answer with no rows is a failure" check at the response
+      // assembly answers 503 - the "Couldn't load jobs" panel. Measured live on build 1145c67a5, twelve cold San
+      // Francisco reads: eleven served 25 rows, one answered 503 pool-timeout-empty, and which one you got depended only
+      // on whether the pool budget or the request deadline expired first. The deadline fallback filters in the query;
+      // this read filtered at the far end of the pipe, where the rows it had already paid for were all thrown away.
       // NOT the eligibility predicate. It was added here on 13 Dec to stop a degraded page being emptied by the
       // in-memory filter, and it made the cheapest read in the route a scan: eligibilityOrFilter is a set of
       // leading-wildcard ILIKE clauses that no btree index can serve, so a timed-out Pro request paid a second
@@ -1583,6 +1877,31 @@ async function getHandler(
       // the first page sliced an empty range and answered 200 with no jobs and `hasNextPage: false` while the
       // corpus sat behind it (issue #2148, measured live 13 Dec).
       return query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(from, to + 1);
+    };
+
+    /**
+     * The last read this route has: the newest rows in the reader's own country, with every other filter dropped.
+     *
+     * Owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed." It keeps the two things that
+     * cannot give way - the visibility rule and the reader's country - and gives up category, level, work model,
+     * salary, posted date and the eligibility predicate, which is the widening the ladder already performs. It exists
+     * because the cheap read is corpus-wide: for a reader whose newest rows are all outside their own country, the
+     * cheap read answers, the JS filters remove every row, and the page composes to zero - measured live in New York,
+     * build ff4de768, `cheap;dur=1550` with `poolshape;desc="rows=0,bytes=0,kind=timeout"`.
+     */
+    const readCountryBoundedNewest = async () => {
+      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      if (hasServiceKey) q = q.eq("is_active", true);
+      if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
+      // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
+      // lie as US rows for an India reader, and worse, because the category is a heading the page asserts (main,
+      // 21 Dec, on cell 2). Everything else the reader set gives way; the country and the category do not.
+      if (cheapCategoryValues.length > 0) q = q.in("category", cheapCategoryValues);
+      return withQueryBudget(
+        q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(0, pageSize),
+        LAST_RESORT_BUDGET_MS,
+        cappedBy(Date.now() + LAST_RESORT_BUDGET_MS),
+      );
     };
     let fallbackWindowDays: number | null = null;
     // The budget timer, behind a seam that only a test can reach. A request cannot inject it - it is a symbol on
@@ -1731,7 +2050,7 @@ async function getHandler(
       return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
-        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], RECOMMENDED_POOL_SIZE), error: null };
+        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowCount), error: null };
       });
     };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
@@ -1771,7 +2090,7 @@ async function getHandler(
       // flag belongs in the key. Without it one reader's narrowed pool would be served to the other.
       // `skills` is part of the key because the exclusion needs that column: a pool read with it and one without are
       // different row shapes, and a cached row set that lacks skills cannot have the exclusion applied to it.
-      return `feedpool:v1:${targetTable}:${RECOMMENDED_POOL_SIZE}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
+      return `feedpool:v1:${targetTable}:${poolRowCount}:${paramsSignature}:${fnv1aHex(JSON.stringify(answers))}`
         + `:${getRuntimeEnv(COUNTRY_EQUALITY_FLAG, cfEnv) ?? ""}:${tierContinuationOn ? 1 : 0}:${isEligibilityActive ? 1 : 0}`
         + `:${needsSkillsForExclusion ? "skills" : "plain"}`;
     })();
@@ -1808,7 +2127,7 @@ async function getHandler(
         plainPoolHedge = schedulePoolFallback(PLAIN_POOL_HEDGE_DELAY_MS, readPlainPool);
       }
       try {
-        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), dbPaging ? undefined : STRICT_SLOW_MS);
+        poolOutcome = await withQueryBudget(cachedIds ? fetchCachedPage(cachedIds.slice(from, to + 1)) : readStrictPool(), STRICT_SLOW_MS);
       } catch (error) {
         plainPoolHedge?.cancel();
         throw error;
@@ -1819,6 +2138,7 @@ async function getHandler(
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
     serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    markPoolShape("pool", poolOutcome);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
@@ -1911,6 +2231,15 @@ async function getHandler(
         poolOutcome = outcome;
         // A hedge overlaps strict wait; its duration must not be added to the strict read's duration.
         serverTiming.push(`plainPool;dur=${duration}${plainPoolHedge ? ';desc="hedged with strict"' : ""}`);
+        if (plainPoolHedge) {
+          // The phase duration above is for a confirmed reader. The REASON is not a duration and is not about how the
+          // route is built: it says which read produced this degraded answer, and a guest already receives
+          // `x-cm-degraded` and `x-cm-degraded-source` saying the same thing in their own headers. Gating it with the
+          // phase marks would take the one shape the hedge runs on - an anonymous read - out of the perf lane's sight
+          // for no gain, so it travels on the reasons list, which every reader gets.
+          timingReasons.push('hedge;desc="hedged with strict"');
+        }
+        markPoolShape("plainPool", poolOutcome);
       } finally {
         plainPoolHedge?.cancel();
       }
@@ -2049,7 +2378,7 @@ async function getHandler(
           // The cheap read found nothing, so this is a real failure: a non-2xx answer, so the page shows a retry
           // (which usually works) instead of an empty list that reads as "no jobs for you". No second retry inside
           // the route - the page already retries once.
-          if (from >= RECOMMENDED_POOL_SIZE) {
+          if (from >= poolRowCount) {
             // The window starts at or past the ranked pool (the newest RECOMMENDED_POOL_SIZE rows the filters match),
             // so this depth is not something a retry can reach: the same offset costs the same budget on every
             // attempt. A retry prompt here tells a caller something false (main, 17 Dec: "a retry prompt is for
@@ -2068,13 +2397,17 @@ async function getHandler(
               referenceInstant: new Date().toISOString(),
             }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
           }
-          log.error("Recommended pool, windowed pool and cheap recent read all failed; answering 503", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
-          degradedReason = "pool-timeout-empty";
-
-          return respond(
-            { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: degradedReason },
-            { status: 503, headers: { "x-cm-degraded": degradedReason, "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
-          );
+          log.error("Recommended pool, windowed pool and cheap recent read all failed; continuing with no rows in hand", { budgetMs: TOTAL_QUERY_BUDGET_MS, personalized: isPersonalized });
+          // Not a 503 here: the pipeline below gets the same chance it gets on any degraded answer - the eligibility
+          // top-up first, which is targeted and cheap, then the country-and-category last resort at the composition.
+          // If both come back empty the composition answers 503 with a retry prompt: rows or a retry, never a blank
+          // page (owner, 21 Dec 2026, via main).
+          poolDegraded = true;
+          poolWindowServed = true;
+          degradedReason = "pool-timeout-fallback";
+          // No `as any`: casting here un-narrows poolOutcome for every later read of poolOutcome.result, which is
+          // three TS2339s (the pool payload log and the db-paged count). The literal is already assignable.
+          poolOutcome = { kind: "ok", result: { data: [], error: null } };
         }
       }
     }
@@ -2110,6 +2443,26 @@ async function getHandler(
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
     const eligibility = applyEligibilityFilter(applyLocationRows(applySkillExclusion(rawPoolRows)), eligibilityCountries, { filterEnabled: isEligibilityActive });
     let rawJobs = eligibility.eligibleJobs;
+    // Last resort (owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed"). When this is a
+    // degraded answer and the reader's own filters have emptied the pool, the rows we already read are still rows.
+    // Serve them with the LOCATION filter given way and the eligibility bound kept - that bound is the one rung that
+    // never opens, so a reader who picked India still gets no US rows because the pool was slow. The reader's SKILL
+    // exclusions still apply: a page emptied by a skill the reader excluded stays a 503, and that residual is the
+    // pool-site work's, not this branch's. No new query, nothing here runs on a healthy page, and the degraded marker
+    // below already says the list is wider because the answer was slow.
+    let lastResortWidened = false;
+    if (rawJobs.length === 0 && degradedReason && (rawPoolRows?.length ?? 0) > 0) {
+      const widened = applyEligibilityFilter(applySkillExclusion(rawPoolRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      if (widened.length > 0) {
+        rawJobs = widened;
+        lastResortWidened = true;
+        serverTiming.push(`lastresort;dur=0;desc="widened"`);
+        log.warn("Degraded answer emptied by the reader's own filters; serving the rows already read, widened", {
+          rows: widened.length,
+          poolRows: rawPoolRows?.length ?? 0,
+        });
+      }
+    }
     const appliedEligibility = eligibility.appliedEligibility;
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
@@ -2142,6 +2495,31 @@ async function getHandler(
           rawJobs = admitRows(topUpRows);
           log.info("Cheap fallback topped up from the eligibility-narrowed read", { rows: rawJobs.length, candidates: topUpRows.length });
         }
+      }
+    }
+    // Nothing in hand survived, so widen to the country and nothing else. This is the case that reached the reader as a
+    // 503 in New York: the pool timed out with no rows, the cheap read answered corpus-wide, and the eligibility bound
+    // removed every one of its rows - so there was nothing for the widening above to widen.
+    // Only when the reader has a bound to keep. With no country and no category there is nothing to narrow to, so the
+    // read would be the newest rows corpus-wide - the same set the cheap read already failed to serve - and answering
+    // 200 with it would be a page the reader cannot trust. That reader gets the 503 and its retry prompt instead.
+    if (rawJobs.length === 0 && degradedReason && (eligibilityCodes.length > 0 || cheapCategoryValues.length > 0)) {
+      const lastResortStart = Date.now();
+      const lastResortOutcome = await readCountryBoundedNewest();
+      serverTiming.push(`lastresort;dur=${Date.now() - lastResortStart};desc="country"`);
+      const countryRows = lastResortOutcome.kind === "ok" && !lastResortOutcome.result?.error && Array.isArray(lastResortOutcome.result?.data)
+        ? lastResortOutcome.result.data
+        : [];
+      // Inlined rather than admitRows(): that helper is declared below this point, and this block runs before it.
+      const admitted = applyEligibilityFilter(applySkillExclusion(countryRows), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+      if (admitted.length > 0) {
+        rawJobs = admitted;
+        lastResortWidened = true;
+        log.warn("Degraded answer had nothing in hand; serving the newest rows in the reader's own country", {
+          rows: admitted.length,
+          read: countryRows.length,
+          countries: eligibilityCodes.length,
+        });
       }
     }
     timing.rows("candidateRows", rawJobs?.length ?? 0);
@@ -2812,7 +3190,7 @@ async function getHandler(
     const lastPoolRow = poolRaw[poolRaw.length - 1];
     // A signed-in tail fires on a short page as well as a full pool: the client's version served the tail whenever the
     // page came up short, and a reader whose filters match six jobs still had recent inventory under them.
-    const tailPoolReady = poolRaw.length >= RECOMMENDED_POOL_SIZE;
+    const tailPoolReady = poolRaw.length >= poolRowCount;
     const composeStart = Date.now();
     if (tailOn && !dbPaging && !cachedIds && !poolDegraded && tailPoolReady && lastPoolRow?.posted_at) {
       tailActive = true;
@@ -2885,7 +3263,11 @@ async function getHandler(
       paginatedJobs = tailPageByCursor || cursorPageServed
         ? []
         : dbPaging
-          ? dbPageRows
+          // Row 1 (21 Dec): this branch served the database's order and scored the rows afterwards, so the page printed
+          // numbers its own order contradicted. Score the page rows the same way the wire formatter does and order by
+          // that number, exactly as the degraded pool branch above does - the cursor is unaffected because it mints
+          // from dbPageRows' last row, not from the served order.
+          ? orderByPrintedScore(dbPageRows, (row: any) => sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt))
           : cachedIds
             ? cappedJobs
             : poolWindowServed
@@ -2898,7 +3280,7 @@ async function getHandler(
         // Rows the reader asked for, appended after the page like the tail's rows: re-sorting them into tier 0 would
         // let a score move a row across a page boundary, and a row served twice is worse than a row served in recency
         // order. Nothing on these rows is marked, because nothing about them relaxed.
-        paginatedJobs = [...paginatedJobs, ...strictContinuationRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, strictContinuationRows)];
         totalCount = Math.max(totalCount, from + paginatedJobs.length + (strictContinuationHasNext ? 1 : 0));
       }
       if (tailActive) {
@@ -2908,7 +3290,7 @@ async function getHandler(
         tailPageRows = rankContinuation(tailRows, answers, scoredAt, {
           roleExceptions: levelExceptionTerms(levelParam, answers.roles || []),
         });
-        paginatedJobs = [...paginatedJobs, ...tailPageRows];
+        paginatedJobs = [...paginatedJobs, ...notAlreadyOnPage(paginatedJobs, tailPageRows)];
       }
       if (tailActive) totalCount = Math.max(totalCount, from + paginatedJobs.length + (tailHasNext ? 1 : 0));
     }
@@ -3087,8 +3469,17 @@ async function getHandler(
     // the first five rows of the reader's own page are open, the rest masked, and the five belong to the category they
     // asked for. This replaces the single open card of 16 Dec; the gate above it is unchanged (signed in, not Pro,
     // page 1), so no query parameter, header or client flag can widen it, and a Pro reader still gets everything.
+    // Live, 20 Dec 2026: a degraded page served 25 cards and not one of them was open. The picker was handed
+    // `paginatedJobs.filter(row => row.comp_masked !== true)`, and on this path every row arrives already masked, so the
+    // candidate list was empty and the window had nothing to open. The deadline fallback had already been fixed for the
+    // same reason (it calls the picker itself); this branch is the pool-degraded one, which is the page a reader sees
+    // when the ranked read times out, and it is the one they see most often.
+    //
+    // The rows here are the raw page: the mask is applied below, per row, in formattedJobs. So the picker can decide the
+    // window from them, and the open branch reads the row's own company, place and pay. A row with nothing to show still
+    // prints nothing rather than inventing a value.
     const openRowIds: string[] = openRowIdsForPage(
-      [...paginatedJobs].filter((row: any) => row.comp_masked !== true),
+      [...paginatedJobs],
       {
         enabled: openCardForFreeReader,
         page,
@@ -3121,6 +3512,9 @@ async function getHandler(
      * wrapper has already answered the reader. The effect is a wasted read, never a late page and never a 503.
      */
     const openRowLogoById = new Map<string, string>();
+    // The same read carries the open row's apply destination (21 Dec): without it the card offered to apply and then
+    // answered with the paywall. Read for the row already decided open, and for that row only.
+    const openRowApplyUrlById = new Map<string, string>();
     if (openRowIds.length > 0) {
       // The deadline carries the read floor so the attempt is not skipped outright when the pool has spent the tier
       // budget; the cap is what actually bounds the wait, and it is the small number above.
@@ -3130,7 +3524,7 @@ async function getHandler(
         // so this can only pass, and the guard in sourcePolicyCoverage keeps its meaning for this read too. The status
         // predicate rides along for the same reason: every read of this table carries it, the partial indexes are
         // keyed on it, and a by-id read that dropped it would be the one read a blanket guard could not cover.
-        supabaseAdmin.from("jobs").select("id, companies(logo_url)").or(VISIBLE_SOURCE_FILTER).eq("status", "active").in("id", openRowIds),
+        supabaseAdmin.from("jobs").select(OPEN_ROW_HYDRATE_COLUMNS).or(VISIBLE_SOURCE_FILTER).eq("status", "active").in("id", openRowIds),
         OPEN_ROW_LOGO_BUDGET_MS,
         logoDeadline,
       );
@@ -3138,6 +3532,8 @@ async function getHandler(
         for (const readRow of (logoOutcome.result?.data as any[]) || []) {
           const mark = readRow?.companies?.logo_url;
           if (typeof mark === "string" && mark.trim()) openRowLogoById.set(String(readRow.id), mark.trim());
+          const applyUrl = readRow?.apply_url;
+          if (typeof applyUrl === "string" && applyUrl.trim()) openRowApplyUrlById.set(String(readRow.id), applyUrl.trim());
         }
       }
     }
@@ -3165,6 +3561,58 @@ async function getHandler(
       };
     };
 
+    /**
+     * Rows appended after the page, minus the ones the page already holds.
+     *
+     * Live, 20 Dec 2026, degraded read: cards 1 and 2 were the same posting on every visible field - title, employer,
+     * place, score, age, salary, seniority. The continuation and tail appends below were written knowing "a row served
+     * twice is worse than a row served in recency order", but nothing checked: a row that the page's own read already
+     * held came back in the continuation set and was appended a second time. On the ranked path the two copies usually
+     * differ (one open, one masked, different scores) or fold into one card; on a degraded page every row is masked and
+     * identical, so the pair renders as two identical cards at the top.
+     *
+     * Identity is the id, and nothing else: two genuinely different postings that happen to share a title are not this
+     * function's business - the client fold decides those, and it deliberately keeps masked rows apart.
+     */
+    function notAlreadyOnPage(page: any[], appended: any[]): any[] {
+      const seen = new Set(page.map((row) => String(row?.id ?? "")));
+      const out: any[] = [];
+      for (const row of appended) {
+        const id = String(row?.id ?? "");
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        out.push(row);
+      }
+      return out;
+    }
+
+    // Collected here, after the pool has had its time, rather than before it: the read was started the moment the
+    // first two attempts missed, so by now it has usually landed and costs the reader nothing. Bounded by the request's
+    // own deadline, so it can never turn a slow page into a timeout, and skipped entirely when the first read answered.
+    //
+    // What it fixes (owner report, 22 Dec): the answers are built BEFORE the pool, so a resume that arrived after them
+    // was simply lost and the page went out with no numbers. Patching the answers here is enough because every row's
+    // score is computed at formatting time, from these same objects - the pool's column choice was made without the
+    // resume, which costs at most a skills part the row's text cannot evidence, never the number itself.
+    if (lateResumeRead) {
+      const lateResume = await settleWithin(
+        lateResumeRead,
+        Math.max(0, Math.min(LATE_RESUME_COLLECT_MS, responseDeadline - Date.now())),
+        null
+      );
+      if (lateResume && hasResumeSignals(lateResume as OnboardingAnswers["resumeProfile"])) {
+        if (displayAnswers) displayAnswers.resumeProfile = lateResume as OnboardingAnswers["resumeProfile"];
+        if (!answers.resumeProfile) answers.resumeProfile = lateResume as OnboardingAnswers["resumeProfile"];
+        resumeUnread = false;
+        resumeHeaderWord = "present";
+        serverTiming.push("lateresume;dur=collected");
+      } else {
+        // Still nothing: the page goes out as it does today, and the error log at the end of this handler is what makes
+        // it visible instead of a screen of placeholders nobody was told about.
+        serverTiming.push("lateresume;dur=missed");
+      }
+    }
+
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
@@ -3172,10 +3620,15 @@ async function getHandler(
       const displaySalary = originalSalary;
 
       if (isPro && hasServiceKey) {
+        // One computation, three fields (20 Dec): `matchScore` and `scoreBasis` used to call sharedDisplayScore
+        // separately for the same row, so a row could ship a number with a basis that says it has none. Two calls for
+        // one value can disagree; one call cannot. `scoreRevision` keeps its own call because it hashes the inputs the
+        // score was computed from, not the score.
+        const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
-          company: row.company || "Verified Employer",
+          company: row.company || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -3208,9 +3661,20 @@ async function getHandler(
           // Every served row prints its number, broader tiers included (owner, 13 Dec: "Broader me bhi lagao score -
           // har time har job ke liye dikhna chahiye"). The tier still decides the position, so a broader row can print
           // a higher number below an exact one; the card's "Broader match" pill is what explains that.
-          matchScore: sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt),
-          scoreBasis: scoreBasisOf(sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt)),
-          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
+          matchScore: servedRowScore,
+          scoreBasis: scoreBasisOf(servedRowScore),
+          /* The parts the printed number was made of, computed HERE, from the full row (21 Dec). The feed computed
+             the number from the full row and sent no breakdown with it, so a row opened from the feed had nothing
+             to draw the four tiles from. Search and the Pro list have sent this field all along; the feed did not.
+             Measured on the Pro account, build de09ba22df8a: ReactNative Developer printed 73% GOOD MATCH with the
+             posting's body naming Javascript, React Native, Redux and Design Patterns. */
+          matchBreakdown: (isPro || isSignedIn) ? sharedDisplayBreakdown(row, displayAnswersFor(row), isPro, scoredAt) : null,
+          // Same gate as the fallback's (night of 20 Dec): the revision hashes the inputs a score was computed from, so
+          // a row with no computed score has no inputs to hash and no revision to carry. Stamped unconditionally it read
+          // as a contradiction next to `matchScore: null` - "13.f.90a4be5f.a-1ddb7dcd" on a pool-timeout row cost one
+          // diagnosis two exchanges on 20 Dec - and it made "revision present" unreadable as evidence for which case a
+          // read was in. The stamp now means "a score was computed".
+          scoreRevision: servedRowScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswersFor(row)),
           ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
           ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
           ...(categoryMatch === undefined ? {} : { categoryMatch }),
@@ -3218,6 +3682,8 @@ async function getHandler(
       }
 
       // Guest / Free masked format — ZERO paid data leakage
+      // Same one-computation rule as the Pro shape above, and this is the shape a Free reader's cards read.
+      const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
         title: row.title || "Untitled Position",
@@ -3243,12 +3709,19 @@ async function getHandler(
         firstSeenAt: row.first_seen_at ?? null,
         logoUrl: null,
         logo_url: null,
-        // Signed-in Free gets the onboarding/filter-based score from NON-paid inputs only (owner, 28 Nov 09:12-09:13, phone and laptop);
-        // sharedDisplayScore(..., includePaidInputs=false) never reads description, skills or salary. Guests stay null.
+        // Signed-in Free gets the number the shared scorer computes on the full row. The third argument below is `isPro`,
+        // so includePaidInputs is false for a Free reader - but that parameter does not reach the number: it is
+        // underscored and unused in sharedDisplayScore (src/lib/jobs/displayScore.ts:128, since #3020), and it was
+        // already unused for the number before that. What is withheld from a Free reader is this object's own fields -
+        // description, skills and salary, emptied above - and that happens AFTER the number was computed from `row`.
+        // The strip the flag still describes lives in sharedDisplayBreakdown, which is the bars, not the number.
+        // Guests stay null.
         // The tier no longer suppresses the number here either: every served row on a signed-in answer carries one.
-        matchScore: (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null,
-        scoreBasis: scoreBasisOf((isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
-        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
+        matchScore: maskedRowScore,
+        scoreBasis: scoreBasisOf(maskedRowScore),
+        // Same gate, masked shape: a guest carries no score and a Free reader with no parsed resume carries none, so
+        // neither carries a revision either.
+        scoreRevision: maskedRowScore === null ? null : scoreInputRevision(row, false, scoredAt, displayAnswersFor(row)),
         ...(scoreDebug ? { scoreDebug: scoreDebugFor(row) } : {}),
         ...(tierProvenance ? { tierProvenance: tierProvenance.get(row.id) } : {}),
         ...(categoryMatch === undefined ? {} : { categoryMatch }),
@@ -3259,7 +3732,7 @@ async function getHandler(
       // server itself masked stays masked because there is nothing honest to print for it.
       return {
         ...maskedRow,
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         companyId: row.company_id || null,
         company_id: row.company_id || null,
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
@@ -3273,6 +3746,10 @@ async function getHandler(
         // Safe to drop the old `row.companies?.logo_url` fallback only because this branch runs for the one open Free
         // row and nobody else: every other reader takes the Pro branch or the masked branch, so a later change to the
         // gate that let another reader in here would have to bring its own mark with it.
+        // The employer's own apply destination, from the same one-row read. Blank when the row carries none, which
+        // leaves the card's locked button in place rather than inventing a target.
+        applyUrl: openRowApplyUrlById.get(String(row.id)) ?? "",
+        applyDestination: classifyApplyDestination(openRowApplyUrlById.get(String(row.id)) ?? ""),
         companyLogoUrl: openRowLogoById.get(String(row.id)) ?? null,
         logoUrl: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
         logo_url: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
@@ -3344,12 +3821,51 @@ async function getHandler(
       }, { headers: { "x-cm-relaxed": "none", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } });
     }
     if (formattedJobs.length === 0 && degradedReason) {
+      // The rule (owner, 21 Dec 2026, via main): rows or a retry, never a blank page. A degraded answer that composed to
+      // zero rows means every read failed or everything that came back was rejected - either way there is nothing to
+      // serve, and a 200 with no jobs would tell the reader there is nothing for them when the truth is we could not
+      // read it. That is the false "no jobs found" again, so this stays a 503 with a retry prompt. Do not turn this into
+      // an empty state: the last-resort read above is the only thing allowed to rescue this page, and only when it
+      // actually brings rows back.
       log.warn("Degraded answer composed to zero rows; answering 503 so the client retries", { reason: degradedReason });
       serverTiming.push(`builder;dur=${Date.now() - strictStart}`);
       return respond(
         { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
         { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
       );
+    }
+    // A signed-in page whose rows all carry "not-computed" is a page with no numbers on it, and until now it left no
+    // trace at all: the rows are real, the status is 200, no degraded reason is set, and the only witness was the
+    // x-cm-resume header. Owner report, 22 Dec (Pro session on /jobs?category=engineering, every card reading "NOT
+    // SCORED YET" with the "came back without a match score" line above them): the cause is upstream in the answers
+    // read - every row's number needs answers.resumeProfile, and one budgeted read produces it - so the page that loses
+    // it must say so where an operator can see it, not only on the reader's screen. Error level, because a reader who
+    // came for their matches got a page of placeholders.
+    if (isSignedIn && formattedJobs.length > 0) {
+      const unscoredRows = formattedJobs.filter((job: any) => scoreBasisOf(job.matchScore) === "not-computed").length;
+      if (unscoredRows === formattedJobs.length) {
+        log.error("Signed-in page served with no scores", {
+          rows: formattedJobs.length,
+          page,
+          viewer,
+          category: categoryParam || null,
+          personalized: isPersonalized,
+          // The three words that separate the cases: `unread` is a read that did not arrive, `none` is a reader with no
+          // resume, `present` is a resume the scorer could have used - which would make this a different bug.
+          resume: resumeHeaderWord,
+          resumeInAnswers: hasResume,
+          answers: displayAnswers ? "built" : "missing",
+          // The marks that say WHICH read spent the budget. Durations only, and only for the reader whose own page this
+          // is; the request id on the line ties it to the response.
+          prepool: {
+            authMs: prepoolAuthMs,
+            readsMs: prepoolReadsMs,
+            entitlementMs: prepoolEntitlementMs,
+            prefsMs: prepoolPrefsMs,
+            resumeMs: prepoolResumeMs,
+          },
+        });
+      }
     }
     return respond({
       jobs: formattedJobs,
@@ -3593,7 +4109,12 @@ async function getHandler(
     }, { headers: {
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
-      "x-cm-relaxed": servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
+      // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
+      // it is named when the reader had one. Skill exclusions are not a rung and are not named; the x-cm-degraded
+      // marker is what says this answer is a slow one either way.
+      "x-cm-relaxed": lastResortWidened
+        ? (locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all" ? "location" : "none")
+        : servedRelaxations.length > 0 ? servedRelaxations.join(",") : "none",
       ...(degradedReason ? { "x-cm-degraded": degradedReason } : {}),
       // Which serve this was, for the client's report. Not part of Server-Timing: that header carries one coarse
       // total for a reader whose session did not resolve, and a guest served from the cached degraded pool still has
@@ -3650,7 +4171,13 @@ export async function GET(req: Request) {
     const ctx: any = getRequestContext();
     if (ctx?.env) cfEnvEarly = ctx.env as Record<string, any>;
   } catch {}
-  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnvEarly));
+  // A forced deadline, for proving the fallback on a live build (22 Dec). The search route has had this gate since
+  // #3121 and this route never did, which means every "deadline page" observation made here was a natural one - worth
+  // stating, because a forced page and a natural one are identical in the response. Two keys, both required, and the
+  // window is the same 1ms the search route uses: SEARCH_DEADLINE_FORCE_DEBUG plus the x-cm-force-deadline: 1 header.
+  // Either alone does nothing, which is what keeps a real reader - or a caller who guesses the header - off this path.
+  const forcedDeadline = forceDeadlineRequested(req, (n) => getRuntimeEnv(n));
+  const deadlineMs = forcedDeadline ? 1 : resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnvEarly));
   const deadlineAt = Date.now() + deadlineMs;
   const stopFlagRead = startTiming();
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
@@ -3659,6 +4186,9 @@ export async function GET(req: Request) {
   const stopSerialized = startTiming();
   // GET owns the post-handler marks, but the reader's verdict is decided inside the handler, so it is carried out here.
   let timingReader = false;
+  // Marks that name a REASON rather than a phase duration, created in GET's scope because the post-handler marks below
+  // are composed outside the handler's closure and a guest's answer must still carry the reason it was told about.
+  const timingReasons: string[] = [];
   const response = await withRouteSpan("/api/jobs/recommended", req, () => {
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -3672,14 +4202,24 @@ export async function GET(req: Request) {
         const timing = recommendationTiming(req.headers.get("cf-ray"));
         // What is left of the request's deadline after the flag read, never a fresh one: the clock above is the
         // request's clock, and this is the part of it the handler may still spend.
-        const remainingMs = Math.max(MIN_RESPONSE_DEADLINE_MS, deadlineAt - Date.now());
+        // A forced deadline spends 1ms here as well: the floor exists so a real reader's remaining budget never collapses
+        // to nothing, but the instrument's whole purpose is to reach the expiry path, and a 500ms floor would leave a
+        // request able to finish before it.
+        const remainingMs = forcedDeadline ? 1 : Math.max(MIN_RESPONSE_DEADLINE_MS, deadlineAt - Date.now());
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
         const resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null };
         const abandoned: { value: boolean } = { value: false };
         // The marks collector lives here, in the wrapper's scope, and the handler fills it - so the expiry path can read
         // a snapshot of everything collected before the deadline fired without reaching into the handler.
-        const marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false };
+        // The reasons list is created HERE, in GET's own scope, because the post-handler marks below are composed
+        // outside this closure and a guest's answer must still carry a reason it was told about.
+        const marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = {
+          server: [],
+          stage: [],
+          on: false,
+          reasons: timingReasons,
+        };
         return withResponseDeadline<{ kind: "handler"; res: Response } | { kind: "expired"; elapsedMs: number }>(
           async () => ({ kind: "handler", res: await getHandler(req, timing, remainingMs, resolved, abandoned, marks) }),
           remainingMs,
@@ -3696,13 +4236,20 @@ export async function GET(req: Request) {
         });
     });
   });
+  // Counted here rather than where the header is set: every answer this route emits passes through this line, so a
+  // degraded path added later is counted without anyone remembering to, and the deadline fallback is counted without
+  // editing its own composition. Fire and forget, so the reader waits for nothing (see degradedCounter).
+  countDegradedAnswer(response);
   // `serialized` is the point the handler returned a response whose body already exists, so route work can be told
   // apart from what happens to the response afterwards (15 Dec).
   // The post-handler marks are phases too (app, flags, middleware, serialized), so they follow the same rule: only a
   // reader whose session resolved gets them.
   if (!timingReader) {
     if (!response.headers.get("Server-Timing")) {
-      response.headers.set("Server-Timing", `total;dur=${Math.round(stopApp())}`);
+      response.headers.set(
+        "Server-Timing",
+        [`total;dur=${Math.round(stopApp())}`, ...timingReasons].join(", "),
+      );
     }
     return response;
   }

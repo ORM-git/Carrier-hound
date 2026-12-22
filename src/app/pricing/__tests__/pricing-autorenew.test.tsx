@@ -48,7 +48,28 @@ vi.mock("react-toastify", () => ({
   },
 }));
 
+/* The consent decision is a single function that both the plan button's disabled prop and handleBuyPlan's early
+   return read. This wrapper lets a cell pin the decision to "no" while leaving the button genuinely enabled, which is
+   the only way to reach the handler with consent missing: React decides whether to deliver a click from the fiber's
+   props, so a button rendered disabled never runs its handler (probe, 20 Dec). */
+const decisionOverride = vi.hoisted(() => ({ mayStart: null as boolean | null, needs: null as boolean | null }));
+
+vi.mock("@/lib/billing/autorenewConsent", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/billing/autorenewConsent")>(
+    "@/lib/billing/autorenewConsent"
+  );
+  return {
+    ...actual,
+    needsAutoRenewConsent: (input: Parameters<typeof actual.needsAutoRenewConsent>[0]) =>
+      decisionOverride.needs === null ? actual.needsAutoRenewConsent(input) : decisionOverride.needs,
+    mayStartAutoRenewCheckout: (input: Parameters<typeof actual.mayStartAutoRenewCheckout>[0]) =>
+      decisionOverride.mayStart === null ? actual.mayStartAutoRenewCheckout(input) : decisionOverride.mayStart,
+  };
+});
+
 import PricingPage from "../page";
+import { mayStartAutoRenewCheckout } from "@/lib/billing/autorenewConsent";
+import { toast } from "react-toastify";
 import { PLAN_PRICING } from "@/config/plans";
 const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
@@ -79,6 +100,9 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
       pathname: "/pricing",
       search: "",
     };
+    decisionOverride.mayStart = null;
+    decisionOverride.needs = null;
+    vi.mocked(toast.error).mockClear();
   });
 
   afterEach(() => {
@@ -337,5 +361,91 @@ describe("Pricing Page Auto-Renew Subscription Permutations & Lock Behavior", ()
     expect(textContent).toContain("7 days access");
     expect(textContent).toContain("Auto-renews monthly");
     expect(textContent).toContain("90 days access");
+  });
+
+  /* Money and consent, 20 Dec. The monthly button renders disabled without consent, and React drops clicks on a
+     button whose props say disabled - so until now nothing could reach handleBuyPlan's own consent guard, and deleting
+     that guard changed no test result. This cell pins the decision to "no" after the button has been genuinely enabled
+     by a tick, so the click really runs the handler, and the handler must refuse rather than fall through to the
+     prepaid path. Delete the `!mayStartAutoRenewCheckout` early return and this cell fails on handleProCheckout. */
+  it("the buy path refuses on the consent decision itself, not only at the button", async () => {
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+
+    await mountPage();
+
+    const consentCheckbox = container?.querySelector(
+      'input[data-testid="autorenew-consent-checkbox"]'
+    ) as HTMLInputElement | null;
+    await act(async () => {
+      consentCheckbox?.click();
+    });
+
+    const monthlyButton = container?.querySelector(
+      'button[data-plan-code="monthly"]'
+    ) as HTMLButtonElement | null;
+    expect(monthlyButton?.disabled).toBe(false);
+
+    // The decision now answers "no" while the button stays as rendered (enabled): the handler is reachable.
+    decisionOverride.mayStart = false;
+    decisionOverride.needs = false;
+
+    await act(async () => {
+      monthlyButton?.click();
+    });
+
+    expect(mockOpenRazorpaySubscription).not.toHaveBeenCalled();
+    expect(mockHandleProCheckout).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith("Please authorize auto-renewal before subscribing.");
+  });
+
+  /* One decision, two doors: the rendered button and the predicate must agree for every plan on the page, with
+     consent off and with it on. A row here that disagrees is a divergence, not a cell to adjust. */
+  it("keeps the rendered buttons and the consent decision in agreement for every plan", async () => {
+    process.env.NEXT_PUBLIC_BILLING_ENABLED = "true";
+    process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "true";
+
+    await mountPage();
+
+    const read = (consent: boolean) =>
+      ["weekly", "monthly", "quarterly"].map((planCode) => {
+        const button = container?.querySelector(
+          `button[data-plan-code="${planCode}"]`
+        ) as HTMLButtonElement | null;
+        expect(button).not.toBeNull();
+        return {
+          planCode,
+          rendered: button?.disabled === true,
+          decided: !mayStartAutoRenewCheckout({
+            planCode,
+            isAutoRenewEnabled: true,
+            hasOffer: false,
+            consent,
+          }),
+        };
+      });
+
+    const beforeConsent = read(false);
+    expect(beforeConsent.map((row) => [row.planCode, row.rendered])).toEqual([
+      ["weekly", false],
+      ["monthly", true],
+      ["quarterly", false],
+    ]);
+    for (const row of beforeConsent) expect(row.rendered).toBe(row.decided);
+
+    const consentCheckbox = container?.querySelector(
+      'input[data-testid="autorenew-consent-checkbox"]'
+    ) as HTMLInputElement | null;
+    await act(async () => {
+      consentCheckbox?.click();
+    });
+
+    const afterConsent = read(true);
+    expect(afterConsent.map((row) => [row.planCode, row.rendered])).toEqual([
+      ["weekly", false],
+      ["monthly", false],
+      ["quarterly", false],
+    ]);
+    for (const row of afterConsent) expect(row.rendered).toBe(row.decided);
   });
 });

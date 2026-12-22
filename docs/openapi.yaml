@@ -446,6 +446,33 @@ paths:
       description: Payments are disabled pre-launch (owner decision).
       responses:
         "200": { description: Order created }
+  /api/billing/orders/cancel:
+    post:
+      tags: [billing]
+      summary: Retire one of the caller's own unconfirmed orders
+      description: >-
+        Body { orderId }. Moves the caller's OWN payment_orders row from status=created to status=expired, so a reader
+        who started a checkout and walked away can clear it instead of carrying it on the pricing page. `expired` is
+        the value the table's CHECK allows for a retired, never-charged order; `cancelled` is not in that constraint.
+        A paid order is not cancellable here (that is a refund). A row that is not the caller's, is already retired, or
+        is paid answers 404 with the same body, so the endpoint never says whose order an id is. Every response sends
+        Cache-Control: no-store.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orderId]
+              properties:
+                orderId: { type: string }
+      responses:
+        "200": { description: "{ cancelled: true }" }
+        "400": { description: No orderId in the body }
+        "401": { description: Missing or invalid session }
+        "404": { description: Nothing to cancel (not this reader's, already closed, or paid) }
+        "503": { description: Billing not configured, or the update failed }
   /api/billing/plan-eligibility:
     get:
       tags: [billing]

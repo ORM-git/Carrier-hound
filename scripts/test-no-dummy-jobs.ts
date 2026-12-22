@@ -102,16 +102,6 @@ async function run() {
       name: "Service layer",
     },
     {
-      file: "src/app/remote/[slug]/titles/page.tsx",
-      forbidden: ["DUMMY_JOBS"],
-      name: "Role titles page",
-    },
-    {
-      file: "src/app/remote/jobs/[category]/page.tsx",
-      forbidden: ["DUMMY_JOBS"],
-      name: "Category jobs page",
-    },
-    {
       file: "src/lib/cron/dailyDigestCron.ts",
       forbidden: ["DUMMY_JOBS"],
       name: "Daily digest cron",
@@ -135,11 +125,45 @@ async function run() {
   }
 
   // ---------------------------------------------------------------------------
-  // 4. Data Layer Audit: data/jobs.ts & src/data/jobs.ts
+  // 3b. The routes that used to be scanned above are gone on purpose (21 Dec 2026): the /remote Resources section was
+  //     removed and its old links redirect to the feed. A guard that still requires those files asserts the old world
+  //     and fails the moment the removal lands, which is what it did. Deleting the entries would turn the check into a
+  //     nothing; inverting it keeps a check - re-adding either route fails here, and so does dropping the redirect.
   // ---------------------------------------------------------------------------
-  console.log("\nTEST 4: Verifying data/jobs.ts and src/data/jobs.ts expose empty datasets...");
+  console.log("\nTEST 3b: The removed /remote routes stay removed, and their old links still redirect...");
+  for (const gone of [
+    { file: "src/app/remote/page.tsx", name: "Resources hub" },
+    { file: "src/app/remote/[slug]/page.tsx", name: "Role page" },
+    { file: "src/app/remote/[slug]/titles/page.tsx", name: "Role titles page" },
+    { file: "src/app/remote/jobs/[category]/page.tsx", name: "Category jobs page" },
+  ]) {
+    if (fs.existsSync(path.resolve(process.cwd(), gone.file))) {
+      failures.push(`${gone.name} (${gone.file}) is back: the /remote section was removed on 21 Dec 2026 and its links redirect to the feed. Remove the route or remove this guard, deliberately.`);
+    } else {
+      console.log(`  [PASS] ${gone.name} is absent (${gone.file})`);
+    }
+  }
 
-  const dataFiles = ["data/jobs.ts", "src/data/jobs.ts"];
+  const redirectsPath = path.resolve(process.cwd(), "public/_redirects");
+  if (!fs.existsSync(redirectsPath)) {
+    failures.push("public/_redirects is missing: the /remote removal depends on its old links still resolving");
+  } else {
+    const redirects = fs.readFileSync(redirectsPath, "utf-8");
+    for (const rule of ["/remote /jobs 301", "/remote/* /jobs 301"]) {
+      if (!redirects.includes(rule)) {
+        failures.push(`public/_redirects no longer carries \`${rule}\`: a removed route that answers 404 is worse than the page it replaced.`);
+      } else {
+        console.log(`  [PASS] /remote redirect present: \`${rule}\``);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Data Layer Audit: src/data/jobs.ts (the root data/jobs.ts copy is gone)
+  // ---------------------------------------------------------------------------
+  console.log("\nTEST 4: Verifying src/data/jobs.ts exposes an empty dataset...");
+
+  const dataFiles = ["src/data/jobs.ts"];
   for (const df of dataFiles) {
     const fullPath = path.resolve(process.cwd(), df);
     if (fs.existsSync(fullPath)) {

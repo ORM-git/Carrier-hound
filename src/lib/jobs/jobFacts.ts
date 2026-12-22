@@ -44,12 +44,21 @@ interface FactSource {
   title?: string | null;
   type?: string | null;
   location?: string | null;
-  remote?: boolean;
+  /** A row's flag is nullable in the type it is read from (`JobScoringCandidate.remote`), and nothing here reads it:
+   *  the field is on the shape because the chip and the scorer both pass their own row. Narrowing the call site would
+   *  put a `?? undefined` in one place for a field this code never looks at, and the next caller would meet it again. */
+  remote?: boolean | null;
   remoteScope?: string | null;
   salary?: string | null;
   description?: string | null;
   /** A display string some rows carry directly. */
   experience?: unknown;
+  /**
+   * The years the posting states, derived at ingest from the body the row no longer carries (see scoringInputs.ts).
+   * A lean feed row has no description, so without this the years are unreadable there; the fit path has read the
+   * same field since 16 Dec (src/lib/matcher/scoring.ts).
+   */
+  requiredYearsMin?: unknown;
   min_experience_years?: unknown;
   max_experience_years?: unknown;
 }
@@ -90,6 +99,14 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   const fromText = typeof job.description === "string" ? statedYearsFromText(job) : "";
   if (fromText) return fromText;
 
+  // The stored figure, for a row whose body is not on it. Placed after the row's own text and before the older
+  // structured bounds: a row that carries its body is still parsed from it, a row that does not answers from what the
+  // ingest derived out of that same body with the same extractor, and the bounds are the field populated on no rows.
+  // Tested with typeof, not truthiness: a stored 0 is a statement ("up to N years"), not a missing value.
+  if (typeof job.requiredYearsMin === "number" && Number.isFinite(job.requiredYearsMin) && job.requiredYearsMin >= 0) {
+    return `${Math.trunc(job.requiredYearsMin)}+ yrs`;
+  }
+
   const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
   return shortYears(lo, hi) || null;
@@ -106,9 +123,7 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
  * Null means the job states no years at all (the chip prints UNKNOWN_EXPERIENCE). "Up to 3 yrs" is a ceiling rather
  * than a minimum, so it reads as 0: there is nothing for a reader to fall short of.
  */
-export function statedMinExperienceYears(
-  job: { title?: string | null; description?: string | null; experience?: unknown; min_experience_years?: unknown; max_experience_years?: unknown } | null | undefined
-): number | null {
+export function statedMinExperienceYears(job: FactSource | null | undefined): number | null {
   const label = experienceFact(job);
   if (!label) return null;
   if (/^up to\s+\d/i.test(label)) return 0;

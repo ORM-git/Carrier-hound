@@ -3,7 +3,8 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { decodeEntitiesDeep } from '../utils/xml-entities';
-import { cleanText, detectRemote, detectJobType, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // An employer's own careers page loads its job list from a plain JSON endpoint (seen when the page was rendered once offline).
 // target = "pagehost/pagepath|apihost/apipath?query". The page is the apply link when an item has no own-domain link.
@@ -113,7 +114,7 @@ export class JsonApiAdapter implements SourceAdapter {
         remote,
         remote_scope: remote ? 'remote' : 'onsite',
         remote_eligibility: detectRemoteEligibility(loc, remote),
-        job_type: detectJobType(title, ''),
+        job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description: '',
         apply_url: it.url,

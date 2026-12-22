@@ -85,16 +85,80 @@ describe("guest Back from a card tap (row 69)", () => {
     // directly: the mount-time guard must still refuse a snapshot whose queryKey does not match.
     const { saveFeedSnapshot } = await import("@/lib/jobs/feedBackRestore");
     saveFeedSnapshot({
-      queryKey: "{\"other\":true}",
-      rows: jobs(range(1, 25)),
-      loadedPage: 1,
-      hasNextPage: true,
-      totalCount: 100,
-      totalCountScope: "matched",
-      scrollY: 4000,
+      q: "{\"other\":true}",
+      r: jobs(range(1, 25)),
+      p: 1,
+      n: true,
+      s: 4000,
     });
     h.calls = [];
     await visit();
     expect(h.calls[0]?.page).toBe(1);
   });
+
+  it("the Back to jobs return lands on the list at the row the reader tapped", async () => {
+    // Owner, 20 Dec 2026: tapped a card, went to pricing, tapped Back to jobs and got that job's detail, or the top of
+    // the feed. The feed saves itself on the way out, and the control's link carries ?resume=1 because a Link is a push
+    // that replaces the history entry the snapshot is tagged on.
+    await visit();
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+    expect(h.router.push).toHaveBeenCalledWith(expect.stringMatching(/^\/pricing\?next=%2Fjobs%3Fid%3D/));
+
+    console.log("SNAP_BEFORE_UNMOUNT:", Boolean(sessionStorage.getItem("cm_feed_back_v1")));
+    cleanup();
+    console.log("SNAP_AFTER_UNMOUNT:", (sessionStorage.getItem("cm_feed_back_v1") || "").slice(0, 120));
+    window.history.replaceState(null, "", "/jobs?resume=1"); // the Back to jobs link: a push, no tag on this entry
+    h.calls = [];
+    await visit();
+
+    expect(h.calls.length).toBe(0); // the rows came back from the snapshot, not from page 1
+    expect(cardTitles().length).toBeGreaterThanOrEqual(50);
+    expect(scrollTo).toHaveBeenCalledWith(0, 4000); // the row he tapped is on screen
+    expect(window.location.search).toBe(""); // the marker is spent: a reload is a reload
+
+    cleanup();
+    window.history.replaceState(null, "", "/jobs");
+    h.calls = [];
+    await visit();
+    expect(h.calls[0]?.page).toBe(1);
+  }, 20000);
+
+  it("a snapshot older than the window is not restored, even on a return link", async () => {
+    await visit();
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+    cleanup();
+    // Age the very snapshot the page saved, past its half hour.
+    const { saveFeedSnapshot } = await import("@/lib/jobs/feedBackRestore");
+    const raw = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "{}");
+    const { id: _id, a: _a, ...rest } = raw;
+    saveFeedSnapshot(rest, Date.now() - 31 * 60 * 1000);
+    window.history.replaceState(null, "", "/jobs?resume=1");
+    h.calls = [];
+    await visit();
+    expect(h.calls[0]?.page).toBe(1);
+    expect(scrollTo).not.toHaveBeenCalledWith(0, 4000);
+  }, 20000);
+  it("saves the offset the reader left at, not the one at mount and not the one after the router scrolls", async () => {
+    // Live, 20 Dec: the save ran at unmount, by which time the router had already put the window back at the top, so the
+    // snapshot carried 0 and the list came back at the top. A cell that never moves scrollY between mount and tap cannot
+    // see that, so this one moves it twice: the reader scrolls to 2600, then the router resets to 0 before unmount.
+    const setScroll = (v: number) => Object.defineProperty(window, "scrollY", { configurable: true, value: v });
+    await visit();
+    setScroll(2600);
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: "Fixture Analyst 3" })[0]); });
+    await flush();
+
+    const saved = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "{}");
+    expect(saved.s).toBe(2600); // the reader's offset, not the 4000 the page mounted with
+
+    setScroll(0); // the router puts the window back at the top before the page unmounts
+    cleanup();
+    window.history.replaceState(null, "", "/jobs?resume=1");
+    h.calls = [];
+    await visit();
+    expect(scrollTo).toHaveBeenCalledWith(0, 2600);
+  }, 20000);
+
 });

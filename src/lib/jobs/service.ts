@@ -394,6 +394,13 @@ export function getJobAgeInHours(dateStr?: string): number | null {
  * - When no applicant-count data exists: posted under 6 hours old.
  */
 export function isEarlyApplicant(job: {
+  /**
+   * CM arrival (jobs.first_seen_at), the same clock the card's own age label reads. Row 10: the pill was measuring the
+   * employer's posting date, which the greenhouse adapter re-writes on every re-crawl (scripts/adapters/greenhouse.ts),
+   * so a card could read "Posted 15 days ago" and "Early applicant" at once - measured live as 43 of 75 cards, some on
+   * postings the same card called 15 and 23 days old. Arrival is the clock that cannot be re-dated.
+   */
+  firstSeenAt?: string | null;
   postedAt?: string;
   date?: string;
   applicantCount?: number | null;
@@ -404,7 +411,10 @@ export function isEarlyApplicant(job: {
   [key: string]: any;
 }): boolean {
   if (!job) return false;
-  const dateStr = job.postedAt || job.date;
+  // Arrival first, the card's own clock; posted_at only for a caller that has no arrival time (a fixture, a preview
+  // row). Owner decision 9 Dec, the same rule the age label already follows: the card never dates a job by the
+  // employer's posting time.
+  const dateStr = job.firstSeenAt || job.postedAt || job.date;
   const ageHours = getJobAgeInHours(dateStr);
   if (ageHours === null || ageHours < 0) return false;
 
@@ -527,10 +537,25 @@ async function readErrorField(res: Response): Promise<string | null> {
 }
 
 /**
+ * Which degraded serves raise the notice above the list (20 Dec).
+ *
+ * Every reason here serves rows that are not the reader's ranked list, and every one of them was silent on a card:
+ * the deadline fallback because it never ranked, the pool fallbacks because their marking was removed from the card
+ * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
+ * is a page-level statement about the list itself.
+ */
+const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+
+function raisesDegradedNotice(reason: unknown): boolean {
+  return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
+}
+
+/**
  * The server's own statement of which serve a degraded answer was (`x-cm-degraded-source`, owner 17 Dec). Only the two
  * values the route writes are accepted: anything else - an older answer that predates the header, a proxy that dropped
  * it - is null, which the report treats as "not stated" rather than as either answer.
  */
+
 export function degradedSourceFromHeader(raw: string | null | undefined): "cache" | "fresh" | null {
   return raw === "cache" || raw === "fresh" ? raw : null;
 }
@@ -988,6 +1013,10 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           // answer whose reason arrives as anything but a string is what produced "degraded answer carried 25 rows:
           // unnamed" on real readers' pages (Sentry CAREERMONKE-9), and an unnamed event cannot be acted on.
           const degradedHeader = recRes.headers.get("x-cm-degraded");
+          // The reason, resolved once: the body's name when it has one, else the server's own header. The notice gate
+          // below and the field the page reads must agree, and a body that says only `degraded: true` is a real shape
+          // (Sentry CAREERMONKE-9: "degraded answer carried 25 rows: unnamed").
+          const degradedReasonName = typeof json.degraded === "string" ? json.degraded : degradedHeader || null;
           // Owner 10 Dec: a degraded answer carries no total, and the rows we happen to hold are not a
           // total either. Keep it unknown (null) instead of substituting rows.length: an unknown count
           // shows nothing, a wrong one stops the feed early. Healthy answers keep the server's number.
@@ -1016,7 +1045,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             isDegraded: degraded,
             ...(degraded
               ? {
-                  degradedReason: typeof json.degraded === "string" ? json.degraded : degradedHeader || null,
+                  degradedReason: degradedReasonName,
                   // The marks ride along with the state they explain, and only with it.
                   serverTiming: recRes.headers.get("server-timing"),
                   // And the server's own statement of which serve this was, which survives for a reader whose answer
@@ -1024,9 +1053,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
                   degradedSource: degradedSourceFromHeader(recRes.headers.get("x-cm-degraded-source")),
                 }
               : {}),
-            // Two fallbacks, two different signals (owner, 14 Dec). The deadline fallback never ranked anything, so it
-            // raises the notice; a pool fallback that widened the list carries its marking on the rows themselves.
-            ...(degraded && rows.length > 0 && json.degraded === "deadline-fallback" ? { widerSet: true } : {}),
+            // One signal for every fallback that serves rows (restated 20 Dec, live read on build 2475223960ae).
+            // Owner, 14 Dec split this: the deadline fallback raised the notice, and a pool fallback was left to mark
+            // its own rows. Owner, 15 Dec then took every marking off the card ("nothing is written on a card to say a
+            // filter gave way - no pill, no label, no tooltip"), so since that day a pool-timeout answer has carried no
+            // signal to the reader at all: the response says x-cm-degraded, the page says everything is fine, and the
+            // list is the relaxed pool rather than the ranked one (route.ts: relaxedFallbackPool covers pool-timeout and
+            // pool-timeout-fallback). Measured: a live pool-timeout answer, 25 rows, five open, no notice rendered. The
+            // notice is now the one surface, and the sentence stays the fallback's own (FeedDegradedNotice).
+            ...(degraded && rows.length > 0 && raisesDegradedNotice(degradedReasonName) ? { widerSet: true } : {}),
             // The windowed pool serves the reader's filters over a shorter time range. Which range is a fact the answer
             // carries and the page did not use: without it a narrowed page reads as a short one.
             ...(typeof json.windowDays === "number" && json.windowDays > 0
@@ -1973,7 +2008,7 @@ function liveJobFromOpenRow(row: any): LiveJob {
   return {
     id: String(row.id),
     title: row.title || "Untitled Position",
-    company: stripHtmlAndExecutableMarkup(row.company || "Verified Employer"),
+    company: stripHtmlAndExecutableMarkup(row.company || ""),
     // The group key the page's own rows bucket by (keeper, 19 Dec). Without it this card keys on the company NAME while
     // every other row for the same employer keys on the group id, so the same employer and role land in two buckets -
     // the opened card at the head and a masked twin in place, the role printed twice. The server's open row carries the
@@ -2347,6 +2382,66 @@ const detailInFlight = new Map<string, Promise<JobReadResult>>();
  * The discriminated read, for callers that must tell "withheld" from "absent" (the detail view's
  * not-found branch). Returns a copy of the job so a caller's edits cannot reach the shared result.
  */
+/**
+ * The Similar jobs rail: a rail that cannot show the reader a DIFFERENT job is worse than no rail.
+ *
+ * Live, 21 Dec (job detail lane, confirmed against the card): five distinct postings whose full titles were identical -
+ * "Founding Lead, Client Onboarding & Implementation" - filled the rail, and to a Free reader they were indistinguishable
+ * because the employer is masked. The rail was the first five rows of the same-category pool with no dedupe, so a category
+ * dominated by one role, or one requisition re-posted across boards, filled it with five cards that read the same.
+ *
+ * Two postings are "the same card" here when the normalised title AND the employer NAME THE READER SEES match. The key
+ * is deliberately the displayed company and not the company group id: on a masked card every employer prints the same
+ * name, so two postings a Free reader cannot tell apart are one card to them, whatever the hidden ids say. Using the
+ * group id would have kept five cards that read identically, which is the defect this exists to remove.
+ *
+ * Under `minDistinct` survivors the rail is hidden: [] is the caller's signal to render nothing.
+ */
+export function distinctSimilarJobs<T extends { id?: string | null; title?: string | null; company?: string | null; companyGroupId?: string | null; company_id?: string | null }>(
+  rows: readonly T[],
+  selectedId: string | null | undefined,
+  limit = 5,
+  minDistinct = 2
+): T[] {
+  const normalise = (v: unknown) =>
+    String(v ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    if (!row || (row.id && selectedId && String(row.id) === String(selectedId))) continue;
+    const employer = normalise(row.company);
+    const key = `${normalise(row.title)}|${employer}`;
+    // A row with neither a title nor an employer cannot be told apart from anything: it does not earn a slot.
+    if (!normalise(row.title) && !employer) continue;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(row);
+    if (out.length >= limit) break;
+  }
+  return out.length >= minDistinct ? out : [];
+}
+
+/**
+ * The rail's whole decision, in one place so it can be tested: same category first, the same country only as a fallback,
+ * the job the reader is on removed, then distinctSimilarJobs. A rail that cannot show a different job is no rail.
+ */
+export function similarJobsFor<
+  T extends { id?: string | null; title?: string | null; company?: string | null; category?: string | null; country?: string | null }
+>(pool: readonly T[], selectedJob: { id?: string | null; category?: string | null; country?: string | null } | null | undefined, limit = 5): T[] {
+  if (!selectedJob) return [];
+  const cat = String(selectedJob.category ?? "").toLowerCase();
+  const country = String(selectedJob.country ?? "").toUpperCase();
+  const others = pool.filter((j) => j && (!j.id || !selectedJob.id || String(j.id) !== String(selectedJob.id)));
+  const sameCategory = others.filter((j) => cat && j.category && String(j.category).toLowerCase() === cat);
+  const sameCountryFallback = others.filter(
+    (j) => !(cat && j.category && String(j.category).toLowerCase() === cat) && country && j.country && String(j.country).toUpperCase() === country
+  );
+  return distinctSimilarJobs([...sameCategory, ...sameCountryFallback], selectedJob.id, limit);
+}
+
 export async function readLiveJobById(jobId: string, isPro: boolean = false): Promise<JobReadResult> {
   const key = `${isPro ? "pro" : "free"}:${(jobId || "").trim()}`;
   let pending = detailInFlight.get(key);
@@ -2446,7 +2541,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
               job: {
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
-                company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
+                company: stripHtmlAndExecutableMarkup(job.company || ""),
                 location: job.comp_masked === true ? "" : stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
                 date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
                 salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),

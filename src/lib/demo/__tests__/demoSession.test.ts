@@ -5,23 +5,26 @@ const SECRET = "service-role-key-for-tests";
 const IDS = Array.from({ length: 10 }, (_, i) => `job-${i + 1}`);
 
 describe("the demo session token", () => {
-  it("pins the guest's page length, its three open cards, and the ceiling above both", () => {
-    // The rule this implements: the first three cards open with full detail, every card after them masked, and the
-    // list keeps going to the sample's end rather than stopping at three. The old numbers (three total, all masked)
-    // were a misread of that rule, so this pin moves with the rule rather than the code moving to the pin.
-    expect(DEMO_GUEST_OPEN_IDS).toBe(3);
+  it("pins the guest's page length, its open cards, and the ceiling above both", () => {
+    // The rule this implements: the first cards open with full detail, every card after them masked, and the list keeps
+    // going to the sample's end. The owner's count is five (18 and 19 Dec: "view demo me 5"); the earlier three was a
+    // taste rule that still holds at five, because five of a thirty-row page is still a taste. Pinned once, here, and
+    // every other assertion in this file reads the constant rather than repeating the number.
+    expect(DEMO_GUEST_OPEN_IDS).toBe(5);
     expect(DEMO_GUEST_MAX_IDS).toBe(30);
     expect(DEMO_SESSION_MAX_IDS).toBeGreaterThanOrEqual(DEMO_GUEST_MAX_IDS);
   });
 
-  it("carries the open-card boundary: three open, every card after them masked", async () => {
+  it("carries the open-card boundary: the first cards open, every card after them masked", async () => {
     const thirty = Array.from({ length: DEMO_GUEST_MAX_IDS }, (_, i) => `job-${i + 1}`);
     const token = await mintDemoSession({ ids: thirty, category: "engineering", secret: SECRET, openCards: DEMO_GUEST_OPEN_IDS, guest: true });
     const read = await verifyDemoSession(token, { secret: SECRET });
     expect(read).not.toBeNull();
     expect(read!.ids).toHaveLength(DEMO_GUEST_MAX_IDS);
-    expect(read!.openCards).toBe(3);
-    // The boundary is a count from the top: index 0..2 open, index 3 and after masked.
+    // Read from the constant, not written out again: the last patch moved the constant and left this literal behind,
+    // which is the failure this line now cannot repeat.
+    expect(read!.openCards).toBe(DEMO_GUEST_OPEN_IDS);
+    // The boundary is a count from the top: indices below it open, the rest masked.
     expect(read!.openCards).toBeLessThan(read!.ids.length);
   });
 

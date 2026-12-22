@@ -8,7 +8,7 @@ import {
   computeJobHash,
 } from "./tailor";
 
-import { placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
+import { educationForRead, educationForStorage, placeName, skillsForStorage } from "@/lib/onboarding/resumeProfile";
 import { createLogger } from "@/lib/observability/logger";
 
 const log = createLogger({ context: { module: "resume/storage" } });
@@ -182,7 +182,11 @@ export async function getCandidateProfile(userId?: string, clientOverride?: any)
           summary: data.summary || "",
           skills: data.skills || [],
           experience: data.experience_json || [],
-          education: data.education_json || [],
+          // The reader is the last path that applied this rule (row 215, 20 Dec): the ranker has always cleaned
+          // education through finalize and the writers clean since educationForStorage landed, so a legacy row showed
+          // a person "University / College" as their school in the one place they are most likely to check. Same rule
+          // here; the entry's own id and any field of study the reader typed survive it.
+          education: educationForRead(data.education_json),
           certifications: data.certifications || [],
           rawText: data.raw_resume_text || "",
           confirmedAt: data.confirmed_at,
@@ -320,7 +324,9 @@ export async function saveConfirmedCandidateProfile(profile: CandidateProfile): 
       summary: updatedProfile.summary,
       skills: updatedProfile.skills,
       experience_json: updatedProfile.experience,
-      education_json: updatedProfile.education,
+      // Cleaned the way the parse cleans it (divergence cell, 20 Dec): a placeholder degree, a free-text year and an
+      // over-long list were stored here exactly as given, while the onboarding parse stored the cleaned shape.
+      education_json: educationForStorage(updatedProfile.education),
       certifications: updatedProfile.certifications,
       raw_resume_text: updatedProfile.rawText,
       confirmed_at: updatedProfile.confirmedAt,
@@ -402,7 +408,8 @@ async function saveCandidateProfileViaServer(
 }
 
 /**
- * Newest resume file already in the private bucket for this user, or null.
+ * Newest resume FILE already in the private bucket for this user, or null. A subfolder is not a file: see the
+ * filter below, which is what keeps an onboarding-only account from being read as "file saved, details unconfirmed".
  *
  * Upload writes the bytes before any profile row exists, so a user whose save failed has a file and no row.
  * The page uses this to tell those two states apart instead of painting the empty card over a stored resume.
@@ -419,9 +426,16 @@ export async function getLatestResumeFile(userId?: string): Promise<string | nul
     if (!resolvedUserId) return null;
     const { data, error } = await supabase.storage
       .from(RESUME_STORAGE_BUCKET)
-      .list(resolvedUserId, { limit: 1, sortBy: { column: "created_at", order: "desc" } });
+      .list(resolvedUserId, { limit: 10, sortBy: { column: "created_at", order: "desc" } });
     if (error || !Array.isArray(data) || data.length === 0) return null;
-    const newest = data[0];
+    /* Only objects are files. list() also returns a subfolder as an entry, and an onboarding upload lives at
+       <uid>/onboarding/<file> (buildResumeStoragePath) while a Resume-page upload lives at <uid>/<ts>_<name>. So for
+       an account that has only ever uploaded at onboarding Step 2, the first entry is the folder "onboarding", and
+       taking it blindly returned "<uid>/onboarding" as though it were the file. /resume then believed a stored file
+       existed, skipped the onboarding read entirely (`if (!latest)`), and told a reader whose resume had been parsed
+       and was being ranked with that "its details were not confirmed... Upload it again". Folder entries carry no id;
+       objects do. */
+    const newest = data.find((entry: any) => Boolean(entry) && Boolean(entry.id) && Boolean(entry.name));
     return newest?.name ? `${resolvedUserId}/${newest.name}` : null;
   } catch {
     return null;

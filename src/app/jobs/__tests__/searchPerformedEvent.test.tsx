@@ -59,14 +59,16 @@ describe("search_performed", () => {
 
     const calls = searches();
     expect(calls).toHaveLength(1);
+    // The count is the rows the search actually got, not the page's `totalCount` state: that starts at 0 and stays 0
+    // when the server's total is an estimate, which is how 15 live events came to report zero results (20 Dec).
     expect(calls[0][1]).toEqual({
       query: "python",
       query_length: 6,
-      result_count: 42,
+      result_count: 2,
       has_results: true,
       surface: "jobs",
       sort: "match",
-      $insert_id: `search:${USER.id}:python:42`,
+      $insert_id: `search:${USER.id}:python:2`,
     });
   }, 20000);
 
@@ -91,7 +93,7 @@ describe("search_performed", () => {
     await waitFor(() => expect(document.querySelector('[data-testid="job-card"]')).toBeTruthy());
     await settleDebounce();
     expect(searches()).toHaveLength(1);
-    expect((searches()[0][1] as any).$insert_id).toBe("search:anon:python:42");
+    expect((searches()[0][1] as any).$insert_id).toBe("search:anon:python:2");
 
     // The session arrives: the page's auth listener re-reads the user, and `user?.id` changes under the effect.
     h.user = USER;
@@ -103,5 +105,33 @@ describe("search_performed", () => {
     // Still one: the ref holds the query+sort+surface it already fired, so the re-run is a no-op. Deleting that
     // comparison makes this two.
     expect(searches()).toHaveLength(1);
+  }, 20000);
+
+  it("a search that comes back empty reports zero rows and has_results false", async () => {
+    h.transport = async () => page([], false, 0);
+    window.history.replaceState(null, "", "/jobs?search=nonexistentquery");
+    render(<JobsPage />);
+    await flush();
+    await settleDebounce();
+
+    const calls = searches();
+    expect(calls).toHaveLength(1);
+    expect(calls[0][1].result_count).toBe(0);
+    expect(calls[0][1].has_results).toBe(false);
+  }, 20000);
+
+  it("a failed read sends neither count field, because an unknown count is not zero", async () => {
+    h.transport = async () => ({ ...page([], false, 0), isDegraded: true } as any);
+    window.history.replaceState(null, "", "/jobs?search=engineer");
+    render(<JobsPage />);
+    await flush();
+    await settleDebounce();
+
+    const calls = searches();
+    expect(calls).toHaveLength(1);
+    const props = calls[0][1] as Record<string, unknown>;
+    expect("result_count" in props).toBe(false);
+    expect("has_results" in props).toBe(false);
+    expect(String(props.$insert_id)).toContain(":unknown");
   }, 20000);
 });

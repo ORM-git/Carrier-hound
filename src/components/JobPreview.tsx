@@ -17,7 +17,7 @@ interface JobPreviewProps {
 
 export default function JobPreview({
   title = "Direct Employer Openings",
-  subtitle = "Verified, active openings",
+  subtitle = "Active openings",
   jobs,
   limit = 5,
 }: JobPreviewProps) {

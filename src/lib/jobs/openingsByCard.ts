@@ -137,9 +137,20 @@ export function listedCardRows<T extends ListableJob & {
   salary_display?: string | null;
   salary_original?: string | null;
 }>(rows: T[]): { jobs: T[]; openings: Map<string, OpeningSummary<T>> } {
-  const openings = openingsByCard(rows);
+  // One id is one card, even if the caller hands the same row twice. Live, 20 Dec 2026, degraded read: two cards at the
+  // top of the page were the same posting on every visible field, because the route appended a row the page already
+  // held and the fold rendered each copy. The route no longer appends a duplicate (notAlreadyOnPage), and this is the
+  // belt: whatever a fallback assembles, the fold cannot draw one posting twice.
+  const seenIds = new Set<string>();
+  const unique = rows.filter((row) => {
+    const id = String(row.id);
+    if (seenIds.has(id)) return false;
+    seenIds.add(id);
+    return true;
+  });
+  const openings = openingsByCard(unique);
   const jobs: T[] = [];
-  for (const row of rows) {
+  for (const row of unique) {
     const summary = openings.get(row.id);
     if (!summary) continue;
     const openRow = summary.openRow;

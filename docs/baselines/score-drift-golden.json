@@ -1,44 +1,44 @@
 {
-  "scoreVersion": 13,
+  "scoreVersion": 15,
   "captured_at": "2026-11-25T00:00:00Z",
   "dists": {
     "fe-senior-remote": {
       "n": 15,
-      "mean": 0,
+      "mean": 28.64,
       "p10": 0,
-      "p50": 0,
-      "p90": 0,
+      "p50": 31.699539473684215,
+      "p90": 64.35000000000001,
       "labels": {
-        "high": 0,
-        "good": 0,
-        "moderate": 0,
-        "low": 15
+        "high": 1,
+        "good": 3,
+        "moderate": 3,
+        "low": 8
       }
     },
     "data-mid-berlin": {
       "n": 15,
-      "mean": 0,
+      "mean": 9.22,
       "p10": 0,
       "p50": 0,
-      "p90": 0,
+      "p90": 55.440000000000005,
       "labels": {
         "high": 0,
-        "good": 0,
+        "good": 2,
         "moderate": 0,
-        "low": 15
+        "low": 13
       }
     },
     "entry-any": {
       "n": 15,
-      "mean": 0,
+      "mean": 15.78,
       "p10": 0,
       "p50": 0,
-      "p90": 0,
+      "p90": 58.41000000000001,
       "labels": {
         "high": 0,
-        "good": 0,
+        "good": 2,
         "moderate": 0,
-        "low": 15
+        "low": 13
       }
     },
     "empty-profile": {

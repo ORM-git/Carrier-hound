@@ -153,6 +153,10 @@ jobs:
           EVENT: ${{ github.event.inputs.fire != '' && 'schedule' || github.event_name }}
           RECENT_MINUTES: ${{ (github.event.inputs.fire || github.event.schedule) == '0 22 * * *' && '150' || '50' }}
           DB_SKIP: ${{ steps.dbcheck.outputs.skip }}
+          # Row 47: the run's own record is the liveness signal. Without these the guard decides on age alone,
+          # which is the behaviour it had before.
+          SB_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
+          SB_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
         run: |
           set -euo pipefail
           if [ "$DB_SKIP" = "true" ]; then
@@ -165,20 +169,39 @@ jobs:
             exit 0
           fi
 
-          # Two tests, in this order: is a run working right now, and did a real run finish successfully very
-          # recently. The first used to be a creation-time window (created >= now-50min), which cannot see a run
-          # that has been going for hours - run 48523234284 was created at 10:16Z and was still running at 21:44Z,
-          # so the guard never saw it and the next fire started on top of it. Measured cost of that window on
-          # 13 Dec: fires 1h43m apart against a 2h schedule, and four of the last seven runs cut on the deadline.
+          # The decision itself lives in scripts/ingest-fire-guard.mjs, where a cell can be run against it: this
+          # step only gathers the facts. It used to be inline here, and it kept a creation-time window for months
+          # because nothing could fail a test against a shell block - run 48523234284 was created at 10:16Z and
+          # was still working at 21:44Z, so the next fire started on top of it.
           #
-          # STALE_MINUTES is the bound that stops this trading a data hazard for a silent outage. The ingest job's
-          # own timeout is 120 minutes and the in-code deadline is 100, so a run still marked in progress after
-          # 180 minutes is past both: it is a stuck record rather than a working run, and it must not block the
-          # next fire indefinitely. Ignoring it is reported as a warning, not silently.
+          # The facts:
+          #   - runs the Actions API reports as in progress, other than this one, with how many "Ingest Jobs" jobs
+          #     of theirs have not completed (a run whose own guard skipped the ingest jobs has none, and did no
+          #     work);
+          #   - each of those runs' own heartbeat, read from ingest_runs. A run that is working keeps its row's
+          #     coverage.heartbeat_at fresh however long it has been going; a row that stopped moving is a stuck
+          #     record, whatever its age.
           STALE_MINUTES=180
-          NOW=$(date -u +%s)
+          HEARTBEAT_FRESH_MINUTES=15
           SKIP=false
 
+          # The heartbeat rows. A missing secret, a missing table or a bad response leaves this empty, and the
+          # guard then falls back to age - fail open, the same rule as the DB pre-flight above.
+          HB_ROWS='[]'
+          if [ -n "${SB_URL:-}" ] && [ -n "${SB_KEY:-}" ]; then
+            HB_RESP=$(curl -sS --max-time 15 \
+              "${SB_URL}/rest/v1/ingest_runs?status=eq.running&select=coverage,per_source_counts,started_at&order=started_at.desc&limit=10" \
+              -H "apikey: ${SB_KEY}" -H "Authorization: Bearer ${SB_KEY}" || true)
+            if echo "${HB_RESP:-}" | jq -e 'type == "array"' >/dev/null 2>&1; then
+              HB_ROWS="${HB_RESP}"
+            else
+              echo "::warning::ingest_runs heartbeat read unavailable; the guard decides on age alone this fire."
+            fi
+          else
+            echo "::notice::No Supabase secrets on the guard step: the guard decides on age alone this fire."
+          fi
+
+          IN_PROGRESS='[]'
           INFLIGHT=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=30&status=in_progress" \
             --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | \"\(.id) \(.run_started_at // .created_at)\"")
 
@@ -186,38 +209,53 @@ jobs:
             if [ -z "$id" ]; then
               continue
             fi
-            STARTED=$(date -u -d "$started" +%s)
-            AGE=$(( (NOW - STARTED) / 60 ))
-            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
             N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
-              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed" or .conclusion == "success")] | length')
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.status != "completed")] | length')
             if [ "${N}" -eq 0 ]; then
               continue
             fi
-            if [ "${AGE}" -le "${STALE_MINUTES}" ]; then
-              echo "Run ${id} has ${N} ingest job(s) still running, ${AGE} min in: skipping this fire."
-              SKIP=true
-              break
-            fi
-            echo "::warning::Run ${id} has been in progress for ${AGE} min, past the ${STALE_MINUTES}-minute stale bound: not blocking this fire. Check whether it is stuck."
-          done <<< "$INFLIGHT"
+            # This run's own heartbeat: coverage.cycle_id is "<run_id>-<attempt>", so the row is matched by prefix.
+            HB=$(echo "${HB_ROWS}" | jq -r --arg id "${id}" \
+              '[.[] | select((((.coverage.cycle_id // .per_source_counts.coverage.cycle_id) // "") | tostring) | startswith($id + "-")) | (.coverage.heartbeat_at // .per_source_counts.coverage.heartbeat_at // empty)] | max // empty')
+            IN_PROGRESS=$(echo "${IN_PROGRESS}" | jq -c \
+              --arg id "${id}" --arg started "${started}" --arg hb "${HB:-}" --argjson n "${N}" \
+              '. + [{id: $id, started_at: $started, ingest_jobs: $n, heartbeat_at: (if $hb == "" then null else $hb end)}]')
+          done <<< "${INFLIGHT}"
 
           # A run that finished successfully inside the recency window still means this fire is a duplicate.
-          if [ "$SKIP" = "false" ]; then
-            SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
-            IDS=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
-              --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status == \"completed\" and .conclusion == \"success\") | .id")
-            for id in $IDS; do
-              # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
-              N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
-                --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.conclusion == "success")] | length')
-              if [ "${N}" -gt 0 ]; then
-                echo "Run ${id} finished successfully within ${RECENT_MINUTES} min: skipping this fire."
-                SKIP=true
-                break
-              fi
-            done
-          fi
+          COMPLETED='[]'
+          SINCE=$(date -u -d "${RECENT_MINUTES} minutes ago" +%Y-%m-%dT%H:%M:%SZ)
+          FINISHED=$(gh api "repos/${REPO}/actions/workflows/ingest.yml/runs?per_page=20&created=>=${SINCE}" \
+            --jq ".workflow_runs[] | select(.id != ${RUN_ID}) | select(.status == \"completed\" and .conclusion == \"success\") | \"\(.id) \(.run_started_at // .created_at)\"")
+          while read -r id started; do
+            if [ -z "$id" ]; then
+              continue
+            fi
+            # A run whose own guard skipped the ingest jobs is green but did no work: it does not count.
+            N=$(gh api "repos/${REPO}/actions/runs/${id}/jobs?per_page=30" \
+              --jq '[.jobs[] | select(.name | startswith("Ingest Jobs")) | select(.conclusion == "success")] | length')
+            if [ "${N}" -eq 0 ]; then
+              continue
+            fi
+            COMPLETED=$(echo "${COMPLETED}" | jq -c \
+              --arg id "${id}" --arg started "${started}" --argjson n "${N}" \
+              '. + [{id: $id, started_at: $started, ingest_jobs_succeeded: $n}]')
+          done <<< "${FINISHED}"
+
+          jq -n \
+            --arg run_id "${RUN_ID}" \
+            --argjson recent_minutes "${RECENT_MINUTES}" \
+            --argjson stale_minutes "${STALE_MINUTES}" \
+            --argjson heartbeat_fresh_minutes "${HEARTBEAT_FRESH_MINUTES}" \
+            --argjson in_progress "${IN_PROGRESS}" \
+            --argjson completed "${COMPLETED}" \
+            '{run_id: $run_id, recent_minutes: $recent_minutes, stale_minutes: $stale_minutes, heartbeat_fresh_minutes: $heartbeat_fresh_minutes, in_progress: $in_progress, completed: $completed}' \
+            > "${RUNNER_TEMP}/ingest-fire-guard-input.json"
+
+          DECISION=$(node scripts/ingest-fire-guard.mjs "${RUNNER_TEMP}/ingest-fire-guard-input.json")
+          echo "${DECISION}" | jq -r '.reason'
+          echo "${DECISION}" | jq -r '.warnings[]?' | while read -r w; do echo "::warning::${w}"; done
+          SKIP=$(echo "${DECISION}" | jq -r '.skip')
 
           echo "skip=${SKIP}" >> "$GITHUB_OUTPUT"
 
