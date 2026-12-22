@@ -23,6 +23,49 @@ CONTRACT_VERSION = "scraper-activation-preflight-v1"
 
 SOURCES = {name: re.compile(name, re.I) for name in ("linkedin", "indeed", "jobspy", "naukri", "glassdoor", "ziprecruiter")}
 
+# A board-config entry names an EMPLOYER, not a provider. A Greenhouse board whose company name or slug contains
+# "linkedin" ("Talon.One LinkedIn Jobs", "Teneo external feed for LinkedIn") is an employer syndicating its own jobs
+# through Greenhouse; the audit used to read that as a LinkedIn code path because it scanned for the word alone.
+# What makes an entry a reference to a banned source is what it points at: the provider type, or a target host on the
+# provider's own domain. Only that counts, and everything else in a board config is not_a_source.
+CONFIG_ENTRY_FILES = re.compile(r"^scripts/config/[^/]+\.json$")
+PROVIDER_TYPES = frozenset({"linkedin", "indeed", "jobspy"})
+PROVIDER_HOSTS = re.compile(r"(?:^|\.)(?:linkedin\.com|indeed\.com|jobspy\.[a-z0-9.-]+)$", re.I)
+
+
+def _config_entry_lines(text: str) -> dict[int, bool]:
+    """Line number -> True when that line's board-config entry names a banned provider.
+
+    Empty when the file is not a list of {id, type, target} entries, so a config file of another shape keeps the
+    old line scan rather than silently passing. Entries are short and contiguous; an entry starts at its `"id"` line,
+    which is how the span is recovered without a JSON parser that reports line numbers.
+    """
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if '"id"' in line]
+    if not starts:
+        return {}
+    try:
+        entries = json.loads(text)
+    except Exception:
+        return {}
+    if not isinstance(entries, list) or not all(isinstance(e, dict) and "id" in e for e in entries):
+        return {}
+    if len(starts) != len(entries):
+        return {}
+    starts.append(len(lines))
+    out: dict[int, bool] = {}
+    for a, b in zip(starts, starts[1:]):
+        block = "\n".join(lines[a:b])
+        m_type = re.search(r'"type"\s*:\s*"([^"]*)"', block)
+        m_target = re.search(r'"target"\s*:\s*"([^"]*)"', block)
+        provider_type = (m_type.group(1) if m_type else "").strip().lower()
+        target = (m_target.group(1) if m_target else "").strip().lower()
+        host = re.sub(r"^https?://", "", target).split("/")[0]
+        is_provider = provider_type in PROVIDER_TYPES or bool(PROVIDER_HOSTS.search(host))
+        for n in range(a, b):
+            out[n + 1] = is_provider
+    return out
+
 # Ingestion/scraper code and workflow configuration. Product/UI code (onboarding, apply links, logos) is out of scope.
 SCAN_SCOPE = ("scripts/scraper", "scripts/adapters", "scripts/utils", "scripts/config", "scripts/ingest.ts", "scripts/cleanup.ts",
               "scripts/board-ingest.ts", "scripts/board-discovery.ts", "scripts/discovery.ts", "scripts/ats-dry-plan.ts",
@@ -209,6 +252,7 @@ def classify_file(rel: str, text: str, gates: list[dict] | None = None) -> list[
     lines = text.splitlines()
     suffix = Path(rel).suffix.lower()
     doc_lines, py_comments = _python_comment_spans(text) if suffix == ".py" else (set(), {})
+    config_lines = _config_entry_lines(text) if CONFIG_ENTRY_FILES.match(rel) else {}
     my_gates = [g for g in gates if rel in g.get("paths", (g.get("path"),))]
     blocks = {id(g): _block_lines(lines, g["marker"]) for g in my_gates if g["kind"] == "block"}
     runtime_ok = {id(g): bool(g["check"]()) for g in my_gates if g["kind"] == "runtime"}
@@ -216,14 +260,16 @@ def classify_file(rel: str, text: str, gates: list[dict] | None = None) -> list[
     for n, line in enumerate(lines, 1):
         for source, rx in SOURCES.items():
             for m in rx.finditer(line):
-                state, reason = _state(rel, suffix, n, m.start(), line, doc_lines, py_comments, my_gates, blocks, runtime_ok)
+                state, reason = _state(rel, suffix, n, m.start(), line, doc_lines, py_comments, my_gates, blocks,
+                                       runtime_ok, config_lines)
                 hits.append({"path": rel, "line": n, "source": source, "state": state, "reason": reason,
                              "evidence": line.strip()[:160]})
                 break  # one hit per source per line
     return hits
 
 
-def _state(rel, suffix, n, col, line, doc_lines, py_comments, gates, blocks, runtime_ok) -> tuple[str, str]:
+def _state(rel, suffix, n, col, line, doc_lines, py_comments, gates, blocks, runtime_ok,
+           config_lines: dict[int, bool] | None = None) -> tuple[str, str]:
     if _is_test_path(rel):
         return "fixture_or_test", "test or fixture file"
     if suffix == ".md":
@@ -236,6 +282,9 @@ def _state(rel, suffix, n, col, line, doc_lines, py_comments, gates, blocks, run
         return "comment_or_docs", "line comment"
     if suffix in {".yml", ".yaml", ".txt", ".toml"} and (stripped.startswith("#") or " #" in line[:col]):
         return "comment_or_docs", "config comment"
+    # A board config entry that is not a provider is an employer mentioning the name, not a code path to it.
+    if config_lines and n in config_lines and not config_lines[n]:
+        return "not_a_source", "employer board whose name or slug mentions the source; its provider and target host are not that source"
     for g in gates:
         covered = ((g["kind"] == "runtime" and runtime_ok[id(g)]) or (g["kind"] == "block" and n in blocks[id(g)])
                    or (g["kind"] == "line" and g["marker"] in line))

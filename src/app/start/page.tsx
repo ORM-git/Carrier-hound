@@ -9,11 +9,14 @@
  * finished account to /jobs, and this page re-checks rather than trusting the caller). If they have not, they get
  * both options, side by side, neither hidden and neither preselected:
  *
- *   Sign up     continue the signup they started: payment comes next, then onboarding and the resume.
+ *   See plans   continue to payment, then onboarding and the resume. Every reader who reaches this chooser already
+ *               has a confirmed account - the page only runs for a session - so the button names the step it takes
+ *               instead of asking them to sign up again (live walk, 21 Dec 2026: a freshly confirmed reader was told
+ *               "Your signup is not finished yet" and given a "Sign up" button that landed on Plans and pricing).
  *   View demo   open the demo, which runs before payment now, with the placeholder score.
  *
  * The destination travels. /start is reached with the reader's own next= - the middleware puts it there - and every
- * branch carries it on: the login door, onboarding after payment, and the Sign up button. A reader gated on /settings
+ * branch carries it on: the login door, onboarding after payment, and the plan button. A reader gated on /settings
  * comes back to /settings, not to the feed.
  */
 
@@ -91,7 +94,7 @@ async function within<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 export default function StartPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("checking");
-  // Where the reader was actually going. Held in state because both the effect's redirects and the Sign up button
+  // Where the reader was actually going. Held in state because both the effect's redirects and the plan button
   // need it, and the button renders outside the effect.
   const [nextPath, setNextPath] = useState("/jobs");
   // Read-and-clear on the first render, before the effect decides anything: the callback's marker must not survive
@@ -386,7 +389,7 @@ export default function StartPage() {
       <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
         <h1 className="text-lg font-bold text-zinc-900">How do you want to start?</h1>
         <p className="text-sm leading-relaxed text-zinc-600">
-          Your signup is not finished yet. Continue it, or look around the demo first.
+          Your account is ready. Pick a plan to unlock the full feed and finish setting up, or look around the demo first.
         </p>
         <div className="flex flex-col gap-2 pt-1">
           <button
@@ -395,7 +398,7 @@ export default function StartPage() {
             onClick={() => router.push(signupHref)}
             className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
           >
-            Sign up
+            See plans
           </button>
           <button
             type="button"

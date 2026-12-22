@@ -108,13 +108,10 @@ async function main() {
     "Current prices are shown on the",
     "Pricing page",
     "Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically",
-    "Monthly plan is available as an auto-renewing subscription at flat ₹799 per month",
-    "12 monthly billing cycles",
     "Add-on packs:",
     "expire together with the subscription",
     "Razorpay",
     "4. Cancellation, Renewal, and Access After Cancellation",
-    "How to cancel auto-renewal",
     "Cancellation &amp; Refund Policy",
     "5. Intellectual Property &amp; Acceptable Use",
     "6. Limitation of Liability &amp; Disclaimer",
@@ -149,12 +146,11 @@ async function main() {
     const text = html.replace(/<[^>]+>/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ");
     assert.ok(!text.includes("₹399") && !text.includes("2,199"), `${route} must NOT contain old weekly ₹399 or old quarterly ₹2,199`);
     assert.ok(!/first[\s-]+month/i.test(text), `${route} must NOT contain "first month" pricing copy`);
-    assert.ok(/auto[\s-]?renew/i.test(text), `${route} must mention auto-renew`);
+    assert.ok(!/auto[\s-]?renew/i.test(text), `${route} must NOT promise auto-renew: the product has no recurring billing`);
     assert.ok(text.includes("799"), `${route} must mention flat 799 price`);
     assert.ok(/cancel/i.test(text), `${route} must explain how to cancel`);
-    assert.ok(/12\s+monthly\s+cycles|12-cycle/i.test(text), `${route} must mention 12 monthly cycles limit`);
     assert.ok(!/reminder/i.test(text), `${route} must NOT promise email renewal reminders without a real sender`);
-    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", correctly mentions 799 auto-renew, 12 cycles, cancellation, and excludes false reminders`);
+    console.log(`  [PASS-LOCAL] ${route} has no old 399/2,199, no "first month", renders 799 one-time pricing, no auto-renew promise, and excludes false reminders`);
   }
 
   // Plan prices are final and rendered from the central config (PREPAID_PRICE_SUMMARY in src/config/plans.ts).

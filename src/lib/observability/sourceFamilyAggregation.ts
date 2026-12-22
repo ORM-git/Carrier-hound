@@ -21,9 +21,14 @@
 import type { IngestRunSnapshot } from "@/lib/observability/sourceHealth";
 
 /** Metadata keys that ride inside per_source_counts and are not sources. Excluded by name, before any shape test:
- *  `coverage` is the run's own shard record, `ai_enrichment` is the AI pass's coverage. A key named `ashby` is a
- *  source however it looks; these two are not sources however they look. */
-export const NON_SOURCE_KEY_NAMES = new Set(["coverage", "ai_enrichment"]);
+ *  `coverage` is the run's own shard record, `ai_enrichment` is the AI pass's coverage, and `summary` is the run's own
+ *  totals. A key named `ashby` is a source however it looks; these are not sources however they look.
+ *
+ *  `summary` was missing until 21 Dec, so every run reported it as an unknown source family and the drift warning
+ *  fired on every read - which is the same as no warning, because nobody reads a warning that is always there. A
+ *  reserved key belongs here by name, not by being restructured out of the storage: the row is the run's own record
+ *  and the drift check is what should know the difference. */
+export const NON_SOURCE_KEY_NAMES = new Set(["coverage", "ai_enrichment", "summary"]);
 
 export interface FamilyAggregation {
   /** The rows, with per_source_counts rewritten to family totals. `coverage` is carried through: in-flight detection

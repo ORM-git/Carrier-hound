@@ -120,11 +120,21 @@ check(
 );
 check("a 410 is dead", classifyProbeStatus(410) === "dead");
 check("a 200 is alive", classifyProbeStatus(200) === "alive");
-check("a 403 is alive, not dead", classifyProbeStatus(403) === "alive");
-check("a 429 is alive, not dead", classifyProbeStatus(429) === "alive");
+// Rewritten 21 Dec: a 403 is the Rippling bot challenge, and calling it "alive" said a board was fine when nothing had
+// been read. It is neither dead nor alive, and the gate now names it separately instead of counting it as a new failure.
+check("a 403 is blocked, not dead and not alive", classifyProbeStatus(403) === "blocked");
+check("a 429 is blocked, not dead and not alive", classifyProbeStatus(429) === "blocked");
 check("a 500 is alive, not dead", classifyProbeStatus(500) === "alive");
 check("a timeout is unknown, never dead", classifyProbeStatus(null) === "unknown");
 check("a nonsense status is unknown, never dead", classifyProbeStatus(0) === "unknown");
+
+// 52 of the 60 targets the gate could not look at on 21 Dec were Rippling boards, which is why the type has an endpoint now.
+check(
+  "a rippling board has a probe endpoint",
+  probeUrlFor("rippling", "acme") === "https://api.rippling.com/platform/api/ats/v1/board/acme/jobs"
+);
+check("a rippling 404 is dead", classifyProbe("rippling", 404, null) === "dead");
+check("a rippling 403 is blocked, never dead", classifyProbe("rippling", 403, null) === "blocked");
 
 check(
   "the greenhouse probe hits the board API",
@@ -179,6 +189,31 @@ async function probeChecks(): Promise<void> {
   check(
     "only the gone boards are returned for the alert",
     deadFromProbe(results).map((s) => s.id).sort().join(",") === "ashby-dapster,gh-liberate"
+  );
+
+  // The wire between the two ends, which nothing pinned before (21 Dec): a challenge goes IN through probeTargets and comes
+  // OUT with nothing for the alert. The classifier and deadFromProbe were each tested; the path between them was not, so
+  // "a challenge never fails a run" was true of the parts and not yet true of the code. The run's exit rule is
+  // `newDead.length > 0`, so an empty deadFromProbe is what keeps exit 1 off.
+  const challenged = await probeTargets(
+    [
+      { id: "rippling-blocked", type: "rippling", target: "acme" },
+      { id: "gh-blocked", type: "greenhouse", target: "challenged" },
+      { id: "gh-gone", type: "greenhouse", target: "gone" },
+    ],
+    async (url) => {
+      if (url.includes("acme") || url.includes("challenged")) return { status: 403, body: null };
+      return { status: 404, body: null };
+    }
+  );
+  check(
+    "a 403 through the probe is blocked, not dead",
+    challenged.find((r) => r.subject.id === "rippling-blocked")?.outcome === "blocked" &&
+      challenged.find((r) => r.subject.id === "gh-blocked")?.outcome === "blocked"
+  );
+  check(
+    "a challenge yields no dead targets, so the gate does not exit 1 for it",
+    deadFromProbe(challenged).map((s) => s.id).join(",") === "gh-gone"
   );
 
   // A probe that never gets an answer must not turn a board dead.

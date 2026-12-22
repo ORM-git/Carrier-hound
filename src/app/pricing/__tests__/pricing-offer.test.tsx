@@ -424,12 +424,15 @@ describe("pricing offer + mobile per-day design", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
   };
 
-  it("the entry choice can be dismissed with its close control", async () => {
+  it("the entry choice carries no close control, and the scrim is still an exit", async () => {
+    // Owner, 21 Dec 2026, on a screenshot of this sheet over the feed: "isko remove kardo, ye cross ko". The X is
+    // gone for good, so this asserts the absence and then that the exit a thumb actually has - a tap on the scrim
+    // above the sheet - still closes it and gives the page its scroll back.
     await openChoice();
-    const close = container.querySelector<HTMLButtonElement>("#cmChoiceClose");
-    expect(close).not.toBeNull();
+    expect(container.querySelector("#cmChoiceClose")).toBeNull();
+    const scrim = container.querySelector<HTMLElement>("#cmScrim")!;
     await act(async () => {
-      close!.click();
+      scrim.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
     expect(document.body.style.overflow).toBe("");
@@ -1192,7 +1195,9 @@ describe("the offer sheets when they are closed", () => {
     expect(choice.hasAttribute("inert")).toBe(false);
     expect(choice.hasAttribute("aria-hidden")).toBe(false);
 
-    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
     expect(choice.className).not.toContain("show");
     expect(choice.hasAttribute("inert")).toBe(true);
     expect(choice.hasAttribute("aria-modal")).toBe(false);
@@ -1205,7 +1210,9 @@ describe("the offer sheets when they are closed", () => {
       vi.advanceTimersByTime(1300);
     });
     expect(scrim.className).toContain("show");
-    act(() => (container.querySelector("#cmChoiceClose") as HTMLElement).click());
+    act(() => {
+      scrim.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
     // A scrim with nothing on it is a full-viewport blocker: this is the shape that swallowed Buy Monthly.
     expect(scrim.className).not.toContain("show");
     expect(getComputedStyle(scrim).pointerEvents).not.toBe("auto");

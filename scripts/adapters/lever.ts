@@ -6,6 +6,7 @@ import {
   cleanText,
   stripHtml,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -165,6 +166,7 @@ export class LeverAdapter implements SourceAdapter {
         const jobType = sourceEmploymentType(title, j.categories?.commitment);
         const rawDesc = j.descriptionPlain || stripHtml(j.description);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(rawDesc);
 
         // Structured salaryRange extraction
         let salaryText: string | null = null;
@@ -272,6 +274,7 @@ export class LeverAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+        descriptionFull: descriptionFull,
           apply_url: j.applyUrl || j.hostedUrl,
           source_url: j.hostedUrl || `${activeHost.replace('api.', 'jobs.')}/${slug}`,
           salary_text: salaryText,

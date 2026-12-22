@@ -38,7 +38,9 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => ({ get: () => null }),
 }));
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
-vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn() }));
+// hasAnalyticsConsent is part of the page's mount path now: without consent the arrival is held rather than sent.
+// Consent is true here so this cell keeps testing what it was written for - the Finish sync - with the emit unchanged.
+vi.mock("@/lib/analytics/funnel", () => ({ trackFunnelEvent: vi.fn(), hasAnalyticsConsent: () => true }));
 vi.mock("@/lib/analytics/posthog", () => ({ phCapture: (event: string, props?: unknown) => phCapture(event, props) }));
 vi.mock("@/components/auth/AppLoadScreen", () => ({ default: () => <div data-testid="load-screen" /> }));
 vi.mock("@/components/onboarding/OnboardingStep1", () => ({

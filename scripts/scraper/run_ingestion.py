@@ -322,6 +322,44 @@ def select_sources(plan: list[dict[str, Any]], source_filter: set[str], cohort: 
     return selected
 
 
+#: The two verdicts that prove a board's read this cycle: every page answered and the totals agree, or the provider
+#: returns its whole listing in one response and the count matches. Every other reason - capped, total_unknown,
+#: total_mismatch, page_gap, page_error, empty_without_reported_total, no_pages - is unproven for this cycle.
+PROVEN_READ_REASONS = frozenset({"all_pages_ok_total_matches", "single_response_source"})
+
+
+def expiry_read_gate(board_info: dict[str, Any]) -> tuple[bool, str]:
+    """Whether this board's read is proven complete enough to expire its unseen rows on (22 Dec).
+
+    Expiry here is age-based: it marks every active row older than ``expire_stale_hours`` expired for one board, and
+    it never asks whether that posting was in this cycle's listing. What makes the question fair is whether the
+    listing was read in full, so a board whose read is not proven complete expires nothing.
+
+    A missing verdict counts as not proven: leaving rows alone for one cycle is the safe direction; expiring them on
+    a read nobody checked is not.
+    """
+    verdict = (board_info or {}).get("completeness") or {}
+    reason = str(verdict.get("reason") or "no_completeness_verdict")
+    return (verdict.get("complete") is True and reason in PROVEN_READ_REASONS), reason
+
+
+async def jobs_expiry_reason_supported(client: httpx.AsyncClient, writer: Any) -> bool:
+    """Whether the jobs table has `expiry_reason` (22 Dec). One probe per run; anything but a clean 200 is a no.
+
+    Expiry must not fail because a column is missing: the PATCH that carries the reason is the same one that expires
+    the rows, so a rejected column would silently stop expiry rather than record it.
+    """
+    try:
+        resp = await client.get(
+            f"{writer.base_url}/jobs",
+            params={"select": "expiry_reason", "limit": "1"},
+            headers=writer.headers,
+        )
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
 async def run_master_ingestion(
     *,
     sources: list[str] | None = None,
@@ -551,6 +589,11 @@ async def run_master_ingestion(
                 "error": rep["error"],
                 "fetched_jobs": rep["jobs"],
                 "unchanged": rep.get("unchanged", False),
+                # Whether this cycle's read is PROVEN complete, from the same verdict the evidence row records
+                # (22 Dec). `completed` only means the fetch did not throw; a board that answered with a short
+                # listing counts as completed, and expiring on it would mark live jobs dead on the strength of a
+                # read nobody proved.
+                "completeness": fetch_evidence_live.board_completeness(rep),
             }
 
         fetched_count = len(all_jobs)
@@ -673,6 +716,9 @@ async def run_master_ingestion(
         if credentials is not None and not no_expire and not expiry_vetoed:
             writer = SupabaseSetDiffWriter(*credentials)
             cutoff = (datetime.now(timezone.utc) - timedelta(hours=expire_stale_hours)).isoformat()
+            # Probed lazily, on the first board that is actually about to expire: a run where nothing is eligible
+            # (a cohort of partial-coverage boards, say) must make no request at all, and it used to make none.
+            expiry_reason_supported: bool | None = None
             persisted_keys = set(tuple(k) for k in db_stats.get("persisted_source_keys") or [])
 
             for bsid, b_info in board_status_map.items():
@@ -705,6 +751,19 @@ async def run_master_ingestion(
                         "expired": 0,
                         "status": "skipped_partial_coverage",
                         "reason": f"Board {bsid} is partial coverage; stale expiry is disabled.",
+                    })
+                    continue
+
+                # The read itself has to be proven complete for this cycle before any row is expired on it
+                # (22 Dec). The guards above are blast-radius limits; this one is the read-acceptance question.
+                read_proven, verdict_reason = expiry_read_gate(b_info)
+                if not read_proven:
+                    expiry_reports.append({
+                        "source_id": bsid,
+                        "source_type": st,
+                        "expired": 0,
+                        "status": "skipped_unproven_read",
+                        "reason": f"Board {bsid} read was not proven complete this cycle ({verdict_reason}); nothing expired.",
                     })
                     continue
 
@@ -761,6 +820,13 @@ async def run_master_ingestion(
                     continue
 
                 # Run safe per-board stale job expiration
+                if expiry_reason_supported is None:
+                    expiry_reason_supported = await jobs_expiry_reason_supported(client, writer)
+                expiry_payload: dict[str, Any] = {"is_active": False, "status": "expired"}
+                if expiry_reason_supported:
+                    # Why this row died, on the row (22 Dec). Written only when the probe above confirms the column,
+                    # so a database without it still expires instead of failing the PATCH.
+                    expiry_payload["expiry_reason"] = f"python_expire:{verdict_reason}"
                 try:
                     exp_resp = await client.patch(
                         f"{writer.base_url}/jobs",
@@ -770,7 +836,7 @@ async def run_master_ingestion(
                             "last_seen_at": f"lt.{cutoff}",
                         },
                         headers={**writer.headers, "Prefer": "return=representation"},
-                        json={"is_active": False, "status": "expired"},
+                        json=expiry_payload,
                     )
                     if exp_resp.status_code >= 300:
                         raise RuntimeError(f"HTTP {exp_resp.status_code}: {exp_resp.text}")

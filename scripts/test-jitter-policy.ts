@@ -26,7 +26,10 @@ check("helper rejects invalid baseMs", /throw new RangeError/.test(helper));
 const polite = fs.readFileSync("scripts/utils/polite-fetch.ts", "utf8");
 check("polite-fetch imports withJitter", /import \{ withJitter \} from "\.\.\/\.\.\/src\/lib\/reliability\/jitter"/.test(polite));
 check("polite-fetch 429 backoff is jittered", /withJitter\(2000 \* Math\.pow\(2, attempt\)\)/.test(polite));
-check("polite-fetch failure backoff is jittered", /withJitter\(1500 \* Math\.pow\(2, attempt - 1\)\)/.test(polite));
+// The base lives in politeTiming now, so the guard names the symbol rather than the digits: it still fails if the
+// backoff stops being jittered or stops doubling, and it no longer fails when the constant moves.
+check("polite-fetch failure backoff is jittered", /withJitter\(politeTiming\.retryBackoffMs \* Math\.pow\(2, attempt - 1\)\)/.test(polite));
+check("polite-fetch retry base is still 1500ms", /retryBackoffMs: 1500/.test(polite));
 
 const subscription = fs.readFileSync("src/lib/billing/subscription.ts", "utf8");
 check("subscription check imports withJitter", /import \{ withJitter \} from "\.\.\/reliability\/jitter"/.test(subscription));

@@ -193,6 +193,9 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
  */
 export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   "capacity-report-cron.yml": "weekly capacity report; a missed week is not user-facing",
+  // Daily, read only, and its absence costs a day of the record rather than a user-facing gap. The GitHub
+  // scheduler is best effort; a missed fire is visible in the run history, and nothing downstream depends on it.
+  "dead-link-dry-run.yml": "daily read-only dead-link count; a missed day costs a day of the record, not a user-facing gap",
   "db-health-probe.yml": "weekly read-only probe; the ingest watchdog covers live DB health",
   "db-reconciliation.yml": "weekly audit; late is fine, and a double run costs a full reconcile",
   "license-guard.yml": "weekly check that also runs on pull requests",

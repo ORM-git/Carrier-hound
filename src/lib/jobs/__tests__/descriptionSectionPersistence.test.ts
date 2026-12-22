@@ -111,8 +111,8 @@ describe("buildDescriptionSectionModel (offline, unwired)", () => {
 
   it("preserves source identity, source row id, parser version and contract version", () => {
     const m = build({ description: "Benefits\n- Paid leave", source: "lever", sourceRowId: 42, parserVersion: "descriptionSections@main" });
-    expect([m.contractVersion, m.source, m.parserVersion]).toEqual(["description-section-persistence-v1", { source: "lever", sourceRowId: 42 }, "descriptionSections@main"]);
-    expect(contractVersion).toBe("description-section-persistence-v1");
+    expect([m.contractVersion, m.source, m.parserVersion]).toEqual(["description-section-persistence-v2", { source: "lever", sourceRowId: 42 }, "descriptionSections@main"]);
+    expect(contractVersion).toBe("description-section-persistence-v2");
     expect([build({ description: "x" }).source, build({ description: "x" }).parserVersion]).toEqual([null, null]);
   });
 
