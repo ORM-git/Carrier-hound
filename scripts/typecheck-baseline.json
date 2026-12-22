@@ -1,7 +1,7 @@
 {
   "note": "Errors that exist today under tsconfig.scripts.json. CI fails on anything not listed here. Regenerate with `node scripts/typecheck-baseline.mjs --update` and commit the result - never let CI write this file.",
   "config": "tsconfig.scripts.json",
-  "count": 258,
+  "count": 257,
   "errors": [
     {
       "key": "scripts/analyze-descriptions.ts|TS2345|560c0b25c46b#1",
@@ -1010,12 +1010,6 @@
       "file": "scripts/test-groq-timeout-circuit-breaker.ts",
       "code": "TS2540",
       "message": "Cannot assign to 'NODE_ENV' because it is a read-only property."
-    },
-    {
-      "key": "scripts/test-hide-empty-feed-card.ts|TS2739|68bdbc598625#1",
-      "file": "scripts/test-hide-empty-feed-card.ts",
-      "code": "TS2739",
-      "message": "Type '{ id: string; title: string; company: string; location: string; date: string; salary: string; category: string; remote: true; directSource: true; applyUrl: string; }' is missing the following properties from type 'Job': country, type"
     },
     {
       "key": "scripts/test-incremental-ingestion.ts|TS2724|0612424b8cdb#1",

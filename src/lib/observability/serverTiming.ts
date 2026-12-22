@@ -77,6 +77,21 @@ export function middlewareTimingFrom(headers: { get(name: string): string | null
 }
 
 /**
+ * The `db` mark's description: how many times the request asked the database.
+ *
+ * A count of zero is not a fact, it is a claim - "this page read nothing" - and a path that answered before it reached the
+ * database gives us no evidence for it. So the description appears only when at least one read was counted (main, 21 Dec,
+ * from the flagGate cell: `q=0` on a path that made no read). A duration with no count is a fact about the path.
+ *
+ * Worded "reads N" rather than "q=N": `appendServerTiming` keeps only `[A-Za-z0-9 _.-]` in a description, so an `=` is
+ * dropped and `q=3` reached the wire as `q3`. A description that renders as written is worth the extra word.
+ */
+export function dbReadCountDesc(count: number | undefined | null): string | undefined {
+  const n = Number(count);
+  return Number.isFinite(n) && n > 0 ? `reads ${Math.trunc(n)}` : undefined;
+}
+
+/**
  * Appends one mark to a response that was built elsewhere, for cost paid before or after the handler's own clock.
  * `desc` is for a mark whose name alone could be misread, and is quoted per the Server-Timing grammar.
  * A response whose headers are immutable keeps whatever timing it already carried; this never throws.

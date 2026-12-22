@@ -114,7 +114,7 @@ describe("middleware gates the .html alias exactly like the route", () => {
   });
 
   it("public routes are untouched in both forms", async () => {
-    for (const p of ["/remote", "/remote.html", "/pricing", "/pricing.html"]) {
+    for (const p of ["/worldwide", "/worldwide.html", "/pricing", "/pricing.html"]) {
       const res = await mw(p);
       expect(res.status, p).not.toBe(403);
       expect(res.headers.get("x-middleware-next"), p).toBe("1");

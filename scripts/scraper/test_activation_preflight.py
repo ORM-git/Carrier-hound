@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +33,32 @@ class RepoAuditTests(unittest.TestCase):
         self.assertEqual(self.report["scope_missing"], [])
         self.assertIsNone(self.report["legal_conclusion"])
         self.assertEqual(self.report["requests_made"], 0)
+
+    def test_board_config_mentions_are_not_provider_paths(self):
+        """A board config names employers. Only a provider type or a provider host is a path to that source."""
+        entries = [
+            # An employer syndicating through Greenhouse whose NAME mentions the source: not a LinkedIn path.
+            {"id": "greenhouse-talon-one", "name": "Talon.One LinkedIn Jobs", "type": "greenhouse", "target": "talonone", "enabled": True},
+            # An employer whose SLUG mentions it: still not a LinkedIn path.
+            {"id": "greenhouse-teneo", "name": "Teneo", "type": "greenhouse", "target": "teneo-linkedin-jobs", "enabled": True},
+            # A real LinkedIn target on the provider's own host: this IS a path to that source and must fail closed.
+            {"id": "wpjobs-linkedin", "name": "Some Employer", "type": "wpjobs", "target": "www.linkedin.com/jobs", "enabled": True},
+            # A real provider type: also fails closed.
+            {"id": "linkedin-direct", "name": "LinkedIn", "type": "linkedin", "target": "acme", "enabled": True},
+        ]
+        text = json.dumps(entries, indent=2) + "\n"
+        hits = ap.classify_file("scripts/config/companies-scheduled.json", text)
+        by_line = {h["line"]: h for h in hits if h["source"] == "linkedin"}
+        def line_of(needle: str) -> int:
+            return next(n for n, l in enumerate(text.splitlines(), 1) if needle in l)
+        self.assertEqual(by_line[line_of('"Talon.One LinkedIn Jobs"')]["state"], "not_a_source",
+                         "an employer whose name mentions LinkedIn is not a LinkedIn code path")
+        self.assertEqual(by_line[line_of('"teneo-linkedin-jobs"')]["state"], "not_a_source",
+                         "an employer whose slug mentions LinkedIn is not a LinkedIn code path")
+        self.assertEqual(by_line[line_of('"www.linkedin.com/jobs"')]["state"], "active_code_path",
+                         "a target on linkedin.com is a real LinkedIn path and must still fail closed")
+        self.assertEqual(by_line[line_of('"linkedin-direct"')]["state"], "active_code_path",
+                         "a linkedin provider type is a real LinkedIn path and must still fail closed")
 
     def test_exact_states_by_file(self):
         h = self.hits

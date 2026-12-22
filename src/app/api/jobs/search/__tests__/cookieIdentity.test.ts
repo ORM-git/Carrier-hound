@@ -9,6 +9,8 @@ const state = vi.hoisted(() => ({
   cookieUser: { id: "u-pro" } as { id: string } | null,
   isPro: true,
   cookieReads: 0,
+  /** Every token the route asked the auth server to verify. */
+  verifiedTokens: [] as string[],
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -35,8 +37,13 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    // No bearer is ever valid here: this file is about the cookie path.
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    // The auth server verifies whatever token it is given; here the one inside the session cookie is the valid one and
+    // a bearer is not. This is the same call the bearer path makes - the cookie path differs only in where the token
+    // came from (22 Dec).
+    auth: { getUser: async (token: string) => {
+      state.verifiedTokens.push(token);
+      return { data: { user: token === SESSION_TOKEN ? state.cookieUser : null }, error: null };
+    } },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -65,6 +72,8 @@ vi.mock("@/lib/billing/serverEntitlement", () => ({
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
+/** The session token the cookie below carries: base64-{"access_token":"x"} */
+const SESSION_TOKEN = "x";
 const COOKIE = "sb-abc-auth-token=base64-eyJhY2Nlc3NfdG9rZW4iOiJ4In0%3D";
 let search: (r: Request) => Promise<Response>;
 beforeAll(async () => {
@@ -81,6 +90,7 @@ beforeEach(() => {
   state.cookieUser = { id: "u-pro" };
   state.isPro = true;
   state.cookieReads = 0;
+  state.verifiedTokens = [];
 });
 
 const withCookie = (headers: Record<string, string> = {}) =>
@@ -98,8 +108,8 @@ describe("a request identified by its session cookie", () => {
     // The salary the row carries reaches the reader: this is the field a guest's row empties, so it is what proves the
     // request was identified rather than merely unmasked.
     expect(body.jobs[0].salary).not.toBe("");
-    // The reader was actually read from the cookie, not guessed at.
-    expect(state.cookieReads).toBe(1);
+    // The reader was actually read from the cookie's token, through the same call the bearer path makes.
+    expect(state.verifiedTokens).toContain(SESSION_TOKEN);
   });
 
   it("is never servable out of a shared cache", async () => {

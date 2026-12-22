@@ -6,6 +6,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -77,6 +78,7 @@ export class PersonioAdapter implements SourceAdapter {
         const hours = observedEmploymentType(title, schedule);
         const jobType = employment === 'contract' || employment === 'internship' ? employment : hours ?? employment;
         const description = cleanAndTruncateDescription(combinedDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(combinedDesc);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);
@@ -99,6 +101,7 @@ export class PersonioAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,
