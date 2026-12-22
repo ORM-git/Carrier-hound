@@ -101,6 +101,18 @@ const requestLog = (req: Request | undefined) => baseLog.child({ requestId: req?
 
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
+/**
+ * The deepest bare `page=` this route will serve. A page number with no cursor is an OFFSET read, and an offset read at
+ * depth is O(N) with a planner cliff rather than a smooth curve: measured on build 37ac41ba1, page 1500 served in db
+ * 318ms while page 2500 and page 25000 never returned at all - 503, zero rows, `db;dur=0`, `app;dur=4300`, i.e. the
+ * window closing on a read that was cancelled. The edge also moves (page 500 failed once and served twice inside the
+ * same minute), so this bound sits with margin instead of at the measured cliff.
+ *
+ * Nothing a reader reaches is capped: the UI walks with `nextCursor`, and a request that carries a cursor is unaffected
+ * however deep it goes. 100 pages is 2,500 rows in, which is where a page number stops being a way to read and starts
+ * being a way to crawl.
+ */
+const MAX_OFFSET_PAGE = 100;
 // The hard ceiling on `ids=`: one request may name at most this many rows. Above it the request is refused rather
 // than truncated, so a caller can never believe it read a set it did not. 60 is the tracker's own badge ceiling.
 const MAX_BATCH_IDS = 60;
@@ -253,6 +265,24 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const page = Number.isFinite(rawPage)
       ? Math.min(Math.floor(Number.MAX_SAFE_INTEGER / MAX_API_PAGE_SIZE), Math.max(1, rawPage))
       : 1;
+    // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
+    // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
+    // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
+    if (!cursorParam && page > MAX_OFFSET_PAGE) {
+      return NextResponse.json(
+        {
+          error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
+          reason: "offset-page-out-of-range",
+          page,
+          maxPage: MAX_OFFSET_PAGE,
+          howToContinue: "request page 1 and follow nextCursor for deeper pages",
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+        },
+        { status: 400 }
+      );
+    }
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
