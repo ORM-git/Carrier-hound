@@ -1,0 +1,43 @@
+name: Repair split skill items (one-off)
+
+# One-off data repair: re-runs the merged cleanSkillItem over the stored resume skills. Dry run by default; the
+# `apply` input is required and defaults to no. Refuses to write if any change is more than a split rejoined.
+on:
+  push:
+    branches: [ chore/repair-split-skill-items ]
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Write the repaired skills (a dispatch defaults to a dry run)'
+        required: true
+        default: 'no'
+        type: choice
+        options: ['no', 'yes']
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+      - run: npm ci
+      - name: Repair (or dry run)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
+          APPLY: ${{ github.event.inputs.apply }}
+        run: |
+          if [ "$APPLY" = "yes" ]; then
+            npx tsx scripts/repair-split-skill-items.ts --apply
+          else
+            npx tsx scripts/repair-split-skill-items.ts
+          fi

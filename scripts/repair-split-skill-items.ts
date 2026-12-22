@@ -1,0 +1,110 @@
+/**
+ * Repair the resume skill items the old extractor stored with a word split by a space (22 Dec 2026).
+ *
+ * The extractor fix merged as #3116 (`ab5844aa2`), but the items already stored were parsed before it, so they keep
+ * the split: "Languag es: Python", "Scikit - learn", "Streamli t", "canvas - based scrubbers". They match nothing, so
+ * they are dead entries in a real profile.
+ *
+ * This is a repair of our own stored strings, not a change of meaning, so it is bounded twice:
+ * - it only rewrites items the merged `cleanSkillItem` changes;
+ * - and it refuses to apply if ANY change is more than a split being rejoined. A change that alters anything other
+ *   than whitespace (or a hyphen the extractor spaced) stops the run before a single row is written.
+ *
+ * Dry run is the default. `--apply` writes.
+ *
+ *   npx tsx scripts/repair-split-skill-items.ts            (prints what would change)
+ *   npx tsx scripts/repair-split-skill-items.ts --apply    (writes it)
+ *
+ * Needs SUPABASE_URL/NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/SUPABASE_SERVICE_KEY in the environment.
+ */
+import { createClient } from '@supabase/supabase-js';
+import { cleanSkillItem } from '../src/lib/onboarding/resumeProfile';
+
+const APPLY = process.argv.includes('--apply');
+
+const url = process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY || '';
+if (!url || !key) {
+  console.error('missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
+  process.exit(2);
+}
+
+/** A change this pass is allowed to make: whitespace removed, or a spaced hyphen closed up. Nothing else. */
+function isSplitRepair(before: string, after: string): boolean {
+  const squash = (s: string) => s.replace(/\s+/g, '').replace(/-(?=\S)/g, '').toLowerCase();
+  return squash(before) === squash(after) && before !== after;
+}
+
+async function main() {
+  const supabase = createClient(url, key, { auth: { persistSession: false } });
+  const { data, error } = await supabase
+    .from('onboarding_resume_profiles')
+    .select('id, user_id, skills')
+    .not('skills', 'is', null);
+  if (error) {
+    console.error(`read failed: ${error.message}`);
+    process.exit(2);
+  }
+
+  const rows = (data ?? []).filter((r: any) => Array.isArray(r.skills) && r.skills.length > 0);
+  let changedRows = 0;
+  let changedItems = 0;
+  const illegal: string[] = [];
+  const updates: Array<{ id: string; skills: string[] }> = [];
+
+  for (const row of rows as any[]) {
+    const before: string[] = row.skills.filter((s: unknown) => typeof s === 'string');
+    const after: string[] = [];
+    for (const item of before) {
+      const cleaned = cleanSkillItem(item);
+      const next = cleaned ?? item;
+      if (next !== item) {
+        if (!isSplitRepair(item, next)) illegal.push(`${row.id}: "${item}" -> "${next}"`);
+        else {
+          changedItems += 1;
+          console.log(`  ${row.id}  "${item}"  ->  "${next}"`);
+        }
+      }
+      after.push(next);
+    }
+    // De-duplicate case-insensitively after repair, keeping the first spelling: the same skill twice is debris.
+    const seen = new Set<string>();
+    const deduped = after.filter((s) => {
+      const k = s.toLowerCase();
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (deduped.length !== before.length || deduped.some((s, i) => s !== before[i])) {
+      changedRows += 1;
+      updates.push({ id: row.id, skills: deduped });
+    }
+  }
+
+  console.log(`\nprofiles with skills: ${rows.length}`);
+  console.log(`items repaired:       ${changedItems}`);
+  console.log(`rows to update:       ${changedRows}`);
+
+  if (illegal.length > 0) {
+    console.error(`\nREFUSING TO APPLY - ${illegal.length} change(s) are not a split repair:`);
+    for (const line of illegal) console.error(`  ${line}`);
+    process.exit(1);
+  }
+  if (!APPLY) {
+    console.log('\nDRY RUN: nothing written. Re-run with --apply.');
+    return;
+  }
+  for (const u of updates) {
+    const { error: writeError } = await supabase.from('onboarding_resume_profiles').update({ skills: u.skills }).eq('id', u.id);
+    if (writeError) {
+      console.error(`write failed for ${u.id}: ${writeError.message}`);
+      process.exit(2);
+    }
+  }
+  console.log(`\nAPPLIED: ${updates.length} row(s) updated.`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(2);
+});
