@@ -1,0 +1,184 @@
+/**
+ * The extraction contract: what a model may return, and what may be written.
+ *
+ * The model is a swappable slot, so the contract is the thing that has to hold. These cells pin the rules that make a
+ * wrong answer harmless: nothing without a quote, nothing inferred outside the three fields a reader expects us to
+ * reason about, and a silent posting recorded as unknown with a null value rather than filled in.
+ *
+ * Run: npx tsx scripts/test-extraction-contract.ts
+ */
+import assert from 'assert';
+import {
+  EXTRACTION_CONTRACT_VERSION,
+  validateExtraction,
+  isTitleCaseKeyword,
+  looksSingular,
+  type Extraction,
+} from '../src/lib/jobs/extraction/contract';
+
+const POSTING = [
+  'Senior Backend Engineer',
+  'We are hiring a Senior Backend Engineer to own our extraction pipeline.',
+  'Responsibilities',
+  '- Own the ingest pipeline end to end',
+  '- Review adapter changes and keep the queue healthy',
+  'Requirements',
+  '- 5+ years of experience with TypeScript and Postgres',
+  '- Experience running queues at scale',
+  'Benefits',
+  '- 401(k) with company match',
+  '- Dental and vision insurance',
+  'Location: Austin, TX (hybrid)',
+].join('\n');
+
+const summary = (n: number) => 'A'.repeat(n);
+
+function base(): any {
+  return {
+    contract_version: EXTRACTION_CONTRACT_VERSION,
+    sections: {
+      responsibilities: [{ text: 'Own the ingest pipeline end to end', evidence: [{ line: 4, quote: 'Own the ingest pipeline end to end' }] }],
+      required: [{ text: '5+ years with TypeScript and Postgres', evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }] }],
+      preferred: [],
+      benefits: [{ text: '401(k) with company match', evidence: [{ line: 10, quote: '401(k) with company match' }] }],
+    },
+    keywords: ['TypeScript', 'Postgres', 'Queue Management', 'Ingest Pipeline', 'Adapter Review', 'Backend Engineering'].map((term) => ({
+      term,
+      evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }],
+    })),
+    summary: summary(240),
+    facts: {
+      location: { value: 'Austin, TX', confidence: 'stated', evidence: [{ line: 12, quote: 'Location: Austin, TX (hybrid)' }] },
+      employment_type: { value: 'full_time', confidence: 'inferred', basis: 'no employment type stated; full-time assumed for a salaried engineering role' },
+      work_model: { value: 'hybrid', confidence: 'stated', evidence: [{ line: 12, quote: 'Location: Austin, TX (hybrid)' }] },
+      seniority_band: { value: 'senior', confidence: 'stated', evidence: [{ line: 1, quote: 'Senior Backend Engineer' }] },
+      salary: { value: null, confidence: 'unknown' },
+      years_experience: { value: { min: 5, max: null }, confidence: 'stated', evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }] },
+      travel_percent: { value: null, confidence: 'unknown' },
+    },
+  };
+}
+
+const codes = (payload: unknown) => {
+  const r = validateExtraction(payload, POSTING);
+  return r.ok ? [] : r.issues.map((i) => i.code);
+};
+
+// Cell 1 - a well-formed payload validates and comes back typed.
+{
+  const r = validateExtraction(base(), POSTING);
+  assert.ok(r.ok, `expected ok, got ${JSON.stringify(!r.ok && r.issues)}`);
+  assert.strictEqual((r.value as Extraction).sections.required.length, 1);
+}
+
+// Cell 2 - an item whose quote is not in the posting is rejected, not flagged.
+{
+  const p = base();
+  p.sections.required[0].evidence = [{ line: 7, quote: 'Experience with Kubernetes operators' }];
+  assert.deepStrictEqual(codes(p), ['not_in_source']);
+}
+
+// Cell 3 - an item with no evidence at all cannot be written.
+{
+  const p = base();
+  p.sections.responsibilities[0].evidence = [];
+  assert.deepStrictEqual(codes(p), ['confidence_requires_evidence']);
+}
+
+// Cell 4 - `stated` without a quote is refused; `inferred` without a basis is refused.
+{
+  const p = base();
+  p.facts.location = { value: 'Austin, TX', confidence: 'stated' };
+  assert.deepStrictEqual(codes(p), ['confidence_requires_evidence']);
+
+  const q = base();
+  q.facts.seniority_band = { value: 'senior', confidence: 'inferred' };
+  assert.deepStrictEqual(codes(q), ['confidence_requires_basis']);
+}
+
+// Cell 5 - only the three fields a reader expects us to reason about may be inferred.
+{
+  const p = base();
+  p.facts.years_experience = { value: { min: 5, max: null }, confidence: 'inferred', basis: 'title says Senior' };
+  assert.deepStrictEqual(codes(p), ['inferred_not_allowed']);
+
+  const q = base();
+  q.facts.salary = { value: { min: 100000, max: 140000, currency: 'USD', period: 'year' }, confidence: 'inferred', basis: 'market rate' };
+  assert.deepStrictEqual(codes(q), ['inferred_not_allowed']);
+}
+
+// Cell 6 - unknown means null. A value under `unknown` is a silent guess and is refused.
+{
+  const p = base();
+  p.facts.salary = { value: { min: 1, max: 2, currency: 'USD', period: 'year' }, confidence: 'unknown' };
+  assert.deepStrictEqual(codes(p), ['unknown_requires_null']);
+}
+
+// Cell 7 - an unsupported section is an empty array, never an absent key.
+{
+  const p = base();
+  delete p.sections.preferred;
+  assert.deepStrictEqual(codes(p), ['missing']);
+}
+
+// Cell 8 - keywords: count, shape and duplicates are enforced.
+{
+  const p = base();
+  p.keywords = p.keywords.slice(0, 4);
+  assert.deepStrictEqual(codes(p), ['out_of_range']);
+
+  const q = base();
+  q.keywords[0].term = 'typescript and postgres databases';
+  assert.deepStrictEqual(codes(q), ['bad_shape']);
+
+  const r = base();
+  r.keywords[1].term = 'TypeScript';
+  assert.deepStrictEqual(codes(r), ['duplicate']);
+}
+
+// Cell 9 - summary length is a product requirement.
+{
+  const p = base();
+  p.summary = summary(120);
+  assert.deepStrictEqual(codes(p), ['out_of_range']);
+  const q = base();
+  q.summary = summary(400);
+  assert.deepStrictEqual(codes(q), ['out_of_range']);
+}
+
+// Cell 10 - the contract version is pinned, so a new model shape cannot drift in silently.
+{
+  const p = base();
+  p.contract_version = 'job-extraction-v2';
+  assert.deepStrictEqual(codes(p), ['bad_shape']);
+}
+
+// Cell 11 - keyword shape helpers behave on the cases that actually show up.
+{
+  assert.ok(isTitleCaseKeyword('TypeScript'));
+  assert.ok(isTitleCaseKeyword('Queue Management'));
+  assert.ok(isTitleCaseKeyword('AWS Lambda'));
+  assert.ok(!isTitleCaseKeyword('queue management'));
+  assert.ok(!isTitleCaseKeyword('a b c d e'));
+  assert.ok(looksSingular('TypeScript'));
+  assert.ok(looksSingular('Postgres'), 'a proper noun ending in s is not a plural');
+  assert.ok(looksSingular('Kubernetes'));
+  assert.ok(!looksSingular('Kubernetes Clusters'), 'the helper still spots an obvious plural for the prompt to fix');
+  assert.ok(looksSingular('Analytics'));
+  assert.ok(looksSingular('Apache Airflow'));
+  // Not a validation rule: a term the helper dislikes is still writable, because shape cannot separate the two.
+  {
+    const p = base();
+    p.keywords[0].term = 'Backend Developers';
+    assert.deepStrictEqual(codes(p), []);
+  }
+}
+
+// Cell 12 - a range that contradicts itself is refused.
+{
+  const p = base();
+  p.facts.years_experience = { value: { min: 8, max: 3 }, confidence: 'stated', evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }] };
+  assert.deepStrictEqual(codes(p), ['bad_shape']);
+}
+
+console.log('extraction contract: 12 cells passed');

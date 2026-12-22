@@ -1,0 +1,44 @@
+name: enrich-worker
+
+# Runs the model pass over the queue. Cron every 30 minutes, and the queue lives in the database, so a run that
+# stops resumes where it left off rather than starting over.
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "Rows to process this run"
+        required: false
+        default: "25"
+
+concurrency:
+  group: enrich-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: npm ci --ignore-scripts
+      - name: Run the worker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          EXTRACT_URL: ${{ secrets.EXTRACT_URL }}
+          EXTRACT_AUTH_TOKEN: ${{ secrets.EXTRACT_AUTH_TOKEN }}
+          WORKER_LIMIT: ${{ github.event.inputs.limit || '25' }}
+          WORKER_ID: ${{ github.run_id }}
+        run: npx tsx scripts/enrich-worker.ts
+      - name: Summary
+        if: always()
+        run: echo "See the worker log for claimed/written/failed counts."
