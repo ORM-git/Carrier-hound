@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import BrandIcon from "@/components/BrandIcon";
 import { ArrowLeft, FileText, CheckCircle2, AlertCircle, Upload, Loader2, Check, FileCheck, LogOut } from "lucide-react";
 import { toast } from "react-toastify";
+import { trackFunnelEvent } from "@/lib/analytics/funnel";
 import { isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { validateAndNormalizeLinkedInUrl } from "@/lib/onboarding/step2";
 import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
@@ -252,6 +253,16 @@ export default function OnboardingStep2({
       onResumeSaved?.(finalName, finalParse);
       setResumeFile(file);
       onResumeFileSaved?.(file);
+      // Record the result, not just the intent: the funnel has an "onboarding_started" and an
+      // "onboarding_completed" and nothing in between, so nothing could tell a reader blocked at this step from one
+      // who walked away. Gated on `reported`, the same guard the completion below uses, so the table and PostHog
+      // agree; `parsed_ok` is the parse the upload call already answered with, not a guess made here.
+      if (reported) {
+        trackFunnelEvent("onboarding_resume_upload", {
+          path: "/onboarding",
+          metadata: { surface: "onboarding", parsed_ok: Boolean(finalParse) },
+        });
+      }
       toast.success("Resume saved");
       // parsed_ok is the parse the upload call already answered with, not a guess made here.
       if (reported) resumeUploadCompleted(Boolean(finalParse), "onboarding");
@@ -263,6 +274,20 @@ export default function OnboardingStep2({
         // it must not report a terminal event for a cycle the funnel never saw begin. Without this a failure can
         // outnumber a start, and a funnel number that can do that is one nobody trusts.
         if (reported) resumeUploadFailed(reason, picked?.type || named?.type || "", "onboarding");
+        // The same result into funnel_events, on the same guard. `reason` is a coarse code and never the server's
+        // sentence: this metadata is stored, and an error string is the one place a reader's own filename or path
+        // could leak into an analytics row. "empty_file" is what the live upload defect produces, so it is worth
+        // telling apart from a transport failure.
+        if (reported) {
+          trackFunnelEvent("onboarding_resume_upload", {
+            path: "/onboarding",
+            metadata: {
+              surface: "onboarding",
+              parsed_ok: false,
+              reason: /empty/i.test(reason) ? "empty_file" : "upload_error",
+            },
+          });
+        }
       }
     } finally {
       if (reqId === activeUploadRef.current) {

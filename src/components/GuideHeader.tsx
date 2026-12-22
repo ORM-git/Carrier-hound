@@ -158,7 +158,6 @@ export default function GuideHeader() {
 
   const isJobsActive = pathname === "/jobs" || Boolean(pathname?.startsWith("/job-search"));
   const isPricingActive = pathname === "/pricing";
-  const isResourcesActive = Boolean(pathname?.startsWith("/remote"));
   const isWorldwideActive = pathname === "/worldwide";
   const isRadarActive = pathname === "/radar";
   const isApplicationsActive = pathname === "/applications" || pathname === "/tracker";
@@ -202,9 +201,6 @@ export default function GuideHeader() {
               </Link>
               <Link href="/applications" prefetch={false} className={navLinkClass(isApplicationsActive)}>
                 Applications
-              </Link>
-              <Link href="/remote" prefetch={false} className={navLinkClass(isResourcesActive)}>
-                Resources
               </Link>
               <Link href="/pricing" prefetch={false} className={navLinkClass(isPricingActive)}>
                 Pricing
@@ -254,9 +250,6 @@ export default function GuideHeader() {
               </Link>
               <Link href="/pricing" prefetch={false} className={navLinkClass(isPricingActive)}>
                 Pricing
-              </Link>
-              <Link href="/remote" prefetch={false} className={navLinkClass(isResourcesActive)}>
-                Resources
               </Link>
               <Link href="/worldwide" prefetch={false} className={navLinkClass(isWorldwideActive)}>
                 Worldwide
@@ -436,9 +429,6 @@ export default function GuideHeader() {
                 <Link href="/applications" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isApplicationsActive)}>
                   Applications
                 </Link>
-                <Link href="/remote" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isResourcesActive)}>
-                  Resources
-                </Link>
                 <Link href="/pricing" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isPricingActive)}>
                   Pricing
                 </Link>
@@ -456,9 +446,6 @@ export default function GuideHeader() {
                 </Link>
                 <Link href="/pricing" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isPricingActive)}>
                   Pricing
-                </Link>
-                <Link href="/remote" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isResourcesActive)}>
-                  Resources
                 </Link>
                 <Link href="/worldwide" prefetch={false} onClick={() => setDrawerOpen(false)} className={drawerLinkClass(isWorldwideActive)}>
                   Worldwide Remote

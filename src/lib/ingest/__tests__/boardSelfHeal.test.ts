@@ -206,13 +206,23 @@ describe("flag, config and wiring", () => {
     expect(ingest).toContain("const rawJobs = await fetchWithTimeout(() => adapter.fetchJobs(source, fetchCtx), getSourceTimeoutMs(source), source.name);");
     expect(ingest).toContain("if (SELF_HEAL_ON) {\n      const decision = decideBoard(");
   });
-  it("ingest.ts: a skipped quarantined board returns before it can enter the run summary (never counted as a success)", () => {
+  it("ingest.ts: a skipped quarantined board is recorded as a visit with zero rows, not as a success", () => {
+    // The property this cell is named for, not the statement order (22 Dec). The old cell asserted that `return`
+    // came before `summary.sources.push`, which was true only while the skip leaked: the board never reached the run
+    // summary, so no per_source_counts key was written, buildVisitIndex never saw it, and it stayed never-visited
+    // forever while taking a promotion slot and up to 36 s of the never-visited budget on every visit to its shard.
+    // That cell would have failed the fix that closes the leak, which is the same fault as a grep that passes on a
+    // refactor: it pinned the shape of the code rather than what the code has to do.
     const skip = ingest.indexOf("is QUARANTINED");
-    const ret = ingest.indexOf("return;", skip);
-    const push = ingest.indexOf("summary.sources.push(stats);");
+    const push = ingest.indexOf("summary.sources.push(stats);", skip);
+    const ret = ingest.indexOf("return;", push);
     expect(skip).toBeGreaterThan(-1);
-    expect(ret).toBeGreaterThan(skip);
-    expect(ret).toBeLessThan(push);
+    expect(push).toBeGreaterThan(skip);
+    expect(ret).toBeGreaterThan(push);
+    // And it is not a success: the board is recorded before anything is fetched, so the stats it contributes carry no
+    // rows. The run's success counters are totalInserted + totalUpdated, which this entry cannot move.
+    const block = ingest.slice(skip, ret);
+    expect(block).not.toMatch(/stats\.(inserted|updated|fetched)\s*(\+\+|\+=)/);
   });
   it("ingest.ts: board_health goes only into per_source_counts.coverage, and only when the flag is on", async () => {
     // Behaviour, not the text of the code: a source-grep pinned to the old inline expression went red when

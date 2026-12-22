@@ -18,6 +18,7 @@ import { withRouteSpan } from "@/lib/monitoring/tracing";
 
 import { createLogger } from "@/lib/observability/logger";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { getActiveJobsCount } from "@/lib/jobs/activeJobsCount";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { displayCountry } from "@/lib/countries";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
@@ -263,7 +264,7 @@ export async function POST(req: Request) {
       const standardizedJob: StandardJobScoringInput = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         remote: Boolean(row.remote),
         remote_scope: row.remote_scope || (row.remote ? "worldwide" : undefined),
@@ -278,7 +279,7 @@ export async function POST(req: Request) {
       const liveJob: LiveJob = {
         id: row.id,
         title: row.title || "Untitled Position",
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.first_seen_at),
         salary: displaySalary || originalSalary || "",
@@ -345,12 +346,11 @@ export async function POST(req: Request) {
     const topRanked = dedupedScoredJobs.slice(0, limit);
 
     // Query exact active count for totalCorpus (same source as /api/stats)
-    const { count: totalActiveCount } = await supabaseAdmin
-      .from("jobs_public")
-      .select("id", { count: "exact", head: true }).or(VISIBLE_SOURCE_FILTER)
-      .eq("is_active", true)
-      .eq("status", "active");
-    const totalCorpus = totalActiveCount ?? dedupedScoredJobs.length;
+    // The same count as /api/stats, and the same reason for reading the table rather than the view: an exact count
+    // through `jobs_public` evaluates its per-row plan lookup and cannot use an index. Same number - the view's own
+    // filter is `is_active = true`, which this query already states.
+    // Through the shared cache: the same number serves every reader (21 Dec).
+    const totalCorpus = (await getActiveJobsCount(supabaseAdmin)).count ?? dedupedScoredJobs.length;
 
     const responsePayload = {
       jobs: topRanked,

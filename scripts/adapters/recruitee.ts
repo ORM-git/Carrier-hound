@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -56,6 +57,7 @@ export class RecruiteeAdapter implements SourceAdapter {
         const remote = Boolean(j.remote) || detectRemote(title, location);
         const jobType = observedEmploymentType(title, employmentTypeCode(j.employment_type_code));
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
         const postedAt = normalizeDate(j.published_at);
         const category = source.category || detectCategory(title, [j.department || '']);
         const seniority = detectSeniority(title);
@@ -78,6 +80,7 @@ export class RecruiteeAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

@@ -30,7 +30,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-1",
     "company_id": "co_m-strict-1",
     "comp_masked": false,
@@ -65,7 +65,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-unknown",
     "company_id": "co_m-twin-unknown",
     "comp_masked": false,
@@ -101,7 +101,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-known",
     "company_id": "co_m-twin-known",
     "comp_masked": false,
@@ -137,7 +137,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-2",
     "company_id": "co_m-strict-2",
     "comp_masked": false,
@@ -190,7 +190,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-1",
     "company_id": "co_m-strict-1",
     "comp_masked": false,
@@ -225,7 +225,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-unknown",
     "company_id": "co_m-twin-unknown",
     "comp_masked": false,
@@ -261,7 +261,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-known",
     "company_id": "co_m-twin-known",
     "comp_masked": false,
@@ -315,7 +315,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-b962d3d7"
+    "scoreRevision": null
    }
   ],
   "totalCount": 4,
@@ -363,7 +363,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-1",
     "company_id": "co_m-strict-1",
     "comp_masked": false,
@@ -398,7 +398,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-unknown",
     "company_id": "co_m-twin-unknown",
     "comp_masked": false,
@@ -434,7 +434,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-known",
     "company_id": "co_m-twin-known",
     "comp_masked": false,
@@ -470,7 +470,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-2",
     "company_id": "co_m-strict-2",
     "comp_masked": false,
@@ -506,7 +506,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ce37be83.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-occ-in",
     "company_id": "co_m-occ-in",
     "comp_masked": false,
@@ -559,7 +559,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-1",
     "company_id": "co_m-strict-1",
     "comp_masked": false,
@@ -594,7 +594,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-unknown",
     "company_id": "co_m-twin-unknown",
     "comp_masked": false,
@@ -630,7 +630,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-known",
     "company_id": "co_m-twin-known",
     "comp_masked": false,
@@ -666,7 +666,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-2",
     "company_id": "co_m-strict-2",
     "comp_masked": false,
@@ -702,7 +702,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ce37be83.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-occ-in",
     "company_id": "co_m-occ-in",
     "comp_masked": false,
@@ -755,7 +755,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-1",
     "company_id": "co_m-strict-1",
     "comp_masked": false,
@@ -790,7 +790,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-unknown",
     "company_id": "co_m-twin-unknown",
     "comp_masked": false,
@@ -826,7 +826,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-twin-known",
     "company_id": "co_m-twin-known",
     "comp_masked": false,
@@ -862,7 +862,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_m-strict-2",
     "company_id": "co_m-strict-2",
     "comp_masked": false,
@@ -915,7 +915,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-occ-in",
@@ -946,7 +946,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ce37be83.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-geo-us",
@@ -977,7 +977,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.a45d0be2.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-twin-unknown",
@@ -1007,7 +1007,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.667c0e73.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-twin-known",
@@ -1038,7 +1038,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.4e52e31d.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-strict-2",
@@ -1069,7 +1069,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.41e1a8a8.a-none"
+    "scoreRevision": null
    },
    {
     "id": "m-occ-us",
@@ -1100,7 +1100,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.e10777b0.a-none"
+    "scoreRevision": null
    }
   ],
   "totalCount": 7,

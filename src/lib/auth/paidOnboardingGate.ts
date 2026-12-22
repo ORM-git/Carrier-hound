@@ -17,15 +17,22 @@
  *               to pricing.
  *   "unknown" - the read failed. The gate fails open, exactly as the profile gate does: a database
  *               blip must not stand between a paying reader and their own account.
+ *   "unconfigured" - the deploy has no service-role client, so the read never ran. It fails open like
+ *               "unknown" (the reader is not blocked), but it is a deploy fault rather than a reader
+ *               state, and it is logged as one: a build that cannot gate must be loud, not quiet.
+ *               Owner, 21 Dec 2026, via main: "a deploy that cannot gate should be loud, not quiet".
  *
  * The gate only ever applies to an account that has NOT finished onboarding, so a completed account is
  * grandfathered: nothing here can send a reader who is already using the product to a payment page
  * because their plan lapsed.
  */
 import { getServerEntitlementOrNull } from "@/lib/billing/serverEntitlement";
+import { createLogger } from "@/lib/observability/logger";
 import { getValidReturnUrl } from "./returnTo";
 
-export type PaidGateState = "paid" | "unpaid" | "unknown";
+const log = createLogger({ context: { module: "auth/paidOnboardingGate" } });
+
+export type PaidGateState = "paid" | "unpaid" | "unknown" | "unconfigured";
 
 /**
  * Reads the reader's own plan, with the service-role client the middleware already holds.
@@ -35,7 +42,15 @@ export async function evaluatePaidGate(
   adminClient: any,
   userId: string | null | undefined
 ): Promise<PaidGateState> {
-  if (!adminClient || !userId || typeof userId !== "string") return "unknown";
+  // A missing service-role client is not a reader state: the read cannot run at all, so the deploy is
+  // not gating and nobody would notice from the outside. Fail open, as before, and say so loudly.
+  if (!adminClient) {
+    log.error("paid gate has no service-role client; the deploy cannot gate and is failing open", {
+      consequence: "unpaid readers are not sent to pricing",
+    });
+    return "unconfigured";
+  }
+  if (!userId || typeof userId !== "string") return "unknown";
   try {
     const entitlement = await getServerEntitlementOrNull(userId, adminClient);
     if (!entitlement) return "unknown";

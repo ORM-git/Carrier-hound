@@ -53,8 +53,14 @@ function main(): void {
   // ---------- rank 47: exponential backoff posture ----------
   check(/2000 \* Math\.pow\(2, attempt\)/.test(polite),
     "47: polite-fetch keeps 2000*2^attempt backoff (Retry-After fallback)");
-  check(/1500 \* Math\.pow\(2, attempt - 1\)/.test(polite),
-    "47: polite-fetch keeps 1500*2^(attempt-1) backoff");
+  // The subject is "a 1500ms base, doubling per attempt, jittered", not the digits in one expression. The literal
+  // used to be pinned here and it broke the moment the base moved into politeTiming - a legitimate refactor that
+  // changed no behaviour. The guard now names the symbol, so it survives the base moving again and still fails if
+  // the base or the doubling changes.
+  check(/retryBackoffMs: 1500/.test(polite),
+    "47: polite-fetch's retry base is 1500ms (politeTiming.retryBackoffMs)");
+  check(/withJitter\(politeTiming\.retryBackoffMs \* Math\.pow\(2, attempt - 1\)\)/.test(polite),
+    "47: and the failure backoff is computed from that base, doubling per attempt");
   check(/500 \* Math\.pow\(2, attempt\)/.test(read("src/lib/billing/subscription.ts")),
     "47: billing subscription keeps 500*2^attempt backoff");
 

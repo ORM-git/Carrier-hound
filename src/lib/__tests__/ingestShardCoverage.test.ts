@@ -9,6 +9,8 @@ import {
   visitOrderEnabled,
   estimateVisitCostSeconds,
   promoteNeverVisited,
+  deferredQueueFrom,
+  DEFERRALS_BEFORE_UNCONDITIONAL,
   visitOrderFallback,
   NEVER_VISITED_BUDGET_SECONDS,
   DETAIL_SECONDS_PER_BOARD_CAP,
@@ -212,8 +214,12 @@ describe("orderSliceByVisitAge", () => {
     expect(orderSliceByVisitAge(slice, new Map()).map((s) => s.id)).toEqual(["a", "b", "c", "d"]);
   });
 
-  it("reads the window as three visits per shard", () => {
-    expect(VISIT_HISTORY_RUNS).toBe(36);
+  it("reads the window as ten visits per shard", () => {
+    // Raised from 36 on 22 Dec: three visits per shard covered ~72 h against a ~24 h cycle and a queue that needs
+    // several cycles, so 71% of shard 11's "never-visited" sources had been visited before the window. The number is
+    // pinned deliberately - a shorter window here would quietly turn served sources back into backlog.
+    expect(VISIT_HISTORY_RUNS).toBe(120);
+    expect(VISIT_HISTORY_RUNS).toBeGreaterThanOrEqual(12 * 4);
   });
 });
 
@@ -287,6 +293,82 @@ describe("promoteNeverVisited", () => {
     );
     expect(promoted.length * 33).toBeLessThanOrEqual(1800);
     expect(1800).toBeLessThan(6000);
+  });
+});
+
+describe("the deferral carry-over (22 Dec)", () => {
+  const board = (id: string, type: string) => ({ id, type });
+
+  it("promotes a source that has been deferred twice, whatever the budget says", () => {
+    // Two bamboo boards already waited two visits; the budget cannot fit either of them from zero.
+    const slice = [board("bamboo-0", "bamboohr"), board("bamboo-1", "bamboohr")];
+    const carryOver = new Map([["bamboo-1", DEFERRALS_BEFORE_UNCONDITIONAL]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), 10, carryOver);
+    expect(promoted.map((s) => s.id)).toContain("bamboo-1");
+  });
+
+  it("serves the longest wait first, not config position", () => {
+    // keka-2 sits last in config order and has waited longest, so it is promoted ahead of keka-0 and keka-1.
+    const slice = [board("keka-0", "keka"), board("keka-1", "keka"), board("keka-2", "keka")];
+    const carryOver = new Map([["keka-2", 1]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, carryOver);
+    expect(promoted.map((s) => s.id)).toEqual(["keka-2"]);
+  });
+
+  it("serves the cheaper board first among sources that have waited the same number of visits", () => {
+    // The budget is spent in seconds, so a run of detail-bearing boards at the front eats the whole block and a cheap
+    // list-only board behind them waits on their cost. Measured on shard 11 on 22 Dec: 83 promoted against 307
+    // deferred, which at 1.5 s each would have been 124 s of an 1,800 s budget.
+    const slice = [board("bamboo-0", "bamboohr"), board("ashby-0", "ashby")];
+    const carryOver = new Map([["bamboo-0", 1], ["ashby-0", 1]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, carryOver);
+    expect(promoted.map((s) => s.id)).toEqual(["ashby-0"]);
+  });
+
+  it("never lets cost outrank the wait: a cheaper board that has waited less still goes second", () => {
+    const slice = [board("ashby-0", "ashby"), board("bamboo-0", "bamboohr")];
+    const carryOver = new Map([["ashby-0", 0], ["bamboo-0", 1]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, carryOver);
+    expect(promoted.map((s) => s.id)).toEqual(["bamboo-0"]);
+  });
+
+  it("keeps config order between sources that have waited the same number of visits", () => {
+    const slice = [board("keka-0", "keka"), board("keka-1", "keka")];
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, new Map([["keka-0", 1], ["keka-1", 1]]));
+    expect(promoted.map((s) => s.id)).toEqual(["keka-0"]);
+  });
+
+  it("counts a deferral for every source it defers, so the next visit knows its wait", () => {
+    const slice = Array.from({ length: 5 }, (_, i) => board(`keka-${i}`, "keka"));
+    const { queue } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, new Map([["keka-0", 1]]));
+    expect(queue).toEqual([
+      { id: "keka-1", deferred: 1 },
+      { id: "keka-2", deferred: 1 },
+      { id: "keka-3", deferred: 1 },
+      { id: "keka-4", deferred: 1 },
+    ]);
+  });
+
+  it("never counts a visited source, so a board cannot re-enter the queue by being served", () => {
+    const slice = [board("keka-0", "keka")];
+    const { promoted, queue } = promoteNeverVisited(slice, new Map([["keka-0", "2026-12-20T00:00:00Z"]]), 10, new Map([["keka-0", 5]]));
+    expect(promoted).toHaveLength(0);
+    expect(queue).toHaveLength(0);
+  });
+
+  it("reads the queue from the last visit to the same shard, not from another shard's row", () => {
+    const rows = [
+      { finished_at: "2026-12-21T07:20:00Z", per_source_counts: { coverage: { shard_id: 11, shard_progress: { deferred_queue: [{ id: "ashby-defense-unicorns", deferred: 2 }] } } } },
+      { finished_at: "2026-12-21T09:38:00Z", per_source_counts: { coverage: { shard_id: 0, shard_progress: { deferred_queue: [{ id: "greenhouse-other", deferred: 1 }] } } } },
+    ];
+    const waits = deferredQueueFrom(rows, 11);
+    expect(waits.get("ashby-defense-unicorns")).toBe(2);
+    expect(waits.has("greenhouse-other")).toBe(false);
+  });
+
+  it("reads nothing from a run that recorded no queue, which is every run before this change", () => {
+    const rows = [{ finished_at: "2026-12-20T00:00:00Z", per_source_counts: { coverage: { shard_id: 11, shard_progress: { slice_size: 1728 } } } }];
+    expect(deferredQueueFrom(rows, 11).size).toBe(0);
   });
 });
 

@@ -55,3 +55,17 @@ describe("search pageSize cap", () => {
     expect(widest()).toBeLessThanOrEqual(51);
   });
 });
+
+describe("a page number the offset cannot carry", () => {
+  it("is clamped to an offset that is a safe integer", async () => {
+    const res = await search(new Request("https://x.test/api/jobs/search?page=999999999999999999999&pageSize=25", { headers: AUTH }));
+    expect(res.status).toBe(200);
+    expect(seen.ranges.length).toBeGreaterThan(0);
+    // The defect this pins (21 Dec, live): the offset was 2.5e22, a float, and the answer was one row with
+    // hasNextPage false. An offset has to be a whole number of rows to mean anything.
+    for (const [a, z] of seen.ranges) {
+      expect(Number.isSafeInteger(a)).toBe(true);
+      expect(Number.isSafeInteger(z)).toBe(true);
+    }
+  });
+});

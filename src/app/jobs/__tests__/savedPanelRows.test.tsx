@@ -37,8 +37,11 @@ async function mount(url: string) {
   await act(async () => { await flush(); });
   return view;
 }
+// Found by test id, not by heading text: the heading now names what the rail is doing ("Ranked by your saved
+// preferences" when saved priorities are the only rows), so the old text lookup would fail for exactly the reader
+// this file is about.
 const panel = () => {
-  const section = screen.getByText("Current filters").closest("section");
+  const section = document.querySelector('[data-testid="current-filter-summary"]');
   if (!section) throw new Error("Current filters panel not found");
   return within(section as HTMLElement);
 };
@@ -60,6 +63,22 @@ afterEach(() => {
   cleanup();
   vi.unstubAllEnvs();
   window.history.replaceState(null, "", "/jobs");
+});
+
+describe("the panel heading says whether the rows filter or rank", () => {
+  it("names the saved preferences as ranking when nothing is actually filtered", async () => {
+    // Live walk, 21 Dec 2026: a Free reader saw "Current filters" over three saved values that only reorder the
+    // Recommended feed, with an empty Active row above it.
+    await mount("/jobs");
+    expect(screen.getByText("Ranked by your saved preferences")).toBeTruthy();
+    expect(screen.queryByText("Current filters")).toBeNull();
+  });
+
+  it("still says Current filters once the reader has applied one", async () => {
+    await mount("/jobs?jobType=full-time");
+    expect(screen.getByText("Current filters")).toBeTruthy();
+    expect(screen.queryByText("Ranked by your saved preferences")).toBeNull();
+  });
 });
 
 describe("Current filters panel lists saved preferences", () => {
@@ -156,3 +175,4 @@ describe("Current filters panel lists saved preferences", () => {
     expect(p.getByText("Work model (saved)")).toBeTruthy();
   });
 });
+

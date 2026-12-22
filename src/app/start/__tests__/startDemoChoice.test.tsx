@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Owner, 16 Dec 2026: the sign-in branch offers BOTH options to a reader whose signup is unfinished - "Sign up" and
-// "View demo", each opening what it names.
+// Owner, 16 Dec 2026: the sign-in branch offers BOTH options to a reader who has not finished the funnel - the plan
+// step and "View demo", each opening what it names. Live walk, 21 Dec 2026: the plan button used to be labelled
+// "Sign up" under a sentence saying the signup was not finished, for a reader whose signup was in fact complete.
 //
 // Owner, 17 Dec 2026: that rule was being overridden here by a "this browser has ever opened the demo" redirect, so a
 // returning reader who had looked at the demo days ago never saw the choice at all - the reader the rule is about.
@@ -154,7 +155,7 @@ describe("the sign-in branch after the demo", () => {
   });
 
   it("shows the neutral load screen while the status read is in flight, never the chooser copy", async () => {
-    // Owner, 17 Dec 2026: the chooser copy - "Your signup is not finished yet" - used to paint during the status read,
+    // Owner, 17 Dec 2026: the chooser copy - then "Your signup is not finished yet" - used to paint during the status read,
     // so a reader whose signup IS finished read a sentence that was false about them. The checking phase must show a
     // shell that asserts nothing, and the chooser must only exist for a reader who is actually being asked.
     let release: (value: unknown) => void = () => {};
@@ -163,7 +164,7 @@ describe("the sign-in branch after the demo", () => {
     expect(await screen.findByTestId("app-load-screen")).toBeTruthy();
     expect(screen.queryByTestId("start-signup")).toBeNull();
     expect(screen.queryByTestId("start-demo")).toBeNull();
-    expect(document.body.textContent).not.toContain("Your signup is not finished yet");
+    expect(document.body.textContent).not.toContain("Your account is ready");
     release({ ok: true, status: 200, json: async () => ({ onboardingCompleted: false }) });
     expect(await screen.findByTestId("start-signup")).toBeTruthy();
   });
@@ -217,3 +218,4 @@ describe("the sign-in branch after the demo", () => {
     expect(window.sessionStorage.getItem(JUST_SIGNED_UP_KEY)).toBeNull();
   });
 });
+

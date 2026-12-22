@@ -141,7 +141,18 @@ check("an empty board counts as attempted", zeros.has("keka-empty"));
 // visited ones rather than at the head. Measured 13 Dec 2026: 1 s per unseen posting, 33.1 postings per source.
 check(
   "the loop promotes a bounded block",
-  /const promotion = promoteNeverVisited\(sources, lastVisited\)/.test(ingestSource)
+  /const promotion = promoteNeverVisited\(sources, lastVisited, NEVER_VISITED_BUDGET_SECONDS, carryOver\)/.test(ingestSource)
+);
+// The carry-over is what makes "deferred to a later rotation" a promise: without it the order is recomputed from
+// config position every visit and a source behind a larger deferred set is never reached (22 Dec). The grep above
+// would still pass if the argument were dropped, so the read and the write are pinned separately.
+check(
+  "the loop reads the previous visit's deferral queue for its own shard",
+  /const carryOver = deferredQueueFrom\(runHistory, SHARD_INDEX\)/.test(ingestSource)
+);
+check(
+  "and records this visit's queue for the next one",
+  /deferred_queue: deferredQueue/.test(ingestSource)
 );
 check(
   "deferred never-visited sources go after the visited ones",
