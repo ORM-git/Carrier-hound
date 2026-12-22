@@ -91,7 +91,13 @@ const sectionOf = (heading) => {
   }
   return lines.slice(start, end).join('\n').trimEnd();
 };
-const blockedSections = [sectionOf('## Blocked (bot challenge'), sectionOf('## Blocked long')].filter(Boolean);
+// Every blocked heading the report can write, not just the first two: a run whose blocked boards are all
+// inferred-and-persisting lands in the third table, and reading two of three is the same silence again.
+const blockedSections = [
+  sectionOf('## Blocked (bot challenge'),
+  sectionOf('## Blocked long'),
+  sectionOf('## Blocked, inferred and persisting'),
+].filter(Boolean);
 
 const out = [
   preamble,
