@@ -18,16 +18,26 @@
  * 4. Write the extraction and its evidence to job_enrichment, never to the job row.
  *
  * Run: npx tsx scripts/enrich-worker.ts
+ *
+ * Exit codes, so a green run means what it says:
+ *   0  ran to the end of its batch
+ *   1  fatal, anything unhandled
+ *   2  the provider guard refused before a single row was claimed
+ *   3  the queue could not be read or claimed from (see outcome 'claim_unavailable')
+ *   4  the provider refused mid-batch; the run is incomplete and must not read as success
  */
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
-import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { EXTRACTION_CONTRACT_VERSION, SUMMARY_MIN_CHARS, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
 const LIMIT = Number(process.env.WORKER_LIMIT || '25');
-const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
+// Run ids carry who wrote the row. The bench lane writes `bench-*`, so a row's origin is readable from the column
+// rather than inferred from the model name, which stops distinguishing the two the day the worker runs the same model.
+const WORKER_ID = `worker-${process.env.WORKER_ID || Date.now()}`;
 // Our own field group: the 'job_core' queue in job_enrichment_queue is a different pass, and staying out of it means
 // neither pass can starve the other.
 const FIELD_GROUP = `job-${EXTRACTION_CONTRACT_VERSION}`;
@@ -71,6 +81,9 @@ interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProv
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
   provider_stopped: 0, released: 0,
+  // Counted, not just prevented: if honest summaries still land under the floor after it moved to 80, the prompt is
+  // asking for the wrong shape and the number is the evidence for that.
+  summary_below_floor: 0,
   issues_by_code: {} as Record<string, number>,
 };
 
@@ -89,23 +102,80 @@ async function assertModelHealthy(): Promise<void> {
  * anything this pass already holds. Each row is then claimed one at a time with an atomic increment, so two
  * overlapping runs cannot both take it.
  */
-async function claimBatch(limit: number): Promise<QueueRow[]> {
-  const { data, error } = await db()
-    .from('job_enrichment_queue')
-    .select('job_id, body_text, missing_count')
-    .order('missing_count', { ascending: false })
-    .order('first_seen_at', { ascending: true })
-    .limit(limit * 4);
-  if (error) throw new Error(`queue read failed: ${error.message}`);
+/**
+ * A claim that could not be read is not an empty queue.
+ *
+ * Measured 22 Dec: the candidate query is a parallel sequential scan over 763k jobs rows with a 17.9 MB disk sort,
+ * 14.0 seconds, because `missing_count` is a computed expression no index can serve. When that times out, a worker that
+ * reports "claimed 0" says exactly what an empty queue says, and the difference is the whole story: one means there is
+ * nothing to do, the other means the run never found out. So a claim failure throws its own type, carries how long it
+ * waited, and the run ends with its own outcome word and its own exit code.
+ */
+class ClaimUnavailable extends Error {
+  constructor(message: string, readonly elapsedMs: number) {
+    super(message);
+    this.name = 'ClaimUnavailable';
+  }
+}
 
-  const candidates = (data ?? []) as { job_id: string; body_text: string | null }[];
+const CLAIM_TIMEOUT_MS = Number(process.env.CLAIM_TIMEOUT_MS || '90000');
+
+async function claimBatch(limit: number): Promise<QueueRow[]> {
+  const started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new ClaimUnavailable(`queue read exceeded ${CLAIM_TIMEOUT_MS}ms`, Date.now() - started)), CLAIM_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([claimBatchInner(limit, started), timeout]);
+  } catch (err) {
+    if (err instanceof ClaimUnavailable) throw err;
+    throw new ClaimUnavailable((err as Error).message, Date.now() - started);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function claimBatchInner(limit: number, started: number): Promise<QueueRow[]> {
+  /**
+   * Candidates come from candidate_extraction_rows(field_group, n), not from job_enrichment_queue.
+   *
+   * The view joins job_enrichment on field_group = 'job_core', and this pass writes job-extraction-v1, so for every row
+   * this pass owns the join found nothing: finished and exhausted rows stayed eligible, the claim RPC refused them, and
+   * a run could spend its whole window claiming zero and reporting "claimed 0" - indistinguishable from an empty queue.
+   * The function is the same join with the field group as a parameter.
+   *
+   * The view read is kept as a fallback for a database where the function is not deployed yet, and says so when it is
+   * used, because the fallback over-offers rows and that must not look like normal operation.
+   */
+  let data: { job_id: string; body_text: string | null }[] | null = null;
+  let error: { message: string } | null = null;
+  const viaFunction = await db().rpc('candidate_extraction_rows', { p_field_group: FIELD_GROUP, p_limit: limit * 4 });
+  if (!viaFunction.error) {
+    data = (viaFunction.data ?? []) as { job_id: string; body_text: string | null }[];
+  } else if (/candidate_extraction_rows/.test(viaFunction.error.message) || viaFunction.error.code === 'PGRST202') {
+    console.warn('[worker] candidate_extraction_rows is not deployed; falling back to job_enrichment_queue, which over-offers rows this pass has finished');
+    const fallback = await db()
+      .from('job_enrichment_queue')
+      .select('job_id, body_text, missing_count')
+      .order('missing_count', { ascending: false })
+      .order('first_seen_at', { ascending: true })
+      .limit(limit * 4);
+    data = (fallback.data ?? []) as { job_id: string; body_text: string | null }[];
+    error = fallback.error;
+  } else {
+    error = viaFunction.error;
+  }
+  if (error) throw new ClaimUnavailable(`queue read failed after ${Date.now() - started}ms: ${error.message}`, Date.now() - started);
+
+  const candidates = data ?? [];
   const claimed: QueueRow[] = [];
   for (const candidate of candidates) {
     if (claimed.length >= limit) break;
     const { data: owned, error: claimError } = await db().rpc('claim_extraction_row', {
       p_job_id: candidate.job_id, p_field_group: FIELD_GROUP, p_worker: WORKER_ID, p_max_attempts: MAX_ATTEMPTS,
     });
-    if (claimError) throw new Error(`claim failed for ${candidate.job_id}: ${claimError.message}`);
+    if (claimError) throw new ClaimUnavailable(`claim failed for ${candidate.job_id} after ${Date.now() - started}ms: ${claimError.message}`, Date.now() - started);
     if (owned && owned.length) {
       claimed.push({ job_id: candidate.job_id, body_text: candidate.body_text, attempts: Number(owned[0].attempts ?? 1) });
     }
@@ -237,9 +307,18 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  const batch = await claimBatch(LIMIT);
+  let batch: QueueRow[];
+  try {
+    batch = await claimBatch(LIMIT);
+  } catch (err) {
+    const e = err as ClaimUnavailable;
+    // Its own word and its own exit code: "claim_unavailable" is not "nothing to do".
+    console.error(`[worker] claim_unavailable after ${e.elapsedMs}ms: ${e.message}`);
+    console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'claim_unavailable', elapsed_ms: e.elapsedMs, error: e.message }, null, 1));
+    process.exit(3);
+  }
   counts.claimed = batch.length;
-  console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID}`);
+  console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID} (outcome: ran)`);
 
   let providerStopped = false;
   const processed = new Set<string>();
@@ -283,17 +362,23 @@ async function main(): Promise<void> {
     const located = locateMissingEvidence(response.extraction as never, text);
     // A cut body's last line ends mid-word and the model copies it faithfully; trim the partial word, keep the item.
     const trimmed = trimTruncatedItems(located.payload, provenance.truncated);
-    const result = validateExtraction(trimmed.payload, text);
+    // The ceiling is held in code, not in the prompt: every model tested ignored a character count written into the
+    // prompt. Trimmed here, before the gate, because a repair that runs after validation can never fire on the rows
+    // that need it.
+    const summarised = trimSummaryInPayload(trimmed.payload);
+    const result = validateExtraction(summarised.payload, text);
     const modelName = `${response.model?.repo ?? 'unknown'}/${response.model?.file ?? ''}`;
     const tokensIn = response.usage?.prompt_tokens ?? 0;
     const tokensOut = response.usage?.completion_tokens ?? 0;
 
     if (!result.ok) {
       counts.rejected++;
+      const summaryText = (summarised.payload as { summary?: unknown } | null)?.summary;
+      if (typeof summaryText === 'string' && summaryText.trim().length < SUMMARY_MIN_CHARS) counts.summary_below_floor++;
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,
-        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
         rejected: result.issues, model: modelName, tokensIn, tokensOut,
       });
       await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
@@ -302,7 +387,7 @@ async function main(): Promise<void> {
 
     await record(row, {
       status: 'done', bodyHash, output: result.value,
-      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
       rejected: null, model: modelName, tokensIn, tokensOut,
     });
     await markState(row.job_id, 'ok');
@@ -317,7 +402,14 @@ async function main(): Promise<void> {
   }
 
   if (providerStopped) console.error('[worker] stopped early on a provider refusal; the row was released unspent and the remaining rows are pending.');
-  console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, ...counts }, null, 1));
+  // A refusal is not a success. This used to return normally, so a batch cut short by a dead or refusing provider
+  // finished green and the cron alert never fired: an alert that reports success when the provider refused is worse
+  // than no alert, because it says the lane is healthy while nothing is being extracted.
+  console.log(JSON.stringify({
+    worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION,
+    outcome: providerStopped ? 'provider_refused' : 'ran', ...counts,
+  }, null, 1));
+  if (providerStopped) process.exit(4);
 }
 
 main().catch((err) => {

@@ -8,6 +8,7 @@ import {
   DEFAULT_RESPONSE_DEADLINE_MS,
   SEARCH_LADDER_FLOOR_MS,
   SEARCH_SEND_RESERVE_MS,
+  SEARCH_WINDOWED_MIN_BUDGET_MS,
   SEARCH_WINDOWED_RESERVE_MS,
   resolveWindowedBudgetMs,
 } from "@/lib/api/responseDeadline";
@@ -142,10 +143,12 @@ beforeAll(async () => {
     // "Budget spent" is driven by the deadline now, not by a pinned budget: the route derives the windowed budget as
     // min(configured, deadline - now - SEARCH_WINDOWED_RESERVE_MS). A configured budget far above the deadline's slice
     // means the derived value is what expires, so the test never restates the number the budget change replaced.
-    // 2,600 leaves 400ms of derived budget (the clamp), which the first window's 1,200ms read always outlives, and still
-    // leaves the 1,500ms floor and the 700ms send room inside the deadline.
+    // Derived from the constants rather than restated (22 Dec): the floor is a tuned number and this fixture kept its old
+    // value in a literal, so the floor move to 2,400 put the floor outside a 2,600 deadline and the floor case below
+    // answered the handler deadline instead. Reserve plus the clamp budget is the shape where the floor and the send
+    // both fit inside the deadline by construction: 3,100 + 400 = 3,500 = 400 budget + 2,400 floor + 700 send.
     SEARCH_QUERY_BUDGET_MS: "60000",
-    JOBS_SEARCH_RESPONSE_DEADLINE_MS: "2600",
+    JOBS_SEARCH_RESPONSE_DEADLINE_MS: String(SEARCH_WINDOWED_RESERVE_MS + SEARCH_WINDOWED_MIN_BUDGET_MS),
   });
   GET = (await import("@/app/api/jobs/search/route")).GET;
 }, 30000);
@@ -252,11 +255,11 @@ describe("a first window that times out with nothing in hand still gets one narr
 
   it("gives up at the floor when the narrowed read runs past it, instead of serving it late", async () => {
     // The floor is a bound, not a wish: a narrowed read slower than the floor must not hold the response past the
-    // deadline. The first window here is quick (500ms) so the ladder starts right after the 400ms budget expires and
-    // the floor genuinely has its 1,500ms inside the 2,600ms deadline; the narrowed read then takes 2,000ms.
+    // deadline. The first window is quick (just past the clamped 400ms budget, so the ladder starts straight away) and
+    // the narrowed read is set past the floor, so the floor is what answers - not the read, and not the wrapper.
     state.narrowedRows = 25;
-    state.narrowedDelayMs = 2000;
-    state.firstDelayMs = 500;
+    state.narrowedDelayMs = SEARCH_LADDER_FLOOR_MS + 500;
+    state.firstDelayMs = SEARCH_WINDOWED_MIN_BUDGET_MS + 50;
     const started = Date.now();
     const tracked = await withFloorTimerTracking(() => GET(new Request(URL_NASHIK, { headers: { ...SIGNED_IN, "x-cm-debug-timing": "1" } })));
     const res = tracked.result;
@@ -270,8 +273,8 @@ describe("a first window that times out with nothing in hand still gets one narr
     expect(res.headers.get("x-cm-ladder")).toBe("timeout");
     expect(res.headers.get("x-cm-timing")).toContain("ladder_timeout");
     // It waited the floor, and answered at it rather than when the slow read finally came back.
-    expect(elapsed).toBeGreaterThan(1300);
-    expect(elapsed).toBeLessThan(2400);
+    expect(elapsed).toBeGreaterThan(SEARCH_LADDER_FLOOR_MS - 200);
+    expect(elapsed).toBeLessThan(SEARCH_LADDER_FLOOR_MS + SEARCH_WINDOWED_MIN_BUDGET_MS + 500);
     // The floor's timer fired and is still released: no handle left armed after the answer went out.
     expect(tracked.floorHandle).toBeDefined();
     expect(tracked.floorCleared).toBe(true);

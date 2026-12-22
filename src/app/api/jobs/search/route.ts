@@ -1455,9 +1455,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and the rows already found were thrown away with an empty 503 - measured at 6.6s on 17 Dec, which is how the
       // partial-page answer below stayed dead code until it was checked on the live build. The derived budget holds
       // back the ladder's floor and the send, so what follows the expiry can still happen inside the deadline.
-      // Forced (debug only, two keys required): spend the scan budget at once so the fallback runs on a live read. Every
-      // normal request keeps exactly the budget it had.
-      const searchBudgetMs = opts.forcedDeadline ? 1 : resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
+      // Forced (debug only, two keys required) cuts at the first window that came back with the reader's own rows, not
+      // after 1ms of wall clock. The 1ms budget made the instrument a race, because `budgetExpired()` is checked BEFORE
+      // the first window is issued: a machine that took 1ms to reach the loop answered the zero-row 503 having issued no
+      // read at all. Measured on this tree 22 Dec - 30 forced attempts, 1 came back 503 with `reads=0` and no
+      // `x-cm-ladder`, which is the shape CI kept failing on (job 157604708716, `expected 503 to be 200`). A predicate
+      // cannot be raced, so the instrument now always reaches the cut path with rows in hand, and the zero-row 503 stays
+      // what it is meant to be: a scan that looked and found nothing.
+      const forcedCut = opts.forcedDeadline === true;
+      const searchBudgetMs = forcedCut ? configuredBudgetMs : resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
       const searchDeadline = Date.now() + searchBudgetMs;
       // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
       // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
@@ -1467,7 +1473,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // Hand the same deadline and signal to the relaxation ladder below: a rung must not get a fresh budget of its own.
       scanDeadlineAt = searchDeadline;
       scanAbortSignal = searchBudgetSignal;
-      const budgetExpired = () => Date.now() >= searchDeadline;
+      const budgetExpired = () =>
+        forcedCut ? windowCount > 0 && accumulatedEligible.length > 0 : Date.now() >= searchDeadline;
       // Every query this branch issues is bounded twice: by the scan's budget (the abort signal, which stops the
       // statement) and by the handler's own deadline, which resolves as a synthetic error rather than a response. The
       // second bound is what makes the loop able to answer before the wrapper does: the wrapper's response carries no
@@ -1848,9 +1855,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         opts.deadlineAt,
       );
       const queryDeadline = Date.now() + queryBudgetMs;
-      // The width of the window, marked once, because it is the number that gets misread: 4300 on live is this window
-      // (6500 request ceiling minus the 2200 reserve), not a query that took 4300ms. A failing read reports
-      // `app;dur=4300` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
+      // The width of the window, marked once, because it is the number that gets misread: this mark is the window
+      // (6500 request ceiling minus the 3100 reserve), not a query that took that long. A failing read reports
+      // `app;dur=<window>` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
       debugMark(opts.debug, "querybudget_window", queryBudgetMs);
       /**
        * One page read, raced against the window. `label` names the attempt so the trace says WHICH read answered -
