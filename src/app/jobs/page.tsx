@@ -5270,7 +5270,11 @@ function JobsPageInner() {
                   {/* Current filter summary, derived from the live filter state */}
                   <section className="space-y-2" data-testid="current-filter-summary" aria-labelledby="current-filters-title">
                     <div className="flex items-center justify-between">
-                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">Current filters</h3>
+                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">
+                        {currentFilterRows.length > 0 || appliedCompanyTypes.length > 0 || appliedIndustries.length > 0
+                          ? "Current filters"
+                          : "Ranked by your saved preferences"}
+                      </h3>
                       {currentFilterRows.length > 0 && (
                         <button
                           type="button"
