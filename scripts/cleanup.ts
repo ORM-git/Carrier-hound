@@ -230,6 +230,50 @@ export async function countExpiryCandidates(
   return { count: typeof count === 'number' ? count : null, error: null };
 }
 
+/**
+ * The board-seen read (22 Dec 2026): cleanup's candidates come from public.job_expiry_candidates when that exists.
+ *
+ * The function is the same predicate as expiryCandidateQuery with one exclusion added: a row whose board was read
+ * inside the last 7 days is not a candidate at all. That exclusion cannot live in the PostgREST filter - it is a
+ * correlated NOT EXISTS against another table - which is why this is a function and not a wider `.or(...)`.
+ *
+ * The dry run reads through the same function, so its backlog number and the live run's candidate set cannot drift:
+ * they are one call with one window.
+ */
+export function expiryReadPlan(hasBoardSeenTable: boolean, limit: number): { source: 'function' | 'query'; limit: number } {
+  return hasBoardSeenTable ? { source: 'function', limit } : { source: 'query', limit };
+}
+
+/**
+ * Whether an RPC failure means "this function has not been applied" rather than "the read broke".
+ *
+ * The distinction decides everything downstream: not-applied falls back to the query this file has always used, and
+ * any other failure reports a failed stage and expires nothing. Reading a broken read as not-applied would expire on a
+ * candidate set nobody actually read.
+ */
+export function isFunctionMissingError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code ?? '');
+  const message = String(error.message ?? '');
+  // 42P01 is the table, not the function: the function body reads public.job_board_seen, so a database that has the
+  // function but not the table fails the same way, and means the same thing - the new read is not available here.
+  return (
+    code === 'PGRST202' ||
+    code === '42P01' ||
+    /could not find the function|function .* does not exist|relation .*job_board_seen.* does not exist/i.test(message)
+  );
+}
+
+/** Whether public.job_board_seen exists. False on any problem: false is the old path, which is always safe. */
+export async function probeBoardSeenTable(supabase: SupabaseClient): Promise<boolean> {
+  try {
+    const { error } = await supabase.from('job_board_seen').select('source_id').limit(1);
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 /** The purge predicate: inactive or expired rows past the retention cutoff. One definition, as above. */
 export const PURGE_CANDIDATE_OR = 'is_active.eq.false,status.eq.expired';
 
@@ -346,6 +390,14 @@ export interface CleanupResult {
   /** Dry run only: the ids one run would act on, in the order a run would act on them, and how many candidates that
    *  run reads. This is the set a live run expires over the same corpus; the acceptance test pins them equal. */
   dryRunFirstPass?: { candidates: number; expireIds: string[] };
+  /**
+   * Which read produced the candidate set (22 Dec 2026): 'function' is public.job_expiry_candidates, which excludes
+   * boards read in the last 7 days; 'query' is the PostgREST predicate this file used before that function existed.
+   *
+   * It is on the result because a green dry run that took the old path proves nothing about the new one, and the only
+   * way to tell the two apart from the outside is for the run to say which one it took.
+   */
+  expiryReadSource?: 'function' | 'query';
 }
 
 /**
@@ -580,8 +632,61 @@ export async function runJobCleanup(
       .order('posted_at', { ascending: true, nullsFirst: false })
       .order('id', { ascending: true });
   const expiryBound = MAX_EXPIRY_ROWS_PER_RUN;
-  const expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
-  const res = { data: expiryDrain.rows, error: expiryDrain.error };
+  // 22 Dec 2026: read through the function when the board-seen table exists, so a board read in the last 7 days keeps
+  // its jobs out of the candidate set. Everything else about this read is unchanged.
+  // No separate probe of job_board_seen: the function is the probe. Calling it costs one statement per run, and a
+  // database without the table answers 42P01 from inside it, which is the same "not applied" the function's own
+  // absence answers with. That also keeps this read out of a client's fixture: a positional fake sees one statement,
+  // the one that matters, instead of one for a probe and one for the read.
+  const canCallFunction = typeof (supabase as { rpc?: unknown }).rpc === 'function';
+  if (!canCallFunction) {
+    console.warn('   \u26a0\ufe0f [Cleanup] this client has no rpc; reading expiry candidates with the existing query.');
+  }
+  const plan = expiryReadPlan(canCallFunction, expiryBound);
+  let expiryReadSource: 'function' | 'query' = plan.source;
+  let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
+  let res: { data: any[]; error: any };
+  let backlogFromFunction: number | null = null;
+  if (plan.source === 'function') {
+    const rpc = await supabase.rpc('job_expiry_candidates', {
+      p_now: nowIso,
+      p_unseen_cutoff: unseenCutoff,
+      p_posted_cutoff: postedCutoff,
+      p_usable_floor: usablePostedFloor,
+      p_skip_unseen: skipUnseenCheck,
+      p_limit: plan.limit,
+    });
+    if (!rpc.error) {
+      const rows = (rpc.data ?? []) as any[];
+      res = { data: rows, error: null };
+      expiryDrain = {
+        rows,
+        error: null,
+        pagesRead: 1,
+        reachedEnd: rows.length < plan.limit,
+        truncated: rows.length >= plan.limit,
+      };
+      // count(*) over () inside the function: the whole filtered set, not the page.
+      backlogFromFunction = rows.length > 0 ? Number(rows[0]?.total_count ?? rows.length) : 0;
+      console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
+    } else if (isFunctionMissingError(rpc.error)) {
+      // Not applied: the query this file has always used, unchanged.
+      console.log('   - [Cleanup] job_expiry_candidates is not applied; reading candidates with the existing query.');
+      expiryReadSource = 'query';
+      expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
+      res = { data: expiryDrain.rows, error: expiryDrain.error };
+    } else {
+      // Any other failure is not "not applied". Report the stage and expire nothing: a candidate set nobody read is
+      // not evidence about any job.
+      console.error(`\u274c [Cleanup] job_expiry_candidates failed:`, rpc.error.message);
+      failures.push({ stage: "select-expired", message: rpc.error.message });
+      res = { data: [], error: null };
+      expiryDrain = { rows: [], error: null, pagesRead: 0, reachedEnd: false, truncated: false };
+    }
+  } else {
+    expiryDrain = await readExpiryCandidates(expirySelect, { pageSize: EXPIRY_PAGE_SIZE, maxRows: expiryBound });
+    res = { data: expiryDrain.rows, error: expiryDrain.error };
+  }
   // A LIVE read that stopped at its bound covered one run's worth, and says so. The dry run's read stops at the same
   // bound by design - it is reporting one run - so hitting it is not a truncation there, and the backlog it prints is
   // an exact count rather than a floor.
@@ -600,7 +705,12 @@ export async function runJobCleanup(
   // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
   // returns no rows, so this costs one statement instead of 189 pages of them.
   let backlogCandidates: number | null = null;
-  if (dryRun) {
+  if (dryRun && backlogFromFunction !== null) {
+    // The same call the live run makes, counted by the database over the whole set: the backlog cannot describe a
+    // candidate set the read did not use.
+    backlogCandidates = backlogFromFunction;
+    console.log(`   - [Cleanup] Expiry backlog: ${backlogCandidates.toLocaleString()} candidate row(s) (counted by job_expiry_candidates).`);
+  } else if (dryRun) {
     const counted = await countExpiryCandidates(supabase, window);
     if (counted.error) {
       console.error(`❌ [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
@@ -737,6 +847,15 @@ export async function runJobCleanup(
         // starts at the head of the queue, so its own number stays about the same until the queue moves; the backlog is
         // a count of candidates, not of deaths, because whether a candidate is dead is only decided for the rows a run
         // actually reads.
+        // Which read produced these numbers, said next to them: a dry run that took the old path describes a candidate
+        // set the new path would not read, and the two are indistinguishable from the counts alone.
+        console.log(
+          `\n🧭 [Cleanup] DRY RUN candidate read: ${
+            expiryReadSource === 'function'
+              ? 'job_expiry_candidates (the new path: boards read in the last 7 days are excluded)'
+              : 'the existing PostgREST predicate (the new path was not used)'
+          }.`
+        );
         console.log(
           `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (posted_at, id) order, ` +
             `which is exactly what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows). ` +
@@ -879,6 +998,7 @@ export async function runJobCleanup(
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
+    expiryReadSource,
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares
     // these ids with the ids a real run expires over the same corpus; they must be identical, not just equal in count.
     ...(dryRun ? { dryRunFirstPass: { candidates: firstPassCandidates, expireIds: firstPassExpireIds } } : {}),

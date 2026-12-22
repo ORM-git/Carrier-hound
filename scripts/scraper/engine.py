@@ -29,6 +29,7 @@ from .fetchers import (
 from .persistence import (POSTED_AT_CLAMPED, db_error_diagnostic, expires_at_for_fetch, is_duplicate_apply_url,
                           key_set_summary, parse_timestamp, prevalidate_jobs, rejection, sanitize_future_posted_at,
                           sanitize_salaries)
+from .ingest_windows import seen_within_reuse_window
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -1077,7 +1078,33 @@ class SupabaseSetDiffWriter:
                     batch_urls.add(url)
                 to_insert.append(row)
 
-            # Unchanged jobs must still refresh last_seen_at
+            # Unchanged jobs must still refresh last_seen_at - except the ones already stamped inside the shared
+            # reuse window (22 Dec 2026). One window, scripts/config/ingest-windows.json, read by this engine and by
+            # the TypeScript detail-reuse rule, so a detail is not fetched twice and a row is not stamped twice.
+            # Python rewrites about 6,000 unchanged jobs on each of 11-12 runs a day; a row stamped an hour ago does
+            # not need a second write, and it is still counted as persisted because the run did see it and it is
+            # current.
+            #
+            # 24 hours against a 7-day expiry (persistence.JOB_EXPIRY_DAYS): a skipped row is stamped again by the
+            # next run outside the window, so its expires_at keeps moving. Do not raise this anywhere near the
+            # expiry window, or a row this engine skipped would be expired by cleanup while the source still lists it.
+            if unchanged_ids:
+                batch_by_id = {str(r.get("id")): r for r in existing_by_start.get(i, []) if isinstance(r, dict) and r.get("id")}
+                fresh_ids = [
+                    uid for uid in unchanged_ids
+                    if seen_within_reuse_window((batch_by_id.get(str(uid)) or {}).get("last_seen_at"))
+                ]
+                if fresh_ids:
+                    stats["skipped_unchanged"] += len(fresh_ids)
+                    stats["persisted_ids"].extend(fresh_ids)
+                    fresh_set = set(fresh_ids)
+                    for j in chunk:
+                        if j.get("_existing_id") in fresh_set:
+                            sid = str(j.get("source_id") or "")
+                            sjid = str(j.get("source_job_id") or "")
+                            if sid and sjid:
+                                persisted_source_keys.add((sid, sjid))
+                    unchanged_ids = [uid for uid in unchanged_ids if uid not in fresh_set]
             if unchanged_ids:
                 touched_at = datetime.now(timezone.utc)
                 now_iso = touched_at.isoformat()

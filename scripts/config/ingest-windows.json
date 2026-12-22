@@ -1,0 +1,4 @@
+{
+  "_comment": "One window, two languages. The ingest's TypeScript detail-reuse rule (scripts/utils/ingestWindows.ts) and the Python set-diff skip (scripts/scraper/ingest_windows.py) both read this file, so a detail is fetched once and not twice. Change the number here, not in either language: a second copy is how the two windows drift apart and details get refetched on every run.",
+  "reuse_window_hours": 24
+}
