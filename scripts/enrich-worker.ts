@@ -21,7 +21,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
-import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { EXTRACTION_CONTRACT_VERSION, SUMMARY_MIN_CHARS, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
@@ -72,6 +72,9 @@ interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProv
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
   provider_stopped: 0, released: 0,
+  // Counted, not just prevented: if honest summaries still land under the floor after it moved to 80, the prompt is
+  // asking for the wrong shape and the number is the evidence for that.
+  summary_below_floor: 0,
   issues_by_code: {} as Record<string, number>,
 };
 
@@ -295,6 +298,8 @@ async function main(): Promise<void> {
 
     if (!result.ok) {
       counts.rejected++;
+      const summaryText = (summarised.payload as { summary?: unknown } | null)?.summary;
+      if (typeof summaryText === 'string' && summaryText.trim().length < SUMMARY_MIN_CHARS) counts.summary_below_floor++;
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,

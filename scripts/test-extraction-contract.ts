@@ -139,10 +139,11 @@ const codes = (payload: unknown) => {
   assert.deepStrictEqual(codes(r), ['duplicate']);
 }
 
-// Cell 9 - summary length is a product requirement.
+// Cell 9 - a stub summary is rejected and an over-long one is rejected. The floor is not a length requirement: it
+// moved from 217 to 80 on 22 Dec, once the prompt stopped asking for a length and every model ignored the count.
 {
   const p = base();
-  p.summary = summary(120);
+  p.summary = summary(40);
   assert.deepStrictEqual(codes(p), ['out_of_range']);
   const q = base();
   q.summary = summary(400);
@@ -407,11 +408,20 @@ const codes = (payload: unknown) => {
   assert.strictEqual(trimSummaryInPayload(inside).trimmed, false);
   assert.strictEqual((trimSummaryInPayload(inside).payload as any).summary, inside.summary);
 
+  // 33 - the floor rejects a stub, not a short honest summary. 80 was the owner's call on 22 Dec once the prompt
+  // stopped asking for a length; a 79-character summary still fails, an 80-character one passes.
+  const { SUMMARY_MIN_CHARS: FLOOR } = require('../src/lib/jobs/extraction/contract') as typeof import('../src/lib/jobs/extraction/contract');
+  const stub: any = base();
+  stub.summary = 'A'.repeat(FLOOR - 1);
+  assert.ok(!validateExtraction(stub, POSTING).ok, 'below the floor the row is still rejected');
+  stub.summary = 'A'.repeat(FLOOR);
+  assert.ok(validateExtraction(stub, POSTING).ok, 'at the floor it passes');
+
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
 }
 
-console.log('extraction contract: 32 cells passed');
+console.log('extraction contract: 33 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 
