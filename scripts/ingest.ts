@@ -1585,7 +1585,16 @@ export async function prepareFetchContext(
   source: SourceConfig,
   stats: SourceStats
 ): Promise<FetchContext> {
-  const fetchCtx: FetchContext = { timeoutMs: getSourceTimeoutMs(source) };
+  // The report object the adapters write their page accounting into. It has to exist before the fetch: seven
+  // adapters ASSIGN `ctx.report = {...}` and work either way, but bamboohr, oracle and paylocity MUTATE
+  // `ctx.report.pages.push(...)` and `ctx.report.reportedTotal = ...` behind an `if (ctx?.report)` guard, so with no
+  // object they recorded nothing, silently. That is why 76% of ts board visits carry `total_unknown`: every one of
+  // them fell through to the synthetic single-page fallback in buildSourceRunEvidence, and the adapters' careful page
+  // accounting has never run in production.
+  const fetchCtx: FetchContext = {
+    timeoutMs: getSourceTimeoutMs(source),
+    report: { pages: [], reportedTotal: null },
+  };
   if (supabase && adapter.preloadsKnownJobs) {
     fetchCtx.knownJobs = await preloadKnownJobs(supabase, source, stats);
   }
