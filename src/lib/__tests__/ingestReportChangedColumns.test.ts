@@ -145,6 +145,11 @@ describe("the ingest report artifact", () => {
       // source-level verdict, so a run that could only say "300 errors" now says what the first one was. Same rule as
       // the two above - always present, so a reader never has to guess which shape it got.
       write_error_sample: null,
+      // Write contention is its own count, and it is always present for the same reason (22 Dec): a shard that hit a
+      // lock storm must not read like a clean one just because the number only lived in a log line. It is not a
+      // warning and not a failure, so it sits beside `errors` rather than inside it.
+      contended: 0,
+      still_contended: 0,
     });
   });
 });
