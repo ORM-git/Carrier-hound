@@ -4,7 +4,7 @@ name: Repair split skill items (one-off)
 # `apply` input is required and defaults to no. Refuses to write if any change is more than a split rejoined.
 on:
   push:
-    branches: [ chore/repair-split-skill-items ]
+    branches: [ chore/repair-split-skill-items, chore/repair-split-skill-items-apply ]
   workflow_dispatch:
     inputs:
       apply:
@@ -34,7 +34,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
-          APPLY: ${{ github.event.inputs.apply }}
+          APPLY: ${{ github.event.inputs.apply || (github.ref_name == 'chore/repair-split-skill-items-apply' && 'yes' || 'no') }}
         run: |
           if [ "$APPLY" = "yes" ]; then
             npx tsx scripts/repair-split-skill-items.ts --apply

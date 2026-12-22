@@ -29,9 +29,15 @@ if (!url || !key) {
   process.exit(2);
 }
 
-/** A change this pass is allowed to make: whitespace removed, or a spaced hyphen closed up. Nothing else. */
+/**
+ * A change this pass is allowed to make: whitespace removed and NOTHING else. Comparing the two strings with all
+ * whitespace stripped makes the test exact - a spaced hyphen closing up ("Scikit - learn" -> "Scikit-learn"), a word
+ * split by the PDF line break ("Streamli t" -> "Streamlit"), a space before a closing paren - all pass, and every other
+ * repair the merged cleaner performs (stripping a "Tools: " heading, dropping a trailing full stop) fails and stops
+ * the run. Those are the second pass, on main's instruction, not this one.
+ */
 function isSplitRepair(before: string, after: string): boolean {
-  const squash = (s: string) => s.replace(/\s+/g, '').replace(/-(?=\S)/g, '').toLowerCase();
+  const squash = (s: string) => s.replace(/\s+/g, '');
   return squash(before) === squash(after) && before !== after;
 }
 
