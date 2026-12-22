@@ -25,6 +25,20 @@
 --
 -- The only additive DDL is one function, so the claim is atomic and two overlapping runs cannot take the same row.
 
+
+-- Function grants, the rule for every function a migration creates.
+--
+--   revoke execute on function public.<fn>(<args>) from public, anon, authenticated;
+--   grant  execute on function public.<fn>(<args>) to service_role;
+--
+-- In the same statement that creates the function, not later. PostgREST exposes every function in the public schema that
+-- the requesting role can execute, so a helper written for a worker is a public endpoint the moment it exists: anon
+-- needs no login and no key beyond the publishable one. Two functions created on 22 Dec 2026 shipped with the default
+-- grant and were only caught the same afternoon - claim_extraction_row, which lets a caller increment attempts on any
+-- job, and candidate_extraction_rows, which returns job ids and body text.
+--
+-- Only relax this for a function the site itself calls from the browser, and say why in a comment above it.
+--
 create or replace function public.claim_extraction_row(p_job_id uuid, p_field_group text, p_worker text, p_max_attempts int default 3)
 returns table (job_id uuid, attempts smallint, body_hash text)
 language sql
