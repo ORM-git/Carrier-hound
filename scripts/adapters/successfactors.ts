@@ -7,6 +7,7 @@ import {
   cleanText,
   stripSuccessFactorsGradePrefix,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -180,6 +181,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const descriptionFullById = new Map<string, string>();
     for (const j of kept) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
       if (known) {
@@ -195,7 +197,9 @@ export class SuccessFactorsAdapter implements SourceAdapter {
       try {
         const page = await politeFetchText(new URL(j.href, `https://${host}`).toString());
         const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 4000);
+        const descFull = cleanDescriptionForExtraction(parseSfDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
+        if (descFull) descriptionFullById.set(j.id, desc);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
@@ -224,6 +228,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(title),
         description: descriptionById.get(j.id) ?? '',
+        descriptionFull: descriptionFullById.get(j.id) ?? null,
         apply_url: url,
         source_url: url,
         salary_text: null,

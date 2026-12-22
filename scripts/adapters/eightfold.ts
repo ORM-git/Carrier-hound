@@ -6,6 +6,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -125,6 +126,7 @@ export class EightfoldAdapter implements SourceAdapter {
             );
             const body = detail?.data?.jobDescription;
             if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+ const descriptionFull = cleanDescriptionForExtraction(body);
           } catch {
             description = null;
           }
@@ -145,6 +147,7 @@ export class EightfoldAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description,
+        descriptionFull: descriptionFull,
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
-import { cleanText, stripHtml, cleanAndTruncateDescription, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 
@@ -161,6 +161,7 @@ export class CareerPlugAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
     for (const j of seen.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
@@ -177,7 +178,9 @@ export class CareerPlugAdapter implements SourceAdapter {
       try {
         const page = await politeFetchText(`https://${slug}.careerplug.com/jobs/${j.id}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
         const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
+        const descFull = cleanDescriptionForExtraction(parseCareerPlugDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
+        if (descFull) descriptionFullById.set(j.id, desc);
         const postedAt = parseCareerPlugPostedAt(page || '');
         if (postedAt) postedAtById.set(j.id, postedAt);
       } catch {
@@ -207,6 +210,7 @@ export class CareerPlugAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
         description: descriptionById.get(j.id) || '',
+        descriptionFull: descriptionFullById.get(j.id) ?? null,
         apply_url: url,
         source_url: url,
         salary_text: null,
