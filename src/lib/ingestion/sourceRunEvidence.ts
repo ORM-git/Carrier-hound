@@ -34,7 +34,10 @@ export interface SourceRunEvidenceInput {
 
 export function buildSourceRunEvidence(input: SourceRunEvidenceInput): FetchEvidence {
   // Adapter evidence only counts for a successful run; a failed run is always one error page.
-  const report = input.outcome.ok ? input.report : undefined;
+  // A report nobody wrote into (no page, no total) says nothing, so it is the same as no report: adapters that do not
+  // account for pages must stay "total_unknown" rather than read as "no_pages", a fetch that never happened.
+  const written = input.report && (input.report.pages.length > 0 || input.report.reportedTotal !== null);
+  const report = input.outcome.ok && written ? input.report : undefined;
   const pages = report
     ? report.pages
     : input.outcome.ok

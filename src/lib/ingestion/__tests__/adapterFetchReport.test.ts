@@ -43,6 +43,12 @@ describe("source run evidence with adapter report", () => {
   it("no adapter report stays incomplete (unchanged)", () => {
     expect(buildSourceRunEvidence({ ...base, outcome: { ok: true, fetched: 5, mapped: 5 } }).completeness.complete).toBe(false);
   });
+  it("a report nobody wrote into reads the same as no report", () => {
+    const outcome = { ok: true as const, fetched: 5, mapped: 5 };
+    const empty = buildSourceRunEvidence({ ...base, outcome, report: { pages: [], reportedTotal: null } });
+    expect(empty).toEqual(buildSourceRunEvidence({ ...base, outcome }));
+    expect(empty.completeness).toEqual({ complete: false, reason: "total_unknown" });
+  });
   it("a failed run ignores any report", () => {
     const e = buildSourceRunEvidence({ ...base, outcome: { ok: false }, report: rep(5, 5) });
     expect(e.completeness.complete).toBe(false);
