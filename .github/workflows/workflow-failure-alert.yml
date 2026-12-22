@@ -33,7 +33,7 @@ on:
       # The dead-link dry run became a daily scheduled fire on 21 Dec. It writes nothing, but a silent failure is a day
       # missing from the record it exists to build, and cronFailureAlertCoverage fails when a scheduled workflow is not
       # watched here.
-      - "Dead link dry run (read only)"
+      - "Dead link expiry (404/410 only)"
     types:
       - completed
 
