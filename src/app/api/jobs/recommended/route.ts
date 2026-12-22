@@ -85,7 +85,8 @@ import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
-import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
+import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret, signRankedFeedCursor, readRankedFeedCursor } from "@/lib/pagination/feedTailCursorSigning";
+import { poolFingerprint } from "@/lib/pagination/rankedFeedCursor";
 import { runTierFanout } from "@/lib/jobs/tierFanout";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { categoryFilterOrClause, categoryFilterSpec, matchesCategorySpec } from "@/lib/jobs/categoryTitleFallback";
@@ -313,11 +314,24 @@ async function getHandler(
   let lateResumeRead: Promise<unknown> | null = null;
   /** True when the pool answered with one arm's rows instead of waiting for both (22 Dec). Declared before respond so every
    * early return sees the default; set where the pool read settles. */
+  /**
+   * What order the rows in this answer are in, and why (owner, 22 Dec, via main).
+   *
+   * The feed had two orders and said so nowhere: page 1 is score-descending, a cursor page was recency order with scores
+   * attached. The browser re-sorts with compareByRecommendedRanking, so the pixels looked right and the server contract was
+   * wrong - any client that is not our own UI got unranked pages with no way to tell. Every answer through here now says
+   * which of the two it is, in the body and in a header, so a consumer never has to guess.
+   */
+  let orderWord: "ranked" | "recency" = "ranked";
+  /** Set when this answer's rows are ranked but the walk changes order at the page after it. */
+  let orderNextWord: string | null = null;
+  let orderReason: string | null = null;
   let poolArmsPartial = false;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    response.headers.set("x-cm-order", orderWord);
     // A pool built from one arm is a smaller pool, not a broken one. Said in the header and in the body, so a partial answer
     // can never be mistaken for a complete one - the same rule every degraded marker follows.
     if (poolArmsPartial) response.headers.set("x-cm-pool-arms", "one");
@@ -969,6 +983,9 @@ async function getHandler(
     // minted before this change all read as "no cursor", which is the strict batch. Nothing in the response says which of
     // them it was. The secret is read once, here, before any of the three cursors is read.
     const cursorSecret = feedCursorSecret(cfEnv);
+    // The ranked walk's own cursor (22 Dec). Read before the tail cursors because it decides what this request IS: the
+    // next window of the ranked pool, not a position in the corpus.
+    const rankedCursor = !dbPaging ? await readRankedFeedCursor(searchParams.get("cursor"), cursorSecret) : null;
     const dbCursor = dbPaging ? await readFeedTailCursor(searchParams.get("cursor"), cursorSecret) : null;
     // Unfiltered For You with the same flag: the ranked pool (top ~RECOMMENDED_POOL_SIZE newest relevant rows) stays,
     // then the list continues with DB-paged newest-first rows older than the pool, so it ends with inventory, not the pool.
@@ -1553,10 +1570,18 @@ async function getHandler(
       }).map((entry) => entry.row);
     };
 
-    const from = (page - 1) * pageSize;
-    const to = from + pageSize - 1;
+    // A ranked cursor names its own window (22 Dec): the offset is the position, and the `page` beside it is only ever
+    // the same number. `let`, because a ranked walk that has run out of pool hands this request to the tail.
+    let from = rankedCursor ? rankedCursor.off : (page - 1) * pageSize;
+    let to = from + pageSize - 1;
+    /** True while this request serves the next window of the reader's ranked pool, and only that. */
+    let rankedWalk = Boolean(rankedCursor);
+    /** Set when a ranked cursor found no window left: this answer is the tail's, filled from the pool's own edge. */
+    let rankedHandover = false;
 
     let paginatedJobs: any[] = [];
+    /** The reader's ranked pool in the reader's order, when this request serves from it. */
+    let rankedOrder: any[] | null = null;
     // Set when a degraded fallback fetched the requested window itself (`range(from, to + 1)`), so the page
     // assembly below takes that window as-is instead of slicing `from..to + 1` out of it a second time.
     let poolWindowServed = false;
@@ -2622,6 +2647,16 @@ async function getHandler(
     // call it names - it used to be measured from `scoredAt`, the reference instant taken near the top of the
     // request, so it reported time that was not scoring and read 0 on the cache-hit path.
     const scoreStart = Date.now();
+    /**
+     * The pool this answer was built from, as a fingerprint the ranked cursor carries (22 Dec): a position is only a
+     * position in ONE list, and the pool is cached for five minutes. A walk whose pool changed is handed to the tail.
+     */
+    const poolPrint = poolFingerprint(rawJobs || []);
+    if (rankedWalk && rankedCursor && rankedCursor.pool !== poolPrint) {
+      rankedWalk = false;
+      orderWord = "recency";
+      orderReason = "ranked-pool-changed";
+    }
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
     // The rows the strict pool produced, before any deliberate admission is appended (a continuation refill, a tail
     // page, a relaxed tier). Only these can be dropped for scoring zero; anything admitted on purpose is kept.
@@ -3207,6 +3242,21 @@ async function getHandler(
       }
     }
     totalCount = dbPaging ? Math.max(dbCount ?? 0, from + dbPageRows.length + (dbHasNext ? 1 : 0)) : cachedIds ? cachedIds.length : composedLength; // Honestly reports the bounded pool total after exclusions
+    /**
+     * The reader's ranked pool in the reader's order, computed once (22 Dec): a ranked walk has to know how long the
+     * list it is walking is before it can promise another window of it, or hand the walk to the tail.
+     */
+    // Only a ranked walk needs this list, and `displayOrdered` is not free: it seeds the provenance the page assembly
+    // reads later, so calling it for a request that will never use it changes what a later call sees. Guarded on
+    // `rankedWalk`; page 1 gets its own copy at the mint below, where it is the page's own order anyway.
+    rankedOrder = rankedWalk && !dbPaging && !cachedIds && !poolWindowServed ? displayOrdered(cappedJobs) : null;
+    if (rankedWalk && rankedOrder && from >= rankedOrder.length) {
+      rankedWalk = false;
+      rankedHandover = true;
+      orderNextWord = "recency";
+      from = 0;
+      to = pageSize - 1;
+    }
     // Option A: the list never ends at the last match. After every ranked row, the same hard-filtered pool
     // (role relevance gate relaxed, ranked by the same scorer) follows, minus rows already ranked. totalCount stays the matched count.
     let moreAfterMatches = false;
@@ -3292,6 +3342,17 @@ async function getHandler(
       moreAfterMatches = to + 1 < ordered.length;
       paginatedJobs = ordered.slice(from, to + 1);
     } else {
+      // A ranked page is a WINDOW of the pool with the same per-company cap page 1 gets (22 Dec): slicing exactly pageSize
+      // skipped the cap, so one bulk importer took 20 of 25 rows on page 2 while page 1 held it to 3. The window is wider
+      // than the page so the cap can backfill, and the offset advances by what the window CONSUMED, so no row is examined
+      // twice and the cursor needs no served-id set to stay honest.
+      let rankedWindowRows: any[] | null = null;
+      let rankedWindowNextOff: number | null = null;
+      if (rankedWalk && rankedOrder && !rankedHandover && !tailPageByCursor && !cursorPageServed && !dbPaging && !cachedIds && !poolWindowServed) {
+        const windowRows = rankedOrder.slice(from, from + pageSize * 2);
+        rankedWindowRows = capJobsPerCompanyPage(windowRows, COMPANY_CAP_PER_PAGE, pageSize).page;
+        rankedWindowNextOff = from + windowRows.length;
+      }
       // A cursor page is tail rows only: from/to describe a page number this request does not have.
       paginatedJobs = tailPageByCursor || cursorPageServed
         ? []
@@ -3305,7 +3366,10 @@ async function getHandler(
             ? cappedJobs
             : poolWindowServed
               ? displayOrdered(cappedJobs).slice(0, pageSize)
-              : displayOrdered(cappedJobs).slice(from, to + 1);
+              : rankedWindowRows
+                ? rankedWindowRows
+                : displayOrdered(cappedJobs).slice(from, to + 1);
+      if (rankedWindowNextOff !== null) to = rankedWindowNextOff - 1;
       // Strict rows past the pool are served in the query's own order, appended after the page like the tail's rows:
       // re-sorting them into tier 0 would let a score move a row across a page boundary, and a row served twice is
       // worse than a row served in recency order. Nothing on these rows is marked, because nothing about them relaxed.
@@ -3900,27 +3964,32 @@ async function getHandler(
         });
       }
     }
-    return respond({
-      jobs: formattedJobs,
-      // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
-      ...(poolArmsPartial ? { poolArms: "one" } : {}),
-      // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
-      // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
-      ...(tailFailed || cursorTerminalFailed || rungReadFailed
-        ? {
-            // The string stays (a client may key on it); one marker for three reads is why a failed RUNG read read as
-            // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
-            degraded: "tail-unavailable",
-            degradedRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
-          }
-        : {}),
-      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
-      totalCount: feedNoCount ? null : totalCount,
-      // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
-      // The anchor for the next request. A dated page hands back its last dated row; when the dated segment runs out
-      // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
-      // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
-      ...(dbPaging
+    /**
+     * What order the rows in this answer are in (22 Dec, owner via main: "make the contract honest"). The label
+     * describes THIS answer's rows, not the next one's, and where the walk changes order this answer says so up front
+     * with `orderNext`, so a client is never surprised by the page it is about to be given.
+     */
+    const cursorWalk = Boolean(rankedCursor || dbCursor || tailCursor || feedCursor);
+    // The cached-ids path serves the ranked list too: the cache stores the ids of a ranked answer, in rank order.
+    const servedFromRankedPool = rankedWalk || (!cursorWalk && !dbPaging && !tailActive && !poolWindowServed && !poolDegraded);
+    /** Page 1 of the ranked pool: it mints the ranked walk's first cursor, and it is the only page that starts one. */
+    const rankedPageStart = !cursorWalk && !dbPaging && !tailActive && !cachedIds && !poolWindowServed && !poolDegraded && Boolean(rankedOrder);
+    orderWord = servedFromRankedPool ? "ranked" : "recency";
+    if (!servedFromRankedPool) {
+      orderReason = orderReason ?? (dbPaging ? "filtered-db-page" : poolDegraded ? "degraded-pool" : "tail");
+    }
+    // One place answers "what is this page's continuation" (22 Dec). The branches used to mint in their own
+    // expressions and the earliest one won, so a page that reports more could carry nothing to ask with. The ranked
+    // walk comes first: its window is the pool's own order, and a walk that has run out hands over below.
+    const rankedContinuationOrder = rankedOrder ?? (rankedPageStart && servedFromRankedPool && !tailActive && !rungWalkNext ? displayOrdered(cappedJobs) : null);
+    const continuation = (rankedWalk || Boolean(rankedContinuationOrder && rankedPageStart)) && to + 1 + pageSize <= (rankedContinuationOrder?.length ?? 0) && paginatedJobs.length > 0
+      ? {
+          nextCursor: await signRankedFeedCursor(
+            { off: to + 1, pool: poolPrint, at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null, id: String(paginatedJobs[paginatedJobs.length - 1].id) },
+            cursorSecret,
+          ),
+        }
+      : dbPaging
         ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
             const lastRow = pageRows[pageRows.length - 1];
@@ -4058,7 +4127,28 @@ async function getHandler(
               const mintedAt = rungPage && feedCursor ? feedCursor.at : last.posted_at ?? null;
               const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
               return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor }, cursorSecret) };
-            })()),
+            })();
+    return respond({
+      jobs: formattedJobs,
+      // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
+      ...(poolArmsPartial ? { poolArms: "one" } : {}),
+      // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
+      // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
+      ...(tailFailed || cursorTerminalFailed || rungReadFailed
+        ? {
+            // The string stays (a client may key on it); one marker for three reads is why a failed RUNG read read as
+            // "the tail again" when the tail never ran (owner, 17 Dec, via main). The field says which read it was.
+            degraded: "tail-unavailable",
+            degradedRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
+          }
+        : {}),
+      // Null, not 0: with no count we do not know the total, and 0 would claim there are none.
+      totalCount: feedNoCount ? null : totalCount,
+      // Only when the continuation keeps the list going past the matched count (otherwise the body is unchanged).
+      // The anchor for the next request. A dated page hands back its last dated row; when the dated segment runs out
+      // it hands back a null anchor, so the next request reads the null-posted segment once instead of re-walking it.
+      // A null-anchored page advances within that segment by id, so a full page of nulls cannot loop either.
+      ...continuation,
       ...(dbPaging ? { hasNextPage: dbHasNext } : tailActive ? { hasNextPage: tailHasNext || (to + 1 < cappedJobs.length) } : !cachedIds && moreAfterMatches && !((page * pageSize) < totalCount) ? { hasNextPage: true } : {}),
       // Always present, always a boolean, on every path (QA live, 11 Dec). It used to be omitted unless one of three
       // branches set it, and the feed page reads it as `Boolean(res.hasNextPage)` (page.tsx:1357): an omitted field is
