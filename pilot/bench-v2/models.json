@@ -1,0 +1,7 @@
+{
+  "llama32-3b": {"name":"Llama 3.2 3B Instruct","params":"3.2B","repo":"bartowski/Llama-3.2-3B-Instruct-GGUF","file":"Llama-3.2-3B-Instruct-Q4_K_M.gguf","size_gb":2.02,"license":"Llama 3.2 Community License","budget":200},
+  "granite-4-micro": {"name":"IBM Granite 4.0 h-micro","params":"3B","repo":"ibm-granite/granite-4.0-h-micro-GGUF","file":"granite-4.0-h-micro-Q4_K_M.gguf","size_gb":1.94,"license":"Apache-2.0","budget":200},
+  "smollm3-3b": {"name":"SmolLM3 3B","params":"3B","repo":"bartowski/HuggingFaceTB_SmolLM3-3B-GGUF","file":"HuggingFaceTB_SmolLM3-3B-Q4_K_M.gguf","size_gb":1.92,"license":"Apache-2.0","budget":240},
+  "qwen3-4b": {"name":"Qwen3 4B Instruct 2507","params":"4B","repo":"unsloth/Qwen3-4B-Instruct-2507-GGUF","file":"Qwen3-4B-Instruct-2507-Q4_K_M.gguf","size_gb":2.5,"license":"Apache-2.0","budget":300},
+  "qwen25-7b": {"name":"Qwen2.5 7B Instruct","params":"7.6B","repo":"bartowski/Qwen2.5-7B-Instruct-GGUF","file":"Qwen2.5-7B-Instruct-Q4_K_M.gguf","size_gb":4.68,"license":"Apache-2.0","budget":320}
+}

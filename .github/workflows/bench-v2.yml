@@ -1,0 +1,83 @@
+name: bench-v2
+
+# Second pass, after two things changed for every model:
+#   1. the body is stripped of HTML before prompting (36% of stored bodies carry tags),
+#   2. the summary length rule is gone from the prompt; the trimmer enforces it in code.
+# Same rows (first 108), same scorer, so v2 numbers compare with each other and v1 shows the delta.
+
+on:
+  push:
+    paths: ['pilot/bench-v2/**', '.github/workflows/bench-v2.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  LLAMA_TAG: b13597
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [llama32-3b, granite-4-micro, smollm3-3b, qwen3-4b]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: llama.cpp
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/llama-dl
+          curl -sSL -o /tmp/llama-dl/llama.tar.gz \
+            "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_TAG}/llama-${LLAMA_TAG}-bin-ubuntu-x64.tar.gz"
+          tar -xzf /tmp/llama-dl/llama.tar.gz -C /tmp/llama-dl
+          BIN=$(find /tmp/llama-dl -name llama-server -type f | head -1)
+          mkdir -p /tmp/llama && cp -r "$(dirname "$BIN")"/. /tmp/llama/ && chmod +x /tmp/llama/llama-server
+          /tmp/llama/llama-server --version | head -2
+      - name: weights
+        run: |
+          set -euo pipefail
+          REPO=$(node -e "console.log(require('./pilot/bench-v2/models.json')['${{ matrix.model }}'].repo)")
+          FILE=$(node -e "console.log(require('./pilot/bench-v2/models.json')['${{ matrix.model }}'].file)")
+          curl -sSL --retry 3 -o /tmp/model-${{ matrix.model }}.gguf "https://huggingface.co/${REPO}/resolve/main/${FILE}?download=true"
+          ls -la /tmp/model-${{ matrix.model }}.gguf
+          [ "$(head -c 4 /tmp/model-${{ matrix.model }}.gguf)" = "GGUF" ] || { echo "not a gguf"; exit 1; }
+      - name: bench
+        env:
+          GGUF_PATH: /tmp/model-${{ matrix.model }}.gguf
+        run: |
+          set -euo pipefail
+          node pilot/bench-v2/bench.mjs --model=${{ matrix.model }} --limit=108 --threads=4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-${{ matrix.model }}
+          path: pilot/bench-v2/results/${{ matrix.model }}.json
+          if-no-files-found: warn
+
+  bar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: bar
+        env:
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          set -euo pipefail
+          node pilot/bench-v2/groq_bar.mjs --limit=108 --model=openai/gpt-oss-120b --budget-minutes=180 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-bar
+          path: pilot/bench-v2/results/groq-bar.json
+          if-no-files-found: warn
