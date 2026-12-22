@@ -31,7 +31,9 @@ async function mount(url: string) {
 }
 
 const panel = () => {
-  const section = screen.getByText("Current filters").closest("section");
+  // Located by test id, not by heading text: the heading now reads "Ranked by your saved preferences" when the
+  // panel holds only saved priorities, so the text is not a stable way to find it.
+  const section = document.querySelector('[data-testid="current-filter-summary"]');
   if (!section) throw new Error("Current filters panel not found");
   return within(section as HTMLElement);
 };

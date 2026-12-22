@@ -37,7 +37,7 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[]; filters: string[] }>,
+  reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[] }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -59,12 +59,18 @@ function projectRows(rows: any[], cols: string): any[] {
 // only assertion that catches the second read coming back, because both reads return the same profile and the response
 // is identical either way.
 const resumeCalls = vi.hoisted(() => ({ count: 0 }));
+// 21 Dec 2026: the resume read is the one prepool read whose failure changes the pool query (hasResume picks
+// `scoring_inputs` instead of `description`), and until now the answer said nothing about it. These cells drive the
+// three cases through this switch rather than through the database.
+const resumeMode = vi.hoisted(() => ({ mode: "ok" as "ok" | "hang" | "null" }));
 vi.mock("@/lib/onboarding/resumeParse", async (importOriginal) => {
   const actual: any = await importOriginal();
   return {
     ...actual,
     loadResumeProfileForRanking: (...args: any[]) => {
       resumeCalls.count += 1;
+      if (resumeMode.mode === "hang") return new Promise(() => {});
+      if (resumeMode.mode === "null") return Promise.resolve(null);
       return actual.loadResumeProfileForRanking(...args);
     },
   };
@@ -84,6 +90,9 @@ vi.mock("@supabase/supabase-js", () => {
     const predicates: Array<(r: any) => boolean> = [];
     const clauses: string[] = [];
     const filters: string[] = [];
+    // Every builder call in the order the route made it, so a cell can pin the assembled query rather than the
+    // presence of a predicate. `.or()` is here as well as in `clauses`, because the two are read by different cells.
+    const calls: string[] = [];
     const orders: Array<{ col: string; ascending: boolean; nullsFirst?: boolean }> = [];
     let rangeBounds: [number, number] | null = null;
     let limitCount: number | null = null;
@@ -100,7 +109,7 @@ vi.mock("@supabase/supabase-js", () => {
         // Only a read issued in the current test is counted. A read from an abandoned request is still answered (the
         // route is entitled to its rows) but it is not evidence about the test that is running now.
         if (issuedIn === readGeneration) {
-          state.reads.push({ table, clauses: [...clauses], filters: [...filters] });
+          state.reads.push({ table, clauses: [...clauses], filters: [...filters], calls: [...calls] });
           state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
         }
       }
@@ -158,6 +167,7 @@ vi.mock("@supabase/supabase-js", () => {
             return (c: string, v: unknown) => {
               predicates.push((r) => r[c] === v);
               filters.push(`eq.${c}=${String(v)}`);
+              calls.push(`eq:${c}=${String(v)}`);
               return b;
             };
           }
@@ -168,6 +178,7 @@ vi.mock("@supabase/supabase-js", () => {
               const wanted = new Set(vals);
               predicates.push((r) => wanted.has(r[c]));
               filters.push(`in.${c}=${vals.join(",")}`);
+              calls.push(`in:${c}=${vals.join(",")}`);
               return b;
             };
           }
@@ -175,6 +186,7 @@ vi.mock("@supabase/supabase-js", () => {
             return (c: string, pattern: string) => {
               const term = pattern.replace(/^%|%$/g, "").toLowerCase();
               predicates.push((r) => String(r[c] || "").toLowerCase().includes(term));
+              calls.push(`ilike:${c}=${pattern}`);
               return b;
             };
           }
@@ -186,6 +198,7 @@ vi.mock("@supabase/supabase-js", () => {
                 if (typeof val === "number") return Number(v) >= val;
                 return v >= val;
               });
+              calls.push(`gte:${c}=${String(val)}`);
               return b;
             };
           }
@@ -221,6 +234,7 @@ vi.mock("@supabase/supabase-js", () => {
           if (prop === "or") {
             // Evaluate PostgREST logic trees (nested and()/or()) like Postgres, not a naive comma split.
             return (expr: string) => {
+              calls.push(`or:${expr}`);
               clauses.push(expr);
               predicates.push((r) => matchesPostgrestOr(expr, r));
               return b;
@@ -233,12 +247,14 @@ vi.mock("@supabase/supabase-js", () => {
                 ascending: options?.ascending !== false,
                 nullsFirst: options?.nullsFirst,
               });
+              calls.push(`order:${col}:${options?.ascending === false ? "desc" : "asc"}`);
               return b;
             };
           }
           if (prop === "range") {
             return (fromIndex: number, toIndex: number) => {
               rangeBounds = [fromIndex, toIndex];
+              calls.push(`range:${fromIndex}..${toIndex}`);
               return b;
             };
           }
@@ -690,13 +706,27 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       // The header alone must be enough: the flag ships on, so a caller that asks gets the marks with nothing set in
       // the environment. Without this case the SHIP_ON entry could be deleted and every other assertion would still
       // hold, because the "1" case below sets the flag by hand.
+      // The header alone is NOT enough any more (21 Dec, via main): a guest keeps the coarse total, because the marks
+      // name every phase and its duration and that is free reconnaissance on a public route. A signed-in caller that
+      // asks still gets them, which is the case below.
       const headerOnly = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
       const headerOnlyTiming = headerOnly.headers.get("Server-Timing") || "";
-      expect(headerOnlyTiming, `the header alone must be enough: ${headerOnlyTiming}`).toContain("rung");
+      expect(headerOnlyTiming, `a guest must not get the stage marks: ${headerOnlyTiming}`).toMatch(/^total;dur=\d+$/);
+      expect(headerOnlyTiming).not.toContain("rung");
+
+      const signedInAsking = await recommendedRoute(
+        new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+          headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" },
+        })
+      );
+      const signedInAskingTiming = signedInAsking.headers.get("Server-Timing") || "";
+      expect(signedInAskingTiming, `a signed-in caller that asks must get the marks: ${signedInAskingTiming}`).toContain("rung");
 
       process.env.RECOMMENDED_STAGE_MARKS = "0";
+      // A guest, deliberately: the signed-in path always emits some stage marks of its own (strict, pool, poolcache are
+      // pushed unconditionally), so `^total;dur=` is only a meaningful assertion about the FLAG on the guest path.
       const headerButFlagOff = await recommendedRoute(
         new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
       );
@@ -714,7 +744,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(flagOnNoHeaderTiming).not.toContain("rung");
 
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const onTiming = on.headers.get("Server-Timing") || "";
         expect(onTiming).toContain("prebuilder;dur=");
@@ -722,7 +752,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         // A rung is either answered or abandoned, and the two are named differently on purpose: a read the budget
         // gave up on and a read that answered slowly look identical in a duration and are different bugs.
         expect(onTiming).toMatch(/rung1(settled|abandoned);dur=0/);
-        expect(onTiming.startsWith("total;dur=")).toBe(true);
+        // A resolved reader's header carries its own spans and `builder`, never the unresolved-identity `total`. The
+        // old assertion here pinned `^total;dur=`, which was true only because the request was anonymous - it was
+        // pinning the guest shape on a signed-in request, so it could not survive the marks being gated on sign-in.
+        expect(onTiming, `a resolved reader gets builder, not total: ${onTiming}`).toContain("builder;dur=");
+        expect(onTiming).not.toMatch(/(^|, )total;dur=/);
       } finally {
         delete process.env.RECOMMENDED_STAGE_MARKS;
       }
@@ -736,7 +770,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       process.env.RECOMMENDED_STAGE_MARKS = "1";
       try {
         const on = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const timing = on.headers.get("Server-Timing") || "";
         const shape = timing.match(/poolshape;dur=\d+;desc="rows=(\d+),bytes=(\d+),kind=(\w+)"/);
@@ -788,14 +822,20 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any).__mockSupabaseClient = { ...db, from: (tb: string) => hang(db.from(tb)) };
       try {
         const withHeader = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         expect(withHeader.status).toBe(200);
         expect(withHeader.headers.get("x-cm-degraded"), "this case must run the expiry path").toBe("deadline-fallback");
         const timing = withHeader.headers.get("Server-Timing") || "";
-        expect(timing.startsWith("total;dur=")).toBe(true);
-        // The pre-pool span, always available at expiry.
-        expect(timing, `the fallback must carry prebuilder: ${timing}`).toContain("prebuilder;dur=");
+        // The expiry answer leads with its own span, and a resolved reader still never gets the unresolved-identity
+        // `total`. What it must carry is what was collected before the deadline - which is why the marks decision
+        // moved above the auth block: taken after the pool work, the deadline answer had no marks at all.
+        expect(timing, `the deadline span leads: ${timing}`).toContain("deadline;dur=");
+        expect(timing).not.toMatch(/(^|, )total;dur=/);
+        // The pre-pool span when the handler got that far, and an explicit statement when it did not. A resolved
+        // reader's deadline answer used to carry the deadline mark ALONE, which reads as an instrument that found
+        // nothing rather than one that was truncated - the two must not look alike.
+        expect(timing, `the fallback must say what it has: ${timing}`).toMatch(/prebuilder;dur=|marks;dur=0;desc="/);
         // And at least one rung pair: the duration and the settled/abandoned marker, same number.
         expect(timing, `the fallback must carry a rung pair: ${timing}`).toMatch(/rung1;dur=\d+/);
         expect(timing).toMatch(/rung1abandoned;dur=0/);
@@ -824,7 +864,7 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       (globalThis as any)[hook] = async (_work: Promise<unknown>, _ms: number, onTimeout: unknown) => onTimeout;
       try {
         const res = await recommendedRoute(
-          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { "x-cm-timing": "full" } })
+          new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers: { Authorization: "Bearer tok-free-with-answers", "x-cm-timing": "full" } })
         );
         const timing = res.headers.get("Server-Timing") || "";
         const rungs = [...timing.matchAll(/rung(\d+);dur=/g)].map((m) => Number(m[1]));
@@ -1684,6 +1724,55 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
       }
     }, 25000);
 
+    it("a degraded answer the reader's own location filter emptied serves the pool's own rows, and names the rung", async () => {
+      // Owner, 21 Dec 2026, via main: "a reader must never get an error page on the feed". Measured live on 3287efcd,
+      // New York, cold, heavy: HTTP 503 with `x-cm-degraded: pool-timeout-empty`, while San Francisco answered 200
+      // through the deadline fallback in the same minute.
+      //
+      // This cell is the half of that failure the route can answer without a new query. The cheap recent read carries
+      // the reader's location clause, which is a substring match - `location ILIKE '%india%'` - and the in-memory
+      // predicate is the authority: "India" does not match "Indianapolis, IN", because the pattern is bounded by
+      // "not a letter or digit" on both sides (locationFilter.ts). So a slow page for a reader filtering India had
+      // rows in hand, threw every one of them away, and the response assembly turned that into the 503.
+      //
+      // Red half: on 3287efcd this answers 503 with zero rows. Green half: the same rows are served with the location
+      // filter given way and the eligibility bound kept, and the header names the rung. The `lastresort` Server-Timing
+      // mark is the positive anchor - it is pushed only on the widened branch, so a page that served these rows by
+      // some other route cannot satisfy this cell.
+      const pool = state.tables.jobs.map((r: any) => ({
+        ...r,
+        location: "Indianapolis, IN, United States",
+        // The ladder is off in this file, but a row carrying a "place" relaxation is admitted by the location
+        // predicate on purpose. Cleared here so the filter really empties the pool and the cell cannot pass on the
+        // wrong mechanism.
+        tierProvenance: null,
+      }));
+      state.tables.jobs = pool;
+      state.tables.jobs_public = pool;
+      const poolIds = new Set(pool.map((r: any) => r.id));
+      process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+      const restore = await hangFirstJobsQueries(3);
+      try {
+        const res = await recommendedRoute(
+          req("http://localhost/api/jobs/recommended?page=1&pageSize=5&location=India", "tok-user-no-answers")
+        );
+        // The bar: a 200 with rows, never the 503 the page turns into "Jobs are taking too long right now".
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body.degraded).toBe("pool-timeout-fallback");
+        expect(res.headers.get("x-cm-degraded")).toBe("pool-timeout-fallback");
+        // The rung that gave way is named, and only that rung: the reader had a location filter.
+        expect(res.headers.get("x-cm-relaxed")).toBe("location");
+        expect(res.headers.get("Server-Timing") || "").toContain("lastresort;dur=");
+        // The rows are the pool's own, not a new read.
+        expect(body.jobs.length).toBeGreaterThan(0);
+        for (const job of body.jobs) expect(poolIds.has(job.id)).toBe(true);
+      } finally {
+        restore();
+        delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+      }
+    }, 25000);
+
     it("a chosen country does not inherit the saved country name into eligibility", async () => {
       // The keeper's residual: the client stopped sending the saved locations and the route stopped reading them, but
       // answers.country still fell back to the saved row (dbAnswers.country is DERIVED from the saved locations), so
@@ -1848,6 +1937,10 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         const body = await res.json();
         expect(body.jobs).toEqual([]);
         expect(body.degraded).toBe("pool-timeout-empty");
+        // The read ran, and kept the category. Without this the cell passes whether or not the last resort was reached,
+        // and a cell that passes either way is not evidence: the mark is the proof it ran, the empty page is the proof
+        // it kept the heading rather than filling it from another category.
+        expect(res.headers.get("Server-Timing") || "").toMatch(/lastresort;dur=\d+/);
       } finally {
         restore();
         delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
@@ -2035,7 +2128,11 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
         expect(body.jobs.filter((job: any) => job.comp_masked === false)).toHaveLength(5);
         for (const job of body.jobs) {
           expect(job.comp_masked).toBe(false);
-          expect(job.applyUrl).toBe("");
+          // 21 Dec: this used to assert `applyUrl === ""` for every row, which WAS the gap - the deadline path's
+          // select had no apply_url, so the five open cards had no link to the employer. The field's coverage lives
+          // in deadlineFallbackOpenRows now (open rows carry their own URL, masked rows carry neither link nor
+          // destination), because whether a row here has a URL at all depends on this harness's fixture; asserting it
+          // per row here would be asserting the fixture, not the behaviour.
           expect(job.matchScore).toBeNull();
         }
       } finally {
@@ -4260,7 +4357,10 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     }
     // The open card is the row the server chose to print. It names its employer and keeps every withheld field withheld.
     expect(openRows[0].company).not.toBe("Verified Employer");
-    expect(openRows[0].applyUrl).toBe("");
+    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts). The masked half is
+    // asserted above, in the toMatchObject that still expects applyUrl ""; this cell is the open half, and it asserts a
+    // destination exists rather than the fixture's exact URL.
+    expect(openRows[0].applyUrl).toMatch(/^https:\/\//);
     expect(openRows[0].description).toBe("");
     expect(openRows[0].skills).toEqual([]);
   });
@@ -4287,9 +4387,12 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       const row = fullRow(j.id);
       expect(j).toMatchObject({ company: row.company, companyId: row.company_id, applyUrl: row.apply_url, description: "", lean: true, skills: [], evidencedSkills: extractSkillsFromJob({ title: row.title, description: row.description, skills: row.skills, category: row.category } as any), logoUrl: row.logo_url, companyDomain: row.companies.domain });
       // The revision now covers the answers the row was scored against, so a number is never reused across two
-      // different answer sets: pass the same answers the route scored with.
-      expect(j.scoreRevision).toBe(scoreInputRevision(row, true, now, displayAnswers));
-      expect(j.matchScore).toBe(sharedDisplayScore(row, displayAnswers, true, now));
+      // different answer sets: pass the same answers the route scored with. 21 Dec 2026 (#3068): the route stamps the
+      // revision only when it carries a score, so the expectation is computed from the same score the route serves
+      // rather than assumed - a revision for a row with no score describes inputs nothing was computed from.
+      const expectedScore = sharedDisplayScore(row, displayAnswers, true, now);
+      expect(j.matchScore).toBe(expectedScore);
+      expect(j.scoreRevision).toBe(expectedScore === null ? null : scoreInputRevision(row, true, now, displayAnswers));
     }
     } finally {
       vi.useRealTimers();
@@ -4481,8 +4584,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
     for (const job of open) expect(job.company).not.toBe("Verified Employer");
     expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
-    // The open card names its employer and still withholds the apply link: opening a card is not unlocking it.
-    expect(body.jobs.every((j: any) => !j.applyUrl)).toBe(true);
+    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts); every masked row still
+    // carries none. Two assertions rather than one page-wide "no applyUrl anywhere", so the open half cannot go missing
+    // and the masked half cannot start leaking.
+    expect(open.every((j: any) => /^https?:\/\//.test(j.applyUrl || ""))).toBe(true);
+    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => !j.applyUrl)).toBe(true);
   }, 20000);
 
   it("a hydration read that never settles is cut off at its budget and the page is served", async () => {
@@ -4779,7 +4885,8 @@ describe("the five open cards belong to the category the reader asked for", () =
         expect(job.company).not.toBe("Verified Employer");
         expect(job.location).not.toBe("");
         expect(job.salary_display ?? job.salary).toBeTruthy();
-        expect(job.applyUrl).toBe("");
+        // 21 Dec: open rows carry their own apply destination; the masked loop below still asserts applyUrl "".
+        expect(job.applyUrl).toMatch(/^https:\/\//);
       }
       // Everything after the fifth is masked, and the real values are not in the payload at all - not hidden by CSS,
       // absent. That is the rule from 5 Dec and this is where it is checked.
@@ -4896,7 +5003,16 @@ describe("row 72: lean Pro list rows (description stays server-side, detail on d
     const b = await (await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25", "tok-pro-with-answers"))).json();
     const before = a.jobs.find((j: any) => j.id === target);
     const after = b.jobs.find((j: any) => j.id === target);
-    expect(after.scoreRevision).not.toBe(before.scoreRevision);
+    // 21 Dec 2026 (#3068): a revision describes the inputs a score was computed from, so a row that carries no score
+    // carries none - and a description change then has no revision to move. The pair is asserted rather than the
+    // movement alone: the score's presence must be unchanged by the edit, and only then is a moved revision meaningful.
+    expect(after.matchScore).toBe(before.matchScore);
+    if (before.matchScore === null) {
+      expect(before.scoreRevision).toBeNull();
+      expect(after.scoreRevision).toBeNull();
+    } else {
+      expect(after.scoreRevision).not.toBe(before.scoreRevision);
+    }
     expect(after.description).toBe("");
     expect(after.experienceBuckets).toContain("8+ Years");
   });
@@ -5691,7 +5807,15 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(response.status).toBe(200);
       expect(response.headers.get("x-cm-degraded")).toBe("pool-timeout");
       expect(response.headers.get("x-cm-degraded-source")).toBe("fresh");
-      expect(response.headers.get("Server-Timing")).toContain('desc="hedged with strict"');
+      // A guest gets the REASON and not the phase durations (21 Dec, via main). The hedge marker says which read
+      // produced this degraded answer, which the guest's own `x-cm-degraded` headers already say in other words; the
+      // `plainPool` duration says how the route is built and stays with a confirmed reader. Both halves are asserted
+      // here, because "the marker survives" alone would not show the gate is still narrowing anything.
+      const guestTiming = response.headers.get("Server-Timing") || "";
+      expect(guestTiming, `a guest gets the reason: ${guestTiming}`).toContain('hedge;desc="hedged with strict"');
+      expect(guestTiming, `and no phase durations: ${guestTiming}`).toMatch(/^total;dur=\d+/);
+      expect(guestTiming).not.toContain("plainPool;dur=");
+      expect(guestTiming).not.toContain("rung");
       // Two budgeted reads only: the strict pool and the one hedged plain read. A third would be a duplicate.
       expect(races).toBe(2);
       expect(poolPuts()).toHaveLength(0);
@@ -6525,4 +6649,270 @@ describe("the answer says who it was for", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-viewer")).toBe("pro");
   });
+});
+
+// A location filter cannot run against the view (21 Dec). jobs_public.location is a CASE over the viewer's plan -
+// empty on every row an unpaid viewer reads, 0 of 754,399 rows filled - so the filter can only match nothing, and the
+// reader would get an empty page that reads as "no jobs in San Francisco" rather than as a refusal. The guard fires
+// only when the service key is absent, which is the misconfigured shape and never a reader's normal path.
+describe("a location filter refuses the view", () => {
+  it("answers 503 naming the reason instead of an empty page", async () => {
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      const res = await recommendedRoute(
+        // A guest: no bearer, and the view is exactly what a guest reads when the service key is absent.
+        req("http://localhost/api/jobs/recommended?page=1&pageSize=25&location=San%20Francisco")
+      );
+      expect(res.status).toBe(503);
+      const body = await res.json();
+      expect(body.degraded).toBe("location-filter-unavailable");
+      expect(body.jobs).toEqual([]);
+    } finally {
+      process.env.SUPABASE_SERVICE_ROLE_KEY = key;
+    }
+  }, 30000);
+});
+
+describe("x-cm-resume says which of the three cases the answer is", () => {
+  /* The three cases all reached the caller as the same `null` before this: a read that missed its budget, a read that
+     rejected, and a reader who has no resume. They are not the same answer - `hasResume` picks the pool's column set
+     from it, so two of them ask the database different questions - and nothing on the response said which one a reader
+     was holding. Three words, nothing about the reader. */
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    resumeMode.mode = "ok";
+  });
+  afterEach(() => {
+    resumeMode.mode = "ok";
+    delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+  });
+
+  it("unread when the resume read does not arrive", async () => {
+    resumeMode.mode = "hang";
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-unread", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("unread");
+  }, 25000);
+
+  it("none when the reader has no resume", async () => {
+    resumeMode.mode = "null";
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-none", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("none");
+  }, 25000);
+
+  it("a successful resume read keeps the pool on `description`, not the lean column", async () => {
+    // The sentinel exists to mark a difference, not to move a successful read onto another path: `hasResume` picks the
+    // pool's column set, and if a present profile ever stopped asking for `description` the reader would be ranked on
+    // the lean jsonb instead - same scores in theory, different inputs in practice, and nothing on the wire to say so.
+    state.tables.candidate_profiles = [{
+      user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+      skills: ["React", "TypeScript"], headline: "Senior Frontend Developer",
+      location: "Bhubaneswar, India", experience_json: [], education_json: [],
+    }];
+    state.queries.length = 0;
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-cols", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("present");
+    const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(jobQueries.length, "no jobs read was issued, so this cell would prove nothing").toBeGreaterThan(0);
+    expect(jobQueries.some((q) => q.cols.includes("description"))).toBe(true);
+    expect(jobQueries.some((q) => q.cols.includes("scoring_inputs") && !q.cols.includes("description"))).toBe(false);
+  }, 25000);
+
+  it("present when the profile arrives", async () => {
+    state.tables.candidate_profiles = [{
+      user_id: "u_pro_answers", confirmed_at: new Date().toISOString(),
+      skills: ["React", "TypeScript"], headline: "Senior Frontend Developer",
+      location: "Bhubaneswar, India", experience_json: [], education_json: [],
+    }];
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=resume-present", "tok-pro-with-answers"));
+    expect(res.headers.get("x-cm-resume")).toBe("present");
+  }, 25000);
+});
+
+describe("the pool's row count is one value, and the env can only shrink it", () => {
+  /* 21 Dec 2026: the pool size was a constant read in six places, so a smaller pool for location reads could not be
+     measured without editing all six and hoping they agreed. It is now one value per request, defaulting to 500 and
+     capped there - the env can ask for fewer rows and never more, because a caller choosing its own pool size is a
+     caller choosing how much of the database to read. This cell pins the two halves that matter before the shrink is
+     turned on: the env reaches the query, and the default is unchanged. */
+  it("RECOMMENDED_POOL_ROWS shrinks the pool read", async () => {
+    const corpus = generateTestCorpus(320);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    process.env.RECOMMENDED_POOL_ROWS = "240";
+    try {
+      state.queries.length = 0;
+      await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-240", "tok-pro"));
+      const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+      expect(jobQueries.length).toBeGreaterThan(0);
+      expect(Math.max(...jobQueries.map((q) => q.rows))).toBeLessThanOrEqual(240);
+    } finally {
+      delete process.env.RECOMMENDED_POOL_ROWS;
+    }
+  }, 25000);
+
+  it("with no env set the pool is unchanged", async () => {
+    const corpus = generateTestCorpus(320);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.queries.length = 0;
+    await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&_cb=poolrows-default", "tok-pro"));
+    const jobQueries = state.queries.filter((q) => q.table.startsWith("jobs"));
+    expect(jobQueries.length).toBeGreaterThan(0);
+    // 320 seeded rows, so a 500-row pool returns all of them - the assertion is that the default did not shrink.
+    expect(Math.max(...jobQueries.map((q) => q.rows))).toBe(320);
+  }, 25000);
+});
+
+describe("the assembled reader query is pinned, in order", () => {
+  // Byte-identical means the concatenation order too: the same predicates in a different order is a different query
+  // to the planner, and it would be a behaviour change with no failing cell. These two cells pin what the route
+  // actually builds for a reader who sets every filter - the pool read and the cheap recent read - with the two
+  // values that move with the clock normalised. The cheap read's pin is also the record of what it does NOT carry:
+  // seniority, work model and date are absent from it, and readerClauses.ts is where that is now a decision.
+  const shape = (calls: string[]) =>
+    calls.map((c) =>
+      c
+        .replace(/^gte:posted_at=.*/, "gte:posted_at=<cutoff>")
+        .replace(/^or:salary_min\.is\.null,salary_min\.gte\..*/, "or:salary_min=<floor>")
+    );
+  const QS = "page=1&pageSize=5&location=Chicago&jobType=full-time&level=senior&workModel=remote&datePosted=7d&salaryMin=100000&category=engineering";
+
+  it("pool read: every reader filter, in the order the pool has always built it", async () => {
+    const corpus = generateTestCorpus(60);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.reads.length = 0;
+    await recommendedRoute(req(`http://localhost/api/jobs/recommended?${QS}&_cb=pin-pool`, "tok-pro"));
+    const arms = state.reads.filter((r) => r.table.startsWith("jobs")).map((r) => shape(r.calls));
+    expect(arms.length).toBeGreaterThan(0);
+    expect(arms[0]).toEqual([
+      "or:source_type.is.null,source_type.neq.jobspy",
+      "eq:status=active",
+      "eq:is_active=true",
+      "in:category=software,engineering,engineering-and-software,technology,architecture,dev,developer",
+      "or:location.ilike.%chicago%,location.ilike.%evanston%,location.ilike.%naperville%",
+      "in:job_type=full-time,full_time,job",
+      'or:and(or(job_type.is.null,job_type.neq.internship),title.not.imatch."(^|[^a-z0-9_])director([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vp([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])vice president([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])head of([^a-z0-9_]|$)",title.not.imatch."(^|[^a-z0-9_])chief([^a-z0-9_]|$)",title.not.ilike.%staff%,title.not.ilike.%principal%,title.not.ilike.%lead%,or(title.ilike.%senior%,title.ilike.%sr.%))',
+      'or:and(or(remote.eq.true,location.ilike.%remote%),and(or(location.is.null,location.not.ilike.%hybrid%),or(remote_scope.is.null,remote_scope.neq.hybrid)),or(remote_scope.is.null,and(remote_scope.neq.onsite,remote_scope.neq.on-site,remote_scope.neq.on_site)))',
+      "gte:posted_at=<cutoff>",
+      "or:salary_period_inferred.is.null,salary_period_inferred.eq.false",
+      "or:salary_min=<floor>",
+      "order:posted_at:desc",
+      "order:id:desc",
+      "range:0..499",
+    ]);
+    // Both country arms build the same predicate; a pin that matched only one would miss a change to the other.
+    expect(arms[1]).toEqual(arms[0]);
+  }, 25000);
+
+  it("cheap recent read: the same reader, and the filters it does not carry are absent by decision", async () => {
+    const corpus = generateTestCorpus(60);
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "2000";
+    // Same shape as the cell at ~812: the real createClient takes arguments, and this harness only wants a client
+    // object to hang its own from() off, so it is called through the cast the file already uses.
+    const { createClient } = await import("@supabase/supabase-js");
+    const db: any = (createClient as any)();
+    let hung = 0;
+    const hang = (b: any): any =>
+      new Proxy(b, {
+        get(t, p) {
+          if (p === "then") {
+            return (f: any, r: any) =>
+              new Promise((res2, rej2) =>
+                setTimeout(() => {
+                  try {
+                    Promise.resolve((t as any).then(f, r)).then(res2, rej2);
+                  } catch (e) {
+                    rej2(e);
+                  }
+                }, 60000)
+              );
+          }
+          const v = (t as any)[p];
+          if (typeof v !== "function") return v;
+          return (...args: any[]) => {
+            const out = v.apply(t, args);
+            return out && typeof out.then === "function" ? hang(out) : out;
+          };
+        },
+      });
+    (globalThis as any).__mockSupabaseClient = {
+      ...db,
+      from: (table: string) => {
+        const b = db.from(table);
+        if ((table === "jobs" || table === "jobs_public") && hung++ < 3) return hang(b);
+        return b;
+      },
+    };
+    state.reads.length = 0;
+    try {
+      await recommendedRoute(req(`http://localhost/api/jobs/recommended?${QS}&_cb=pin-cheap`, "tok-pro"));
+    } finally {
+      delete (globalThis as any).__mockSupabaseClient;
+      delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    }
+    const cheap = state.reads.filter((r) => r.table.startsWith("jobs")).map((r) => shape(r.calls)).find((c) => c.some((x) => x.startsWith("range:0..5")));
+    expect(cheap).toBeTruthy();
+    expect(cheap).toEqual([
+      "or:source_type.is.null,source_type.neq.jobspy",
+      "eq:status=active",
+      "eq:is_active=true",
+      "in:category=software,engineering,engineering-and-software,technology,architecture,dev,developer",
+      "or:salary_period_inferred.is.null,salary_period_inferred.eq.false",
+      "or:salary_min=<floor>",
+      "or:job_type.eq.full-time,job_type.eq.full_time,job_type.eq.job",
+      "or:location.ilike.%chicago%,location.ilike.%evanston%,location.ilike.%naperville%",
+      "order:posted_at:desc",
+      "order:id:desc",
+      "range:0..5",
+    ]);
+    // The absence is the assertion: the reader set level, work model and date, and this read does not carry them.
+    const joined = (cheap as string[]).join(" | ");
+    expect(joined).not.toContain("seniority");
+    expect(joined).not.toContain("remote.eq.true");
+    expect(joined).not.toContain("datePosted");
+  }, 25000);
+});
+
+// 22 Dec: the forced deadline is an instrument for proving the fallback on a live build, and it existed on the search
+// route only - so every "deadline page" observation made on THIS route was a natural one, which is why a 200 with no
+// x-cm-degraded was read as "the fallback works" when it was simply the ordinary feed. The gate is now mirrored here,
+// on the same two keys and the same 1ms window. The negative cells below pass on the base tree by construction: their
+// value is regression, because they fail the moment someone wires the gate to one key instead of two.
+describe("the forced deadline is unreachable without both keys (22 Dec)", () => {
+  const FORCE_ENV = "SEARCH_DEADLINE_FORCE_DEBUG";
+  const FORCE_HEADER = "x-cm-force-deadline";
+  const URL_PLAIN = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+  const prev = process.env[FORCE_ENV];
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env[FORCE_ENV];
+    else process.env[FORCE_ENV] = prev;
+  });
+
+  it("the header alone changes nothing: an ordinary page, no degraded marker", async () => {
+    delete process.env[FORCE_ENV];
+    const res = await recommendedRoute(new Request(URL_PLAIN, { headers: { [FORCE_HEADER]: "1" } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded"), "a guessed header must not reach the fallback").toBeNull();
+  }, 25000);
+
+  it("the env flag alone changes nothing: an ordinary page, no degraded marker", async () => {
+    process.env[FORCE_ENV] = "true";
+    const res = await recommendedRoute(new Request(URL_PLAIN));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded"), "a flag left on must not degrade real readers").toBeNull();
+  }, 25000);
+
+  it("with both keys the expiry path runs, and the answer says so", async () => {
+    // The positive cell, and the reason the gate exists: the same request that is ordinary above must answer the
+    // deadline fallback here, named by the marker the walk lane looks for.
+    process.env[FORCE_ENV] = "true";
+    const res = await recommendedRoute(new Request(URL_PLAIN, { headers: { [FORCE_HEADER]: "1" } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+  }, 25000);
 });

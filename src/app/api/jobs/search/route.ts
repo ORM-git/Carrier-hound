@@ -29,15 +29,18 @@ import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
-  cutReasonFor, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+  cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
+// The cookie-session helpers live in one place because two feed routes now depend on them answering the same way
+// about the same request (see the module header).
+import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
-import { appendServerTiming, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
+import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
@@ -45,12 +48,12 @@ import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin,
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
-import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore, type SharedLimitResult } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint } from "@/lib/countries";
 import { decodeCursor, encodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
-import { planRungs, rungLabels, RUNG_RELAXATION, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
+import { planRungs, rungLabels, RUNG_RELAXATION, LADDER_RUNGS, belowFloorRequested, BELOW_FLOOR_PARAM, SALARY_FLOOR_RELAXATION, MAX_RUNGS_PER_PAGE, type LadderRung } from "@/lib/jobs/relaxationLadder";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
 import type { Relaxation } from "@/lib/checklist/tierContinuation";
 import { FEED_SESSION_SECRET_ENV, MAX_MEMBERS, orderSurvivors, readFeedPage } from "@/lib/pagination/feedSession";
@@ -124,14 +127,46 @@ function sanitizeSearchQuery(input: string): string {
  * Raw jobs table is NEVER exposed to anonymous clients directly.
  */
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null } = {}) {
+/**
+ * One search request's IP limit, started wherever the caller wants it to start.
+ *
+ * The call is a Supabase round trip (`check_rate_limit`): 0.26-0.8s measured live on 21 Dec, against an `app` time of
+ * 1.8-2.6s for a 25-row page, and it was awaited before the handler did anything else - so every search paid for it in
+ * series. The flag read that runs before the handler is another round trip and needs nothing from this one, so the
+ * promise is started there and awaited in the handler before a single row is read: the verdict still gates the answer,
+ * a limited caller still costs no list query, and the call is still made exactly once.
+ */
+function isLegacyLimiter(): boolean {
+  return process.env.NODE_ENV === "test" && process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
+}
+
+function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
+  const clientIp = getClientIpFromRequest(req);
+  return checkSharedRateLimit(
+    `search:ip:${clientIp}`,
+    FEED_RATE_LIMIT.maxRequests,
+    FEED_RATE_LIMIT.windowSeconds,
+    () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
+  );
+}
+
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
+  // The limiter's own share, kept beside the database's. It is a round trip to the database that the `db` mark does
+  // not see, because it is not a list query (21 Dec: a warm one-row page spent 1.4s in the route, of which the list
+  // query was 0.7s, and nothing said where the rest went). Diagnostic only - nothing branches on it.
+  if (dbTiming.rateLimitMs === undefined) dbTiming.rateLimitMs = 0;
+  if (dbTiming.dbQueries === undefined) dbTiming.dbQueries = 0;
   const withDbTiming = async <T,>(pending: T): Promise<Awaited<T>> => {
     const stop = startTiming();
+    // The count matters as much as the duration: at ~210ms a round trip (one indexed row, measured 21 Dec), a handler's
+    // cost is mostly how many times it asks the database, not how heavy any one question is. The number rides on the
+    // `db` mark's description so one read of one page answers both.
+    dbTiming.dbQueries = (dbTiming.dbQueries ?? 0) + 1;
     try {
       return (await pending) as Awaited<T>;
     } finally {
@@ -141,9 +176,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
   const tStart = Date.now();
   const log = requestLog(req);
   try {
-    const isLegacy =
-      process.env.NODE_ENV === "test" &&
-      process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
+    const isLegacy = isLegacyLimiter();
 
     let cfEnv: Record<string, any> | undefined;
     try {
@@ -155,19 +188,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     // A revalidation run is internal (spawned by a request that already passed the limiter): it is not counted again.
     if (!isLegacy && !opts.revalidate && !loadTestBypass(req)) {
-      const clientIp = getClientIpFromRequest(req);
-      const ipLimit = await checkSharedRateLimit(
-        `search:ip:${clientIp}`,
-        FEED_RATE_LIMIT.maxRequests,
-        FEED_RATE_LIMIT.windowSeconds,
-        () =>
-          checkRateLimit(
-            clientIp,
-            searchRateLimitStore,
-            FEED_RATE_LIMIT.maxRequests,
-            FEED_RATE_LIMIT.windowSeconds * 1000
-          )
-      );
+      const stopRateLimit = startTiming();
+      // The promise the caller already started (the flag read is running under it), or one started here for a caller
+      // that has none. Either way this is the only place the verdict is read, and it is read before the scan.
+      const ipLimit = await (opts.limiterPromise ?? startSearchIpLimit(req));
+      // The mark is the limiter's own cost, not what was left of it here: with the promise started above, the await returns
+      // in a few milliseconds while the round trip took hundreds, and a mark reporting the remainder would say the limiter
+      // is cheap exactly when the overlap works (21 Dec, measured on 9548a28974b0 before this line existed).
+      dbTiming.rateLimitMs = (dbTiming.rateLimitMs ?? 0)
+        + (opts.limiterPromise && opts.limiterStartedAt ? Date.now() - opts.limiterStartedAt : stopRateLimit());
 
       if (!ipLimit.allowed) {
         return NextResponse.json(
@@ -216,7 +245,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const sourceTypeParam = searchParams.get("sourceType") || searchParams.get("source_type") || "";
     const companyParam = searchParams.get("company") || "";
     const cursorParam = searchParams.get("cursor") || "";
-    const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
+    // `page` is an offset multiplier (see `from` below), so it has to stay an integer the offset can carry. Measured live
+    // on 21 Dec: `page=999999999999999999999` made `from` a float (2.5e22) and the read answered a single row with
+    // hasNextPage false - an answer nothing in the data supports. A page whose offset would not be a safe integer is past
+    // anything this route can address, so it clamps to the last one that can be, where the honest answer is the empty page.
+    const rawPage = parseInt(searchParams.get("page") || "1", 10);
+    const page = Number.isFinite(rawPage)
+      ? Math.min(Math.floor(Number.MAX_SAFE_INTEGER / MAX_API_PAGE_SIZE), Math.max(1, rawPage))
+      : 1;
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
@@ -266,11 +302,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // rows from this endpoint while the page in the same session rendered real company names. The cookie is the
     // reader's own session, so reading it can only make this route see the person the page already sees - it does not
     // widen who may see what.
-    if (hasServiceKey && (bearerToken || hasSessionCookie(req))) {
+    // One token, from whichever credential the request carries, verified by the one call the bearer path has always
+    // used. The first version of this fix resolved the cookie through a second Supabase client and it resolved nothing
+    // on the live build (22 Dec) - see src/lib/auth/cookieSession.ts.
+    const readerToken = bearerToken || readSessionCookieToken(req);
+    if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
-        const { data: { user } } = bearerToken
-          ? await supabaseAdmin.auth.getUser(bearerToken)
-          : { data: { user: await readCookieSessionUser() } };
+        const { data: { user } } = readerToken
+          ? await supabaseAdmin.auth.getUser(readerToken)
+          : { data: { user: null as { id: string } | null } };
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;
@@ -535,7 +575,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       const formatted = {
         id: jobRow.id,
         title: jobRow.title || "Untitled Position",
-        company: isPro && !isInactive ? (jobRow.company || "Verified Employer") : "Verified Employer",
+        company: isPro && !isInactive ? (jobRow.company || "") : "Verified Employer",
         ...(isPro
           ? { companyId: jobRow.company_id || null, company_id: jobRow.company_id || null }
           : { companyGroupId: singleGroupId }),
@@ -569,7 +609,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         experience: experienceFact(jobRow),
         sponsorLikely: jobRow.work_authorization_requirements?.sponsorship?.status === "stated_yes",
         applicantCount: typeof jobRow.applicant_count === "number" ? jobRow.applicant_count : undefined,
-        scoreRevision: scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers),
+        // 21 Dec 2026 (#3068): the revision hashes the inputs a score was computed from, so a row served with no score
+        // carries none. This is the search lane's half of the same rule the recommended route follows - a guest was
+        // carrying "14.f.7dd2f948.a-none" next to a null score, which is the shape that makes "revision present"
+        // unreadable as evidence for which case a read was in.
+        scoreRevision:
+          (isPro || userId) && sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) !== null
+            ? scoreInputRevision(jobRow, isPro, scoredAt, displayAnswers)
+            : null,
         // Numeric score is paid-only (owner, 24 Nov): never sent to guest/Free.
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null.
         matchScore: (isPro || userId) ? sharedDisplayScore(jobRow, displayAnswers, isPro, scoredAt) : null,
@@ -929,7 +976,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // deadline ran out around the whole request.
     let deadlineCutPage = false;
     const matchLeadsWithVerified = () => sortByParam === "match" && !verifiedOrderDropped;
-    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : undefined);
+    // The cursor says which order minted it, not only where it stops (22 Dec). `verified: null` used to stand for two
+    // different things - "this row's verified is NULL" and "this page was in date order" - and a rung cursor, which
+    // always carries a third element, was read as the first. A date-ordered page then handed the next hop a null-verified
+    // anchor, that hop ran the verified-first query, and the null arm of keysetAfterFilter admits every row, so the anchor
+    // was lost and page one came back again. Measured live on 17c12e6c, `location=Kohima`: page 1's cursor pointed at
+    // 17:06:59 and hop 2 served the same 25 rows, row for row, while the unfiltered walk was clean. `dateOrder` is that
+    // statement made explicitly, and a date-ordered page with no rung still mints the same 2-part cursor it always did.
+    const cursorKeyOpts = (r: { verified?: boolean | null }) => (matchLeadsWithVerified() ? { verified: r.verified ?? null } : { dateOrder: true });
     // Stable pagination (#1147 decision), flag OFF by default: OFF leaves every key and query below unchanged.
     const stableEnv = { [STABLE_SEARCH_FLAG]: getRuntimeEnv(STABLE_SEARCH_FLAG, cfEnv), [FEED_SESSION_SECRET_ENV]: getRuntimeEnv(FEED_SESSION_SECRET_ENV, cfEnv) };
     const stableOn = isFlagEnabled(STABLE_SEARCH_FLAG, stableEnv);
@@ -954,7 +1008,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // Rows to skip BELOW an anchor. Only a page-number request passes one (the ladder's continuation from the strict
       // set's last row); every cursor read leaves it at 0 and keeps its plain limit, because its anchor has already
       // advanced the position.
-      anchorOffset = 0
+      anchorOffset = 0,
+      // A lookup by primary key needs neither the sort nor the limit (22 Dec). Only the id-first hydrate passes this:
+      // its ids came back already ordered and `orderSurvivors` puts the rows into that order afterwards, so the ORDER BY
+      // was work whose result nothing read - and worse than useless, because `where id in (...26 ids...) order by
+      // posted_at desc` makes the planner choose between a list-index walk that skips every row it is not looking for
+      // and a sort of the matches, instead of the primary-key lookup it is asking for.
+      noOrder = false
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
       let query = (industryActive
@@ -1213,6 +1273,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
     }
 
+    if (noOrder) {
+      // No order and no limit: the caller holds the ids, and the order it will serve is restored from them.
+      queryShape = "hydrate-by-id";
+      dbTiming.shape = queryShape;
+      return query;
+    }
+
     const winLimit = activeLimit ?? fetchLimit;
     const winCursor = activeCursor !== undefined ? activeCursor : cursor;
     if (shouldSkipVerifiedFirst({
@@ -1226,9 +1293,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     if (isMultiWord) {
       queryShape = "multi-word-limit-200";
+      dbTiming.shape = queryShape;
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
       queryShape = "keyset-cursor";
+      dbTiming.shape = queryShape;
       // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
       // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
       const kc = { ...winCursor, id: String(winCursor.id) };
@@ -1243,6 +1312,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : query.limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
       queryShape = "offset-range";
+      dbTiming.shape = queryShape;
       // Legacy offset pagination fallback for backward compatibility
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -1250,6 +1320,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
       queryShape = "page-1-keyset";
+      dbTiming.shape = queryShape;
       // Page 1 initial keyset query
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -1353,7 +1424,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and the rows already found were thrown away with an empty 503 - measured at 6.6s on 17 Dec, which is how the
       // partial-page answer below stayed dead code until it was checked on the live build. The derived budget holds
       // back the ladder's floor and the send, so what follows the expiry can still happen inside the deadline.
-      const searchBudgetMs = resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
+      // Forced (debug only, two keys required): spend the scan budget at once so the fallback runs on a live read. Every
+      // normal request keeps exactly the budget it had.
+      const searchBudgetMs = opts.forcedDeadline ? 1 : resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
       const searchDeadline = Date.now() + searchBudgetMs;
       // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
       // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
@@ -1708,15 +1781,27 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
       // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
       // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
+      // ...and only where the shape actually narrows (22 Dec 2026). The pass exists because "sparse filter shapes
+      // heap-fetch every candidate when 26 columns are selected" - a claim about a FILTERED read. On a bare page 1 there
+      // is no sparse shape to avoid: the ordered scan returns its first 26 rows, and the pass repeats that same scan,
+      // with the same visibility predicate (which touches heap columns, so the id-only select is not index-only either),
+      // before the hydrate reads those rows a second time. Measured live on 07d4647e (build d6d02329b5be), guest, plain
+      // page 1: `db 1048ms (reads 2)` against `remote+India 592ms (reads 2)`. With a filter set the pass keeps its job,
+      // and this gate changes nothing.
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
-        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
+        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead &&
+        hasActiveFilter;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
-        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        // Timed like every other statement on this route (22 Dec). Until the id-first gate this branch only ran with the
+        // flag off, so the omission never showed; with the gate on, a plain page 1 took this branch and the response
+        // reported `db;dur=0` with no read count at all - a page that had just read 25 rows from the database claiming
+        // the database cost nothing. Measured live on 28b40356, guest, page 1: `db;dur=0` with no `reads` desc.
+        if (!idFirstPage) return withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter));
         const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length).in("id", ids));
+        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length, undefined, undefined, undefined, 0, true).in("id", ids));
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
@@ -1732,18 +1817,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         opts.deadlineAt,
       );
       const queryDeadline = Date.now() + queryBudgetMs;
-      const withQueryBudget = async (p: any): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
+      // The width of the window, marked once, because it is the number that gets misread: 4300 on live is this window
+      // (6500 request ceiling minus the 2200 reserve), not a query that took 4300ms. A failing read reports
+      // `app;dur=4300` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
+      debugMark(opts.debug, "querybudget_window", queryBudgetMs);
+      /**
+       * One page read, raced against the window. `label` names the attempt so the trace says WHICH read answered -
+       * the first window or one of the four retries below - and, when none did, which one was still in flight when the
+       * window closed.
+       *
+       * 22 Dec: this path carried no marks at all, and a live page=2500 answered 503 at 4300ms with a trace of exactly
+       * `t_client_created=0; trace_total=4300`. A successful page=100 emitted as little, which is what made the empty
+       * trace worth nothing: it did not say the read had not been issued, it said nothing was written. These marks are
+       * that sentence, and they are why the next failing read can name its own gap.
+       */
+      const withQueryBudget = async (p: any, label: string): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
         const left = queryDeadline - Date.now();
-        if (left <= 0) return { kind: "timeout" };
+        if (left <= 0) {
+          debugMark(opts.debug, `${label}_skipped_budget`);
+          return { kind: "timeout" };
+        }
         // buildSearchQuery returns a PostgrestBuilder: a thenable with only .then, so assimilate it first.
         const query = Promise.resolve(p);
         query.catch(() => undefined); // a late rejection after the deadline won must not surface unhandled
+        debugMark(opts.debug, `${label}_issued`);
+        const started = Date.now();
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          return await Promise.race([
+          const raced = await Promise.race([
             query.then((value: any) => ({ kind: "ok" as const, value })),
             new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), left); }),
           ]);
+          if (raced.kind === "timeout") {
+            // Issued and never came back: the window is the bound that closed it, and the read is cancelled rather than
+            // measured - which is why `db;dur=0` on this answer is not evidence about the database.
+            debugMark(opts.debug, `${label}_unresolved`);
+            debugMark(opts.debug, "querybudget_expired", Math.max(0, Date.now() - queryDeadline));
+          } else {
+            debugMark(opts.debug, `${label}_resolved`, Date.now() - started);
+          }
+          return raced;
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
@@ -1755,7 +1868,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
         );
       };
-      const firstPage = await withQueryBudget(fetchPageRows(initialCountMode));
+      const firstPage = await withQueryBudget(fetchPageRows(initialCountMode), "page");
       if (firstPage.kind === "timeout") return degradedTimeoutPage();
       let queryResult = firstPage.value;
       // Same rule as the windowed branch above, and ahead of the FTS retry for the same reason: a column this select
@@ -1766,14 +1879,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           error: queryResult.error.message || queryResult.error,
         });
         proSelectFellBack = true;
-        const starRetry = await withQueryBudget(fetchPageRows(initialCountMode));
+        const starRetry = await withQueryBudget(fetchPageRows(initialCountMode), "star_retry");
         if (starRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = starRetry.value;
       }
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
-        const ftsRetry = await withQueryBudget(fetchPageRows(initialCountMode));
+        const ftsRetry = await withQueryBudget(fetchPageRows(initialCountMode), "fts_retry");
         if (ftsRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = ftsRetry.value;
       }
@@ -1792,7 +1905,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
         usedCountMode = "estimated";
-        const estimatedRetry = await withQueryBudget(fetchPageRows("estimated"));
+        const estimatedRetry = await withQueryBudget(fetchPageRows("estimated"), "estimated_retry");
         if (estimatedRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = estimatedRetry.value;
       }
@@ -1805,7 +1918,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // it walked an order that changed shape underneath the cursor. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in the same order, inside the same budget");
-        const sameOrderRetry = await withQueryBudget(fetchPageRows("estimated"));
+        const sameOrderRetry = await withQueryBudget(fetchPageRows("estimated"), "same_order_retry");
         if (sameOrderRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = sameOrderRetry.value;
         usedCountMode = "estimated";
@@ -2079,6 +2192,21 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         }
       }
     }
+    // A page-number page that never located its position does not run the ladder (21 Dec). The block above computes
+    // the position and requires both cuts clear, so a budget-cut page keeps pageNumberAnchor null and rungFrom 0 - and
+    // the ladder would then read the relaxed set from its own top and serve page 1's rows as this page's, which is
+    // exactly what page 2500 did. With no position there is no honest page to build, so the walk ends here the same way
+    // a failed count ends it.
+    // Only the budget cut, because that is the skip this rule is about: the position block requires both cuts clear and
+    // the ladder only the deadline one, so a budget-cut page is the one that reaches the ladder without a position. A
+    // deep page skipped for another reason - a location filter, for instance - is served by the narrowed window on
+    // purpose (ladderFloorServe pins that), and refusing it here would take away a page that works.
+    // Any page-number page that reached the ladder without a position, not only a budget-cut one: the position block also
+    // stands down when a location filter is active, and that third way in was the hole. Measured live on 01fe49c878e4,
+    // 22 Dec: `location=Kohima` returned the SAME 25 rows for pages 1, 2, 3, 2500 and 2501 - every page of a small city's
+    // search repeated the first, which is an endless feed of one screen. With no position there is no honest page to
+    // build, so the walk ends the way a failed count ends it.
+    if (rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
     if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
@@ -2260,7 +2388,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             : scanBoundary
               ? { posted_at: scanBoundary.posted_at ?? null, id: scanBoundary.id }
               : null;
-        let tailQuery: any = buildSearchQuery(null, tailAnchor, 0, tailNeed + 1);
+        // The tail honours the page's own offset for the same reason the rungs do: with no anchor and a deep page, a
+        // read from 0 serves the top of the corpus as if it were that page - which is how page 1000 came back with two
+        // rows after the rungs had correctly found nothing. A cursor anchor already carries where to continue from.
+        const tailFrom = tailAnchor ? 0 : from;
+        let tailQuery: any = buildSearchQuery(null, tailAnchor, tailFrom, tailNeed + 1);
         // Eligibility in the query as well as in memory. The strict page can filter in memory because its scan is
         // bounded; the tail's job is to fetch past what the filters match, so without the clause a reader whose
         // eligible rows sit far below the scan window gets a tail of rows that are all ineligible and an empty page
@@ -2350,8 +2482,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       }
     } else if (page === 1 && !cursorParam && sessionServed === null) {
       // No session to rank over (the result set fits in one page, or sessions are unavailable): rank the page itself.
-      // Nothing leaves the page, so nothing can become unreachable.
+      // Nothing leaves the page, so nothing can become unreachable. This is the guest rule - at most 3 rows per company
+      // - and it stays unconditional (22 Dec): the re-rank is display only, and the cursor below is minted from the row
+      // the SORT ends on, not from the row the display ends on, so a diversified page still continues exactly where it
+      // should.
       rows = rankByCompany(rows as any[]);
+    }
+
+    // The cursor is the row the SORT ends on, not the row the display ends on (22 Dec). The page is displayed
+    // company-diversified (guest rule: at most 3 rows per company), so its last displayed row is not the last row of the
+    // keyset order the cursor describes - and a cursor that describes the display order re-serves or skips rows on the
+    // next hop. The page's rows are the newest N of the keyset order, so the oldest of them, by the same keys the query
+    // ordered on, is exactly where the next hop continues: every served row sits at or above it, whatever order the
+    // page is shown in. Computed from the set rather than from the array, so a later reorder cannot move it.
+    if (sessionServed === null && nextCursor && rows.length > 0) {
+      const verifiedFirst = matchLeadsWithVerified();
+      const verifiedRank = (v: any) => (v === null || v === undefined ? 0 : v ? 1 : 2);
+      const sortsBefore = (a: any, b: any) => {
+        if (verifiedFirst) {
+          const byVerified = verifiedRank(a.verified) - verifiedRank(b.verified);
+          if (byVerified !== 0) return byVerified < 0;
+        }
+        const at = cursorTs(a.posted_at) ?? null;
+        const bt = cursorTs(b.posted_at) ?? null;
+        if (at !== bt) {
+          if (at === null) return false;
+          if (bt === null) return true;
+          return at > bt;
+        }
+        return String(a.id) > String(b.id);
+      };
+      const sortLast: any = rows.reduce((best: any, r: any) => (sortsBefore(best, r) ? r : best));
+      // The POSITION comes from the sort-last row; the RUNG is the deepest rung the page reached, which is where the
+      // walk continues. They are different questions: a page can end (by the sort) on a strict row while the rungs it
+      // opened sit above it, and continuing at rung 0 there would walk the exhausted strict set again.
+      let sortLastTier = 0;
+      for (const r of rows) sortLastTier = Math.max(sortLastTier, tierProvenance?.get(String(r.id))?.tier ?? 0);
+      nextCursor = encodeCursor(cursorTs(sortLast.posted_at), sortLast.id, {
+        ...(cursorKeyOpts(sortLast) ?? {}),
+        ...(sortLastTier > 0 ? { rung: sortLastTier } : {}),
+      });
     }
 
     // One structured line per load, only when asked for, so a feed anomaly is pinned from the request itself: the
@@ -2471,7 +2641,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         return withLockedFields({
           id: row.id,
           title: row.title || "Untitled Position",
-          company: row.company || row.companies?.name || "Verified Employer",
+          company: row.company || row.companies?.name || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
           location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -2498,7 +2668,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           applyDestination: classifyApplyDestination(row.apply_url || ""),
           // Lean list row: description stays server-side; the single-job branch above stays complete.
           ...leanProListFields(row),
-          scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+          scoreRevision: sharedDisplayScore(row, displayAnswers, isPro, scoredAt) === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
           // A widened row prints its number too. Owner, 13 Dec, in his own words: "har time har job ke liye dikhna
           // chahiye" - the score should show for every job. Since the formula computes a real number for a relaxed
           // row rather than a fabricated zero, printing it is honest; the tier still decides the position and the
@@ -2553,7 +2723,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         experience: experienceFact(row),
         applicantCount: typeof row.applicant_count === "number" ? row.applicant_count : undefined,
         skills: [],
-        scoreRevision: scoreInputRevision(row, false, scoredAt, displayAnswers),
+        // Same gate, masked shape (#3068): a guest carries no score and a Free reader with no parsed resume carries
+        // none, so neither carries a revision either.
+        scoreRevision:
+          (isPro || userId) && sharedDisplayScore(row, displayAnswers, isPro, scoredAt) !== null
+            ? scoreInputRevision(row, false, scoredAt, displayAnswers)
+            : null,
         // Signed-in Free: score from non-paid inputs only (owner, 28 Nov). Guests stay null. A widened row prints
         // its number here too, for the same reason as the Pro branch: Pro and Free must not disagree about the same
         // row, which is what the surface parity exists to prevent.
@@ -2579,7 +2754,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // the card reads to show the employer, the place and the pay for this row alone.
       return {
         ...maskedRow,
-        company: row.company || "Verified Employer",
+        company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         salary: displaySalary || originalSalary || "",
         salary_display: displaySalary,
@@ -2642,11 +2817,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // Owner, 13 Dec: the rungs that actually put rows on this page, named the same way as on /api/jobs/recommended.
+    // In ladder order, not in the order the page happened to mention them (22 Dec): the page is one merged order now, so
+    // the first row that carries a rung is not necessarily the first rung the walk opened. The reader is told which
+    // filters gave way in the order they gave way.
+    const ladderOrder = new Map<Relaxation, number>(LADDER_RUNGS.map((r, i) => [RUNG_RELAXATION[r] as Relaxation, i]));
     const servedRelaxations = Array.from(new Set(
       formattedJobs
         .flatMap((j: any) => (j.tierProvenance?.relaxations ?? []) as Relaxation[])
         .filter((r: any): r is Relaxation => Boolean(r)),
-    ));
+    )).sort((a, b) => (ladderOrder.get(a) ?? 99) - (ladderOrder.get(b) ?? 99));
     // The third cut, and the one that used to say nothing (20 Dec): a page left short because a rung or the tail was
     // dropped for budget. The reader ran out of what we could afford this time, not out of rows - the same sentence the
     // hasNextPage correction below has been acting on since 18 Dec, and until now the body and the headers never said it.
@@ -2750,34 +2929,6 @@ export async function GET(req: Request) {
   appendVaryAuthorization(response);
   if (cookieSession) appendVaryToken(response, "Cookie");
   return response;
-}
-
-/**
- * True when the request carries a Supabase session cookie. The cookie is named `sb-<ref>-auth-token` and chunked as
- * `.0`, `.1` when it is large, so the match allows the chunk suffix. It says a session may be present, not that it is
- * valid - the session read decides that, and answers null when it is not.
- */
-function hasSessionCookie(req: Request): boolean {
-  const cookie = req.headers.get("cookie") || "";
-  return /(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(cookie);
-}
-
-/**
- * The reader behind the session cookie, or null.
- *
- * Deliberately narrow: it reads the session the browser already holds, through the same server client the rest of the
- * app uses, and every failure - no cookie, an expired or rotated one, a missing env var - answers null and leaves the
- * request a guest exactly as it was before. It never writes cookies: this route does not rotate a session.
- */
-async function readCookieSessionUser(): Promise<{ id: string } | null> {
-  try {
-    const { createClient } = await import("@/lib/supabase/server");
-    const supabase = await createClient();
-    const { data } = await supabase.auth.getUser();
-    return data?.user ? { id: data.user.id } : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -2974,6 +3125,16 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // Same shape as the recommended feed: the clock starts before the read, `flags` is appended to the answer, and the
   // read is still awaited before anything is served, so a paused platform cannot answer from a cold isolate.
   const startedAt = Date.now();
+  // The limiter's round trip starts here, not after the flag read: both are database round trips and neither needs the
+  // other's answer, so paying for them one after the other was the route's own cost (21 Dec: 0.26-0.8s of limiter against
+  // a 1.8-2.6s request). The verdict is still awaited in the handler before any list query, so shedding is unchanged.
+  // The legacy in-process limiter (tests only) and a load-test caller skip the shared call entirely, exactly as the
+  // handler does - so a request that never made this call still makes none.
+  const limiterStartedAt = Date.now();
+  const limiterPromise = isLegacyLimiter() || loadTestBypass(req) ? null : startSearchIpLimit(req);
+  // A promise nothing awaits (a revalidation, or a caller that skips the limiter) must not surface as an unhandled
+  // rejection: the handler awaits it when it is used, and this only marks it as handled when it is not.
+  limiterPromise?.catch(() => {});
   const stopApp = startTiming();
   const stopFlagRead = startTiming();
   // Which of the three the read paid for, carried into the `flags` mark's desc below (17 Dec). Diagnostic only: the
@@ -2986,7 +3147,10 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0 };
+  // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
+  // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
+  // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3005,7 +3169,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug }))
+    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -3034,7 +3198,14 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
-  appendServerTiming(res, "db", timing.dbMs);
+  // The count rides on the mark only when something was counted: a path that never reached the database has a duration
+  // worth reading and no count at all, because "zero reads" is a claim we have no evidence for (main, 21 Dec).
+  // The count, and which shape that count belongs to (22 Dec). A bare `reads 1` still left a reader asking "one read of
+  // what" - the question this whole investigation started from - and the shape was already computed here; it was only
+  // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
+  appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
+  // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
+  appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);

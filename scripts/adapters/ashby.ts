@@ -6,6 +6,7 @@ import {
   cleanText,
   stripHtml,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -137,6 +138,7 @@ export class AshbyAdapter implements SourceAdapter {
         const jobType = observedEmploymentType(title, j.employmentType);
         const rawDesc = j.descriptionPlain || stripHtml(j.descriptionHtml);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(rawDesc);
 
         // Structured compensation extraction
         let salaryText: string | null = null;
@@ -276,6 +278,7 @@ export class AshbyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+        descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: j.jobUrl || `https://jobs.ashbyhq.com/${slug}`,
           salary_text: salaryText,

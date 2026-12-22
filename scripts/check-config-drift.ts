@@ -18,51 +18,45 @@
  */
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const REPO_ROOT = path.resolve(__dirname, "..");
 const BASELINE_PATH = path.join(REPO_ROOT, "scripts", "config-drift-baseline.json");
 
-/** Repo files that define deployment/build/CI behavior. */
-const COVERED_FILES = [
-  "netlify.toml",
-  "next.config.mjs",
-  "package.json",
-  ".github/workflows/board-ingest.yml",
-  ".github/workflows/capacity-report-cron.yml",
-  ".github/workflows/claude.yml",
-  ".github/workflows/ci.yml",
-  ".github/workflows/daily-digest-cron.yml",
-  ".github/workflows/demo-warmup.yml",
-  ".github/workflows/ingest.yml",
-  ".github/workflows/ingest-cleanup-cron.yml",
-  ".github/workflows/plan-regression.yml",
-  ".github/workflows/quality-advisory.yml",
-  ".github/workflows/retention-cron.yml",
-  ".github/workflows/security-scan.yml",
-  ".github/workflows/backfill-scoring-inputs.yml",
-  ".github/workflows/category-ai-dry-run.yml",
-  ".github/workflows/category-backfill.yml",
-  ".github/workflows/company-industry-backfill.yml",
-  ".github/workflows/company-logo-repair.yml",
-  ".github/workflows/db-health-probe.yml",
-  ".github/workflows/db-reconciliation.yml",
-  ".github/workflows/deploy-ingest-ts-trigger.yml",
-  ".github/workflows/description-backfill.yml",
-  ".github/workflows/dunning-dispatch-cron.yml",
-  ".github/workflows/enrich-jobs.yml",
-  ".github/workflows/greenhouse-stripe-recovery.yml",
-  ".github/workflows/inbound-poll-cron.yml",
-  ".github/workflows/license-guard.yml",
-  ".github/workflows/oracle-descriptions-backfill.yml",
-  ".github/workflows/postgrest-fixture-record.yml",
-  ".github/workflows/python-ingest.yml",
-  ".github/workflows/radar-refresh-cron.yml",
-  ".github/workflows/source-health-cron.yml",
-  ".github/workflows/work-auth-backfill.yml",
-  ".github/workflows/workflow-failure-alert.yml",
-] as const;
+/**
+ * Deployment and CI config that is not a workflow. These are named because there is no directory to scan for them.
+ */
+const NAMED_CONFIG_FILES = ["netlify.toml", "next.config.mjs", "package.json"] as const;
+
+const WORKFLOWS_DIR = ".github/workflows";
+
+/**
+ * Workflows that are deliberately NOT pinned, with the reason. Empty on purpose: the default is that a workflow is
+ * covered the moment it exists. An entry here is a decision someone wrote down, so an exclusion is visible in the
+ * diff rather than implicit in a name nobody remembered to add to a list.
+ */
+export const EXCLUDED_WORKFLOWS: Readonly<Record<string, string>> = {};
+
+/**
+ * Every file the drift check covers: the named config files, plus every workflow on disk.
+ *
+ * This used to be a hand-maintained list of workflow names, and a hand-maintained list is a gate that stops covering
+ * anything it has never heard of. On 21 Dec 2026 `.github/workflows/company-logo-repair.yml` was changed without a
+ * baseline update and the check passed, because the file was not in the list; `docs/config-drift.md` had claimed
+ * "every workflow in `.github/workflows/`" the whole time. Scanning the directory is what makes the doc true, and it
+ * covers a workflow added tomorrow without anyone remembering to add its name.
+ */
+export function coveredFiles(): string[] {
+  const workflows = existsSync(path.join(REPO_ROOT, WORKFLOWS_DIR))
+    ? readdirSync(path.join(REPO_ROOT, WORKFLOWS_DIR))
+        .filter((name) => name.endsWith(".yml") || name.endsWith(".yaml"))
+        .filter((name) => !(name in EXCLUDED_WORKFLOWS))
+        .sort()
+        .map((name) => `${WORKFLOWS_DIR}/${name}`)
+    : [];
+  return [...NAMED_CONFIG_FILES, ...workflows];
+}
 
 type Baseline = {
   version: 1;
@@ -78,7 +72,7 @@ function sha256Of(relPath: string): string | null {
 
 function computeHashes(): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const f of COVERED_FILES) {
+  for (const f of coveredFiles()) {
     const h = sha256Of(f);
     if (h) out[f] = h;
   }
@@ -93,11 +87,72 @@ function loadBaseline(): Baseline {
   return JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Baseline;
 }
 
+/**
+ * Which pins a regeneration would drop, and which of those it must refuse to drop.
+ *
+ * `--update` used to pin whatever it could see and say nothing about what it could not. Run in a partial checkout
+ * (a sparse clone, a filtered export) it silently shrank the baseline: on 22 Dec it dropped netlify.toml,
+ * next.config.mjs and package.json, and the next real checkout reported all three as drift in an unrelated PR. The
+ * silence was the defect - a dropped pin has to be named, and a pin for a file that is still here, or still
+ * covered, must stop the write instead of disappearing.
+ */
+export function classifyPinRemovals(
+  previous: Record<string, string>,
+  covered: readonly string[],
+  present: Record<string, string>,
+  exists: (file: string) => boolean,
+  dirExists: (dir: string) => boolean = () => true
+): { removed: string[]; refused: string[] } {
+  const coveredSet = new Set<string>(covered);
+  const presentSet = new Set(Object.keys(present));
+  const removed: string[] = [];
+  const refused: string[] = [];
+  for (const file of Object.keys(previous)) {
+    if (presentSet.has(file)) continue;
+    if (exists(file)) {
+      refused.push(`${file}: the file exists in this tree, so its pin must not be dropped`);
+    } else if (!dirExists(path.posix.dirname(file))) {
+      // A whole directory is missing: that is a partial checkout, not a deletion, and a workflow list built by
+      // scanning a directory cannot tell the difference on its own.
+      refused.push(`${file}: its directory is not in this tree, so the file cannot be read - a partial checkout`);
+    } else if (coveredSet.has(file)) {
+      refused.push(`${file}: still covered but missing from this tree - a partial checkout, or remove it from the covered list`);
+    } else {
+      removed.push(`${file}: no longer covered and not in the tree`);
+    }
+  }
+  return { removed, refused };
+}
+
 function writeBaseline(): void {
+  const hashes = computeHashes();
+  // Keep the order the baseline already has, and append anything new. Sorting the whole file would turn a one-file
+  // addition into a diff that moves every line, which is how a real hash change hides in a reorder.
+  const previous = existsSync(BASELINE_PATH) ? loadBaseline().files : {};
+  const { removed, refused } = classifyPinRemovals(
+    previous,
+    coveredFiles(),
+    hashes,
+    (f) => existsSync(path.join(REPO_ROOT, f)),
+    (d) => existsSync(path.join(REPO_ROOT, d))
+  );
+  if (refused.length > 0) {
+    for (const reason of refused) console.error(`REFUSED: ${reason}`);
+    console.error("Baseline not written. Fix the tree or the covered list, then run --update again.");
+    process.exit(3);
+  }
+  for (const reason of removed) console.log(`Dropped pin: ${reason}`);
+  const ordered: Record<string, string> = {};
+  for (const file of Object.keys(previous)) {
+    if (file in hashes) ordered[file] = hashes[file];
+  }
+  for (const file of Object.keys(hashes).sort()) {
+    if (!(file in ordered)) ordered[file] = hashes[file];
+  }
   const baseline: Baseline = {
     version: 1,
     generated: new Date().toISOString().slice(0, 10),
-    files: computeHashes(),
+    files: ordered,
   };
   writeFileSync(BASELINE_PATH, JSON.stringify(baseline, null, 2) + "\n");
   console.log(`Baseline written: ${Object.keys(baseline.files).length} files pinned.`);
@@ -114,7 +169,7 @@ function verify(): void {
     else if (current !== pinned) drifted.push(file);
   }
 
-  for (const file of COVERED_FILES) {
+  for (const file of coveredFiles()) {
     if (!(file in baseline.files) && sha256Of(file)) {
       drifted.push(`${file} (not in baseline)`);
     }
@@ -135,5 +190,9 @@ function verify(): void {
   process.exit(1);
 }
 
-if (process.argv.includes("--update")) writeBaseline();
-else verify();
+// Only when run as a program. The coverage test imports coveredFiles() from this file, and an unguarded body would
+// run the whole check again inside it - printing a verdict the test did not ask for and cannot see.
+if (typeof process !== "undefined" && process.argv[1] && process.argv[1].endsWith("check-config-drift.ts")) {
+  if (process.argv.includes("--update")) writeBaseline();
+  else verify();
+}

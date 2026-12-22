@@ -1,12 +1,26 @@
-name: Dead link dry run (read only)
+name: Dead link expiry (404/410 only)
 
-# Row 173's dry run needs about twenty-five minutes at the checker's own pace, which no laptop shell in this
-# workflow's history has been able to give it: a 500-row pass at concurrency 20 was still running when the shell
-# was killed. This job is the place to run it, and it is the only thing it can do.
+# Row 173's pass: expire job rows whose destination page is confirmed gone, and keep the ones a site only blocked us
+# on. It needs about twenty-five minutes at the checker's own pace, which no laptop shell in this workflow's history
+# could give it, so the job is the place to run it.
 #
-# Manual dispatch only. No schedule, no push, no workflow_run, no --apply, and no inputs beyond the row count and
-# the source families. The command it runs is the dry run exactly as it is documented, which writes nothing.
+# It ran as a dry run first and produced its counts on 21 Dec (run 50881815297): 500 rows read, 22 confirmed gone
+# (404/410), 32 blocked and kept, 446 alive, 0 unclassified, 538 requests. Main has since authorised it to apply,
+# because expiring a row whose page answers 404 or 410 is correctness rather than a product change.
+#
+# What bounds it, unchanged: a row cap (LIMIT, 1-500) and the pass's own refusal to expire more than 5% of what it
+# read in one go. `--allow-over-5pct` is deliberately unreachable from this file, so a bad DNS day cannot empty a
+# source. A scheduled fire applies; a dispatch is a dry run unless its `apply` input says yes, so the counts can
+# still be re-taken at any time.
+#
+# It keys on the apply URL, one request per row - 404/410 means gone, 401/403/429/a challenge means keep - so it
+# covers the direct-page families below, not ATS boards. ATS boards are expired by ingest's own disappearance
+# detection, which needs one request per board rather than one per row.
 on:
+  schedule:
+    # 09:52 UTC (15:22 IST). Clear of the ingest fires at :17 and the :20 / :37 / :40 / :41 slots, so this pass
+    # never shares the database with an ingest or cleanup run.
+    - cron: '52 9 * * *'
   workflow_dispatch:
     inputs:
       limit:
@@ -19,6 +33,13 @@ on:
         required: true
         default: 'htmllist,careerspage,jsonld,jsonapi,embeddedjson,wpjobs'
         type: string
+      apply:
+        # A dispatch stays a dry run unless it says otherwise. A scheduled fire applies - see the header.
+        description: 'Expire the confirmed-missing rows (a dispatch defaults to no)'
+        required: true
+        default: 'no'
+        type: choice
+        options: ['no', 'yes']
 
 permissions:
   contents: read
@@ -28,10 +49,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  dry-run:
-    name: Dry run (nothing is written)
+  expire:
+    name: Expire confirmed-missing rows (${{ github.event_name == 'schedule' && 'apply' || github.event.inputs.apply }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      # A schedule carries no inputs, so resolve the two values once here and read them everywhere below: a
+      # scheduled fire runs the documented dry run rather than an empty command. `||` takes the fallback when the
+      # input is absent or empty, which is what a scheduled fire sees.
+      LIMIT: ${{ github.event.inputs.limit || '500' }}
+      SOURCES: ${{ github.event.inputs.sources || 'htmllist,careerspage,jsonld,jsonapi,embeddedjson,wpjobs' }}
+      # A scheduled fire applies; a dispatch applies only when it says yes. Expiring a row whose page answered 404 or
+      # 410 is correctness - the posting is gone - and the pass still refuses to expire more than 5% of what it read
+      # in one go, so a bad DNS day cannot empty a source.
+      APPLY: ${{ github.event_name == 'schedule' && 'yes' || github.event.inputs.apply }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v7
@@ -42,10 +73,7 @@ jobs:
           cache: 'npm'
       - name: Install Dependencies
         run: npm ci
-      - name: Refuse anything but a dry run
-        env:
-          LIMIT: ${{ github.event.inputs.limit }}
-          SOURCES: ${{ github.event.inputs.sources }}
+      - name: Refuse anything outside the documented bounds
         run: |
           if ! [[ "$LIMIT" =~ ^[0-9]+$ ]] || (( LIMIT < 1 || LIMIT > 500 )); then
             echo "::error::limit must be an integer 1..500 (got '$LIMIT')."
@@ -55,10 +83,16 @@ jobs:
             echo "::error::sources must be a comma-separated list of source families (got '$SOURCES')."
             exit 2
           fi
-      - name: Dry run
+      - name: Expire dead links
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
         run: |
-          # No --apply, and none can be passed: the inputs above cannot produce one.
-          npx tsx scripts/expire-dead-links.ts --db --limit "${{ github.event.inputs.limit }}" --concurrency 10 --sources "${{ github.event.inputs.sources }}"
+          # --apply only when APPLY says yes; the pass keeps its own 5% refusal guard, which no input here can lift.
+          # --allow-over-5pct is deliberately not reachable from this file.
+          if [ "$APPLY" = "yes" ]; then
+            npx tsx scripts/expire-dead-links.ts --db --apply --limit "$LIMIT" --concurrency 10 --sources "$SOURCES"
+          else
+            npx tsx scripts/expire-dead-links.ts --db --limit "$LIMIT" --concurrency 10 --sources "$SOURCES"
+          fi
+

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { titleAlternatives } from "@/lib/jobs/__tests__/titleAlternatives";
 import {
   CATEGORY_TITLE_FALLBACK_TERMS,
   categoryFilterOrClause,
@@ -36,7 +37,12 @@ describe("the clause and the JS twin come from the same definition", () => {
     }
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
-      expect(clause).toContain(`title.imatch.\\y${term}\\y`);
+      // 22 Dec 2026: the terms are folded into one alternation (`title.imatch.\y(a|b|c)\y`), so the assertion is that
+      // the term is still one of the alternatives the clause matches a title against, not that it carries its own
+      // branch. It reads the positive title branches only: a bare `toContain(term)` would also pass on a term that had
+      // leaked into the refusal list or into a category value, which is a guard that stays green while the thing it
+      // guards is gone. The folded form is proved row-for-row equal to the per-term form in categoryTitleCollapse.test.ts.
+      expect(titleAlternatives(clause), `${slug}/${term} is not a title alternative`).toContain(term);
       // A title can match a term and still be refused: the exclusion list sits inside the title branch of the OR, so
       // a row whose title carries a term AND a refusal word is out. The twin has to agree with that, not with the term.
       const refused = spec.exclude.some((e) => wholeWord(`Senior ${term} Lead`, e));
@@ -52,7 +58,11 @@ describe("the clause and the JS twin come from the same definition", () => {
     // twin, while the clause keeps the term and nests the refusal inside it.
     expect(logistics.terms).toContain("warehouse");
     expect(logistics.exclude).toContain("engineer");
-    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ywarehouse\\y");
+    // 22 Dec 2026: the terms are folded, so "warehouse" is an alternative in one alternation rather than its own branch.
+    // The refusal is not one of those alternatives: "engineer" must not appear among them, or the fold would have
+    // turned the chip's own exclusion into a term that adds rows.
+    expect(titleAlternatives(categoryFilterOrClause(logistics))).toContain("warehouse");
+    expect(titleAlternatives(categoryFilterOrClause(logistics))).not.toContain("engineer");
     expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Accountant" }, logistics)).toBe(false);
     // The stored value still wins: the exclusion is a title-match rule, not a category rule.
     expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Accountant" }, logistics)).toBe(true);

@@ -27,6 +27,15 @@ SEEDS = {
 }
 
 
+
+def _proven_read(_rep):
+    """A board whose read is PROVEN complete, so these expiry-mechanics cells still exercise the path (22 Dec).
+
+    The read-acceptance guard has its own cells in test_expiry_read_gate.py and test_persistence.py; here the subject
+    is expiry scoping, the drop guard and the PATCH error handling, which need a board allowed to expire at all.
+    """
+    return {"complete": True, "reason": "all_pages_ok_total_matches"}
+
 def job(source_id: str, n: int = 1) -> dict:
     return {"source_id": source_id, "source_type": source_id.split(":")[0], "source_job_id": str(n),
             "title": "Engineer", "company": "Acme", "apply_url": f"https://example.com/{source_id}/{n}"}
@@ -221,6 +230,7 @@ class CohortRunTests(unittest.TestCase):
         with patch.dict(os.environ, FAKE_ENV), \
                 patch.object(run_ingestion, "load_dotenv_into_env", lambda: None), \
                 patch.object(run_ingestion, "SupabaseSetDiffWriter", writer_cls), \
+                patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read), \
                 patch.object(run_ingestion, "fetch_layer1_seed", greenhouse), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", ok), \
@@ -244,6 +254,7 @@ class CohortRunTests(unittest.TestCase):
         empty = AsyncMock(return_value=([], None))
         with patch.dict(os.environ, FAKE_ENV), patch.object(run_ingestion, "load_dotenv_into_env", lambda: None), \
                 patch.object(run_ingestion, "SupabaseSetDiffWriter", writer), \
+                patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read), \
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=([bad, good], None))), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
                 patch.object(run_ingestion, "fetch_arbeitnow", empty):

@@ -23,6 +23,10 @@ export const FUNNEL_EVENTS = [
   "signup_completed",
   "onboarding_started",
   "onboarding_completed",
+  // Main, 16 Dec 2026: the resume step had no result event at all, so nobody could tell whether readers were blocked
+  // there or giving up. One event, success or failure in its metadata. Needs the CHECK constraint widened before it
+  // can be stored - see supabase/migrations/20261216a_funnel_events_resume_upload.sql, which is written and NOT applied.
+  "onboarding_resume_upload",
   "apply_started",
   "apply_completed",
 ] as const;

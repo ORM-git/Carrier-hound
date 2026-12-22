@@ -16,6 +16,7 @@
  * client-success) have NO known DB category value: they match by title phrase only. Phrase lists are agent-proposed.
  */
 import { CANONICAL_CATEGORIES, expandCategoryFilter, normalizeCategorySlug } from "@/lib/taxonomy";
+import { collapseTitleBranches } from "@/lib/jobs/titleClauseCollapse";
 
 export const JOB_FUNCTION_FILTER_FLAG = "JOB_FUNCTION_FILTER_V2_ENABLED";
 export const jobFunctionFilterEnabled = (v: string | undefined | null): boolean => v === "true";
@@ -162,7 +163,8 @@ export function jobFunctionOrExpression(raw: string | null | undefined): string 
       parts.add(`category.in.(${cats.join(",")})`);
     }
   }
-  return parts.size ? Array.from(parts).join(",") : null;
+  // One title predicate instead of one per hint (22 Dec). The twin reads this string, so it follows the collapse.
+  return parts.size ? collapseTitleBranches(Array.from(parts)).join(",") : null;
 }
 
 /** Pure-JS twin for tests and client use: does a job match? (category value or title.) */

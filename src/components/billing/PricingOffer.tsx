@@ -255,7 +255,7 @@ const OFFER_CSS = `
   }
   #cmChoiceSheet .cm-handle { background: rgba(255,255,255,0.35); }
   /* Issue #1515: the entry choice had no way out except its two buttons. This is the visible exit. */
-  #cmChoiceSheet .cm-close {
+  #cmChoiceSheet .cm-close-removed {
     position: absolute; top: 4px; right: 4px; width: 44px; height: 44px;
     display: inline-flex; align-items: center; justify-content: center;
     padding: 0; border: 0; background: transparent; color: rgba(255,255,255,0.75);
@@ -700,12 +700,11 @@ export default function PricingOffer({
     document.addEventListener("cm:checkout-open", onCheckoutOpen);
     document.addEventListener("cm:checkout-closed", onCheckoutClosed);
 
-    /* Issue #1515: three exits, because the sheet covers the Buy button and its only
-       previous exits were the two choices. The sheet is a sibling of the scrim, so a
-       click inside it never reaches the scrim handler; the target check keeps that
-       true even if the markup nests them later. */
-    const choiceCloseBtn = $("cmChoiceClose");
-    const onChoiceClose = () => closeChoice(false);
+    /* Two exits remain, both of them the reader's own: the two choices on the sheet, and a tap on the scrim
+       above it (the sheet is a sibling of the scrim, so a click inside it never reaches the scrim handler; the
+       target check keeps that true even if the markup nests them later). Escape still closes it for a keyboard.
+       The X in the corner is gone - owner, 21 Dec 2026, on a screenshot of this sheet over the feed: "isko remove
+       kardo, ye cross ko" - and it was the third exit added for #1515, so nothing here is a dead end. */
     const onScrimClick = (e: MouseEvent) => {
       if (e.target !== scrim) return;
       if (!choiceSheet.classList.contains("show")) return;
@@ -717,7 +716,6 @@ export default function PricingOffer({
       e.preventDefault();
       closeChoice(false);
     };
-    choiceCloseBtn.addEventListener("click", onChoiceClose);
     scrim.addEventListener("click", onScrimClick);
     document.addEventListener("keydown", onKeyDown);
 
@@ -1223,7 +1221,7 @@ export default function PricingOffer({
       document.removeEventListener("cm:try-luck", onPageTryLuck);
       document.removeEventListener("cm:checkout-open", onCheckoutOpen);
       document.removeEventListener("cm:checkout-closed", onCheckoutClosed);
-      choiceCloseBtn.removeEventListener("click", onChoiceClose);
+
       scrim.removeEventListener("click", onScrimClick);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("cm:offer-revoked", onRevoked);
@@ -1293,11 +1291,6 @@ export default function PricingOffer({
       </div>
       <div className="cm-scrim" id="cmScrim" aria-hidden="true"></div>
       <section className="cm-sheet" id="cmChoiceSheet" role="dialog" aria-labelledby="cmChoiceTitle">
-        <button className="cm-close" id="cmChoiceClose" type="button" aria-label="Close">
-          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-            <path d="M1 1 L13 13 M13 1 L1 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-          </svg>
-        </button>
         <div className="cm-handle"></div>
         <h2 className="cm-title" id="cmChoiceTitle">
           Unlock your <em>personal plan!</em>

@@ -51,6 +51,8 @@ describe("offset-path hasNextPage guard", () => {
   it("tracks the 57014 fallback as an estimated count", () => {
     // The re-query runs inside the page-query deadline (#1528), so the call is wrapped. The pin is the same one:
     // the fallback marks the count as estimated AND re-issues the page query in estimated mode, in that order.
-    expect(src).toMatch(/usedCountMode = "estimated";\s+const estimatedRetry = await withQueryBudget\(fetchPageRows\("estimated"\)\);/);
+    // The retry now names itself so a failing read can say which attempt was in flight (22 Dec): the label is part of
+    // the call, so the shape this cell pins has to carry it or the cell fails on a change that is working as intended.
+    expect(src).toMatch(/usedCountMode = "estimated";\s+const estimatedRetry = await withQueryBudget\(fetchPageRows\("estimated"\),\s*"estimated_retry"\);/);
   });
 });

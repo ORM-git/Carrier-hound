@@ -287,7 +287,13 @@ describe("GET /api/radar/jobs", () => {
   it("keeps a chip that has no stored value populated by phrase, exactly as the feed does", async () => {
     await call("city=sf-bay&category=cyber-security");
     const all = h.ors.join(" | ");
-    expect(all).toContain("title.ilike.%security%");
+    // 22 Dec 2026: the per-hint title branches are folded into one alternation, so the chip's phrases arrive as
+    // `title.imatch.(security|cyber)` rather than one `title.ilike.%security%` per hint. Assert the clause the builder
+    // emits, and separately assert the hint is still in it: a collapse that dropped a term would satisfy a spelling
+    // check that only compared the string with itself.
+    expect(all).toContain("title.imatch.(security|cyber)");
+    const alternation = /title\.imatch\.\(([^)]*)\)/.exec(all)?.[1] ?? "";
+    expect(alternation.split("|")).toEqual(expect.arrayContaining(["security", "cyber"]));
     expect(all).not.toContain("category.ilike.%cyber-security%");
   });
 

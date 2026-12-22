@@ -127,6 +127,28 @@ export function resolveResponseDeadlineMs(raw: string | undefined | null): numbe
 type Outcome<T> = { kind: "settled"; value: T } | { kind: "expired" };
 
 /**
+ * A forced deadline, for proving the fallback on a live build.
+ *
+ * The deadline fallback only runs when a request runs out of time, and a client cannot make that happen - 21 Dec: two rows
+ * could not be verified live for exactly this reason. So this exists to be switched on deliberately and never otherwise.
+ *
+ * Two keys, both required: the environment flag AND the request header. Either one alone does nothing, which is what keeps
+ * a normal request - or a curious caller who guesses the header - from reaching it, and a test pins both halves.
+ */
+export const SEARCH_DEADLINE_FORCE_ENV = "SEARCH_DEADLINE_FORCE_DEBUG";
+export const SEARCH_DEADLINE_FORCE_HEADER = "x-cm-force-deadline";
+
+export function forceDeadlineRequested(req: Request | undefined | null, env: (name: string) => string | undefined): boolean {
+  try {
+    if (!req) return false;
+    if (env(SEARCH_DEADLINE_FORCE_ENV) !== "true") return false;
+    return req.headers.get(SEARCH_DEADLINE_FORCE_HEADER) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Runs `work` under a wall-clock budget. Resolves with work's value when it settles in time, otherwise with
  * `onExpire(elapsedMs)` - which must return the same type, normally a degraded answer the client handles.
  * The timer is always cleared, and a rejection from the losing branch is swallowed rather than left dangling.
