@@ -146,6 +146,39 @@ A guard whose failure message names a cause the guard cannot observe is the same
 
 **The example that belongs here**, because it is cleaner than the one above: a source guard asserted that the recommended route contained the literal call `applyLocationRows(applySkillExclusion(rows))`. The relaxation work moved that read onto `admitRows`, which applies `applyLocationRows(applySkillExclusion(rows), placeAlreadyRelaxed)` - the same decider to the same rows, one call deeper. The guard went red on a refactor, not on a bypass, and the tempting fix was to relax it until it passed. Instead the assertion follows the call, and it was proven both ways: deleting `applyLocationRows` from `admitRows` turns the cell red (1 failed, 15 passed); restoring it is green (16/16). A guard that fails on a refactor is still worth keeping, if you follow it rather than delete it.
 
+## 10. A row count cannot tell "filtered and full" from "unfiltered and full"
+
+Two people measured the same build honestly and disagreed: one read the section filter as fixed because it returned 0 rows, the other as broken because it returned 25. Both numbers were true and neither was evidence, because a page size caps the answer either way. A filter that works on a section with 300 jobs and a filter that is ignored both return 25.
+
+**Compare the set, not the count.** Fetch the same URL with and without the filter and compare the ids:
+
+```
+GET /api/jobs/recommended?page=1&pageSize=25
+GET /api/jobs/recommended?jobFunctionSection=Drug%20Discovery%20%26%20Development&page=1&pageSize=25
+```
+
+- Same ids, same order, full overlap: the filter is being ignored.
+- Disjoint sets: the filter is doing something.
+- 0 rows: check the filter VALUE before concluding anything. A section name that is a truncation of the real one ("Drug Discovery" for "Drug Discovery & Development") matches nothing, and 0 is the correct answer for a filter that names nothing.
+
+Measured on 22 Dec 2026, same build, guest viewer: the preview returned disjoint sets (0 overlap of 25) while production returned the identical 25 ids in the same order for both URLs - production was silently ignoring the parameter, and only the id comparison could show it. The row counts on the two builds were 25 and 25.
+
+The same applies to every filter, sort and pagination claim in this repo: state the set, or state that you only have a count.
+
+## 11. A preview pass does not prove production for anything that depends on the environment
+
+The preview and production are two deployments of the same code with two different sets of environment variables, keys and database roles. A sweep on the alias proves the code works **where the alias can reach**; production is not that place, and a green sweep says nothing about a path that needs a service key, a role, or a variable the preview carries and production does not.
+
+On 22 Dec 2026 a section filter passed its preview sweep and shipped, and production still served section-only requests unfiltered - same commit lineage, both flags `true` in the production config, the route demonstrably running the new code (it honoured `location` and honoured category+section in the same build). The preview proved the filter works where the relation is reachable; production's section-only path was not that.
+
+So, for any change whose path reads an environment variable, a key or a database role:
+
+- Say which of those the path needs, by name, in the PR body.
+- After the deploy, measure the same request on production and compare **sets**, not counts.
+- If the two environments differ, compare their configuration by key **name and presence**, never by value - secrets read back empty, and a value comparison is how you blank them.
+
+A sweep that cannot cover such a path is not a failed sweep. It is a sweep with a stated limit, and the limit belongs in the record next to the green.
+
 ---
 
 ## Before you push: the local gate
