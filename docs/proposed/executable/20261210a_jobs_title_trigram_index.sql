@@ -4,9 +4,10 @@
 -- Why: /jobs dies for any signed-in user with a saved resume. The page reads jobs_public with
 -- or=(title.ilike.%t1%,... ten terms), source_type visible, is_active=true, status='active',
 -- order posted_at desc nulls last, limit 1000, plus an exact count over the same filters.
--- A leading-wildcard ILIKE cannot use a btree index, so that OR is a scan of the whole corpus,
--- and the server cancels the statement at its own 15s limit. A pg_trgm GIN index on jobs.title
--- is the index that can serve a leading-wildcard ILIKE.
+-- A leading-wildcard ILIKE cannot use a btree index, so without a trigram index the OR has to scan the
+-- corpus for every branch. Measured on the live database after this index existed: the request plans as a
+-- BitmapOr over six trigram index scans, 1802 rows, 1910 heap blocks, about 330ms execution, so the index
+-- is not what made that request slow and it did not move the page latency.
 --
 -- This uses its own index name on purpose. An older migration (20261001_filter_upgrades.sql)
 -- creates idx_jobs_title_trgm with an unqualified operator class, which can fail to resolve when
