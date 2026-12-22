@@ -61,6 +61,9 @@ as $$
   returning e.job_id, e.attempts, e.body_hash;
 $$;
 
+revoke execute on function public.claim_extraction_row(uuid, text, text, int) from public, anon, authenticated;
+grant  execute on function public.claim_extraction_row(uuid, text, text, int) to service_role;
+
 -- Candidate selection, used by the worker. Ordering matches the view's intent: most missing fields first, then oldest.
 --   select q.job_id, q.body_text, q.missing_count
 --     from public.job_enrichment_queue q
@@ -97,6 +100,9 @@ as $$
      and field_group = p_field_group
      and status <> 'ok';
 $$;
+
+revoke execute on function public.release_extraction_attempt(uuid, text, text) from public, anon, authenticated;
+grant  execute on function public.release_extraction_attempt(uuid, text, text) to service_role;
 
 -- Pre-check:  select proname from pg_proc where proname = 'release_extraction_attempt';
 -- Post-check: select job_id, attempts, status from public.job_enrichment where field_group = 'job-extraction-v1' limit 5;

@@ -106,6 +106,12 @@ jobs:
       - name: Schema Dump Freshness Check
         run: npx tsx scripts/check-schema-dump-freshness.ts
 
+      - name: SQL Function Grant Policy Check
+        # Grep-level and offline: every function a SQL file creates must revoke the default grant in the same file,
+        # because PostgREST exposes what the requesting role can execute and Postgres grants EXECUTE to PUBLIC by
+        # default. A ratchet against a committed baseline, about a second.
+        run: npx tsx scripts/test-sql-function-grant-policy.ts
+
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
