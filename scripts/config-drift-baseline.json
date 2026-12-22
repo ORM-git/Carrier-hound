@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-21",
+  "generated": "2026-12-22",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -25,7 +25,7 @@
     ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "f81ad80feb4465619ada4a682d5618c281942f8a30ed8612aa9ba1300254c36c",
-    ".github/workflows/description-backfill.yml": "85a8622eba21d8c0d7e3b1be9b2652004d2b3dca3608890eeeb286f75fbb5a93",
+    ".github/workflows/description-backfill.yml": "a0dc1ba197479bf18ca4945217cc47c07a10e2060a1d56be881f9b32d0209590",
     ".github/workflows/dunning-dispatch-cron.yml": "9fa7c56321515a32105967a644cbc01aae9047eacf88cba98e1b0660fd640693",
     ".github/workflows/enrich-jobs.yml": "3f6d4f8375656d974daa8b9b61cfca27fc50cb7ce39c2e19a12c554657c4053f",
     ".github/workflows/greenhouse-stripe-recovery.yml": "1bc8a3e51bcfee3ed67657c31de31ec0f4128184f4084fcb9fc580022756035f",
