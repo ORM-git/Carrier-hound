@@ -25,7 +25,7 @@
     ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "f81ad80feb4465619ada4a682d5618c281942f8a30ed8612aa9ba1300254c36c",
-    ".github/workflows/description-backfill.yml": "a0dc1ba197479bf18ca4945217cc47c07a10e2060a1d56be881f9b32d0209590",
+    ".github/workflows/description-backfill.yml": "8288c6bfae8b5e4f9f67d87a2298715088556f0b4983affbe40213acba41d29b",
     ".github/workflows/dunning-dispatch-cron.yml": "ca507782ec4cf1c03386beb9754b9c262e1aec15fe48f0900c92a5ce2234b4f3",
     ".github/workflows/enrich-jobs.yml": "3f6d4f8375656d974daa8b9b61cfca27fc50cb7ce39c2e19a12c554657c4053f",
     ".github/workflows/greenhouse-stripe-recovery.yml": "1bc8a3e51bcfee3ed67657c31de31ec0f4128184f4084fcb9fc580022756035f",
