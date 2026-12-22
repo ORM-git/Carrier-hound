@@ -1817,18 +1817,46 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         opts.deadlineAt,
       );
       const queryDeadline = Date.now() + queryBudgetMs;
-      const withQueryBudget = async (p: any): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
+      // The width of the window, marked once, because it is the number that gets misread: 4300 on live is this window
+      // (6500 request ceiling minus the 2200 reserve), not a query that took 4300ms. A failing read reports
+      // `app;dur=4300` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
+      debugMark(opts.debug, "querybudget_window", queryBudgetMs);
+      /**
+       * One page read, raced against the window. `label` names the attempt so the trace says WHICH read answered -
+       * the first window or one of the four retries below - and, when none did, which one was still in flight when the
+       * window closed.
+       *
+       * 22 Dec: this path carried no marks at all, and a live page=2500 answered 503 at 4300ms with a trace of exactly
+       * `t_client_created=0; trace_total=4300`. A successful page=100 emitted as little, which is what made the empty
+       * trace worth nothing: it did not say the read had not been issued, it said nothing was written. These marks are
+       * that sentence, and they are why the next failing read can name its own gap.
+       */
+      const withQueryBudget = async (p: any, label: string): Promise<{ kind: "ok"; value: any } | { kind: "timeout" }> => {
         const left = queryDeadline - Date.now();
-        if (left <= 0) return { kind: "timeout" };
+        if (left <= 0) {
+          debugMark(opts.debug, `${label}_skipped_budget`);
+          return { kind: "timeout" };
+        }
         // buildSearchQuery returns a PostgrestBuilder: a thenable with only .then, so assimilate it first.
         const query = Promise.resolve(p);
         query.catch(() => undefined); // a late rejection after the deadline won must not surface unhandled
+        debugMark(opts.debug, `${label}_issued`);
+        const started = Date.now();
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          return await Promise.race([
+          const raced = await Promise.race([
             query.then((value: any) => ({ kind: "ok" as const, value })),
             new Promise<{ kind: "timeout" }>((resolve) => { timer = setTimeout(() => resolve({ kind: "timeout" }), left); }),
           ]);
+          if (raced.kind === "timeout") {
+            // Issued and never came back: the window is the bound that closed it, and the read is cancelled rather than
+            // measured - which is why `db;dur=0` on this answer is not evidence about the database.
+            debugMark(opts.debug, `${label}_unresolved`);
+            debugMark(opts.debug, "querybudget_expired", Math.max(0, Date.now() - queryDeadline));
+          } else {
+            debugMark(opts.debug, `${label}_resolved`, Date.now() - started);
+          }
+          return raced;
         } finally {
           if (timer !== undefined) clearTimeout(timer);
         }
@@ -1840,7 +1868,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
         );
       };
-      const firstPage = await withQueryBudget(fetchPageRows(initialCountMode));
+      const firstPage = await withQueryBudget(fetchPageRows(initialCountMode), "page");
       if (firstPage.kind === "timeout") return degradedTimeoutPage();
       let queryResult = firstPage.value;
       // Same rule as the windowed branch above, and ahead of the FTS retry for the same reason: a column this select
@@ -1851,14 +1879,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           error: queryResult.error.message || queryResult.error,
         });
         proSelectFellBack = true;
-        const starRetry = await withQueryBudget(fetchPageRows(initialCountMode));
+        const starRetry = await withQueryBudget(fetchPageRows(initialCountMode), "star_retry");
         if (starRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = starRetry.value;
       }
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
-        const ftsRetry = await withQueryBudget(fetchPageRows(initialCountMode));
+        const ftsRetry = await withQueryBudget(fetchPageRows(initialCountMode), "fts_retry");
         if (ftsRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = ftsRetry.value;
       }
@@ -1877,7 +1905,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       ) {
         log.warn("exact count query timed out (57014); falling back to estimated count");
         usedCountMode = "estimated";
-        const estimatedRetry = await withQueryBudget(fetchPageRows("estimated"));
+        const estimatedRetry = await withQueryBudget(fetchPageRows("estimated"), "estimated_retry");
         if (estimatedRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = estimatedRetry.value;
       }
@@ -1890,7 +1918,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // it walked an order that changed shape underneath the cursor. Timeout-only; a normal search never gets here.
       if (queryResult.error && !isMultiWord && sortByParam === "match" && !excludedSkillKeys.length && !industryActive && isStatementTimeout(queryResult.error)) {
         log.warn("verified-first query timed out (57014); retrying once in the same order, inside the same budget");
-        const sameOrderRetry = await withQueryBudget(fetchPageRows("estimated"));
+        const sameOrderRetry = await withQueryBudget(fetchPageRows("estimated"), "same_order_retry");
         if (sameOrderRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = sameOrderRetry.value;
         usedCountMode = "estimated";
