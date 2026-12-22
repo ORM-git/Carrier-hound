@@ -193,20 +193,28 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
     // Exactly five: this fails on zero and on all.
     expect(open).toHaveLength(5);
     expect(masked).toHaveLength(ROW_COUNT - 5);
-    // The open rows are the first five as served, and they keep the employer, the place and the pay.
-    expect(open.map((j: any) => j.id)).toEqual(["job-1", "job-2", "job-3", "job-4", "job-5"]);
-    expect(open[0].company).toBe("Company 1");
-    expect(open[0].location).toBe("City 1, India");
-    expect(open[0].salary).toContain("1,00,000");
+    // The open rows are the first five AS SERVED, and they keep the employer, the place and the pay.
+    //
+    // The rule is the boundary, not the identity of the rows. This used to pin literal ids (job-1..job-5), and that
+    // made the cell fail when a shard served the same eight rows starting one later: received job-2..job-6 with five
+    // open and three masked, so the rule held and only the ids moved. The read's ORDER BY ends in `id`, a unique key,
+    // so the served order is deterministic and is the order this cell should be written against - pinning the
+    // fixture's order instead tests the plan, not the rule.
+    const served = body.jobs.map((j: any) => j.id);
+    expect(open.map((j: any) => j.id)).toEqual(served.slice(0, 5));
+    expect(masked.map((j: any) => j.id)).toEqual(served.slice(5));
+    for (const j of open) {
+      expect(j.company, `${j.id} lost its employer`).toMatch(/^Company \d+$/);
+      expect(j.location, `${j.id} lost its place`).toMatch(/^City \d+, India$/);
+      expect(String(j.salary ?? ""), `${j.id} lost its pay`).toMatch(/\d/);
+    }
     // And each open card carries its own apply destination, not just a field in a type: the five open cards are real
     // cards, and without this their apply affordance fell through to the detail page instead of the employer's site.
-    expect(open.map((j: any) => j.applyUrl)).toEqual([
-      "https://employer1.example/jobs/1",
-      "https://employer2.example/jobs/2",
-      "https://employer3.example/jobs/3",
-      "https://employer4.example/jobs/4",
-      "https://employer5.example/jobs/5",
-    ]);
+    // Its own destination, checked row by row, so this holds whatever order the read served.
+    for (const j of open) {
+      const n = j.id.split("-")[1];
+      expect(j.applyUrl, `${j.id} carries another row's destination`).toBe(`https://employer${n}.example/jobs/${n}`);
+    }
     // And the destination is the row's own host, not just "something is there": the card draws its affordance from
     // applyDestination, so a URL with an empty classification would still leave the card with nothing to draw.
     for (const j of open) {

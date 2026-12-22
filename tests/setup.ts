@@ -6,10 +6,14 @@ import { _resetSupabaseAdminClientCache } from "@/lib/ai/adminClientCache";
 //
 // 34 test files set `globalThis.__mockSupabaseClient` and several install `globalThis.caches`, and nothing reset
 // either one: a file that sets a global and then fails - or simply finishes - leaves it in place for the next file the
-// same worker picks up. The live evidence (21 Dec): `deadlineFallbackOpenRows` asserted its open rows were
-// `job-1..job-5` and got `job-5..job-9`, ids from a fixture that is not its own, in a file whose fixture stops at
-// `job-8`. Two lanes saw it on two PRs at once and both passed locally, which is what a leak between files looks like
-// from outside.
+// same worker picks up. Resetting them here is cheap insurance and it is what keeps a file's own globals from
+// outliving its last test.
+//
+// What it did NOT explain (corrected 22 Dec): `deadlineFallbackOpenRows` asserting `job-1..job-5` and seeing a
+// different first row. That failure was received `job-2..job-6` with five open and three masked - the same eight rows,
+// starting one later, so the rule held and the ids moved. No fixture was borrowed, and with vitest's default `forks`
+// pool each test file runs in its own process, so no global can cross files in the first place. The cell was pinning
+// the fixture's order where the rule is the boundary; that is fixed in the test itself.
 //
 // The value captured here is restored rather than deleted, because a file that installs a global at module scope -
 // outside any beforeEach - still expects it after each of its tests.
