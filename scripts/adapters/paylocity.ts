@@ -118,7 +118,7 @@ export class PaylocityAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 4000);
         const descFull = cleanDescriptionForExtraction(parsePaylocityDetail(page || ''));
         if (desc) descriptionById.set(jobId, desc);
-        if (descFull) descriptionFullById.set(jobId, desc);
+        if (descFull) descriptionFullById.set(jobId, descFull);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }

@@ -265,7 +265,7 @@ export class RipplingAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
         const descFull = cleanDescriptionForExtraction(parseRipplingDetail(detail));
         if (desc) descriptionById.set(item.id, desc);
-        if (descFull) descriptionFullById.set(item.id, desc);
+        if (descFull) descriptionFullById.set(item.id, descFull);
         const postedAt = parseRipplingPostedAt(detail);
         if (postedAt) postedAtById.set(item.id, postedAt);
       } catch {

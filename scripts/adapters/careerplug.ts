@@ -180,7 +180,7 @@ export class CareerPlugAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
         const descFull = cleanDescriptionForExtraction(parseCareerPlugDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
-        if (descFull) descriptionFullById.set(j.id, desc);
+        if (descFull) descriptionFullById.set(j.id, descFull);
         const postedAt = parseCareerPlugPostedAt(page || '');
         if (postedAt) postedAtById.set(j.id, postedAt);
       } catch {

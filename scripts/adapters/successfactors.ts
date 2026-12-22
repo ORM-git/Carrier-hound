@@ -199,7 +199,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
         const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 4000);
         const descFull = cleanDescriptionForExtraction(parseSfDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
-        if (descFull) descriptionFullById.set(j.id, desc);
+        if (descFull) descriptionFullById.set(j.id, descFull);
       } catch {
         // A failed detail leaves the row without a body; the backfill picks it up. Never fails the board.
       }
