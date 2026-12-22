@@ -17,20 +17,21 @@ export const runtime = "edge";
 /** Thrown when the facets read outlives FACETS_DEADLINE_MS. */
 class FacetsDeadline extends Error {}
 
-function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new FacetsDeadline(`facets read exceeded ${ms}ms`)), ms);
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
+async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  // The timer is armed in the executor and cleared in this function's `finally`, which is the pairing the lifecycle
+  // guard recognises. Clearing inside each settle callback looked paired and was not: every branch had to remember, a
+  // branch added later would not, and a fast read that settled first still left a live timer behind (22 Dec).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new FacetsDeadline(`facets read exceeded ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -76,7 +77,13 @@ export async function GET(request: Request) {
   if (cache) {
     try {
       const hit = await cache.match(cacheKey);
-      if (hit) return hit;
+      if (hit) {
+        // A hit says so, so a reader of the headers can tell "the cache is working" from "the cache is being asked and
+        // never answering" without waiting for a population measurement (22 Dec).
+        const served = new Response(hit.body, { status: hit.status, headers: new Headers(hit.headers) });
+        served.headers.set("x-cm-cache-store", "hit");
+        return served;
+      }
     } catch {
       // A cache that cannot be read is not a reason to answer nothing: read and store as usual.
     }
@@ -169,14 +176,36 @@ export async function GET(request: Request) {
 
   // A successful read is stored so the next reader in this colo does not pay the scan. A failure never is: a blip must
   // not become the answer for the rest of the TTL.
+  //
+  // The write is AWAITED and its outcome is reported (22 Dec). Two measured reasons: a write nobody waits on is cancelled
+  // when the response ends (the preview populated 2 of 3 same-URL pairs), and a write the cache REFUSES looks exactly
+  // like a successful one, because `cache.put` resolves to undefined either way - the code caught and dropped that
+  // rejection, so a cache that never stored anything read as healthy for as long as nobody counted. Awaiting costs a few
+  // milliseconds on a cold read and nothing on a hit, and it is the only way this answer can say what happened.
   if (cache) {
-    const store = cache.put(cacheKey, response.clone()).catch(() => {});
+    const storeStarted = Date.now();
+    // The stored copy carries a header the Workers cache can honour: `stale-while-revalidate` is documented as not
+    // supported by `cache.put`/`cache.match`, and a Cache-Control the cache reads as "do not store" makes the write a
+    // silent 413. The client still receives the route's own header above, which is the one browsers and the CDN read.
+    const cacheable = new Response(response.clone().body, {
+      status: response.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=600" },
+    });
+    let outcome = "stored";
     try {
-      const ctx = getRequestContext() as any;
-      if (typeof ctx?.ctx?.waitUntil === "function") ctx.ctx.waitUntil(store);
-    } catch {
-      // No request context (tests, or a prerender): the store still runs, it just is not waited on.
+      await cache.put(cacheKey, cacheable);
+    } catch (err: any) {
+      const status = err?.status ?? err?.code ?? "error";
+      const message = String(err?.message ?? err).replace(/"/g, "'").slice(0, 80);
+      outcome = `refused:${status}:${message}`;
+      console.error("facets cache store refused", { outcome, key: cacheKey.url });
     }
+    response.headers.set("x-cm-cache-store", outcome);
+    const prior = response.headers.get("Server-Timing");
+    response.headers.set(
+      "Server-Timing",
+      `${prior ? `${prior}, ` : ""}cachestore;dur=${Date.now() - storeStarted};desc="${outcome.replace(/"/g, "'")}"`,
+    );
   }
 
   return response;

@@ -160,6 +160,104 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(cache.put).toHaveBeenCalledTimes(1);
   });
 
+  it("does not answer until the store has landed when nothing else will wait on it", async () => {
+    // The harness gives no `ctx.waitUntil` (getRequestContext returns only env), which is the Pages case that made one
+    // cold read in three populate the cache from the same colo (measured on the preview, 22 Dec).
+    //
+    // Gate rule 9: the write is held open by the test, not by a timer, so the answer cannot depend on how fast the
+    // machine is. A route that fires and forgets resolves while the store is still pending; an awaiting route cannot
+    // resolve until this test releases it. Nothing but the bug moves that result.
+    let release!: () => void;
+    let landed = false;
+    cache.put = vi.fn(
+      (r: Request, res: Response) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            landed = true;
+            cache.store.set(r.url, res);
+            resolve();
+          };
+        }),
+    );
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    let answered = false;
+    const pending = call().then((res) => {
+      answered = true;
+      return res;
+    });
+    // Let every microtask the route has queued run: an unawaited write has nothing left to wait for by now.
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(answered, "the route must not answer while the cache write is still in flight").toBe(false);
+    expect(landed).toBe(false);
+
+    release();
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(landed, "and the write it waited for actually landed").toBe(true);
+  });
+
+  it("stores a copy the Workers cache can honour, while the client keeps the route's own header", async () => {
+    // `stale-while-revalidate` is documented as unsupported by `cache.put`/`cache.match`, and a Cache-Control the cache
+    // reads as "do not store" turns the write into a silent 413. The stored copy carries `max-age`; the client still gets
+    // the route's header. Remove the swap and the stored header assertion fails.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    const stored = cache.store.get("https://careermonke.com/api/jobs/job-functions");
+    expect(stored, "the answer was stored").toBeTruthy();
+    expect(stored!.headers.get("Cache-Control")).toBe("public, max-age=600");
+    expect(res.headers.get("Cache-Control")).toBe("public, s-maxage=600, stale-while-revalidate=300");
+  });
+
+  it("says so when the cache refuses the write, instead of looking like it stored", async () => {
+    // The defect that cost a night: `cache.put` resolves to undefined whether or not it stored, and the rejection was
+    // caught and dropped, so a cache that never stored anything read as healthy. Remove the catch-and-report and this
+    // cell reads `stored` on a refused write.
+    cache.put = vi.fn(async () => {
+      const err: any = new Error("response too large");
+      err.status = 413;
+      throw err;
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    try {
+      const res = await call();
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-cm-cache-store")).toBe("refused:413:response too large");
+      expect(res.headers.get("Server-Timing") || "").toContain("cachestore;dur=");
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("marks a served answer as a hit", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const first = await call();
+    expect(first.headers.get("x-cm-cache-store")).toBe("stored");
+
+    const second = await call();
+
+    expect(second.headers.get("x-cm-cache-store")).toBe("hit");
+  });
+
+  it("leaves no deadline timer behind when the read answers first", async () => {
+    // Rule 9: this fails when the clear is missing, and nothing else can move it. With the timer paired, a fast read
+    // leaves nothing armed; remove the `clearTimeout` and this reads 1. Before 22 Dec the clear sat inside each settle
+    // callback, which is why the lifecycle guard reported the timer as unpaired on the release head.
+    vi.useFakeTimers();
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    expect(res.status).toBe(200);
+    expect(vi.getTimerCount(), "the deadline timer must not outlive the read it was guarding").toBe(0);
+  });
+
   it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
     h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     h.rpcError = { code: "XX000", message: "boom" };
