@@ -952,12 +952,14 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
  * description_text whenever the owner-applied columns exist. description_text stays authoritative;
  * sections carries the extracted model in storage form (unassigned prose is not duplicated).
  */
-function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null): { sections: unknown; sections_version: string } | Record<string, never> {
+function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null, descriptionFull?: string | null): { sections: unknown; sections_version: string } | Record<string, never> {
   if (!hasDescriptionSectionsColumn) return {};
   // A sections-extraction failure must never fail a job write: degrade to no sections fields.
   try {
     const model = buildDescriptionSectionModel({
       description,
+      // Sections are a pure function of text, so the untruncated adapter body is parsed when the adapter has one.
+      descriptionFull: descriptionFull ?? null,
       source: source ?? null,
       sourceRowId: sourceJobId ?? null,
       parserVersion: DESCRIPTION_SECTIONS_VERSION,
@@ -2301,7 +2303,7 @@ export async function insertNewJobs(
                     job_id: r.id,
                     description_text: original.description,
                     updated_at: new Date().toISOString(),
-                    ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                    ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                   };
                 })
                 .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
@@ -2355,7 +2357,7 @@ export async function insertNewJobs(
                         job_id: singleRow.id,
                         description_text: singleBody,
                         updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id),
+                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id, original.descriptionFull),
                       }),
                       { rows: 1 }
                     );
@@ -2498,7 +2500,7 @@ export async function updateExistingJobs(
               job_id: id,
               description_text: original.description,
               updated_at: new Date().toISOString(),
-              ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+              ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
             });
             // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
             // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
@@ -3954,7 +3956,7 @@ async function main() {
                       job_id: r.id,
                       description_text: original.description,
                       updated_at: new Date().toISOString(),
-                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                     };
                   })
                   .filter((item): item is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => item !== null);
@@ -4022,7 +4024,7 @@ async function main() {
                         job_id: row.id,
                         description_text: desc,
                         updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id),
+                        ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id, row.original.descriptionFull),
                       };
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
