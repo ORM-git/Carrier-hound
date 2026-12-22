@@ -152,7 +152,7 @@ export class PaylocityAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description: descriptionById.get(Number(j.JobId)) || '',
-        descriptionFull: descriptionFullById.get(Number(j.JobId) ?? null,
+        descriptionFull: descriptionFullById.get(Number(j.JobId)) ?? null,
         apply_url: url,
         source_url: url,
         salary_text: null,
