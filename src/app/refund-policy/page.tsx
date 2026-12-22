@@ -32,7 +32,7 @@ export default function RefundPolicyPage() {
           1. Plans and Pricing
         </h2>
         <p className="mb-2">
-          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires.
+          Career Monke offers prepaid plans as one-time, flat amounts: Weekly ₹499 for 7 days, Monthly ₹799 for 30 days, and Quarterly ₹1,799 for 90 days. There are no recurring charges on any plan and access ends when the paid period expires.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
