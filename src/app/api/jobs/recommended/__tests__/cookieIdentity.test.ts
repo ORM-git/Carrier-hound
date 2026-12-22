@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   cookieUser: { id: "u-pro" } as { id: string } | null,
   isPro: true,
   cookieReads: 0,
+  /** Every token the route asked the auth server to verify, in order. */
+  verifiedTokens: [] as string[],
   resumeReads: 0,
   /** "ok" answers every read; "missTwice" models the bug's trigger (the budgeted read and its retry both missing);
    * "never" is a read that never answers at all. */
@@ -81,8 +83,12 @@ vi.mock("@supabase/supabase-js", () => {
     return b;
   }
   const client = {
-    // No bearer is ever valid here: this file is about the cookie path.
-    auth: { getUser: async () => ({ data: { user: null }, error: { message: "invalid" } }) },
+    // The auth server verifies whatever token it is given; here the one inside the session cookie is the valid one, and
+    // any other token (a bearer) is not. This is the same call the bearer path makes, which is the point of the fix.
+    auth: { getUser: async (token: string) => {
+      state.verifiedTokens.push(token);
+      return { data: { user: token === SESSION_TOKEN ? { id: "u-pro" } : null }, error: null };
+    } },
     from,
     rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
   };
@@ -125,7 +131,18 @@ vi.mock("@/lib/onboarding/resumeParse", () => ({
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
-const COOKIE = "sb-abc-auth-token=base64-eyJhY2Nlc3NfdG9rZW4iOiJ4In0%3D";
+const SESSION_TOKEN = "access-token-for-u-pro";
+const SESSION_JSON = JSON.stringify({ access_token: SESSION_TOKEN, refresh_token: "r", expires_in: 3600, user: { id: "u-pro" } });
+/** base64url, the shape @supabase/ssr writes after its `base64-` prefix. */
+const b64url = (text: string) => Buffer.from(text, "utf8").toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const SESSION_COOKIE_VALUE = "base64-" + b64url(SESSION_JSON);
+/** One cookie carrying the whole session. */
+const COOKIE = `sb-abc-auth-token=${SESSION_COOKIE_VALUE}`;
+/** The shape a real browser sends when the encoded session is larger than one cookie: two chunks, split mid-value. */
+const CHUNKED_COOKIE = (() => {
+  const mid = Math.floor(SESSION_COOKIE_VALUE.length / 2);
+  return `sb-abc-auth-token.0=${SESSION_COOKIE_VALUE.slice(0, mid)}; sb-abc-auth-token.1=${SESSION_COOKIE_VALUE.slice(mid)}`;
+})();
 let feed: (r: Request) => Promise<Response>;
 beforeAll(async () => {
   Object.assign(process.env, {
@@ -143,6 +160,7 @@ beforeEach(() => {
   state.cookieUser = { id: "u-pro" };
   state.isPro = true;
   state.cookieReads = 0;
+  state.verifiedTokens = [];
   state.resumeReads = 0;
   state.resumePlan = "ok";
 });
@@ -164,8 +182,10 @@ describe("a request identified by its session cookie", () => {
     const scored = body.jobs.filter((job: any) => typeof job.matchScore === "number");
     expect(scored.length, "rows carrying a computed number").toBeGreaterThan(0);
     expect(body.jobs.every((job: any) => job.scoreBasis !== "not-computed")).toBe(true);
-    // The reader was actually read from the cookie, not guessed at.
-    expect(state.cookieReads).toBe(1);
+    // The reader was actually read from the cookie's token, through the same call the bearer path makes.
+    expect(state.verifiedTokens).toContain(SESSION_TOKEN);
+    // And not through a second Supabase client, which is the path that resolved nothing on the live build.
+    expect(state.cookieReads).toBe(0);
   });
 
   it("a guest with no cookie still gets the guest shape", async () => {
@@ -178,9 +198,31 @@ describe("a request identified by its session cookie", () => {
     expect(state.resumeReads).toBe(0);
   });
 
-  it("a cookie that reads no session leaves the request a guest", async () => {
-    state.cookieUser = null;
-    const res = await feed(withCookie());
+  it("a chunked session cookie is the same session (the shape a real browser sends)", async () => {
+    // The live failure this fix exists for: the encoded session is larger than one cookie, so the browser carries it
+    // as `.0` and `.1`. A reader that only looks for the unchunked name sees no session at all - which is what a
+    // hand-made small cookie in a test hid.
+    const res = await feed(new Request("https://x.test/api/jobs/recommended?pageSize=5&category=engineering", { headers: { cookie: CHUNKED_COOKIE } }));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.isPro).toBe(true);
+    expect(body.jobs.every((job: any) => job.scoreBasis !== "not-computed")).toBe(true);
+  });
+
+  it("a chunk set with a hole in it is no session, not half of one", async () => {
+    const mid = Math.floor(SESSION_COOKIE_VALUE.length / 2);
+    const holed = `sb-abc-auth-token.0=${SESSION_COOKIE_VALUE.slice(0, mid)}; sb-abc-auth-token.2=${SESSION_COOKIE_VALUE.slice(mid)}`;
+    const res = await feed(new Request("https://x.test/api/jobs/recommended?pageSize=5&category=engineering", { headers: { cookie: holed } }));
+    const body = await res.json();
+    expect(body.isPro).toBe(false);
+    expect(res.headers.get("x-cm-viewer")).toBe("guest");
+  });
+
+  it("a cookie carrying a token the auth server rejects leaves the request a guest", async () => {
+    // A stale or revoked session is a guest, exactly as before: the cookie says a session may be present, the auth
+    // server decides whether it is.
+    const stale = `sb-abc-auth-token=base64-${b64url(JSON.stringify({ access_token: "revoked-token" }))}`;
+    const res = await feed(new Request("https://x.test/api/jobs/recommended?pageSize=5&category=engineering", { headers: { cookie: stale } }));
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.isPro).toBe(false);
