@@ -14,6 +14,7 @@ import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporte
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { readPublicPayload, writePublicPayload } from "@/lib/cache/publicEdgeCache";
 import { officialLogoFor } from "@/lib/companies/officialLogoAssets";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 export const runtime = "edge";
 
@@ -357,7 +358,7 @@ async function getHandler(req: Request) {
           cleanCompany: String(row.company || "").trim(),
           company_id: row.company_id,
           logo_url: row.logo_url,
-          title: row.title,
+          title: row.title ? cleanJobTitle(row.title) : row.title,
           rawTimestamp,
         });
       }

@@ -88,6 +88,7 @@ import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/search" } });
 /**
@@ -2694,7 +2695,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           null;
         return withLockedFields({
           id: row.id,
-          title: row.title || "Untitled Position",
+          title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
           company: row.company || row.companies?.name || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
@@ -2747,7 +2748,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
       const maskedRow = withLockedFields({
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
