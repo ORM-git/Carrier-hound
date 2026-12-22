@@ -4,6 +4,23 @@ Every schema change must be safe to apply while the previous deploy is
 still serving traffic, and safe for the next deploy to rely on. The rule
 is **expand first, contract later, never both in one step**.
 
+## Version prefixes are derived at push time
+
+A migration's version prefix has to be unique against `main` at the moment the branch is pushed, not against the base
+the branch was cut on. Two files claiming one version is a schema history the repo cannot rebuild from scratch, and it
+fails `migrationVersionUniqueness` in the unit tests.
+
+Derive the prefix from main when you push, not when you start:
+
+```sh
+git fetch origin main
+git ls-tree --name-only origin/main supabase/migrations/ | grep "$(date -u +%Y%m%d)"
+```
+
+Two collisions in two days came from a lane picking the version at cut time: `20261216a` renamed to `20261221b`
+(21 Dec) and `20261221a` renamed to `20261221c` (22 Dec). The rename is cheap only because both were unapplied; an
+applied migration's version cannot move without re-recording its `schema_migrations` row.
+
 ## Expand
 
 - New tables, columns, indexes, policies, and functions are added
