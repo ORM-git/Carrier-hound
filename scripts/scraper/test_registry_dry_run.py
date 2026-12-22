@@ -249,3 +249,27 @@ def test_12_negative_control_counts_docs_tests_are_not_approval():
     assert with_matrix["summary"]["counts"] == without["summary"]["counts"]
     assert with_matrix["applyable"] is without["applyable"] is False
     assert with_matrix["summary"]["coverage_context"] == {"companies": 16000, "verified_supported_new": 900}
+
+
+def test_12_ats_host_url_gives_no_company_domain():
+    # A Sheet row whose website is a board URL must not make every board on that ATS host one domain.
+    assert rdr.norm_domain("https://jobs.ashbyhq.com/acme") is None
+    assert rdr.norm_domain("https://boards.greenhouse.io/acme") is None
+    assert rdr.norm_domain("https://jobs.lever.co/acme") is None
+    assert rdr.norm_domain("https://www.acme.com/careers") == "acme.com"
+    w = _wave_with()
+    a, b = copy.deepcopy(w["records"][0]), copy.deepcopy(w["records"][0])
+    a.update(source_row=901, company_name="Alpha Co", provider="ashby", token="alphaco", board_id="ashby:alphaco",
+             original_website_url="https://jobs.ashbyhq.com/alphaco")
+    b.update(source_row=902, company_name="Beta Co", provider="ashby", token="betaco", board_id="ashby:betaco",
+             original_website_url="https://jobs.ashbyhq.com/betaco")
+    p = _plan(waves=[{**w, "records": [a, b]}], registry=[])
+    assert not any("domain_conflict" in c["reasons"] for c in p["candidates"])
+
+
+def test_13_planner_output_without_country_hint_reads_back_as_registry():
+    reg = _load("registry.json")
+    plan = _plan(approval=None)
+    row = {k: v for k, v in reg[0].items() if k != "country_hint"}
+    assert rdr.build_plan([row], rdr.REGISTRY_SCHEMA, [_load("wave_001.json")], DATE, approval=None)["base_registry_entries"] == 1
+    assert plan["base_registry_entries"] == len(reg)
