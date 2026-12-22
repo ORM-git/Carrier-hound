@@ -76,5 +76,5 @@ BEGIN
 END;
 $fn$;
 
-REVOKE ALL ON FUNCTION public.record_job_fetch_evidence(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.record_job_fetch_evidence(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_job_fetch_evidence(jsonb) TO service_role;

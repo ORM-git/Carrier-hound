@@ -197,7 +197,7 @@ check("no policy is created (RLS with no policies is the posture)",
 check("the RPC is SECURITY DEFINER with a pinned search_path",
   /SECURITY\s+DEFINER/i.test(executable) && /SET\s+search_path\s*=\s*public/i.test(executable));
 check("EXECUTE on the RPC is revoked from PUBLIC/anon/authenticated and granted only to service_role",
-  /REVOKE\s+ALL\s+ON\s+FUNCTION\s+public\.record_job_fetch_evidence\(jsonb\)\s+FROM\s+PUBLIC\s*,\s*anon\s*,\s*authenticated/i.test(executable) &&
+  /REVOKE\s+EXECUTE\s+ON\s+FUNCTION\s+public\.record_job_fetch_evidence\(jsonb\)\s+FROM\s+PUBLIC\s*,\s*anon\s*,\s*authenticated/i.test(executable) &&
     /GRANT\s+EXECUTE\s+ON\s+FUNCTION\s+public\.record_job_fetch_evidence\(jsonb\)\s+TO\s+service_role/i.test(executable));
 
 const insertList = executable.match(/INSERT\s+INTO\s+public\.job_fetch_evidence\s*\(([\s\S]*?)\)\s*VALUES/i);
