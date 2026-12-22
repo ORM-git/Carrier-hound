@@ -1,0 +1,60 @@
+/**
+ * Job titles as a reader should see them.
+ *
+ * Live, 22 Dec: the feed and the job detail page printed the scraper's own requisition strings - "ECT2_Embedded-
+ * IoT-TestEngineer_Kadi", "IN_RBIC_BPS Co-ordinator and Industrial Engineer_VDS_IN", "BGSW_SAP_Sr.FICO_Consultant".
+ * A reader sees an internal filename where the role belongs. The fix is here, not in the layout: strip the
+ * requisition codes from the ends, split the separators the scraper used, and leave every real word alone.
+ *
+ * The rules are deliberately conservative, because a wrong title is worse than an ugly one:
+ *  - Only tokens at the ENDS are dropped. A code inside a title ("BPS Co-ordinator and Industrial Engineer") is left
+ *    where it is; guessing that an interior word is noise is how a role loses its meaning.
+ *  - A dropped token must look like a code: all upper case (or digits), two characters or more, and not a real acronym
+ *    a role uses ("SAP", "SQL", "AWS"). "BGSW", "RBIC", "VDS", "EAL1", "ECT2" go; "SAP" stays.
+ *  - Underscores become spaces. A hyphen inside a word stays, because "Co-ordinator" is spelled that way.
+ *  - A camel-case run is split where a lower-case letter is followed by a capital and then a lower-case letter, so
+ *    "TestEngineer" becomes "Test Engineer" and "DevOps" is untouched.
+ */
+
+/** Upper-case tokens that are words a job title really uses, so they are never stripped as codes. */
+const TITLE_ACRONYMS = new Set([
+  "AI", "API", "AWS", "BI", "CAD", "CI", "CRM", "CSS", "CV", "DBA", "ERP", "ETL", "GIS", "GO", "HR", "HTML", "IT",
+  "JS", "ML", "PHP", "PM", "QA", "R", "SAP", "SEO", "SQL", "UI", "UX", "VP",
+]);
+
+/** A token the scraper used as a requisition or site code rather than as part of the role. */
+function isRequisitionToken(token: string): boolean {
+  if (!token) return false;
+  if (TITLE_ACRONYMS.has(token)) return false;
+  // Must be upper case or digits only - a mixed-case word is part of the title.
+  if (!/^[A-Z0-9.&/+-]+$/.test(token)) return false;
+  // A single letter is not a code ("C Developer", "R Programmer").
+  if (token.replace(/[^A-Z0-9]/g, "").length < 2) return false;
+  // Everything else all-caps is a code. A real acronym a role uses is in the list above; the scraper's site and
+  // requisition tokens (BGSW, RBIC, VDS, IN, EAL1, ECT2) are not.
+  return true;
+}
+
+/** Split a camel-case run without touching acronyms or existing words. */
+function splitCamel(run: string): string {
+  // The trailing run must be a word of at least four letters: "TestEngineer" splits, "DevOps" ("Ops") does not.
+  return run
+    .replace(/([a-z])([A-Z])(?=[a-z]{3,})/g, "$1 $2")
+    // A hyphen followed by a capital is the scraper's separator ("Embedded-IoT-Test"); "Co-ordinator" keeps its hyphen.
+    .replace(/-([A-Z])/g, " $1");
+}
+
+export function cleanJobTitle(raw: string): string {
+  const source = String(raw ?? "").trim();
+  if (!source) return source;
+  // The scraper's separator is the underscore; it does not appear in a real role name.
+  if (!source.includes("_")) return splitCamel(source).replace(/\s+/g, " ").trim();
+
+  const parts = source.split("_").map((p) => p.trim()).filter(Boolean);
+  // Strip codes from the ends only.
+  while (parts.length > 1 && isRequisitionToken(parts[0])) parts.shift();
+  while (parts.length > 1 && isRequisitionToken(parts[parts.length - 1])) parts.pop();
+
+  const joined = parts.join(" ");
+  return splitCamel(joined).replace(/\s+/g, " ").trim();
+}

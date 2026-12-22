@@ -110,8 +110,9 @@
     "companyLogoUrl": null
    }
   ],
+  "order": "ranked",
   "totalCount": 4,
-  "nextCursor": "t1|2026-11-28T09:00:00.000Z|c||WFfrIrHj5hegvu4e7hKyGw",
+  "nextCursor": "r1|3|c9f1cb2b|2026-11-28T09:00:00.000Z|c|_8sQcNdfxSuNwYV67hXPPQ",
   "hasNextPage": true,
   "personalized": true,
   "isPro": false,
@@ -159,6 +160,7 @@
     "scoreRevision": null
    }
   ],
+  "order": "ranked",
   "totalCount": 4,
   "hasNextPage": false,
   "personalized": true,
@@ -362,6 +364,7 @@
     "scoreRevision": null
    }
   ],
+  "order": "ranked",
   "totalCount": 6,
   "hasNextPage": false,
   "personalized": false,
@@ -553,6 +556,7 @@
     "companyLogoUrl": null
    }
   ],
+  "order": "ranked",
   "totalCount": 4,
   "hasNextPage": false,
   "personalized": true,
@@ -606,6 +610,7 @@
     "companyLogoUrl": null
    }
   ],
+  "order": "ranked",
   "totalCount": 1,
   "hasNextPage": false,
   "personalized": true,

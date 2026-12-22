@@ -30,8 +30,13 @@ describe("cov: geo/cities resolveLocation", () => {
   it("matches a city by name and by alias, case-insensitively", () => {
     expect(resolveLocation("San Francisco, CA", null, null, null).id).toBe("sf-bay");
     const blr = resolveLocation("Bengaluru, Karnataka", null, null, null);
-    expect(blr).toMatchObject({ type: "city", name: "Bangalore", countryCode: "IN", region: "asia_pac" });
-    expect(resolveLocation("GURUGRAM", null, null, null).name).toBe("Delhi NCR");
+    // The display name is the data's, not the test's: e6d1e6523 settled on one spelling in the registry ("Bengaluru"),
+    // and this cell kept asserting the old one, so vitest shard 1 was red on every PR that ran it. The alias matching
+    // this cell exists to prove is unchanged - "Bengaluru, Karnataka" still resolves to the city `blr`.
+    expect(blr).toMatchObject({ type: "city", name: "Bengaluru", countryCode: "IN", region: "asia_pac" });
+    // ef3c4657c made Gurugram its own city, so the upper-case spelling returns the city and not the metro. The cell was
+    // asserting the metro's name, which the registry stopped returning.
+    expect(resolveLocation("GURUGRAM", null, null, null).name).toBe("Gurugram");
   });
 
   it("aliases match on word boundaries, not inside other words", () => {

@@ -1,0 +1,42 @@
+{
+ "provenance": {
+  "pr": 1073,
+  "branch": "cm/row24-title-occupation-evaluator",
+  "head": "f738fa26",
+  "file": "scripts/analysis/title-occupation-map.v1.json",
+  "version": "row24-title-occupation-map-v1",
+  "note": "READ-only copy of row 24's seniority token lists; dq_seniority.py uses the real file once #1073 is merged, and a test then requires this copy to equal it."
+ },
+ "seniorityLeading": [
+  "senior",
+  "sr",
+  "junior",
+  "jr",
+  "principal",
+  "staff",
+  "lead",
+  "associate",
+  "mid-level",
+  "mid",
+  "entry-level",
+  "graduate",
+  "intern"
+ ],
+ "seniorityTrailing": [
+  "i",
+  "ii",
+  "iii",
+  "iv",
+  "v",
+  "1",
+  "2",
+  "3",
+  "4",
+  "l1",
+  "l2",
+  "l3",
+  "l4",
+  "l5",
+  "l6"
+ ]
+}

@@ -160,6 +160,91 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(cache.put).toHaveBeenCalledTimes(1);
   });
 
+  it("does not answer until the store has landed when nothing else will wait on it", async () => {
+    // The harness gives no `ctx.waitUntil` (getRequestContext returns only env), which is the Pages case that made one
+    // cold read in three populate the cache from the same colo (measured on the preview, 22 Dec).
+    //
+    // Gate rule 9: the write is held open by the test, not by a timer, so the answer cannot depend on how fast the
+    // machine is. A route that fires and forgets resolves while the store is still pending; an awaiting route cannot
+    // resolve until this test releases it. Nothing but the bug moves that result.
+    let release!: () => void;
+    let landed = false;
+    cache.put = vi.fn(
+      (r: Request, res: Response) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            landed = true;
+            cache.store.set(r.url, res);
+            resolve();
+          };
+        }),
+    );
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    let answered = false;
+    const pending = call().then((res) => {
+      answered = true;
+      return res;
+    });
+    // Let every microtask the route has queued run: an unawaited write has nothing left to wait for by now.
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(answered, "the route must not answer while the cache write is still in flight").toBe(false);
+    expect(landed).toBe(false);
+
+    release();
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(landed, "and the write it waited for actually landed").toBe(true);
+  });
+
+  it("hands the store to waitUntil instead of holding the response when the platform offers one", async () => {
+    // The other side of the same rule: where a request context exists the write must not be added to the reader's
+    // latency. Held open the same way, so this cannot pass because the machine was quick.
+    const handed: Promise<unknown>[] = [];
+    const ctxModule = await import("@cloudflare/next-on-pages");
+    vi.spyOn(ctxModule, "getRequestContext").mockImplementation(
+      () => ({ env: h.env, ctx: { waitUntil: (p: Promise<unknown>) => handed.push(p) } }) as any,
+    );
+    let release!: () => void;
+    let landed = false;
+    cache.put = vi.fn(
+      (r: Request, res: Response) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            landed = true;
+            cache.store.set(r.url, res);
+            resolve();
+          };
+        }),
+    );
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    try {
+      const res = await call();
+      expect(res.status).toBe(200);
+      expect(handed, "the write is handed to waitUntil").toHaveLength(1);
+      expect(landed, "and the response did not wait for it").toBe(false);
+      release();
+      await handed[0];
+      expect(landed).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("leaves no deadline timer behind when the read answers first", async () => {
+    // Rule 9: this fails when the clear is missing, and nothing else can move it. With the timer paired, a fast read
+    // leaves nothing armed; remove the `clearTimeout` and this reads 1. Before 22 Dec the clear sat inside each settle
+    // callback, which is why the lifecycle guard reported the timer as unpaired on the release head.
+    vi.useFakeTimers();
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    expect(res.status).toBe(200);
+    expect(vi.getTimerCount(), "the deadline timer must not outlive the read it was guarding").toBe(0);
+  });
+
   it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
     h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
     h.rpcError = { code: "XX000", message: "boom" };

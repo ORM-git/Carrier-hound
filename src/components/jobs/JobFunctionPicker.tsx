@@ -40,7 +40,7 @@ function pickerSurface(): "demo" | "feed" {
  * pick (multi-select needs backend support and is deliberately not faked).
  * CM blue instead of the reference's teal.
  */
-/** A selection in the Jobright taxonomy: category, and the section or pill under it when one was picked. */
+/** A selection in the job-function taxonomy: category, and the section or pill under it when one was picked. */
 export type JobFunctionSelection = { category: string; section?: string | null; pill?: string | null };
 
 export default function JobFunctionPicker({
@@ -77,7 +77,7 @@ export default function JobFunctionPicker({
   // phone panel offered a different 18. The taxonomy-derived list is gone from this component on purpose: two
   // hand-kept lists had already drifted from the data and from each other.
   const { options, loading, degraded, retry } = useCategoryCatalog();
-  // Sections and pills. `enabled` is false unless the server flag is on, and then this picker renders the Jobright
+  // Sections and pills. `enabled` is false unless the server flag is on, and then this picker renders the taxonomy
   // tree instead of the one-level category list: 18 Dec, "same sections, labels, order, pills" on both surfaces.
   const tree = useJobFunctionCatalog();
   const [openCategory, setOpenCategory] = useState<string | null>(selection?.category ?? null);
@@ -139,7 +139,7 @@ export default function JobFunctionPicker({
         </p>
       )}
 
-      {/* Jobright tree: category, then its sections, then their pills. Rendered only when the server flag is on and
+      {/* The taxonomy tree: category, then its sections, then their pills. Rendered only when the server flag is on and
           the caller asked for the full selection; otherwise the one-level list below is exactly what shipped before. */}
       {onSelect && tree.enabled ? (
         <div

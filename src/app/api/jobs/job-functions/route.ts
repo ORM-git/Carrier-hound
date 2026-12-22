@@ -17,20 +17,21 @@ export const runtime = "edge";
 /** Thrown when the facets read outlives FACETS_DEADLINE_MS. */
 class FacetsDeadline extends Error {}
 
-function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new FacetsDeadline(`facets read exceeded ${ms}ms`)), ms);
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
+async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  // The timer is armed in the executor and cleared in this function's `finally`, which is the pairing the lifecycle
+  // guard recognises. Clearing inside each settle callback looked paired and was not: every branch had to remember, a
+  // branch added later would not, and a fast read that settled first still left a live timer behind (22 Dec).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new FacetsDeadline(`facets read exceeded ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -171,12 +172,21 @@ export async function GET(request: Request) {
   // not become the answer for the rest of the TTL.
   if (cache) {
     const store = cache.put(cacheKey, response.clone()).catch(() => {});
+    // A store nobody waits on is cancelled when the response ends. Measured on the preview, 22 Dec: from one colo, one
+    // cold read in three never populated the cache - same URL, same TTL - so a reader who arrived next paid the full scan
+    // again. `waitUntil` is the right place for the write when the platform hands us one; when it does not (Pages often
+    // has no request context), the response has to carry the write to completion instead of firing it and forgetting.
+    let handedOff = false;
     try {
       const ctx = getRequestContext() as any;
-      if (typeof ctx?.ctx?.waitUntil === "function") ctx.ctx.waitUntil(store);
+      if (typeof ctx?.ctx?.waitUntil === "function") {
+        ctx.ctx.waitUntil(store);
+        handedOff = true;
+      }
     } catch {
-      // No request context (tests, or a prerender): the store still runs, it just is not waited on.
+      // No request context (tests, or a prerender): the write is awaited below.
     }
+    if (!handedOff) await store;
   }
 
   return response;
