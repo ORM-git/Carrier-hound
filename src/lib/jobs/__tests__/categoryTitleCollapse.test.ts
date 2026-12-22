@@ -30,7 +30,7 @@ const TITLES = [
 ];
 
 /** The pre-collapse shape: every folded alternation expanded back, and the refusal nested per term. */
-function expand(clause: string, refusal: string | null): string {
+function expand(clause: string): string {
   const out: string[] = [];
   for (const branch of clause.split(",")) {
     const hoisted = /^and\((.*),title\.not\.imatch\.(.*)\)$/.exec(branch);
@@ -59,7 +59,7 @@ describe("the category chip's title terms", () => {
       const spec = categoryFilterSpec(slug);
       if (!spec || spec.terms.length === 0) continue;
       const clause = categoryFilterOrClause(spec);
-      const legacy = expand(clause, categoryFilterNotClause(spec));
+      const legacy = expand(clause);
       if (categoryFilterNotClause(spec)) withRefusal += 1;
       for (const title of TITLES) {
         for (const category of ["engineering", "logistics", "security", "other"]) {
@@ -84,7 +84,7 @@ describe("the category chip's title terms", () => {
     const spec = { categories: ["logistics"], terms: ["warehouse", "supply chain", "freight"], exclude: ["engineer", "sales"], allow: [] };
     const clause = categoryFilterOrClause(spec);
     expect(clause).toContain("and(title.imatch.\\y(warehouse|supply chain|freight)\\y,title.not.imatch.");
-    const legacy = expand(clause, categoryFilterNotClause(spec));
+    const legacy = expand(clause);
     for (const title of ["Warehouse Manager", "Sales Manager Freight Forwarding", "Warehouse Engineer", "Supply Chain Lead", "Freight Sales", "Software Engineer"]) {
       const row = { title, category: "logistics" };
       expect(matchesPostgrestOr(clause, row), `${title}\n${clause}\n${legacy}`).toBe(matchesPostgrestOr(legacy, row));
