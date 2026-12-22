@@ -156,10 +156,14 @@ export function nextRefillTarget(args: {
  */
 export function isStalledCursor(
   sent: string | null,
-  res: { hasNextPage?: boolean; nextCursor?: string | null },
+  res: { hasNextPage?: boolean; nextCursor?: string | null; retryRead?: string | null },
   seen: ReadonlySet<string>
 ): boolean {
   if (!res.hasNextPage) return false;
+  // A response that names a read to retry is not a stall (22 Dec). The server used to say "retry" only by promising
+  // more and handing nothing back, which is the same shape as a cursor that never advanced - so the client read a
+  // retry as the end of the list. The explicit field is the difference, and it wins over the shape.
+  if (res.retryRead) return false;
   if (res.nextCursor) return res.nextCursor === sent || seen.has(res.nextCursor);
   return sent !== null;
 }

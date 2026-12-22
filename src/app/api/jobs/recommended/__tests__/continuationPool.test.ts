@@ -128,7 +128,8 @@ describe("flag off (default)", () => {
     // referenceInstant joined the payload with #2126 (row 43 card-vs-detail); it is a clock, not a body-shape change.
     // appliedEligibility (#2181) is the eligibility filter's own report, present because this reader has a country;
     // it is not a continuation field. Everything the continuation pool could add is still absent.
-    expect(Object.keys(body)).toEqual(["jobs", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
+    // `order` joins the shape on 22 Dec: every answer says which order its rows are in, so no consumer has to infer it.
+    expect(Object.keys(body)).toEqual(["jobs", "order", "totalCount", "hasNextPage", "personalized", "isPro", "appliedEligibility", "page", "pageSize", "referenceInstant"]);
     expect(typeof body.hasNextPage).toBe("boolean");
   });
 });

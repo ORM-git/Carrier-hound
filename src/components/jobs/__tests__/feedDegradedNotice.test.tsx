@@ -10,6 +10,30 @@ import FeedDegradedNotice from "@/components/jobs/FeedDegradedNotice";
 afterEach(cleanup);
 
 describe("the line above a degraded list", () => {
+  it("tells a reader with no scorable resume that the score needs a resume, not that the clock ran out", () => {
+    // Owner walk, 19 Dec: the deadline page for that reader said "could not be ranked in time" above cards that
+    // said "Upload your resume to get the score". Nothing on that page was rankable, so the ranking story was
+    // false and the card's sentence was the true one.
+    render(<FeedDegradedNotice reason="deadline-fallback" needsResume onRetry={() => {}} />);
+
+    const text = screen.getByTestId("feed-degraded-deadline").textContent || "";
+    expect(text).toMatch(/match score needs your resume/i);
+    expect(text).not.toMatch(/ranked in time/i);
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
+  it("claims no timeout while the resume read is still landing", () => {
+    // Owner walk, 22 Dec: a reader with no resume at all was told the list "could not be ranked in time", a claim
+    // about the clock that the page never measured. Until the presence read lands the page does not know whether
+    // this reader could have been ranked, so it says the one thing true either way and keeps the retry.
+    render(<FeedDegradedNotice reason="deadline-fallback" resumeUnknown onRetry={() => {}} />);
+
+    const text = screen.getByTestId("feed-degraded-deadline").textContent || "";
+    expect(text).not.toMatch(/ranked in time/i);
+    expect(text).toMatch(/newest jobs rather than your ranked matches/i);
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
   it("names the unranked fallback and offers a retry", () => {
     const onRetry = vi.fn();
     render(<FeedDegradedNotice reason="deadline-fallback" onRetry={onRetry} />);

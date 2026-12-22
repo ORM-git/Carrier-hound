@@ -35,7 +35,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
 import { rungLabels } from "@/lib/jobs/relaxationLadder";
-import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
+import { signFeedTailCursor, readFeedTailCursor, readRankedFeedCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 
@@ -687,7 +687,14 @@ export async function cheapDegradedResponse(
     // An unverifiable cursor is treated as no cursor everywhere else in the route, so it is treated as no cursor here
     // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
     // one arrived, is a promise made without evidence (owner, 15 Dec).
-    const incomingCursorVerified = incomingCursor ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) : false;
+    // A cursor the reader holds is a place in a walk, and a fallback page did not walk: its rows came from the cheap read
+    // and were never part of the chain. So this page echoes the cursor it was called with, whatever rows the pool has
+    // left, and the retry from that cursor serves the page the fallback displaced (owner, 14 Dec: the chain must not
+    // shorten because a read was slow). That holds for BOTH cursor kinds - a ranked cursor is verified here too, so a
+    // reader walking rank keeps their place instead of being re-anchored to a tail cursor they never asked for (22 Dec).
+    const incomingCursorVerified = incomingCursor
+      ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) || Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
+      : false;
     const mintFromServed: { nextCursor?: string } = lastServed
       ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
       : {};
@@ -706,6 +713,16 @@ export async function cheapDegradedResponse(
     // field is absent, and the card renders the "Plan unconfirmed" state for the rows this page carries.
     return answer({
       jobs,
+      // This answer's rows are the cheap read's newest-first rows, so the order it is SERVING is recency - and until now
+      // it was the one response that did not say so (22 Dec). A reader walked from a ranked page into this one had no way
+      // to tell what they were looking at, and a client keying on `order` read an absent field as "no claim".
+      order: "recency",
+      // `orderNext` follows the cursor this answer hands back, so the claim and the cursor cannot disagree: an echoed
+      // ranked cursor continues the ranked walk the reader was already in, an echoed or minted tail cursor continues
+      // recency, and a page that carries no cursor promises nothing.
+      ...(anchor.nextCursor
+        ? { orderNext: (anchor.nextCursor === incomingCursor && String(incomingCursor).startsWith("r1|") ? "ranked" : "recency") as "ranked" | "recency" }
+        : {}),
       totalCount: null,
       degraded: reason,
       ...relaxedBody,

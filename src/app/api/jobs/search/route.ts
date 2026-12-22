@@ -2245,7 +2245,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // search repeated the first, which is an endless feed of one screen. With no position there is no honest page to
     // build, so the walk ends the way a failed count ends it.
     if (rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
-    if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+    // Eligibility no longer switches the ladder off (22 Dec). It used to: one reader with work authorisation set had
+    // the whole rung disabled, so a small-town search whose single row the eligibility predicate removed answered an
+    // empty page with nothing to explain it, while a guest got 25 rows for the same query. The reader who told us more
+    // got less. Eligibility is a HARD constraint and stays one - the rung's own rows go through the same predicate
+    // below - while the place rung relaxes, which is what it is for.
+    if (ladderOn && sessionServed === null && !rowsCache.hit && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
       // nothing to widen and no time to widen it. Stepping a rung here is what lost the rows on the first honest run of
@@ -2297,7 +2302,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
-            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, need + 1, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
+            // back short by however many the predicate removes - and a short page is how a feed looks like it is running
+            // out. Ask for more than the page needs when the predicate will run, so the page can still fill; the cap
+            // keeps a rung from turning into a scan.
+            const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
+            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
             // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
             // served, and every rung after this one starts at its own top.
             rungFrom = 0;
@@ -2312,10 +2322,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             const rungResult: any = rungOutcome.value;
             if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
             const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
+            // The hard constraint, applied to the rung's own rows exactly as it is applied to the strict page above: a
+            // rung may widen where a job is, never who may take it. Without this line the ladder would be the one path
+            // that hands a reader a job their work authorisation excludes.
+            const eligibleFresh = isEligibilityFilterActive
+              ? applyEligibilityFilter(fresh, normalizedUserCountries.codes, { filterEnabled: true }).eligibleJobs
+              : fresh;
             // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
             const usable = rung === "other_countries"
-              ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
-              : fresh;
+              ? eligibleFresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
+              : eligibleFresh;
             // Dry below this anchor: nothing was served, so stepping on does not mix two rungs on the page.
             if (usable.length === 0) {
               if (pageNumberWalk && i < rungs.length - 1) {

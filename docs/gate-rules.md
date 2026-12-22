@@ -131,6 +131,21 @@ Read that diff before committing. `--update` rewrites every pin, so if it moves 
 
 A workflow has a second companion: a row on `docs/ci-pinned-artifacts.md`, which `scripts/test-pinned-artifacts-doc.ts` enforces in `Script Test Suites`. So a new workflow file lands with three things in one patch - the file, its config-drift pin, and its row naming what it pins. On 22 Dec `payments-pack-pr.yml` landed with none of the companions and took out two separate rows on every branch.
 
+## 9. A guard that cannot fail on the bug it names is not a guard
+
+A check earns its place by failing when the thing it names goes wrong. If it can pass for an unrelated reason, it is decoration with a green tick, and it is worse than no check because everyone downstream treats it as coverage.
+
+The case: `route.test.ts` asserted that a request discovered no job row outside the relation filter by reading a shared log of queries. The file's `beforeEach` reset `state.queries` and not `state.reads`, so the assertion was really counting every earlier test's traffic. It failed inside the file and passed alone, and either way the answer it gave was about other tests. It could not have caught a real filter bypass.
+
+Two questions to ask of every guard before you trust it:
+
+1. **Does it fail when the bug is present?** Disable the change and run it. If it still passes, it is not testing the change. This is the same rule as red-first, applied to the guard itself.
+2. **Can something other than the bug make it pass or fail?** Shared state, an accumulator that is never reset, a count that includes other tests' work, a baseline regenerated to match a wrong value. Any of those means the answer is about the harness, not the code.
+
+A guard whose failure message names a cause the guard cannot observe is the same defect in prose: the degraded-banner copy asserted "could not be ranked in time" for a reader whose state the code had not checked.
+
+**The example that belongs here**, because it is cleaner than the one above: a source guard asserted that the recommended route contained the literal call `applyLocationRows(applySkillExclusion(rows))`. The relaxation work moved that read onto `admitRows`, which applies `applyLocationRows(applySkillExclusion(rows), placeAlreadyRelaxed)` - the same decider to the same rows, one call deeper. The guard went red on a refactor, not on a bypass, and the tempting fix was to relax it until it passed. Instead the assertion follows the call, and it was proven both ways: deleting `applyLocationRows` from `admitRows` turns the cell red (1 failed, 15 passed); restoring it is green (16/16). A guard that fails on a refactor is still worth keeping, if you follow it rather than delete it.
+
 ---
 
 ## Before you push: the local gate
