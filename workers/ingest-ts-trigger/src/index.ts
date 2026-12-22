@@ -181,11 +181,8 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // Six-hourly since 25ac66d0b (21 Dec 2026), and it writes: a missed slot leaves that source's posted_at backfill
   // behind, which is exactly the kind of quiet drift the fallback exists for. Its own run now fails when it had dates
   // to fill and filled none. This said 1440 until 22 Dec, so the backstop waited 26 hours behind a six-hour schedule
-  // and called that normal. The cron moved to three-hourly on 22 Dec (eight slots, because the scheduler drops most
-  // of them), so the declared cadence moves with it. The slack is what keeps the firing threshold where it was: 180 +
-  // 300 is the 480 minutes this entry has always used, so the fallback does not start dispatching on a schedule that
-  // is merely hours late - measured lateness in this repo runs to 5-6 hours and gaps between completed fires to 33.
-  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 180, slackMinutes: 300, safety: "writes", realRun: "any-completed" },
+  // and called that normal.
+  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 360, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
   // Twelve-hourly since 20 Dec 2026, when a second daily slot (04:30 and 12:30) was added because GitHub drops
   // scheduled events. The gap between the two slots is 8h one way and 16h the other, and this fallback fires when
   // the newest run is older than cadence + slack, so the slack has to clear that 16h gap: at 120 minutes it would
