@@ -7,6 +7,7 @@
  */
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { parseFeedTailCursor, rungSegment, type FeedTailCursor } from "@/lib/pagination/feedTailCursor";
+import { encodeRankedFeedCursor, parseRankedFeedCursor, type RankedFeedCursor } from "@/lib/pagination/rankedFeedCursor";
 
 const FEED_TAIL_TAG = "t1";
 
@@ -98,5 +99,31 @@ export async function readFeedTailCursor(raw: string | null | undefined, secret:
   const body = parts.slice(0, 4).join("|");
   const expected = await signatureFor(body, secret);
   if (!signaturesMatch(parts[4], expected)) return null;
+  return parsed;
+}
+
+/**
+ * The ranked walk's cursor, signed with the same key and the same rules as the tail cursor (22 Dec).
+ *
+ * `r1|offset|pool|at|id|signature`. Every part of the position is covered, the pool fingerprint included - a caller who
+ * edits the offset to jump into another reader's window, or edits the fingerprint to keep a stale walk alive, gets the
+ * same answer as a forged rung: null, which the route reads as "no cursor" and serves the strict first page.
+ */
+export async function signRankedFeedCursor(c: RankedFeedCursor, secret: string | null): Promise<string> {
+  const body = encodeRankedFeedCursor(c);
+  if (!secret) return body;
+  return `${body}|${await signatureFor(body, secret)}`;
+}
+
+/** Parses a ranked cursor only if it is signed with this secret. Null for anything else, exactly as the tail's does. */
+export async function readRankedFeedCursor(raw: string | null | undefined, secret: string | null): Promise<RankedFeedCursor | null> {
+  const parsed = parseRankedFeedCursor(raw);
+  if (!parsed) return null;
+  if (!secret) return null;
+  const parts = String(raw).split("|");
+  if (parts.length !== 6) return null;
+  const body = parts.slice(0, 5).join("|");
+  const expected = await signatureFor(body, secret);
+  if (!signaturesMatch(parts[5], expected)) return null;
   return parsed;
 }
