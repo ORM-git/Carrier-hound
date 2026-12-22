@@ -49,12 +49,19 @@ export function hedgePoolArms(args: ArmHedgeArgs): Promise<ArmHedgeResult> {
       Promise.resolve()
         .then(() => args.readFastArm())
         .then((res) => {
-          const rows = res?.error ? [] : res?.data || [];
+          const rows = res?.error || !Array.isArray(res?.data) ? [] : res.data;
           // Nothing arrived: offer nothing, so the primary decides. Resolving with an empty pool here would turn a slow read
           // into a fast "no jobs match you", which is worse than the 503 it replaced.
           if (rows.length === 0) return;
           args.onHedge?.(rows.length);
-          resolve({ data: args.merge(rows), error: null, armsPartial: true });
+          // A merge that throws must not reject the race: the primary is still running, and a hedge that cannot be
+          // assembled should cost the reader nothing rather than turn a slow pool into an error. Falling through
+          // leaves this promise pending, so Promise.race keeps waiting on the primary.
+          try {
+            resolve({ data: args.merge(rows), error: null, armsPartial: true });
+          } catch {
+            return;
+          }
         }, () => undefined);
     }, Math.max(1, args.delayMs));
   });

@@ -2077,7 +2077,10 @@ async function getHandler(
       return hedgePoolArms({
         primary: bothArms,
         readFastArm: () => readArm("remote"),
-        merge: (rows) => mergePoolArms(rows, poolRowCount),
+        // mergePoolArms takes ARMS (row[][]) and the hedge hands back one arm's flat rows, so it goes in as a single arm.
+        // 22 Dec: passing the flat list made it iterate a row object and throw "(arm || []) is not iterable", which
+        // rejected the race and turned the hedge - the fix for a slow pool - into a 500.
+        merge: (rows) => mergePoolArms([rows], poolRowCount),
         delayMs: armHedgeMs,
         onHedge: (rows) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="rows=${rows}"`),
       });

@@ -30,6 +30,19 @@ describe("the arm hedge (22 Dec)", () => {
     expect(onHedge).toHaveBeenCalledWith(1);
   }, 2000);
 
+  it("a merge that throws leaves the primary to answer, so a broken hedge never fails the request", async () => {
+    const result = await hedgePoolArms({
+      primary: new Promise((resolve) => setTimeout(() => resolve({ data: [{ id: "primary" }], error: null }), 40)),
+      readFastArm: async () => ({ data: [{ id: "hedged" }], error: null }),
+      merge: () => {
+        throw new TypeError("(arm || []) is not iterable");
+      },
+      delayMs: 1,
+    });
+    expect(result.data).toEqual([{ id: "primary" }]);
+    expect(result.armsPartial).toBeUndefined();
+  });
+
   it("does not resolve at all when neither arm has rows, so the caller's ladder decides", async () => {
     // The negative, and the cell a careless hedge fails: resolving with an empty pool here turns a slow read into a fast
     // "no jobs match you" - a false statement about the corpus, and worse than the 503 it replaced.
