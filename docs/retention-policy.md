@@ -30,3 +30,5 @@ Notes:
   privacy policy text updates are an owner decision.
 - Backups (Supabase platform backups) may retain deleted rows inside
   their own windows; that is platform-managed.
+- Resume files: the nightly R2 copy (`scripts/backup-resumes-to-r2.ts`) removes a file 7 days after it is deleted
+  from Supabase Storage. The public privacy policy does not mention this copy yet; that text is an owner decision.

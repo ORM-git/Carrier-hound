@@ -1,0 +1,57 @@
+name: Nightly Resume Backup
+
+on:
+  schedule:
+    # Daily at 02:10 IST (20:40 UTC)
+    - cron: '40 20 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Count what would be copied, write nothing'
+        required: false
+        type: boolean
+        # The fallback worker dispatches with no inputs and must do a real run (workers/ingest-ts-trigger).
+        default: false
+
+concurrency:
+  group: resume-backup
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  resume-backup:
+    name: Copy Resumes to R2
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Back Up Resumes
+        env:
+          DRY_RUN: ${{ github.event.inputs.dry_run }}
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BACKUP_BUCKET: ${{ secrets.R2_BACKUP_BUCKET }}
+          R2_BACKUP_ACCESS_KEY_ID: ${{ secrets.R2_BACKUP_ACCESS_KEY_ID }}
+          R2_BACKUP_SECRET_ACCESS_KEY: ${{ secrets.R2_BACKUP_SECRET_ACCESS_KEY }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            npx tsx scripts/backup-resumes-to-r2.ts --dry
+          else
+            npx tsx scripts/backup-resumes-to-r2.ts
+          fi
