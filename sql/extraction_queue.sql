@@ -40,8 +40,10 @@ as $$
          status   = 'pending',
          run_id   = p_worker,
          updated_at = now()
-   where (e.status in ('pending','failed') and e.attempts < p_max_attempts)
-      or (e.status = 'ok')
+   -- 'ok' is NOT claimable. The first cut of this allowed it, which re-claimed finished rows and reset their status
+   -- to pending: found on 22 Dec when a passing row came back as pending with its output still attached. A body that
+   -- has changed is handled by comparing body_hash at selection time, not by re-claiming everything that is done.
+   where e.status in ('pending','failed') and e.attempts < p_max_attempts
   returning e.job_id, e.attempts, e.body_hash;
 $$;
 
