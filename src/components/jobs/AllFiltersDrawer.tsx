@@ -24,6 +24,7 @@ import { INDUSTRY_IDS, INDUSTRY_LABELS, type IndustryId } from "@/lib/companies/
 import { normalizeSkillList } from "@/lib/jobs/skillKey";
 import type { UserPreferences } from "@/lib/auth/types";
 import { COMPANY_FILTER_REQUIRES_PRO } from "@/lib/jobs/companyFilterGate";
+import { salaryFloorLabel } from "@/lib/jobs/filterValueLabels";
 
 type SectionId = "basic" | "interests" | "company" | "hidden";
 const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
@@ -32,7 +33,9 @@ const SECTIONS: Array<{ id: SectionId; title: string; sub: string }> = [
   { id: "company", title: "Company Insights", sub: "Company Search / Job Source..." },
   { id: "hidden", title: "Preferences & Hidden", sub: "Hidden Positions" },
 ];
-const salaryLabel = (v: string) => (v ? `$${Number(v) / 1000}k+` : "Any salary");
+// The drawer's salary chip formats the floor itself, so it had the same hardcoded dollar the chip and the Active row
+// had. It now uses the shared helper with the request's own currency, so all four surfaces print the same reading.
+const salaryLabel = (v: string, currency?: string | null) => (v ? salaryFloorLabel(v, currency).replace("/year", "") : "Any salary");
 type ListKey = "excludedTitles" | "includedCompanies" | "excludedCompanies";
 const LIST_LABELS: Record<ListKey, string> = { excludedTitles: "Excluded Title", includedCompanies: "Include Company", excludedCompanies: "Exclude Company" };
 const LIST_CHIP: Record<ListKey, string> = { excludedTitles: "Not title: ", includedCompanies: "Company: ", excludedCompanies: "Not company: " };
@@ -122,6 +125,8 @@ interface AllFiltersDrawerProps {
   savedFallback?: { countryCode?: string };
   /** The reader's tier as the page resolved it, carried onto category_selected. */
   categoryTier?: CategoryTier;
+  /** The request's salary-floor currency, so the drawer's salary chip prints the same reading as the chip and the row. */
+  salaryCurrency?: string | null;
 }
 
 export default function AllFiltersDrawer({
@@ -143,6 +148,7 @@ export default function AllFiltersDrawer({
   accountPlan = "unknown",
   savedFallback,
   categoryTier,
+  salaryCurrency,
 }: AllFiltersDrawerProps) {
   // An explicit choice always wins; the saved country fills the control only when the reader has not set one.
   const seedDraft = (f: JobFilterValues): JobFilterValues => ({
@@ -488,7 +494,7 @@ export default function AllFiltersDrawer({
   for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: filterValueLabel(WORK_MODEL_FILTER_LABELS, w), remove: () => toggleMulti("workModel", w) });
   if (draft.datePosted && draft.datePosted !== "all") chips.push({ key: "dp", label: filterValueLabel(DATE_POSTED_FILTER_LABELS, draft.datePosted), remove: () => setDraft((p) => ({ ...p, datePosted: "" })) });
   if (draft.experience && draft.experience !== "all" && draft.experience !== "All Experience") chips.push({ key: "exp", label: draft.experience, remove: () => setDraft((p) => ({ ...p, experience: "" })) });
-  if (draft.salaryMin) chips.push({ key: "sal", label: salaryLabel(String(draft.salaryMin)), remove: () => setDraft((p) => ({ ...p, salaryMin: "" })) });
+  if (draft.salaryMin) chips.push({ key: "sal", label: salaryLabel(String(draft.salaryMin), salaryCurrency), remove: () => setDraft((p) => ({ ...p, salaryMin: "" })) });
   if (yearsOn && draft.requiredYears?.mode === "any") chips.push({ key: "yrs", label: "Any years required", remove: () => setDraft((p) => ({ ...p, requiredYears: { mode: "inherit" } })) });
   if (yearsOn && draft.requiredYears?.mode === "range" && (draft.requiredYears.min != null || draft.requiredYears.max != null)) {
     const { min, max } = draft.requiredYears;

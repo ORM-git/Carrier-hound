@@ -4697,6 +4697,7 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  salaryCurrency={salaryFloorCurrency}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
