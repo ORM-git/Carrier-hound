@@ -6876,3 +6876,43 @@ describe("the assembled reader query is pinned, in order", () => {
     expect(joined).not.toContain("datePosted");
   }, 25000);
 });
+
+// 22 Dec: the forced deadline is an instrument for proving the fallback on a live build, and it existed on the search
+// route only - so every "deadline page" observation made on THIS route was a natural one, which is why a 200 with no
+// x-cm-degraded was read as "the fallback works" when it was simply the ordinary feed. The gate is now mirrored here,
+// on the same two keys and the same 1ms window. The negative cells below pass on the base tree by construction: their
+// value is regression, because they fail the moment someone wires the gate to one key instead of two.
+describe("the forced deadline is unreachable without both keys (22 Dec)", () => {
+  const FORCE_ENV = "SEARCH_DEADLINE_FORCE_DEBUG";
+  const FORCE_HEADER = "x-cm-force-deadline";
+  const URL_PLAIN = "http://localhost/api/jobs/recommended?page=1&pageSize=25";
+  const prev = process.env[FORCE_ENV];
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env[FORCE_ENV];
+    else process.env[FORCE_ENV] = prev;
+  });
+
+  it("the header alone changes nothing: an ordinary page, no degraded marker", async () => {
+    delete process.env[FORCE_ENV];
+    const res = await recommendedRoute(new Request(URL_PLAIN, { headers: { [FORCE_HEADER]: "1" } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded"), "a guessed header must not reach the fallback").toBeNull();
+  }, 25000);
+
+  it("the env flag alone changes nothing: an ordinary page, no degraded marker", async () => {
+    process.env[FORCE_ENV] = "true";
+    const res = await recommendedRoute(new Request(URL_PLAIN));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded"), "a flag left on must not degrade real readers").toBeNull();
+  }, 25000);
+
+  it("with both keys the expiry path runs, and the answer says so", async () => {
+    // The positive cell, and the reason the gate exists: the same request that is ordinary above must answer the
+    // deadline fallback here, named by the marker the walk lane looks for.
+    process.env[FORCE_ENV] = "true";
+    const res = await recommendedRoute(new Request(URL_PLAIN, { headers: { [FORCE_HEADER]: "1" } }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+  }, 25000);
+});

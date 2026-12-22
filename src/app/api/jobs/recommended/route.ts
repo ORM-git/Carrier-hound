@@ -3,7 +3,7 @@ import { continuationPoolActive, hasExplicitFilterParams } from "@/lib/jobs/cont
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
-import { MIN_RESPONSE_DEADLINE_MS, RECOMMENDED_DEADLINE_ENV, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+import { MIN_RESPONSE_DEADLINE_MS, RECOMMENDED_DEADLINE_ENV, forceDeadlineRequested, resolveResponseDeadlineMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { companyFilterAllowed } from "@/lib/jobs/companyFilterGate";
@@ -4171,7 +4171,13 @@ export async function GET(req: Request) {
     const ctx: any = getRequestContext();
     if (ctx?.env) cfEnvEarly = ctx.env as Record<string, any>;
   } catch {}
-  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnvEarly));
+  // A forced deadline, for proving the fallback on a live build (22 Dec). The search route has had this gate since
+  // #3121 and this route never did, which means every "deadline page" observation made here was a natural one - worth
+  // stating, because a forced page and a natural one are identical in the response. Two keys, both required, and the
+  // window is the same 1ms the search route uses: SEARCH_DEADLINE_FORCE_DEBUG plus the x-cm-force-deadline: 1 header.
+  // Either alone does nothing, which is what keeps a real reader - or a caller who guesses the header - off this path.
+  const forcedDeadline = forceDeadlineRequested(req, (n) => getRuntimeEnv(n));
+  const deadlineMs = forcedDeadline ? 1 : resolveResponseDeadlineMs(getRuntimeEnv(RECOMMENDED_DEADLINE_ENV, cfEnvEarly));
   const deadlineAt = Date.now() + deadlineMs;
   const stopFlagRead = startTiming();
   const paused = await runtimeFlagOn("PLATFORM_JOBS_API_PAUSED");
@@ -4196,7 +4202,10 @@ export async function GET(req: Request) {
         const timing = recommendationTiming(req.headers.get("cf-ray"));
         // What is left of the request's deadline after the flag read, never a fresh one: the clock above is the
         // request's clock, and this is the part of it the handler may still spend.
-        const remainingMs = Math.max(MIN_RESPONSE_DEADLINE_MS, deadlineAt - Date.now());
+        // A forced deadline spends 1ms here as well: the floor exists so a real reader's remaining budget never collapses
+        // to nothing, but the instrument's whole purpose is to reach the expiry path, and a 500ms floor would leave a
+        // request able to finish before it.
+        const remainingMs = forcedDeadline ? 1 : Math.max(MIN_RESPONSE_DEADLINE_MS, deadlineAt - Date.now());
         // The race resolves with which side won; the fallback is async, so it runs after the race rather than
         // inside onExpire (which must return the same type the handler does).
         const resolved: { isPro: boolean | null; userId?: string | null; answers?: any; timingReader?: boolean } = { isPro: null };
