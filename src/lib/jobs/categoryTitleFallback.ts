@@ -1,4 +1,5 @@
 import { expandCategoryFilter, resolveCategorySlug } from "@/lib/taxonomy";
+import { collapseTitleBranches } from "@/lib/jobs/titleClauseCollapse";
 // OFF, 12 Dec. The title fallback padded pages with rows from other categories, and the chip counts never included
 // them, so the two disagreed by design.
 //
@@ -351,11 +352,17 @@ export function categoryFilterOrClause(spec: CategoryFilterSpec): string {
     // ANDs to everything the OR returned, so a row stored as logistics whose title reads "Truck Driver" disappeared
     // from the page while the JS twin kept it - a count that disagrees with the page. Inside the branch, the refusal
     // only touches rows that matched a title term, which is the asymmetry the design intends and the twin already has.
-    ...spec.terms.map((t) =>
-      refuse
-        ? `and(title.imatch.\\y${t}\\y,title.not.imatch.${refuse})`
-        : `title.imatch.\\y${t}\\y`,
-    ),
+    // Folded into one alternation, with the refusal hoisted out of it (22 Dec 2026). The nested form is
+    // `(t1 ∧ ¬R) ∨ (t2 ∧ ¬R) ∨ …`, and ¬R is the same predicate in every branch, so it distributes to
+    // `(t1 ∨ t2 ∨ …) ∧ ¬R`: one regex evaluation per row instead of one per term, and the same rows. `or(...)` wraps
+    // the alternation only if the fold ever returns more than one branch (a hint that cannot be folded), which no
+    // current term list does.
+    ...(() => {
+      const termBranches = collapseTitleBranches(spec.terms.map((t) => `title.imatch.\\y${t}\\y`));
+      if (termBranches.length === 0) return [];
+      const termsExpr = termBranches.length === 1 ? termBranches[0] : `or(${termBranches.join(",")})`;
+      return [refuse ? `and(${termsExpr},title.not.imatch.${refuse})` : termsExpr];
+    })(),
   ].join(",");
 }
 

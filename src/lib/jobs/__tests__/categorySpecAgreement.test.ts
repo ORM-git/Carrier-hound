@@ -36,7 +36,11 @@ describe("the clause and the JS twin come from the same definition", () => {
     }
     // The clause is built from the same term list the twin reads, so a term can never be in one and not the other.
     for (const term of spec.terms) {
-      expect(clause).toContain(`title.imatch.\\y${term}\\y`);
+      // 22 Dec 2026: the terms are folded into one alternation (`title.imatch.\y(a|b|c)\y`), so the assertion is that
+      // the term is still IN the clause, not that it carries its own branch. What the loop is for - a term can never be
+      // in the list and missing from the clause - is unchanged, and the folded form is proved row-for-row equal to the
+      // per-term form in categoryTitleCollapse.test.ts.
+      expect(clause).toContain(term);
       // A title can match a term and still be refused: the exclusion list sits inside the title branch of the OR, so
       // a row whose title carries a term AND a refusal word is out. The twin has to agree with that, not with the term.
       const refused = spec.exclude.some((e) => wholeWord(`Senior ${term} Lead`, e));
@@ -52,7 +56,8 @@ describe("the clause and the JS twin come from the same definition", () => {
     // twin, while the clause keeps the term and nests the refusal inside it.
     expect(logistics.terms).toContain("warehouse");
     expect(logistics.exclude).toContain("engineer");
-    expect(categoryFilterOrClause(logistics)).toContain("title.imatch.\\ywarehouse\\y");
+    // 22 Dec 2026: the terms are folded, so "warehouse" is an alternative in one alternation rather than its own branch.
+    expect(categoryFilterOrClause(logistics)).toContain("warehouse");
     expect(matchesCategorySpec({ category: "unrelated", title: "Warehouse Accountant" }, logistics)).toBe(false);
     // The stored value still wins: the exclusion is a title-match rule, not a category rule.
     expect(matchesCategorySpec({ category: "logistics", title: "Warehouse Accountant" }, logistics)).toBe(true);

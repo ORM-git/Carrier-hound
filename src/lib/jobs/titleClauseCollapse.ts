@@ -33,6 +33,14 @@ const escapeForRegex = (value: string): string => value.replace(/[.^$*+?()[\]{}|
 /** True when the hint cannot be expressed as a regex with the same meaning. */
 const unsafeForRegex = (value: string): boolean => /[%_]/.test(value);
 
+/**
+ * A hint that cannot be sent at all: a quote or a comma inside a value breaks PostgREST's `or(...)` grammar (the comma
+ * splits branches at the top level, the quote ends a quoted value), and parentheses change the shape. Such a hint is
+ * dropped rather than folded - a value we cannot express safely is a value we must not send - and a cell asserts that
+ * no hint in the tables today is dropped, so the guard cannot silently shrink a chip.
+ */
+const unsendable = (value: string): boolean => /["',()]/.test(value);
+
 export function collapseTitleBranches(branches: readonly string[]): string[] {
   const substringHints: string[] = [];
   const wordHints: string[] = [];
@@ -41,12 +49,14 @@ export function collapseTitleBranches(branches: readonly string[]): string[] {
   for (const branch of branches) {
     const substring = SUBSTRING_BRANCH.exec(branch);
     if (substring) {
+      if (unsendable(substring[1])) continue;
       if (unsafeForRegex(substring[1])) kept.push(branch);
       else substringHints.push(substring[1]);
       continue;
     }
     const word = WORD_BRANCH.exec(branch);
     if (word) {
+      if (unsendable(word[1])) continue;
       if (unsafeForRegex(word[1])) kept.push(branch);
       else wordHints.push(word[1]);
       continue;
