@@ -1848,9 +1848,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         opts.deadlineAt,
       );
       const queryDeadline = Date.now() + queryBudgetMs;
-      // The width of the window, marked once, because it is the number that gets misread: 4300 on live is this window
-      // (6500 request ceiling minus the 2200 reserve), not a query that took 4300ms. A failing read reports
-      // `app;dur=4300` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
+      // The width of the window, marked once, because it is the number that gets misread: this mark is the window
+      // (6500 request ceiling minus the 3100 reserve), not a query that took that long. A failing read reports
+      // `app;dur=<window>` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
       debugMark(opts.debug, "querybudget_window", queryBudgetMs);
       /**
        * One page read, raced against the window. `label` names the attempt so the trace says WHICH read answered -

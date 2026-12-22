@@ -220,12 +220,12 @@ describe("the windowed reserve covers the ladder floor and the send, as two name
     expect(SEARCH_WINDOWED_RESERVE_MS).toBe(SEARCH_SEND_RESERVE_MS + SEARCH_POST_BUDGET_RESERVE_MS);
     expect(SEARCH_WINDOWED_RESERVE_MS).toBeGreaterThanOrEqual(SEARCH_LADDER_FLOOR_MS + SEARCH_SEND_RESERVE_MS);
 
-    // The production shape: configured 8000 against a 6500 deadline expires the scan at 4.3s, leaving the floor 1.5s
+    // The production shape: configured 8000 against a 6500 deadline expires the scan at 3.4s, leaving the floor 2.4s
     // and the send 0.7s inside the deadline.
     const now = 1_000_000;
     const budget = resolveWindowedBudgetMs(8000, now + DEFAULT_RESPONSE_DEADLINE_MS, now);
     expect(budget).toBe(DEFAULT_RESPONSE_DEADLINE_MS - SEARCH_WINDOWED_RESERVE_MS);
-    expect(budget).toBe(4300);
+    expect(budget).toBe(3400);
     expect(budget).toBeGreaterThanOrEqual(2000);
 
     // A nearly-expired request keeps the floor rather than a negative budget, and a configured budget under the derived
