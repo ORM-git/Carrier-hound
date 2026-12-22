@@ -243,11 +243,20 @@ export class RipplingAdapter implements SourceAdapter {
     const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
     const employmentTypeById = new Map<string, unknown>();
+    // A board bigger than one pass can body up never comes current while a known posting without a body is written
+    // off as backlog: the detail budget runs out on the same first slice every visit, so the rest is never asked for
+    // and the body never arrives. carbon-health is the measured case - 252 postings, 132 of them without a body,
+    // about 23 body-ups a pass, and every pass starting over. On a board this size the backlog IS the work, so a
+    // known posting without a body is fetched like an unknown one. The listing order is stable and a posting that
+    // gets a body stops being backlog, so each pass continues where the last one stopped - the carried position,
+    // without a cursor to store.
+    const largeBoard = byId.size > this.maxDetailFetchesPerBoard;
     for (const { item } of byId.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      const knownWithoutBody = Boolean(known) && isStubDescription(known!.description);
+      if (knownWithoutBody) stats.backlog++;
+      if (known && !(largeBoard && knownWithoutBody)) {
+        if (!knownWithoutBody) stats.reused++;
         continue;
       }
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
