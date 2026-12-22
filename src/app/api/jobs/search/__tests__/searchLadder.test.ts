@@ -484,7 +484,10 @@ describe("a page-number walk is positioned, and its cursor describes its own bod
   const rows6 = () => [R(1), R(2), R(3), R(4), R(5), R(6)];
 
   it("a page past the corpus is empty and ends the walk, never page 1 again", async () => {
-    const body: any = await (await get("category=engineering&sortBy=newest&page=1000&pageSize=2")).json();
+    // page=4, not page=1000 (22 Dec): past MAX_OFFSET_PAGE the route now refuses with a 400 before reading, so a deep
+    // page number can no longer express "past the corpus". The intent of this cell - an empty page that ENDS the walk
+    // rather than silently restarting at page 1 - is unchanged, and page 4 is past this six-row corpus at pageSize 2.
+    const body: any = await (await get("category=engineering&sortBy=newest&page=4&pageSize=2")).json();
     expect(ids(body)).toEqual([]);
     expect(body.hasNextPage).toBe(false);
     expect(body.nextCursor).toBeNull();

@@ -63,6 +63,33 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** A resume with no skills anywhere: the amber note has to say so instead of leaving a blank box. */
+const NO_SKILLS_TEXT = `ANKIT VERMA
+Backend Engineer
+Pune, India | ankit.verma@example.com
+EXPERIENCE
+Senior Backend Engineer, Acme (2021-Present)
+- Built the ingestion platform.
+EDUCATION
+B.Tech Computer Science, COEP, 2014-2018`;
+
+/**
+ * A resume whose SKILLS heading survived but whose items did not: two long phrases, so the section reader drops them
+ * for length and the loose-line fallback refuses the line (fewer than three items). This is the shape the live walk
+ * left behind - a heading on screen, nothing read out of it - and the note has to say that rather than claim there
+ * was no skills list.
+ */
+const UNREAD_SKILLS_TEXT = `ANKIT VERMA
+Backend Engineer
+Pune, India | ankit.verma@example.com
+EXPERIENCE
+Senior Backend Engineer, Acme (2021-Present)
+- Built the ingestion platform.
+SKILLS
+Stakeholder management across markets and vendors, budget ownership for campaigns and events
+EDUCATION
+B.Tech Computer Science, COEP, 2014-2018`;
+
 describe("the Resume page keeps the skills the document lists", () => {
   it("saves every skill from the SKILLS line, not only the ones the vocabulary scan knows", async () => {
     render(<Upload selectedFile={pick()} isPro />);
@@ -76,5 +103,29 @@ describe("the Resume page keeps the skills the document lists", () => {
     for (const skill of ["brand strategy", "paid social", "seo", "content marketing", "email", "analytics", "copywriting"]) {
       expect(skills, `"${skill}" is in the document's SKILLS line`).toContain(skill);
     }
+  });
+
+  it("says it could not find a skills list when the file has none", async () => {
+    h.extract.mockResolvedValue(NO_SKILLS_TEXT);
+    render(<Upload selectedFile={pick()} isPro />);
+    await screen.findByText("Review resume details");
+    const note = await screen.findByTestId("skills-empty-note");
+    expect(note.textContent).toMatch(/couldn't find a skills list/i);
+    expect(ph.phCapture).toHaveBeenCalledWith(
+      "resume_parse_zero_skills",
+      expect.objectContaining({ surface: "profile", has_skills_heading: false })
+    );
+  });
+
+  it("says the skills section was there but could not be read, rather than claiming there was none", async () => {
+    h.extract.mockResolvedValue(UNREAD_SKILLS_TEXT);
+    render(<Upload selectedFile={pick()} isPro />);
+    await screen.findByText("Review resume details");
+    const note = await screen.findByTestId("skills-empty-note");
+    expect(note.textContent).toMatch(/has a skills section, but we couldn't read the skills/i);
+    expect(ph.phCapture).toHaveBeenCalledWith(
+      "resume_parse_zero_skills",
+      expect.objectContaining({ surface: "profile", has_skills_heading: true })
+    );
   });
 });

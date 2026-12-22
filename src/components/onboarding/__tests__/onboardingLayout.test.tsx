@@ -670,7 +670,7 @@ describe("Step 2 Parse Summary States: parsed, failed, and unavailable", () => {
     expect(finishBtn.textContent).toBe("Continue to Jobs");
   });
 
-  it("renders failed summary explaining scanned image and falling back to preferences", () => {
+  it("renders failed summary explaining the scanned image and asking for a readable file", () => {
     render(
       <OnboardingStep2
         onBack={() => {}}
@@ -688,10 +688,14 @@ describe("Step 2 Parse Summary States: parsed, failed, and unavailable", () => {
     const parseStatus = screen.getByTestId("resume-parse-status");
     expect(parseStatus.getAttribute("data-status")).toBe("failed");
     expect(parseStatus.textContent).toMatch(/scanned image/);
-    expect(parseStatus.textContent).toMatch(/preferences/);
+    // A file we could not read cannot carry this reader on any more: the resume is what the feed scores, so the
+    // sentence asks for a readable file instead of promising a continue that the step no longer offers.
+    expect(parseStatus.textContent).toMatch(/Upload a PDF or DOCX we can read/);
+    expect(screen.getByTestId("resume-unreadable")).toBeTruthy();
+    expect(screen.queryByTestId("resume-success")).toBeNull();
 
     const finishBtn = screen.getByTestId("btn-onboarding-finish");
-    expect(finishBtn.textContent).toBe("Continue to Jobs");
+    expect(finishBtn.textContent).toBe("Upload a readable resume");
   });
 
   it("says out loud when a stored resume could not be read for ranking", () => {

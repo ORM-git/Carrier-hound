@@ -64,8 +64,12 @@ describe("Onboarding Step 2: resume or LinkedIn PDF", () => {
     if (finish) fireEvent.click(finish);
     expect(onFinish).not.toHaveBeenCalled();
 
+    // A failed parse is not a saved resume: the file is on record, but nothing was read out of it, so the step says
+    // so instead of printing "Resume saved" over a resume the scorer has nothing from.
     release(new Response(JSON.stringify({ ok: true, fileName: "Profile.pdf", parse: { status: "failed", source: "rules", reason: "no_text" } }), { status: 200 }));
-    await waitFor(() => expect(screen.getByTestId("resume-success").textContent).toMatch(/Resume saved/));
+    await waitFor(() => expect(screen.getByTestId("resume-unreadable-mobile").textContent).toMatch(/couldn't read this file/));
+    expect(screen.queryByTestId("resume-success-mobile")).toBeNull();
+    expect(screen.getByTestId("resume-parse-status-mobile").textContent).toMatch(/Upload a PDF or DOCX/);
     expect(screen.queryByText("Uploading and reading your resume...")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -127,7 +131,10 @@ describe("describeResumeParse", () => {
   it("covers parsed, failed and unavailable", () => {
     expect(describeResumeParse({ status: "parsed" })).toBe("We'll use your resume to rank your recommended jobs.");
     expect(describeResumeParse({ status: "parsed", skillsCount: 1 })).toMatch(/^We read 1 skill\./);
-    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/couldn't read details/);
+    // The generic sentence is what a reloaded failed row shows too (the stored reason folds to parse_error), and the
+    // step no longer lets that reader continue - so it has to say the file was not read and what to do about it.
+    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/couldn't read this file/);
+    expect(describeResumeParse({ status: "failed", reason: "no_text" })).toMatch(/Upload a PDF or DOCX/);
     expect(describeResumeParse({ status: "unavailable" })).toMatch(/couldn't read your resume for recommendations/);
     expect(describeResumeParse({ status: "unavailable", reason: "not_stored" })).toMatch(/couldn't save what we read/);
     expect(describeResumeParse(null)).toBeNull();
@@ -154,6 +161,9 @@ describe("describeResumeParse", () => {
 
   it("keeps the scanned and the generic sentences apart from both", () => {
     expect(describeResumeParse({ status: "failed", reason: "scanned_pdf" })).toMatch(/scanned image/);
-    expect(describeResumeParse({ status: "failed", reason: "parse_error" })).toMatch(/couldn't read details/);
+    const generic = describeResumeParse({ status: "failed", reason: "parse_error" })!;
+    expect(generic).toMatch(/couldn't read this file/);
+    expect(generic).toMatch(/Upload a PDF or DOCX/);
+    expect(generic).not.toMatch(/scanned image/);
   });
 });

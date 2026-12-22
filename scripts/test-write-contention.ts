@@ -11,7 +11,10 @@
  *
  * Run: npx tsx scripts/test-write-contention.ts
  */
-import { retryContendedUpdates, updateExistingJobs } from './ingest';
+import { reportSourceRow, retryContendedUpdates, runRecordSummary, updateExistingJobs, writeIngestReport } from './ingest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 let passed = 0;
 let failed = 0;
@@ -137,6 +140,55 @@ async function main() {
     const s = stats();
     await updateExistingJobs(client, [{ id: 'job-6', item: payload('New'), original: {} as any }], s, false, 0, 5, FETCHED);
     check('a real write error is failed, never contended', s.failed === 1 && (s.contended ?? 0) === 0, s);
+  }
+
+  // 8. The count reaches the record, not only the job log. #3145 moved a lock timeout out of `errors`, so a shard that
+  // hit a lock storm reads exactly like a clean one unless the number is carried into the artifact and the run row.
+  {
+    const s: any = { ...stats(), fetched: 10, failed: 0, contended: 3, stillContended: 1 };
+    const reported = reportSourceRow(s);
+    check('the per-source report row carries contended', reported.contended === 3, reported);
+    check('and still_contended', reported.still_contended === 1, reported);
+    check('and still reports no errors, because contention is not one', reported.errors === 0, reported);
+  }
+
+  // 9. The run row sums it across sources and changes no verdict: a contended row must not become a warning or a
+  // failure here, or the gate would start failing cycles on our own concurrency again by another route.
+  {
+    const quiet: any = { ...stats(), sourceName: 'quiet', fetched: 4, failed: 0 };
+    const hit: any = { ...stats(), sourceName: 'hit', fetched: 9, failed: 0, contended: 5, stillContended: 2 };
+    const summary = runRecordSummary({ sources: [quiet, hit], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any);
+    check('the run summary carries contended summed across sources', summary.contended === 5, summary);
+    check('and still_contended', summary.still_contended === 2, summary);
+    check('and contention adds no warning', summary.warnings === 0 && summary.warning_reasons.length === 0, summary);
+    check('and no failure', summary.failed === 0, summary);
+  }
+
+  // 10. The artifact carries it in both halves: the JSON totals and the markdown line a reader actually opens.
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ingest-report-'));
+    const hit: any = { ...stats(), sourceName: 'hit', fetched: 9, failed: 0, contended: 5, stillContended: 2 };
+    const clean: any = { ...stats(), sourceName: 'clean', fetched: 3, failed: 0 };
+    const summary: any = {
+      startedAt: FETCHED, completedAt: FETCHED, durationSeconds: 1, dryRun: true,
+      totalFetched: 12, totalInserted: 0, totalUpdated: 0, totalUnchanged: 0, totalSkipped: 0,
+      totalDuplicateSkipped: 0, totalWarnings: 0, totalFailed: 0, totalBlocked: 0,
+      sources: [clean, hit],
+    };
+    const progress: any = {
+      shard_id: 3, slice_size: 2, next_index: 2, order: 'config', sources_attempted: 2, sources_with_rows: 2,
+      sources_left: 0, jobs_fetched: 12, jobs_written: 0, stopped_by: null, complete: true,
+    };
+    const jsonPath = writeIngestReport(summary, progress, dir);
+    const artifact = JSON.parse(fs.readFileSync(jsonPath as string, 'utf8'));
+    check('the artifact totals carry contended', artifact.totals.contended === 5, artifact.totals);
+    check('and still_contended', artifact.totals.still_contended === 2, artifact.totals);
+    check('and errors stays 0', artifact.totals.errors === 0, artifact.totals);
+    const md = fs.readFileSync(path.join(dir, 'reports', 'ingest-report.md'), 'utf8');
+    check('the markdown names the contention count', md.includes('write contention: 5 row(s)') && md.includes('2 still contended and left'), md.split('\n').slice(0, 12).join('\n'));
+    check('and names the source that was contended', md.includes('| hit |') && md.includes('| clean |'), 'sections');
+    check('and only the contended source is in the contention table', md.includes("## Write contention") && !md.includes('| clean | fixture |'), 'contention section');
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 
   console.log(`\n${passed} passed, ${failed} failed`);

@@ -975,7 +975,12 @@ export function mergeAiProfile(
  */
 export function skillsForStorage(input: unknown, max: number = PROFILE_LIMITS.skills): string[] {
   const raw = Array.isArray(input) ? input.filter((s): s is string => typeof s === "string") : [];
-  const cleaned = joinBrokenSkillItems(raw)
+  // normalizeSkillItems, not the bare join (22 Dec 2026). The join only puts back together fragments that sit next to
+  // each other and leave a bracket open; it leaves an orphan tail ("Lambda)" with its opener already lost) and a
+  // top-level comma inside one item ("Python, SQL") exactly as they arrived. Those are the two shapes the stored rows
+  // from 20 Dec still carry, beside a clean "AWS" - the same document, two stored shapes, depending on which path
+  // wrote it. One cleaner for both sides of the database now: the parse path already used this one.
+  const cleaned = normalizeSkillItems(raw)
     .map((s) => cleanSkillItem(cleanField(s, PROFILE_LIMITS.skillChars)))
     .filter((s): s is string => Boolean(s));
   return uniqueCaseless(cleaned, max);
@@ -1006,7 +1011,9 @@ export function normalizeStoredProfile(raw: unknown): OnboardingResumeProfile | 
     : [];
   return finalize({
     jobTitles: arr(r.jobTitles),
-    skills: joinBrokenSkillItems(arr(r.skills))
+    // The read side gets the same cleaner as the write side (22 Dec 2026): a row written before skillsForStorage used
+    // it can still hold "AWS (ECS, S3" beside "Lambda)", and nothing re-parses a stored resume on read.
+    skills: normalizeSkillItems(arr(r.skills))
       .map((s) => cleanSkillItem(s))
       .filter((s): s is string => Boolean(s)),
     yearsOfExperience: years,

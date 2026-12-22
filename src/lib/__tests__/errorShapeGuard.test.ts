@@ -55,6 +55,14 @@ const LEGACY_TOP_LEVEL_ALIASES = new Set([
   "error,jobs,message",
   "error,jobs,message,total",
 ]);
+
+// Reviewed shapes added after the legacy table was closed, kept separate so that table stays closed.
+// A shape belongs here only with a row in docs/error-shape.md ("Sanctioned variants (post-legacy)") and
+// a review of the body as a contract. Adding one here is not the way to make a red guard go away: if the
+// shape cannot justify itself, the route should emit a canonical body instead.
+const SANCTIONED_VARIANTS = new Set([
+  "code,error,howToContinue,jobs,maxPage,nextCursor,page,reason,totalCount",
+]);
 // Partial-content payloads (degraded job-list responses), not error bodies.
 const PARTIAL_PAYLOAD = new Set([
   "degraded,hasMore,hasNextPage,jobs,nextCursor,totalCount",
@@ -615,9 +623,10 @@ export function analyzeSource(
 
     const isCanonical = CANONICAL.has(keys);
     const isLegacy = LEGACY.has(keys) || LEGACY_TOP_LEVEL_ALIASES.has(keys);
+    const isSanctionedVariant = SANCTIONED_VARIANTS.has(keys);
     const isPartial = PARTIAL_PAYLOAD.has(keys);
 
-    if (!isCanonical && !isLegacy && !isPartial) {
+    if (!isCanonical && !isLegacy && !isSanctionedVariant && !isPartial) {
       violations.push(`${fileLabel}:${line} (${status}) keys=[${keys}]`);
       continue;
     }
@@ -752,8 +761,16 @@ describe("uniform error shape guard (Backend sheet rank 72)", () => {
       "ok, error, retryAfter",
       "error, code, category, jobs, totalCount, hasNextPage, hasMore, nextCursor",
     ];
-    expect(docOrder.length).toBe(LEGACY.size);
+    const variantOrder = [
+      "error, code, howToContinue, jobs, maxPage, nextCursor, page, reason, totalCount",
+    ];
+    expect(docOrder.length + variantOrder.length).toBe(
+      LEGACY.size + SANCTIONED_VARIANTS.size,
+    );
     docOrder.forEach((human) => {
+      expect(doc.includes(human), `${human} missing from docs/error-shape.md`).toBe(true);
+    });
+    variantOrder.forEach((human) => {
       expect(doc.includes(human), `${human} missing from docs/error-shape.md`).toBe(true);
     });
     expect(doc).toContain("ok: false");
@@ -786,6 +803,7 @@ describe("uniform error shape guard (Backend sheet rank 72)", () => {
           NextResponse.json({ error: "Internal server error", jobs: [], totalCount: 0 }, { status: 500 });
           NextResponse.json({ error: "Missing required query parameter: id" }, { status: 400 });
           NextResponse.json({ error: "Invalid parameter", parameter: "id" }, { status: 400 });
+          NextResponse.json({ error: "page is limited to 100; continue with nextCursor instead of a page number", code: "OFFSET_PAGE_OUT_OF_RANGE", reason: "offset-page-out-of-range", page: 2500, maxPage: 100, howToContinue: "request page 1 and follow nextCursor for deeper pages", jobs: [], totalCount: null, nextCursor: null }, { status: 400 });
           NextResponse.json({ ok: false, error: "Too many attempts.", retryAfter: 30 }, { status: 429 });
 
           // Documented partial-content payloads (not error bodies)
@@ -800,7 +818,7 @@ describe("uniform error shape guard (Backend sheet rank 72)", () => {
       const res = analyzeSource(fixture, "positive-fixture.ts");
       expect(res.violations).toEqual([]);
       expect(res.unverified).toEqual([]);
-      expect(res.verified.length).toBe(21);
+      expect(res.verified.length).toBe(22);
     });
 
     it("rejects unlisted key combinations with file:line diagnostics", () => {

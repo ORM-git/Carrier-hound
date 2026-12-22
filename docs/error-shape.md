@@ -37,6 +37,21 @@ Runtime builder and offline tests:
 | `ok, error, retryAfter` | `/api/early-access`, `/api/track` 429s combining both conventions. |
 | `error, code, category, jobs, totalCount, hasNextPage, hasMore, nextCursor` | `/api/jobs/search` and `/api/jobs/recommended` 400 for an unrecognised category: the code is `UNKNOWN_CATEGORY` so a client can branch on it instead of string-matching, and the empty job payload keeps the shape a client already parses. |
 
+## Sanctioned variants (post-legacy)
+
+The legacy table above is closed to new rows. A reviewed variant added after it
+goes here and into `SANCTIONED_VARIANTS` in the guard, so the sanctioned set can
+grow without reopening a list the doc tells people not to extend.
+
+A shape belongs here only when all three hold: a client has to branch on one of
+its fields, someone has reviewed the body as a contract rather than as a fix, and
+it is recorded in this table. It is not a place for a shape that could not be fit
+into the canonical rule, and adding a row is not how a red guard is made green.
+
+| Shape keys | Where / why |
+| --- | --- |
+| `error, code, howToContinue, jobs, maxPage, nextCursor, page, reason, totalCount` | `/api/jobs/search` 400 when a bare `page` is past the addressable bound. `code` is `OFFSET_PAGE_OUT_OF_RANGE` so a client branches on the field instead of string-matching the message, `page` and `maxPage` say what was asked and where the limit is, `howToContinue` names the way forward, and the empty job payload keeps the shape a client already parses. |
+
 ## Partial-content payloads (not error bodies)
 
 `/api/jobs/search` degraded 503s and one 500 return job-list payloads
