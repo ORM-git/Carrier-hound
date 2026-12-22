@@ -29,7 +29,8 @@ vi.mock("@supabase/supabase-js", () => ({
   },
 }));
 
-import { FACETS_DEADLINE_MS, GET } from "../route";
+import { GET } from "../route";
+import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
 
 const rows = [
   { category: "Software", section: "Backend", pill: "Node.js", jobs: 120 },

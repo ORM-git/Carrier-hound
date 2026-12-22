@@ -7,22 +7,12 @@ import {
   jobFunctionPillFilterEnabled,
   parseJobFunctionNames,
 } from "@/lib/jobs/jobFunctionFilterV3";
+import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
 
 export const runtime = "edge";
 
-/**
- * How long the facets read may take before the route answers on its own terms.
- *
- * Measured live 22 Dec, production: the RPC took 7.8-15.3s, and at 15.3s the platform answered 503 for it, which is
- * the ceiling and not ours. So the bound sits UNDER that ceiling rather than close to the reader's patience: a read
- * that beats 12s succeeds and fills the cache (the next reader in the colo is instant), and a read that would have
- * died at the ceiling instead answers `timeout` with Retry-After, which the sheet can act on.
- *
- * It is deliberately not a few seconds. A bound shorter than the read itself would time out every cold read, so the
- * cache would never fill and the tree would never render for anyone - the defect this change exists to fix, wearing a
- * different hat. The real cost fix is the RPC's own scan, which is the DB lane's.
- */
-export const FACETS_DEADLINE_MS = 12000;
+// The deadline lives in a lib module: a route file may only export the route's own fields, and this failed the
+// production build when it was exported from here (22 Dec).
 
 /** Thrown when the facets read outlives FACETS_DEADLINE_MS. */
 class FacetsDeadline extends Error {}
