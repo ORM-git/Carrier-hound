@@ -43,10 +43,15 @@ if (headerIdx === -1) {
 
 const tableHeader = lines[headerIdx];
 const tableRule = lines[headerIdx + 1];
-const rows = lines
-  .slice(headerIdx + 2)
-  .filter((l) => l.trim().startsWith('|'))
-  .map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
+// Only the per-board table's own rows: the report keeps a Blocked, a Failed and a zero-rows table below it, and
+// every one of those rows also starts with `|`. Reading to the end of the file counted those rows as boards - the
+// "top N of M" total included them, and a blocked board's row could appear as if it had fetched jobs.
+const tableRows = [];
+for (let i = headerIdx + 2; i < lines.length; i++) {
+  if (!lines[i].trim().startsWith('|')) break;
+  tableRows.push(lines[i]);
+}
+const rows = tableRows.map((l) => l.split('|').slice(1, -1).map((c) => c.trim()));
 
 const num = (v) => {
   const n = Number(v);
@@ -70,9 +75,28 @@ const top = boards
 const table = (list) =>
   [tableHeader, tableRule, ...list.map((b) => `| ${b.cells.join(' | ')} |`)].join('\n');
 
+// A blocked board carries errors: 0, so it never reaches the table above, and the preamble states the count
+// without naming one. A run page that says "blocked: 27" and cannot say which 27 sends the reader to an artifact
+// that needs a token - which is the same silence the count was added to break. The report already has these
+// sections; take them verbatim rather than re-deriving anything.
+const sectionOf = (heading) => {
+  const start = lines.findIndex((l) => l.trim().startsWith(heading));
+  if (start === -1) return '';
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (lines[i].trim().startsWith('## ')) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n').trimEnd();
+};
+const blockedSections = [sectionOf('## Blocked (bot challenge'), sectionOf('## Blocked long')].filter(Boolean);
+
 const out = [
   preamble,
   '',
+  ...blockedSections.flatMap((section) => [section, '']),
   `### Boards that reported errors (${failed.length})`,
   '',
   failed.length ? table(failed) : '_None. Every board this run touched reported zero errors._',
