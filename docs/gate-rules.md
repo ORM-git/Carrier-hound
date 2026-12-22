@@ -99,6 +99,21 @@ Two separate failures, one rule.
 
 If you need a change from another branch, say so and let it land first. Do not smuggle it in a patch.
 
+## 7. A partial index is only visible to the planner when its predicate is implied
+
+An index whose `WHERE` clause is not implied by the query's own `WHERE` is not a slower index, it is an absent one: the planner cannot use it and nothing warns you. On 22 Dec the first index pair written for the job-function filter carried `status = 'active'` alongside `is_active`, copied from the neighbouring indexes. The function filters `is_active` only and the caller applies status outside it, so the predicate was not implied, and both indexes were unusable.
+
+Before you write a partial index for a function, read what that function actually filters - not what its callers filter, and not what the index next to it carries:
+
+```sql
+-- what the function's own WHERE clause guarantees
+select pg_get_functiondef('public.the_function(text[])'::regprocedure);
+```
+
+The same trap sits in the other direction: an index the planner cannot see does not show up as a slow plan in review, only as a query that still scans. If you cannot measure the plan before and after, say so in the patch rather than presenting the index as the fix.
+
+A second trap from the same file: a function declared `SET search_path TO ''` does not inline, so the caller's `LIMIT` and `ORDER BY` never reach the query inside it and a 34-row answer is built by scanning the table. Schema-qualify the body and drop the `SET` clause.
+
 ---
 
 ## Before you push: the local gate
