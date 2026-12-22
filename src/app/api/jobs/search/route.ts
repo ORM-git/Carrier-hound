@@ -38,7 +38,7 @@ import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
 // The cookie-session helpers live in one place because two feed routes now depend on them answering the same way
 // about the same request (see the module header).
-import { hasSessionCookie, readCookieSessionUser } from "@/lib/auth/cookieSession";
+import { hasSessionCookie, readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
@@ -302,11 +302,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // rows from this endpoint while the page in the same session rendered real company names. The cookie is the
     // reader's own session, so reading it can only make this route see the person the page already sees - it does not
     // widen who may see what.
-    if (hasServiceKey && (bearerToken || hasSessionCookie(req))) {
+    // One token, from whichever credential the request carries, verified by the one call the bearer path has always
+    // used. The first version of this fix resolved the cookie through a second Supabase client and it resolved nothing
+    // on the live build (22 Dec) - see src/lib/auth/cookieSession.ts.
+    const readerToken = bearerToken || readSessionCookieToken(req);
+    if (hasServiceKey && (readerToken || hasSessionCookie(req))) {
       try {
-        const { data: { user } } = bearerToken
-          ? await supabaseAdmin.auth.getUser(bearerToken)
-          : { data: { user: await readCookieSessionUser() } };
+        const { data: { user } } = readerToken
+          ? await supabaseAdmin.auth.getUser(readerToken)
+          : { data: { user: null as { id: string } | null } };
         if (user) {
           userId = user.id;
           if (opts.debug) opts.debug.signedIn = true;

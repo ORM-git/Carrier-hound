@@ -19,7 +19,7 @@ import { leanProListFields } from "@/lib/jobs/leanList";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
-import { hasSessionCookie, readCookieSessionUser } from "@/lib/auth/cookieSession";
+import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -528,18 +528,20 @@ async function getHandler(
     // /api/jobs/search was fixed for on 20 Dec, fixed there and not here; both now read the session through
     // src/lib/auth/cookieSession.ts so the two cannot disagree. Reading the cookie only makes this route see the person
     // the page already sees; it does not widen who may see what, and a cookie that reads no session stays a guest.
-    const cookieSession = !bearerToken && hasSessionCookie(req);
-    if (hasServiceKey && (bearerToken || cookieSession)) {
+    // The token the request carries, from whichever credential: the bearer when there is one, otherwise the session
+    // cookie (unchunked or chunked, base64- or URI-encoded - see src/lib/auth/cookieSession.ts). One identity, one
+    // verification call below.
+    const readerToken = bearerToken || readSessionCookieToken(req);
+    if (hasServiceKey && readerToken) {
       // Which part of this block was running when something threw. A missed budget and a thrown exception are
       // different events: the reads above already answer a miss with their fallback, so anything that reaches the
       // catch is a bug, and the log line has to say where it happened (20 Dec).
       let signedInStage = "auth";
       try {
         const authStart = Date.now();
-        // A cookie-identified request resolves the same user the bearer would: one identity, two credentials.
-        const { data: { user } } = bearerToken
-          ? await supabaseAdmin.auth.getUser(bearerToken)
-          : { data: { user: await readCookieSessionUser() } };
+        // A cookie-identified request resolves the same user the bearer would, through the same call: only the place
+        // the token came from differs.
+        const { data: { user } } = await supabaseAdmin.auth.getUser(readerToken);
         prepoolAuthMs = Date.now() - authStart;
         if (user) {
           timingReader = true;
