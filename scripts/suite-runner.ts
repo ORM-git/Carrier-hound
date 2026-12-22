@@ -62,6 +62,8 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
   { name: "scripts/test-description-truncation.ts", command: "npx tsx scripts/test-description-truncation.ts", classification: "offline" },
   { name: "scripts/test-description-extraction.ts", command: "npx tsx scripts/test-description-extraction.ts", classification: "offline" },
+  { name: "scripts/test-description-sections.ts", command: "npx tsx scripts/test-description-sections.ts", classification: "offline" },
+  { name: "scripts/test-description-sections-wiring.ts", command: "npx tsx scripts/test-description-sections-wiring.ts", classification: "offline" },
   { name: "scripts/test-disappearance-skip-reason.ts", command: "npx tsx scripts/test-disappearance-skip-reason.ts", classification: "offline" },
   { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
   { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
