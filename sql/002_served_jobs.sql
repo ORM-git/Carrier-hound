@@ -55,6 +55,11 @@ begin
 end;
 $$;
 
+-- A trigger function cannot be called through PostgREST, but Postgres still grants EXECUTE on a new function to
+-- PUBLIC by default, and the repository's grant check does not distinguish a trigger from a callable. Revoke it
+-- explicitly so every function a migration creates is service-role only (see sql/004_function_grants.sql).
+revoke execute on function public.record_served_jobs() from public, anon, authenticated;
+
 drop trigger if exists served_jobs_fanout on public.served_jobs;
 create trigger served_jobs_fanout
   after insert on public.served_jobs
