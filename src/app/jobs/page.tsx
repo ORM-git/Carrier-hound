@@ -5212,7 +5212,7 @@ function JobsPageInner() {
                               disabled={loadingMore}
                               className="px-6 py-3 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] text-[#0F172A] text-xs font-bold transition shadow-none cursor-pointer disabled:opacity-60 min-h-[44px]"
                             >
-                              {loadMoreError && !canLoadMore ? "Retry" : "Load More Positions"}
+                              {loadMoreError ? "Retry" : "Load More Positions"}
                             </button>
                           )}
                         </div>
