@@ -54,6 +54,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |
 | `.github/workflows/retention-cron.yml` | Retention sweep |
+| `.github/workflows/check-resume-reparse-parity.yml` | Resume re-parse parity (dispatch-only, read-only): compares a stored profile's skills array to a fresh parse of the same document |
 | `.github/workflows/security-scan.yml` | Security scan |
 | `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
 | `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
