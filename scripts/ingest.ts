@@ -2830,6 +2830,39 @@ export function updateSeenAt(item: any, fetchInstant: string | undefined): strin
 }
 
 /**
+ * Bulk update counters for the run's one line (23 Dec 2026).
+ *
+ * Why this exists: without it, the only evidence that the bulk path ran was the absence of a warning and a number
+ * that moved. Silence and success look the same in a log, and a flag that is on with nothing to show for it is a
+ * variable in an experiment nobody can read. `calls` and `rows` are the positive evidence; `fallbacks` is the
+ * negative one, counted rather than inferred from warnings that a reader has to know how to look for.
+ *
+ * Module state, like jobsWriteGate, and reset once at the start of a run so a second run in one process cannot inherit
+ * the first one's numbers.
+ */
+export const bulkUpdateStats = { calls: 0, rows: 0, fallbacks: 0, deferred: 0 };
+
+export function resetBulkUpdateStats(): void {
+  bulkUpdateStats.calls = 0;
+  bulkUpdateStats.rows = 0;
+  bulkUpdateStats.fallbacks = 0;
+  bulkUpdateStats.deferred = 0;
+}
+
+/**
+ * The run's one line, greppable and out of the way.
+ *
+ * `calls=0` with the flag on is the reading that matters: it means the path was never taken, which is a different
+ * failure from a path that ran and fell back, and the two used to look identical.
+ */
+export function bulkUpdateSummaryLine(): string {
+  return (
+    `🔁 [Bulk Updates] calls=${bulkUpdateStats.calls} rows=${bulkUpdateStats.rows} ` +
+    `fallbacks=${bulkUpdateStats.fallbacks} deferred=${bulkUpdateStats.deferred}`
+  );
+}
+
+/**
  * Write one chunk of changed jobs in a single call (22 Dec 2026).
  *
  * Returns true when the call answered and the chunk is settled - including a chunk where every row lost its race,
@@ -2852,11 +2885,13 @@ export async function tryBulkUpdateChunk(
   const rows = chunk.map(({ id, item }) => buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant)));
   const write = await jobsWrite(() => supabase.rpc('jobs_apply_updates', { p_updates: rows }), { rows: rows.length });
   if (write.status === 'deferred') {
+    bulkUpdateStats.deferred++;
     countDeferred(stats, rows.length);
     return true;
   }
   const { data, error } = (write.value ?? {}) as { data?: unknown; error?: { message?: string } | null };
   if (error) {
+    bulkUpdateStats.fallbacks++;
     console.warn(
       `   \u26a0\ufe0f [Bulk Updates] ${error.message || error}: ${rows.length} row(s) go through the one-by-one path instead.`
     );
@@ -2865,9 +2900,12 @@ export async function tryBulkUpdateChunk(
   if (!Array.isArray(data)) {
     // The call answered but not in a shape we can read. The rows may well have applied; the guard makes re-running
     // them a no-op, so the one-by-one path is safe, and it is the only path that can still count what happened.
+    bulkUpdateStats.fallbacks++;
     console.warn(`   \u26a0\ufe0f [Bulk Updates] unreadable response for ${rows.length} row(s); one-by-one path instead.`);
     return false;
   }
+  bulkUpdateStats.calls++;
+  bulkUpdateStats.rows += rows.length;
   const applied = new Set<string>();
   for (const row of data as Array<{ job_id?: string }>) if (row && row.job_id) applied.add(row.job_id);
   for (const row of chunk) {
@@ -3783,6 +3821,8 @@ async function main() {
   const supabase = getSupabaseClient();
   if (supabase && !isDryRun) {
     await detectSchemaCapabilities(supabase);
+    // Counters are process-wide; a run's line must describe this run.
+    resetBulkUpdateStats();
   }
 
   if (isCleanupOnly) {
@@ -5058,6 +5098,11 @@ async function main() {
     deferredRows: jobsWriteGate.deferredRows,
     maxInFlight: jobsWriteGate.maxInFlight,
   };
+
+  // The bulk path's own count, before the table: one line, greppable, and the only positive evidence that the path
+  // ran at all. It prints whether the flag is on or off, so a run with the flag off reads calls=0 rows=0 rather than
+  // leaving a reader to infer that from silence.
+  console.log(bulkUpdateSummaryLine());
 
   // Print Summary Table
   console.log(`\n======================================================`);
