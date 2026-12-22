@@ -347,6 +347,37 @@ describe("JobsProductTour Component", () => {
     expect(first).toHaveBeenCalledTimes(1);
   });
 
+  // Row 301, live on build fbcf7fa86fbc (22 Dec): the tour's step 2 called scrollIntoView on the All Filters button
+  // 33-38 times in about a second, because updateTargetPosition runs on every scroll event and re-centred the anchor
+  // each time. The page decayed 3000 -> 1711 -> 352 -> 45 -> 0 and a Free reader could not scroll the feed at all,
+  // so the list never reached its next page. The tour may move the page once per step; the reader's scroll is theirs.
+  it("moves the page once for a step and leaves the reader's scroll alone", async () => {
+    // Every anchor is present, so the tour starts on its real first step instead of waiting or going unanchored.
+    const scrollIntoView = vi.fn();
+    for (const anchor of ["tour-score", "tour-filters", "tour-company", "tour-card-facts", "tour-job-details"]) {
+      const el = document.createElement("button");
+      el.setAttribute("data-tour", anchor);
+      // Off screen, so the step has to move the page.
+      el.getBoundingClientRect = () =>
+        ({ top: 900, left: 10, bottom: 940, right: 100, width: 90, height: 40, x: 10, y: 900, toJSON: () => ({}) }) as DOMRect;
+      el.scrollIntoView = scrollIntoView;
+      document.body.appendChild(el);
+    }
+
+    render(<JobsProductTour isActive onComplete={vi.fn()} onExit={vi.fn()} />);
+
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
+
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.scroll(window);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    }
+
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
   it("calls onExit when Exit button or close button is clicked", () => {
     const filterEl = document.createElement("button");
     filterEl.setAttribute("data-tour", "tour-filters");

@@ -185,6 +185,21 @@ export function hasNoBodyAtAll(text: string | null | undefined): boolean {
 }
 
 /**
+ * THE GATE RULE, in one place, because three rules broke it the same way in one day (22 Dec 2026).
+ *
+ * A backfill gate fails only when work was AVAILABLE and the write did not happen. Needing nothing to fetch is a
+ * clean pass with the counts printed - never an exit 4. A false failure trains everyone to ignore the alert; a
+ * fetched body that is discarded must keep failing loudly. Both halves are the rule.
+ *
+ * The three instances, and the shape of the fix each needed:
+ *   - body:  workable fetched 13 bodies and wrote none -> failed (the right verdict). breezy needed 1,099 bodies,
+ *            fetched 2,493 postings and had none to give, because its body-less rows are postings no longer on the
+ *            boards -> passed, printed as "Nothing to fetch ... Not a failure".
+ *   - date:  workable needed 1,696 posting dates and the boards offered none -> passed, same line. It had been
+ *            failing the fire on the same false reading.
+ *   - next:  any new rule here needs BOTH counts - how many rows needed the thing, and how many the board actually
+ *            offered - and must route the zero-available case through `nothingToFetch`, not `emptyRuns`.
+ *
  * What a finished run means, decided in one place so it can be tested without a database.
  *
  * A dry run, or a run with nothing to attempt, is a skip. An apply run that wrote something is ok. An apply run
@@ -521,6 +536,8 @@ type SourceSummary = {
   written: number;
   still_missing: number;
   posted_at_fillable: number;
+  /** Rows a board actually offered a date for: the count the failure rule is about. */
+  posted_at_fetched: number;
   posted_at_differs: number;
   posted_at_written: number;
   /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
@@ -546,7 +563,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     (stats.boards_refused ? `, ${stats.boards_refused} boards answered with no body` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
-      ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
+      ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_fetched} dates fetched, ${stats.posted_at_written} ` +
         `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
       : '')
   );
@@ -618,6 +635,7 @@ async function main() {
       written: 0,
       still_missing: 0,
       posted_at_fillable: 0,
+      posted_at_fetched: 0,
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
@@ -747,6 +765,7 @@ async function main() {
           `   ${source.id}: ${updates.length} attempted, ${written} ${isDryRun ? 'would be written' : 'written'} (${missing} missing before)`
         );
       }
+      stats.posted_at_fetched += postedFills.length;
       if (postedFills.length) {
         stats.posted_at_written += await writePostedAt(supabase, postedFills);
         console.log(
@@ -761,6 +780,7 @@ async function main() {
     if (deadlineHit) break;
     // Rows a board refused are removed from the failure rule: the source has nothing for them, and failing the run
     // for that would make every fire red by construction on a source whose fallback carries no bodies.
+    // THE GATE RULE (see drainOutcome above): every branch here tests an AVAILABLE count as well as a written one.
     // Exit 4 means one thing: bodies were fetched and not written. A source that fetched and found nothing to
     // write has not failed, it has found dead rows - it goes in its own line so the number is still visible, but it
     // does not fail the fire. The distinction has to be in the message too, or the next reader cannot tell which
@@ -778,9 +798,18 @@ async function main() {
         `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, ${stats.fetched} fetched, 0 written - nothing ` +
           'on the board to fill them with)'
       );
+    } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0 && stats.posted_at_fetched > 0) {
+      // Same rule as the body, and the same distinction: dates were fetched and none was written is a failure;
+      // rows that needed a date with no date on the board to read is dead-row debt, not a failed pass.
+      emptyRuns.push(
+        `${type} (${stats.posted_at_fillable} rows needed a posting date, ${stats.posted_at_fetched} fetched, ` +
+          '0 filled - fetched dates were not written)'
+      );
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
-      // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
-      emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
+      nothingToFetch.push(
+        `${type} (${stats.posted_at_fillable} rows needed a posting date, 0 fetched, 0 filled - nothing on the ` +
+          'board to read a date from)'
+      );
     }
     if (blocked) {
       // A refusal is a property of the host, not of the run. Record which source it stopped, reset, and let the

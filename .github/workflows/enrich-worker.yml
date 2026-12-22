@@ -32,7 +32,11 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Run the worker
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          # 22 Dec 2026: this said secrets.SUPABASE_URL, which does not exist in this repo - the first dispatch died
+          # in 1.2s on "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing" before claiming anything, and the cron would
+          # have died the same way. The repo's Supabase URL secret is NEXT_PUBLIC_SUPABASE_URL, which is what every
+          # other workflow here uses.
+          SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # The model is a slot: 'space' uses EXTRACT_URL, 'groq' uses GROQ_API_KEYS + GROQ_MODEL.
           EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'groq' }}

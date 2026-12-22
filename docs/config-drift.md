@@ -13,6 +13,18 @@ Drift in the first group is now detected automatically. Drift in the
 second group cannot be detected from the repo, so it is covered by the
 manual review checklist below.
 
+## When you cut a branch (22 Dec 2026)
+
+If the branch touches **anything under `.github/workflows/`**, regenerate the baseline in the same commit:
+
+```
+npx tsx scripts/check-config-drift.ts --update
+```
+
+`Static, Type & Policy Checks` fails until the baseline matches, so a workflow edit without it cannot go green - and it is a mechanical step, not a decision, so it should never cost a round trip. The same applies to any other covered file: `netlify.toml`, `next.config.mjs`, `package.json` build scripts, and the rest of the pinned set.
+
+Three PRs on 22 Dec arrived without it (#3177, #3202, and the two config-drift variants #3074 and #3080), each one a red build away from the fix that was already known.
+
 ## Automated detection (CI)
 
 `scripts/check-config-drift.ts` pins a sha256 of every covered repo file

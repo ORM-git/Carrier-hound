@@ -240,6 +240,11 @@ function readDeadTargetBaseline(): string[] {
   return Array.isArray(parsed?.known_dead) ? parsed.known_dead : [];
 }
 
+// Job types retired from the code. A record for one of these can never appear again, so treating one as "missing"
+// turns the gate red for something nobody can fix. Each entry names the commit that deleted its writer, and the filter
+// in main() says why it is filtered rather than merely removed from a list.
+const RETIRED_JOB_TYPES = new Set<string>(["daily_job_scan_and_digest"]);
+
 async function main() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
@@ -275,6 +280,12 @@ async function main() {
     const job = String(row?.job_type ?? "").trim();
     const at = String(row?.started_at ?? "");
     if (!job || !at) continue;
+    // A job type no code path writes any more can never produce another record, so listing it as "missing" turns the
+    // gate red for something nobody can fix. `daily_job_scan_and_digest` is the one such type: its writer was the
+    // legacy digest cron deleted in commit 25a2b1771 (16 Nov 2026), while the workflow that calls the digest still
+    // runs daily and still succeeds - it simply stopped recording. Its last row is 15 Nov, the day before the
+    // deletion. If a future change deletes another writer, add its job type above in the same change, with its commit.
+    if (RETIRED_JOB_TYPES.has(job)) continue;
     if (!knownJobTypes.has(job)) knownJobTypes.set(job, at);
   }
   const cronRuns = evaluateCronRuns(cronRead.data as any, {

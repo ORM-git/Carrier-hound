@@ -1,0 +1,445 @@
+{
+ "row": "37",
+ "evaluator": "scripts/analysis/source-destination-leaks.ts",
+ "capturedFrom": {
+  "pr": 1070,
+  "branch": "cm/row37-source-destination-leaks",
+  "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+ },
+ "note": "Pinned TS evaluator inputs + output. Regenerate: python scripts/analysis/parity_check.py --capture 37 --ts-root <checkout> --pr 1070",
+ "inputs": {
+  "denylist": {
+   "version": "row37-denylist-v1",
+   "vendorNames": [
+    "greenhouse",
+    "ashby",
+    "ashbyhq",
+    "smartrecruiters",
+    "workday",
+    "myworkdayjobs",
+    "workable",
+    "recruitee",
+    "teamtailor",
+    "bamboohr",
+    "personio",
+    "jazzhr",
+    "eightfold",
+    "zohorecruit",
+    "zoho recruit",
+    "successfactors",
+    "icims",
+    "taleo"
+   ],
+   "urlFragments": [
+    "boards.greenhouse.io",
+    "job-boards.greenhouse.io",
+    "boards-api.greenhouse.io",
+    "jobs.lever.co",
+    "api.lever.co",
+    "jobs.ashbyhq.com",
+    "myworkdayjobs.com",
+    "apply.workable.com",
+    "smartrecruiters.com",
+    ".recruitee.com",
+    ".breezy.hr",
+    ".bamboohr.com",
+    ".jobs.personio.",
+    "join.com/companies",
+    ".teamtailor.com",
+    "jobs.jazzhr.com",
+    ".applytojob.com",
+    ".pinpointhq.com",
+    "ats.rippling.com",
+    ".eightfold.ai"
+   ]
+  },
+  "corpora": {
+   "adapter": [
+    {
+     "id": "greenhouse-response.json#1001",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Senior Backend Engineer",
+     "location": "Remote, United States",
+     "description": "&lt;p&gt;We are seeking a &lt;strong&gt;Senior Backend Engineer&lt;/strong&gt; to scale our payment infrastructure.&lt;/p&gt;&lt;script&gt;alert('xss')&lt;/script&gt;&lt;p&gt;Requires Go and PostgreSQL.&lt;/p&gt;"
+    },
+    {
+     "id": "greenhouse-response.json#1002",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Customer Support Specialist",
+     "location": "Bengaluru, India",
+     "description": "<p>Support our global customers. Excellent communication required.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172510",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Senior Payments Engineer",
+     "location": "Remote US",
+     "description": "&lt;p&gt;Qualifications: Go and PostgreSQL.&lt;/p&gt;&lt;p&gt;Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. Detailed requirements and responsibilities. &lt;/p&gt;&lt;script&gt;alert('xss')&lt;/script&gt;&lt;ul&gt;&lt;li&gt;Benefits: health coverage and paid leave.&lt;/li&gt;&lt;/ul&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172511",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Mexico Support Specialist",
+     "location": "Mexico City",
+     "description": "&lt;p&gt;Support customers in Mexico City.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172512",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Analyst",
+     "location": "Remote",
+     "description": "&lt;p&gt;Details unavailable.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172513",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Program Manager",
+     "location": "Remote, worldwide",
+     "description": "&lt;p&gt;No published pay range. The description also mentions salary of $150,000, which must not be inferred.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172514",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "US Remote Engineer",
+     "location": "US-Remote",
+     "description": "&lt;p&gt;Role available to US candidates.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172515",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Canada Engineer",
+     "location": "Remote",
+     "description": "&lt;p&gt;Role for Canada-based candidates.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172516",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Office Engineer",
+     "location": "Seattle, WA",
+     "description": "&lt;p&gt;On-site role.&lt;/p&gt;"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172517",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Product Analyst",
+     "location": "Remote US / Canada",
+     "description": "<p>Remote role with country restrictions for the United States or Canada.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172518",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Operations Specialist",
+     "location": "Remote US",
+     "description": "<p>Conflicting source country metadata and location.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172519",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote German or French Analyst",
+     "location": "Remote Germany / France",
+     "description": "<p>Remote role restricted to Germany or France.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172520",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote European Support Specialist",
+     "location": "Remote",
+     "description": "<p>Conflicting country metadata.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172521",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Chicago Engineer",
+     "location": "Chicago, IL",
+     "description": "<p>Chicago office role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172522",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Chicago Remote Engineer",
+     "location": "Chicago, IL, US",
+     "description": "<p>Role restricted to the United States.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172523",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Wilmington Engineer",
+     "location": "Wilmington, DE",
+     "description": "<p>Wilmington office role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172524",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Wilmington Remote Engineer",
+     "location": "Wilmington, DE, United States",
+     "description": "<p>Role restricted to the United States.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172525",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Germany Engineer",
+     "location": "Remote",
+     "description": "<p>Explicit country code metadata.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172526",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote US Canada Engineer",
+     "location": "Remote",
+     "description": "<p>Multiple explicit country metadata values.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172527",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Remote Chicago Engineer",
+     "location": "Remote - Chicago, IL",
+     "description": "<p>Remote Chicago role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172528",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Chicago Hybrid Engineer",
+     "location": "Chicago, IL (Hybrid)",
+     "description": "<p>Hybrid Chicago role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172529",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Wilmington Remote Engineer",
+     "location": "Wilmington, DE (Remote)",
+     "description": "<p>Remote Wilmington role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172530",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Chicago Office Engineer",
+     "location": "Chicago IL",
+     "description": "<p>Chicago office role.</p>"
+    },
+    {
+     "id": "python-greenhouse-canary.json#8172531",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Wilmington Office Engineer",
+     "location": "Wilmington DE",
+     "description": "<p>Wilmington office role.</p>"
+    },
+    {
+     "id": "lever-response.json#lever-2001",
+     "source": "lever",
+     "board": "spotify",
+     "title": "Data Engineering Lead",
+     "location": "Stockholm, Sweden",
+     "description": "Lead our music recommendation telemetry data pipelines.\nMust have Python, Spark, and Kafka experience."
+    },
+    {
+     "id": "lever-response.json#lever-2002",
+     "source": "lever",
+     "board": "spotify",
+     "title": "People Operations Generalist",
+     "location": "Mumbai, India",
+     "description": "Manage onboarding, employee relations, and HR compliance across India operations."
+    },
+    {
+     "id": "ashby-response.json#ashby-3001",
+     "source": "ashby",
+     "board": "openai",
+     "title": "Machine Learning Research Scientist",
+     "location": "San Francisco, CA (Remote)",
+     "description": "<div><h2>Research Focus</h2><p>Develop foundational reasoning models.</p><style>body{color:red;}</style></div>"
+    },
+    {
+     "id": "ashby-response.json#ashby-3002",
+     "source": "ashby",
+     "board": "openai",
+     "title": "Recruiting Coordinator",
+     "location": "Bengaluru, India"
+    }
+   ],
+   "synthetic": [
+    {
+     "id": "clean",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer",
+     "company": "Acme Labs",
+     "location": "Berlin, Germany",
+     "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+     "fixture_expect": []
+    },
+    {
+     "id": "clean-plain-slug",
+     "source": "greenhouse",
+     "board": "stripe",
+     "title": "Backend Engineer",
+     "company": "Stripe",
+     "location": "Berlin, Germany",
+     "description": "Stripe builds payments infrastructure.",
+     "fixture_expect": []
+    },
+    {
+     "id": "vendor-in-title",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer (Greenhouse)",
+     "company": "Acme Labs",
+     "location": "Berlin, Germany",
+     "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+     "fixture_expect": [
+      "title:vendor_name:greenhouse"
+     ]
+    },
+    {
+     "id": "vendor-in-company",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer",
+     "company": "Acme via Workable",
+     "location": "Berlin, Germany",
+     "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+     "fixture_expect": [
+      "company:vendor_name:workable"
+     ]
+    },
+    {
+     "id": "url-in-description",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer",
+     "company": "Acme Labs",
+     "location": "Berlin, Germany",
+     "description": "Apply at https://boards.greenhouse.io/acme-labs-2/jobs/123 today.",
+     "fixture_expect": [
+      "description:url_fragment:boards.greenhouse.io",
+      "description:vendor_name:greenhouse",
+      "description:board_slug:acme-labs-2"
+     ]
+    },
+    {
+     "id": "lever-url-only",
+     "source": "lever",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer",
+     "company": "Acme Labs",
+     "location": "Berlin, Germany",
+     "description": "Questions? See jobs.lever.co for details.",
+     "fixture_expect": [
+      "description:url_fragment:jobs.lever.co"
+     ]
+    },
+    {
+     "id": "slug-in-location",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Backend Engineer",
+     "company": "Acme Labs",
+     "location": "acme-labs-2 HQ",
+     "description": "Build payment services in Go. Join our team and grow with a great lever of impact.",
+     "fixture_expect": [
+      "location:board_slug:acme-labs-2"
+     ]
+    },
+    {
+     "id": "substring-not-token",
+     "source": "greenhouse",
+     "board": "acme-labs-2",
+     "title": "Workdays Planner",
+     "company": "Acme Labs",
+     "location": "Berlin, Germany",
+     "description": "Greenhouses and gardens team.",
+     "fixture_expect": []
+    }
+   ]
+  }
+ },
+ "expected": {
+  "adapter": {
+   "rows": 28,
+   "rowsWithLeak": 0,
+   "leaks": [],
+   "byField": {
+    "title": 0,
+    "company": 0,
+    "location": 0,
+    "description": 0
+   }
+  },
+  "synthetic": {
+   "rows": 8,
+   "rowsWithLeak": 5,
+   "leaks": [
+    {
+     "id": "vendor-in-title",
+     "field": "title",
+     "kind": "vendor_name",
+     "token": "greenhouse"
+    },
+    {
+     "id": "vendor-in-company",
+     "field": "company",
+     "kind": "vendor_name",
+     "token": "workable"
+    },
+    {
+     "id": "url-in-description",
+     "field": "description",
+     "kind": "url_fragment",
+     "token": "boards.greenhouse.io"
+    },
+    {
+     "id": "url-in-description",
+     "field": "description",
+     "kind": "vendor_name",
+     "token": "greenhouse"
+    },
+    {
+     "id": "url-in-description",
+     "field": "description",
+     "kind": "board_slug",
+     "token": "acme-labs-2"
+    },
+    {
+     "id": "lever-url-only",
+     "field": "description",
+     "kind": "url_fragment",
+     "token": "jobs.lever.co"
+    },
+    {
+     "id": "slug-in-location",
+     "field": "location",
+     "kind": "board_slug",
+     "token": "acme-labs-2"
+    }
+   ],
+   "byField": {
+    "title": 1,
+    "company": 1,
+    "location": 1,
+    "description": 4
+   }
+  }
+ }
+}
