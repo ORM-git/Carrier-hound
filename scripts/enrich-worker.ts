@@ -1,0 +1,326 @@
+/**
+ * The enrichment worker: claim queued jobs, get the posting text, ask the model, validate, write only what passed.
+ *
+ * Runs on a GitHub Actions cron every 30 minutes. Queue state lives in the database (sql/extraction_queue.sql), so a
+ * run that stops resumes: claim with a lease, and an expired lease returns the row to pending rather than losing it.
+ *
+ * Columns are the live ones, read from the database on 22 Dec 2026, not assumed:
+ *   job_enrichment_queue - job_id, body_text, missing_count, first_seen_at, plus the claim columns this lane added:
+ *                          state, priority, attempts, claimed_at, claimed_by, last_error, reason, updated_at
+ *   job_enrichment       - job_id, field_group, body_hash, prompt_version, model, status, output, evidence, rejected,
+ *                          tokens_in, tokens_out, cost_usd, run_id; unique (job_id, field_group)
+ *
+ * Rules it enforces, in order:
+ * 1. Text first: the queue's body_text, else the stored body, else fetch the posting page once and strip it.
+ * 2. Health-check the model service BEFORE claiming, so a sleeping or broken Space does not burn a batch.
+ * 3. Validate against job-extraction-v1. A payload that fails writes no output: the issues go to `rejected`, the row
+ *    is `failed`, and the codes are counted. A null that is counted beats a guess that looks like data.
+ * 4. Write the extraction and its evidence to job_enrichment, never to the job row.
+ *
+ * Run: npx tsx scripts/enrich-worker.ts
+ */
+import { createClient } from '@supabase/supabase-js';
+import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
+import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
+import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
+import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
+
+const LIMIT = Number(process.env.WORKER_LIMIT || '25');
+const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
+// Our own field group: the 'job_core' queue in job_enrichment_queue is a different pass, and staying out of it means
+// neither pass can starve the other.
+const FIELD_GROUP = `job-${EXTRACTION_CONTRACT_VERSION}`;
+const MIN_BODY_CHARS = 600;
+const PAGE_TIMEOUT_MS = 20_000;
+const MAX_ATTEMPTS = 3;
+
+/**
+ * The model is a slot with two transports behind one interface:
+ *   space - EXTRACT_URL points at the server in space/, on a Lightning Studio (space/studio-start.sh) or a Docker
+ *           Space, which runs the model and serves the contract directly.
+ *   groq  - GROQ_API_KEYS and GROQ_MODEL, for when no Space is available. Same prompt, same contract, same validator.
+ * Both are health-checked before a batch is claimed, so a dead provider never costs rows.
+ */
+const PROVIDER = (process.env.EXTRACT_PROVIDER || 'space').toLowerCase();
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+
+/**
+ * Built on first use, after the provider guard has run. Constructing it at import time meant a missing Supabase
+ * variable crashed the process before the guard could say "the model is down", which is the more useful message and
+ * the one that must arrive before anything is claimed.
+ */
+// Untyped on purpose: the repo has no generated Database types, so a typed client makes every .from() and .rpc()
+// resolve to never/undefined and buries real errors under noise. The ratchet counts what it counts.
+let client: any = null;
+function db(): any {
+  if (!client) {
+    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+      throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing');
+    }
+    client = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
+  }
+  return client;
+}
+
+interface QueueRow { job_id: string; body_text: string | null; attempts: number }
+/** Where the text came from, before it is labelled with what that means for truncation. */
+type TextOrigin = 'queue' | 'stored' | 'page';
+interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProvenance }
+
+const counts = {
+  claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
+  provider_stopped: 0, released: 0,
+  issues_by_code: {} as Record<string, number>,
+};
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function assertModelHealthy(): Promise<void> {
+  // The guard lives in a dependency-free module so a cell can hold it: see scripts/test-extraction-contract.ts.
+  await assertProviderHealthy(readProviderConfig(), LIMIT);
+}
+
+/**
+ * Candidates come from the existing view (jobs with empty fields and a body of 200+ chars, most-missing first), minus
+ * anything this pass already holds. Each row is then claimed one at a time with an atomic increment, so two
+ * overlapping runs cannot both take it.
+ */
+async function claimBatch(limit: number): Promise<QueueRow[]> {
+  const { data, error } = await db()
+    .from('job_enrichment_queue')
+    .select('job_id, body_text, missing_count')
+    .order('missing_count', { ascending: false })
+    .order('first_seen_at', { ascending: true })
+    .limit(limit * 4);
+  if (error) throw new Error(`queue read failed: ${error.message}`);
+
+  const candidates = (data ?? []) as { job_id: string; body_text: string | null }[];
+  const claimed: QueueRow[] = [];
+  for (const candidate of candidates) {
+    if (claimed.length >= limit) break;
+    const { data: owned, error: claimError } = await db().rpc('claim_extraction_row', {
+      p_job_id: candidate.job_id, p_field_group: FIELD_GROUP, p_worker: WORKER_ID, p_max_attempts: MAX_ATTEMPTS,
+    });
+    if (claimError) throw new Error(`claim failed for ${candidate.job_id}: ${claimError.message}`);
+    if (owned && owned.length) {
+      claimed.push({ job_id: candidate.job_id, body_text: candidate.body_text, attempts: Number(owned[0].attempts ?? 1) });
+    }
+  }
+  return claimed;
+}
+
+/**
+ * The one place a body becomes the text the model reads AND the validator checks against. Stored bodies carry raw HTML
+ * (36% of them on the 500-row sample), and a model reading `<li>An<span style="...">alyze` quotes the rendered
+ * sentence "Analyze requirements" - correct to a reader, absent to a string match. Normalising in two places would let
+ * the two drift, and this class of failure then looks like the model inventing a quote. Found on job 00013629.
+ */
+function normalizeBody(raw: string): string {
+  return jobDescriptionText(raw, true);
+}
+
+/**
+ * The stored body is the only text the database can offer, and cleanAndTruncateDescription cut it at 4,000 characters.
+ * So the origin of the text decides whether the row is labelled truncated, and the label travels with the row: a fill
+ * number that mixes cut and uncut inputs is not a number anybody can act on.
+ */
+async function resolveText(row: QueueRow): Promise<ResolvedText> {
+  const label = (text: string, origin: TextOrigin, rawStored?: string | null): ResolvedText => ({
+    text,
+    origin,
+    provenance: describeInput(text, origin === 'page' ? 'refetched_page' : 'stored_text', rawStored),
+  });
+
+  if (row.body_text && row.body_text.length >= MIN_BODY_CHARS) return label(normalizeBody(row.body_text), 'queue', row.body_text);
+  const { data } = await db().from('job_descriptions').select('description_text').eq('job_id', row.job_id).maybeSingle();
+  const rawStored = (data?.description_text as string | null) ?? '';
+  const stored = normalizeBody(rawStored);
+  if (stored.length >= MIN_BODY_CHARS) return label(stored, 'stored', rawStored);
+
+  const { data: job } = await db().from('jobs').select('apply_url').eq('id', row.job_id).maybeSingle();
+  const url = (job?.apply_url as string | null) ?? null;
+  if (!url) return label('', 'page');
+  try {
+    const res = await fetch(url, {
+      headers: { 'user-agent': 'careerhound-enrich-worker/1.0 (+https://careermonke.com)' },
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    });
+    if (!res.ok) return label('', 'page');
+    return label(normalizeBody(await res.text()), 'page');
+  } catch {
+    return label('', 'page');
+  }
+}
+
+function groqKeys(): string[] {
+  return (process.env.GROQ_API_KEYS || '').split(',').map((k) => k.trim()).filter(Boolean);
+}
+
+/**
+ * The transports live in src/lib/jobs/extraction/transport.ts, with no Supabase import, so a harness can run a real
+ * row end to end without a database client. Same prompt, same numbered lines, same contract on both.
+ */
+async function callModel(text: string): Promise<ModelResponse> {
+  if (PROVIDER === 'groq') return extractViaGroq(text, { keys: groqKeys(), model: GROQ_MODEL });
+  const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
+  return extractViaSpace(text, { baseUrl: base, authToken: process.env.EXTRACT_AUTH_TOKEN ?? null });
+}
+
+/**
+ * Hands back the attempt the claim took, so a provider outage costs a row nothing. Additive function, see
+ * sql/extraction_queue.sql. Falls back to leaving the row pending if the function is not deployed yet.
+ */
+async function releaseAttempt(jobId: string, reason: string): Promise<void> {
+  const { error } = await db().rpc('release_extraction_attempt', {
+    p_job_id: jobId, p_field_group: FIELD_GROUP, p_error: reason,
+  });
+  if (error) {
+    console.warn(`[worker] release failed for ${jobId}: ${error.message}; leaving it pending`);
+    await markState(jobId, 'pending', reason);
+  }
+}
+
+/** The queue is a view, so a row's state lives in job_enrichment, not in the queue. */
+async function markState(jobId: string, status: 'pending' | 'failed' | 'skipped' | 'ok', error?: string): Promise<void> {
+  await db().from('job_enrichment')
+    .update({ status, last_error: error ?? null, updated_at: new Date().toISOString() })
+    .eq('job_id', jobId)
+    .eq('field_group', FIELD_GROUP);
+}
+
+async function record(
+  row: QueueRow,
+  fields: {
+    status: 'done' | 'failed';
+    bodyHash: string;
+    output: unknown | null;
+    evidence: Record<string, unknown>;
+    rejected: Issue[] | null;
+    model: string;
+    tokensIn: number;
+    tokensOut: number;
+  },
+): Promise<void> {
+  const { error } = await db().from('job_enrichment').upsert(
+    {
+      job_id: row.job_id,
+      field_group: FIELD_GROUP,
+      body_hash: fields.bodyHash,
+      prompt_version: FIELD_GROUP,
+      model: fields.model,
+      status: fields.status === 'done' ? 'ok' : 'failed',
+      attempts: row.attempts,
+      last_error: fields.rejected ? fields.rejected.map((i) => `${i.path}:${i.code}`).join(', ').slice(0, 1000) : null,
+      output: fields.output,
+      evidence: fields.evidence,
+      rejected: fields.rejected,
+      tokens_in: fields.tokensIn,
+      tokens_out: fields.tokensOut,
+      run_id: WORKER_ID,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'job_id,field_group' },
+  );
+  if (error) throw new Error(`job_enrichment write failed: ${error.message}`);
+}
+
+async function main(): Promise<void> {
+  // Before claiming anything: a dead model must not consume a batch.
+  try {
+    await assertModelHealthy();
+  } catch (err) {
+    console.error(`[worker] ${(err as Error).message}; stopping without claiming.`);
+    process.exit(2);
+  }
+
+  const batch = await claimBatch(LIMIT);
+  counts.claimed = batch.length;
+  console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID}`);
+
+  let providerStopped = false;
+  const processed = new Set<string>();
+
+  for (const row of batch) {
+    if (providerStopped) break;
+    const { text, origin, provenance } = await resolveText(row);
+    processed.add(row.job_id);
+    if (text.length < MIN_BODY_CHARS) {
+      counts.skipped_no_text++;
+      await markState(row.job_id, 'skipped', 'no text: queue body, stored body and page all short');
+      continue;
+    }
+    const bodyHash = await sha256(text);
+
+    let response: ModelResponse;
+    try {
+      response = await callModel(text);
+    } catch (err) {
+      const message = (err as Error).message;
+      // The provider's problem is not this row's problem. A quota outage or a 5xx must cost the row nothing: the
+      // attempt the claim took is handed back, the row stays pending, and the run stops rather than spending the rest
+      // of the batch against a service that is refusing. Otherwise a ten-minute outage quietly pushes every row it
+      // touched towards its attempt ceiling and they never get claimed again.
+      if (classifyModelError(message) === 'provider') {
+        providerStopped = true;
+        counts.provider_stopped = (counts.provider_stopped ?? 0) + 1;
+        await releaseAttempt(row.job_id, `provider: ${message}`.slice(0, 400));
+        break;
+      }
+      // The row's own failure: a malformed object, an answer that is not JSON. Bounded, then left alone.
+      counts.failed_model++;
+      const retryable = row.attempts < MAX_ATTEMPTS;
+      await markState(row.job_id, retryable ? 'pending' : 'failed', `model: ${message}`.slice(0, 400));
+      continue;
+    }
+
+    // A claim that arrived without a quote gets its evidence located in the text the model read, first occurrence
+    // only. Measured on the pilot: 340 of 1,530 claims came back quote-less and 337 of those names are in the posting,
+    // so rejecting them threw away grounded skills for a formatting failure. What is not in the posting still fails.
+    const located = locateMissingEvidence(response.extraction as never, text);
+    // A cut body's last line ends mid-word and the model copies it faithfully; trim the partial word, keep the item.
+    const trimmed = trimTruncatedItems(located.payload, provenance.truncated);
+    const result = validateExtraction(trimmed.payload, text);
+    const modelName = `${response.model?.repo ?? 'unknown'}/${response.model?.file ?? ''}`;
+    const tokensIn = response.usage?.prompt_tokens ?? 0;
+    const tokensOut = response.usage?.completion_tokens ?? 0;
+
+    if (!result.ok) {
+      counts.rejected++;
+      for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
+      await record(row, {
+        status: 'failed', bodyHash, output: null,
+        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+        rejected: result.issues, model: modelName, tokensIn, tokensOut,
+      });
+      await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
+      continue;
+    }
+
+    await record(row, {
+      status: 'done', bodyHash, output: result.value,
+      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+      rejected: null, model: modelName, tokensIn, tokensOut,
+    });
+    await markState(row.job_id, 'ok');
+    counts.written++;
+  }
+
+  // Anything claimed but never reached goes back to pending, so the next run picks it up instead of it ageing out.
+  for (const row of batch) {
+    if (processed.has(row.job_id)) continue;
+    await markState(row.job_id, 'pending', 'released: run stopped early');
+    counts.released = (counts.released ?? 0) + 1;
+  }
+
+  if (providerStopped) console.error('[worker] stopped early on a provider refusal; the row was released unspent and the remaining rows are pending.');
+  console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, ...counts }, null, 1));
+}
+
+main().catch((err) => {
+  console.error('[worker] fatal', err);
+  process.exit(1);
+});
