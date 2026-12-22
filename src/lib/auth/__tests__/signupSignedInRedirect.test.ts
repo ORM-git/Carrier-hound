@@ -25,6 +25,8 @@ const READER = {
 const account = vi.hoisted(() => ({
   onboardingCompleted: true,
   paidGate: "paid" as "paid" | "unpaid" | "unknown",
+  /** The feed gate's third read (22 Dec): does this account hold a resume the scorer can read? */
+  resumeGate: "present" as "present" | "missing" | "unknown",
 }));
 
 /** A Supabase-shaped client: every read answers "no row", which is all these cases need. */
@@ -74,6 +76,10 @@ vi.mock("@/lib/auth/onboarding", async (importOriginal) => {
     evaluateAccountOnboarding: async () => (account.onboardingCompleted ? "completed" : "incomplete"),
   };
 });
+vi.mock("@/lib/auth/resumeGate", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/auth/resumeGate")>();
+  return { ...actual, evaluateResumeGate: async () => account.resumeGate };
+});
 vi.mock("@/lib/auth/paidOnboardingGate", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/auth/paidOnboardingGate")>();
   return { ...actual, evaluatePaidGate: async () => account.paidGate };
@@ -93,6 +99,7 @@ beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "svc-test";
   account.onboardingCompleted = true;
   account.paidGate = "paid";
+  account.resumeGate = "present";
   (globalThis as any).__mockSupabaseClient = {
     auth: {
       getUser: async (token: string) =>
@@ -227,6 +234,25 @@ describe("/signup: the redirect cannot loop", () => {
     const target = new URL(location);
     const second = await run(withSession(target.pathname + target.search));
     expect(second.headers.get("location")).toBeNull();
+  });
+
+  it("a finished account with no readable resume stops at the resume step instead of circling", async () => {
+    // The feed gate's other answer (owner, 12 Dec: the resume is mandatory). The property this file exists for is that
+    // the chain terminates: /jobs may send this reader to the resume step, but the step must serve, not bounce back.
+    account.resumeGate = "missing";
+    const signup = await run(withSession("/signup"));
+    const feed = new URL(signup.headers.get("location") || "");
+    expect(feed.pathname).toBe("/jobs");
+
+    const feedAnswer = await run(withSession(feed.pathname + feed.search));
+    const resumeStep = new URL(feedAnswer.headers.get("location") || "");
+    expect(resumeStep.pathname).toBe("/onboarding");
+    expect(resumeStep.searchParams.get("requireResume")).toBe("1");
+    expect(resumeStep.searchParams.get("step")).toBe("2");
+
+    const stepAnswer = await run(withSession(resumeStep.pathname + resumeStep.search));
+    expect(stepAnswer.headers.get("location")).toBeNull();
+    expect(stepAnswer.status).toBeLessThan(300);
   });
 
   it("the choice page an unfinished reader is sent to does not send them back", async () => {

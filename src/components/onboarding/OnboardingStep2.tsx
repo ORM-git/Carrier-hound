@@ -63,17 +63,19 @@ export function describeResumeParse(p: ResumeParseSummary | null | undefined): s
        of them, so a reader who uploaded an application form was told the parse had failed at a file we read perfectly,
        and had nothing to do next (measured 19 Dec 2026). Each reason now says what was actually found. */
     if (p.reason === "scanned_pdf") {
-      return "We couldn't read text from this file (it looks like a scanned image). You can continue; recommendations will use your preferences.";
+      // The step no longer lets a reader continue past an unreadable file, so this sentence must not promise one:
+      // "you can continue; recommendations will use your preferences" was true when the resume was optional.
+      return "We couldn't read text from this file (it looks like a scanned image). Upload a PDF or DOCX we can read - a scan has no text in it, so export it from the original document.";
     }
     if (p.reason === "not_a_resume") {
       // A genuine resume the rules cannot read lands in this state too, so the sentence has to leave that reader a way
       // forward instead of telling them their CV is not a CV.
-      return "This file doesn't look like a resume - we couldn't find job titles, skills or dates in it. Your file is saved, and recommendations will use your preferences. If it is a resume, re-export it and upload it again.";
+      return "This file doesn't look like a resume - we couldn't find job titles, skills or dates in it. Your file is saved. If it is a resume, re-export it and upload it again.";
     }
     if (p.reason === "garbled_text") {
       return "We could read this file but not make words of it - it looks like a font or encoding problem. Re-export it as a PDF and upload it again; your file is saved either way.";
     }
-    return "We couldn't read details from this file. You can continue; recommendations will use your preferences.";
+    return "We couldn't read this file, so it can't build your matches yet. Upload a PDF or DOCX we can read - if it came from another app, re-export it first.";
   }
   // "unavailable" used to render as nothing at all, which looked exactly like a resume that had been read and used.
   // Say which half failed instead: the file is stored either way, the ranking input is not.
@@ -143,7 +145,11 @@ export default function OnboardingStep2({
   // Owner, 14 Dec: "Skip resume and LinkedIn upload = trigger popup 'Are you sure? ...'". Nothing saved yet is the
   // skip path, so it asks before it leaves the step. The copy is his, minus the "AI match" framing he approved
   // dropping on 14 Dec: matching here is rule-based, and the launch-scope guard keeps "AI" off product pages.
-  const [resumeRequiredOpen, setResumeRequiredOpen] = useState(false);
+  // Why the step will not finish. Two different sentences, because they are two different problems: no file at all,
+  // and a file we could not read. The second one used to pass straight through - the step only checked that a name was
+  // on record - so an unreadable upload produced a "Resume saved" line and a finished account with nothing to score.
+  const [resumeBlocked, setResumeBlocked] = useState<"missing" | "unreadable" | null>(null);
+  const resumeUnreadable = resumeParse?.status === "failed";
   const [resumeUploading, setResumeUploading] = useState(initialUploading);
   const [pendingUploadName, setPendingUploadName] = useState<string | null>(
     initialUploading ? (initialResumeName || "Alex_Morgan_Resume_2026.pdf") : null
@@ -331,9 +337,10 @@ export default function OnboardingStep2({
   const handleFinish = () => {
     if (isSaving || resumeUploading || linkedinSaving) return;
     // A resume is required, so this explains why instead of letting the reader past. With the flag OFF there is no
-    // upload control at all, so there is nothing to require.
-    if (isFeatureEnabled && !resumeName) {
-      setResumeRequiredOpen(true);
+    // upload control at all, so there is nothing to require. A file on record that the parser could not read is not a
+    // resume: it yields no skills, no title and no experience, which is exactly what the feed scores.
+    if (isFeatureEnabled && (!resumeName || resumeUnreadable)) {
+      setResumeBlocked(!resumeName ? "missing" : "unreadable");
       return;
     }
     onFinish();
@@ -341,7 +348,7 @@ export default function OnboardingStep2({
 
   // The requirement is answered by uploading, so the dialog hands the reader straight to the picker.
   const startResumeUpload = () => {
-    setResumeRequiredOpen(false);
+    setResumeBlocked(null);
     if (typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches) openPicker();
     else openMobilePicker();
   };
@@ -560,9 +567,18 @@ export default function OnboardingStep2({
                   <span className="min-w-0 [overflow-wrap:anywhere]">{resumeError}</span>
                 </p>
               )}
-              {resumeName && !resumeError && (
+              {resumeName && !resumeError && !resumeUnreadable && (
                 <p data-testid="resume-success-mobile" className="text-xs text-[#0020B0] dark:text-brand-300 flex items-center justify-center gap-1.5">
                   <CheckCircle2 className="w-3.5 h-3.5" /> Resume saved
+                </p>
+              )}
+              {resumeName && !resumeError && resumeUnreadable && (
+                <p
+                  data-testid="resume-unreadable-mobile"
+                  role="alert"
+                  className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center justify-center gap-1.5"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> We couldn&apos;t read this file
                 </p>
               )}
               {resumeName && !resumeError && describeResumeParse(resumeParse) && (
@@ -597,9 +613,11 @@ export default function OnboardingStep2({
                   ? "Saving..."
                   : !isFeatureEnabled
                     ? "Skip for now"
-                    : resumeName
+                    : resumeName && !resumeUnreadable
                       ? "Finish"
-                      : "Add resume to continue"}
+                      : resumeName
+                        ? "Upload a readable resume"
+                        : "Add resume to continue"}
               </button>
             </div>
           </div>
@@ -793,9 +811,19 @@ export default function OnboardingStep2({
                           </p>
                         )}
 
-                        {resumeName && !resumeError && (
+                        {resumeName && !resumeError && !resumeUnreadable && (
                           <p data-testid="resume-success" className="text-xs text-brand-700 dark:text-brand-300 flex items-center gap-1.5">
                             <CheckCircle2 className="w-3.5 h-3.5" /> Resume saved
+                          </p>
+                        )}
+
+                        {resumeName && !resumeError && resumeUnreadable && (
+                          <p
+                            data-testid="resume-unreadable"
+                            role="alert"
+                            className="text-xs font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5"
+                          >
+                            <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> We couldn&apos;t read this file
                           </p>
                         )}
 
@@ -908,9 +936,11 @@ export default function OnboardingStep2({
                     ? "Saving..."
                     : !isFeatureEnabled
                       ? "Skip for now & Continue to Jobs"
-                      : resumeName
+                      : resumeName && !resumeUnreadable
                         ? "Continue to Jobs"
-                        : "Add your resume to continue"}
+                        : resumeName
+                          ? "Upload a readable resume"
+                          : "Add your resume to continue"}
                 </button>
               </div>
             </div>
@@ -921,7 +951,7 @@ export default function OnboardingStep2({
       {/* Resume required. One dialog for both breakpoints: the phone and the desktop trees both call handleFinish.
           There is no way past it without a resume - the only action that answers it is the upload itself, and the
           secondary button just returns to the step. No click-outside dismissal. */}
-      {resumeRequiredOpen && (
+      {resumeBlocked && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-slate-900/60">
           <div
             role="dialog"
@@ -935,14 +965,15 @@ export default function OnboardingStep2({
               id="resume-required-title"
               className="text-lg font-bold text-zinc-900 dark:text-zinc-100"
             >
-              Add your resume to continue
+              {resumeBlocked === "unreadable" ? "We couldn't read this file" : "Add your resume to continue"}
             </h2>
             <p
               id="resume-required-body"
               className="text-sm leading-relaxed text-zinc-600 dark:text-zinc-400"
             >
-              Your match score and your job feed are built from your resume. Without one we cannot show you roles that
-              fit, so this step needs a resume before it can finish.
+              {resumeBlocked === "unreadable"
+                ? "We saved your file, but we could not read it - it looks like a scan, an image, or a layout we cannot make text of. Your match score and your job feed are built from what we read, so upload a PDF or DOCX we can read. If it came from another app, re-export it first."
+                : "Your match score and your job feed are built from your resume. Without one we cannot show you roles that fit, so this step needs a resume before it can finish."}
             </p>
             <div className="flex flex-col gap-2 pt-1">
               <button
@@ -951,11 +982,11 @@ export default function OnboardingStep2({
                 data-testid="resume-required-upload"
                 className="min-h-[44px] px-5 rounded-full text-sm font-bold text-[#0F172A] bg-[#0082FF] hover:bg-[#0039F5] hover:text-white transition"
               >
-                Upload resume
+                {resumeBlocked === "unreadable" ? "Upload a readable resume" : "Upload resume"}
               </button>
               <button
                 type="button"
-                onClick={() => setResumeRequiredOpen(false)}
+                onClick={() => setResumeBlocked(null)}
                 data-testid="resume-required-back"
                 className="min-h-[44px] px-5 rounded-full text-sm font-semibold text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 transition"
               >
