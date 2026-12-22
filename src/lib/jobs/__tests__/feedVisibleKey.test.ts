@@ -61,6 +61,9 @@ describe("the visible feed key", () => {
     const changes: FeedKeyFields[] = [
       { tab: "saved" },
       { category: "engineering" },
+      { jobFunctionCategory: "Sales" },
+      { jobFunctionSection: "Inside Sales" },
+      { jobFunctionPill: "Account Executive, SMB" },
       { search: "engineer" },
       { remoteOnly: true },
       { location: "Bengaluru" },

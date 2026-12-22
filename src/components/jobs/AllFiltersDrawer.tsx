@@ -468,6 +468,9 @@ export default function AllFiltersDrawer({
       countryCode: "",
       location: "",
       category: "",
+      jobFunctionCategory: "",
+      jobFunctionSection: "",
+      jobFunctionPill: "",
       level: "",
       jobType: "",
       workModel: "",
@@ -489,6 +492,7 @@ export default function AllFiltersDrawer({
   if (draft.countryCode) chips.push({ key: "cc", label: `Country: ${draft.countryCode}`, remove: () => setDraft((p) => ({ ...p, countryCode: "" })) });
   if (draft.location) chips.push({ key: "loc", label: draft.location, remove: () => setDraft((p) => ({ ...p, location: "" })) });
   if (draft.category) chips.push({ key: "cat", label: jobFunctionLabel(draft.category), remove: () => setDraft((p) => ({ ...p, category: "" })) });
+  if (draft.jobFunctionCategory) chips.push({ key: "jf", label: draft.jobFunctionPill || draft.jobFunctionSection || draft.jobFunctionCategory, remove: () => setDraft((p) => ({ ...p, jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "" })) });
   for (const l of split(draft.level || "")) chips.push({ key: `lvl-${l}`, label: EXPERIENCE_LEVEL_LABELS[l as keyof typeof EXPERIENCE_LEVEL_LABELS] || l, remove: () => toggleMulti("level", l) });
   for (const t of split(draft.jobType || "")) chips.push({ key: `jt-${t}`, label: filterValueLabel(JOB_TYPE_FILTER_LABELS, t), remove: () => toggleMulti("jobType", t) });
   for (const w of split(draft.workModel || "")) chips.push({ key: `wm-${w}`, label: filterValueLabel(WORK_MODEL_FILTER_LABELS, w), remove: () => toggleMulti("workModel", w) });

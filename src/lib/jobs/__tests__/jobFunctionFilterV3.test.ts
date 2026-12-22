@@ -49,6 +49,9 @@ describe("jobFunctionFilterArgs", () => {
       p_pill: ["Backend Engineer"],
     });
   });
+  it("keeps a pill whose own name carries a comma as a candidate", () => {
+    expect(jobFunctionFilterArgs({ pill: "Machine Learning, Deep Learning" })?.p_pill).toContain("Machine Learning, Deep Learning");
+  });
   it("carries all three levels when all three are asked for", () => {
     expect(
       jobFunctionFilterArgs({ category: "Software/Internet/AI", section: "Backend Engineering", pill: "Backend Engineer" })

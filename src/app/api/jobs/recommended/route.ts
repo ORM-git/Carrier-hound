@@ -55,6 +55,7 @@ import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
+import { JOB_FUNCTION_PILL_FILTER_FLAG, jobFunctionArgsFromRequest, jobFunctionRelation, narrowToJobFunction } from "@/lib/jobs/jobFunctionFilterV3";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
@@ -946,6 +947,16 @@ async function getHandler(
     if (industryActive && excludedSkillKeys.length > 0) {
       return respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 });
     }
+    // Job function (category, section, pill): the picker's own filter. This route never read it, so a pick changed
+    // nothing on the default sort. It is a hard filter on every read below, the fallbacks included, and no rung drops it.
+    const jobFunctionArgs = jobFunctionArgsFromRequest(searchParams, {
+      flag: getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv),
+      hasServiceKey,
+    });
+    // A pill needs its own relation function, and so does the industry filter: together they fail closed, as search does.
+    if (industryActive && jobFunctionArgs?.p_pill) {
+      return respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 });
+    }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
     const prefExclusionsRaw =
@@ -1068,6 +1079,8 @@ async function getHandler(
     // Owner, 11 Dec: an explicit category is the reader's own relevance statement. Everything downstream of the SQL
     // (the pool pre-filter and the profile's role/field gate) must not narrow it.
     const explicitCategory = Boolean(strictFilters.category && strictFilters.category !== "all");
+    // A job function pick is the same statement in the other taxonomy, so the profile does not narrow it either.
+    const explicitField = explicitCategory || Boolean(jobFunctionArgs);
 
     // Computed once, above the budget check, and handed to every pool reader including the timeout fallbacks.
     // The plain fallback used to rebuild the pool from `{} as OnboardingAnswers`, which dropped the saved-role
@@ -1179,10 +1192,10 @@ async function getHandler(
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
-    const relationRpc = industryActive;
+    const relationRpc = industryActive || Boolean(jobFunctionArgs?.p_pill);
     let query = (industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-      : supabaseAdmin.from(targetTable))
+      : jobFunctionRelation(supabaseAdmin, jobFunctionArgs) ?? supabaseAdmin.from(targetTable))
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
@@ -1190,6 +1203,7 @@ async function getHandler(
       query = query.eq("is_active", true);
     }
     if (preferenceExclusionsActive(prefExclusions)) query = applyPreferenceExclusions(query, prefExclusions);
+    query = narrowToJobFunction(query, jobFunctionArgs);
 
     // Apply HARD filters before ranking:
     // 1. Category hard filter
@@ -1435,7 +1449,7 @@ async function getHandler(
     // said what they want, so the pre-filter is off: that AND is what turned a category with hundreds of rows into a
     // page of 19 for a paying account whose profile is about something else. Ranking still scores the full profile.
     const prefilterClause = intent ? intent.relevanceOrClause : buildRelevancePrefilter(tierAnswers)?.orClause ?? null;
-    const relevancePrefilter = skipRelevance || explicitCategory || !prefilterClause ? null : prefilterClause;
+    const relevancePrefilter = skipRelevance || explicitField || !prefilterClause ? null : prefilterClause;
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter);
     }
@@ -1870,7 +1884,7 @@ async function getHandler(
         job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
-      let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let query = narrowToJobFunction((jobFunctionRelation(supabaseAdmin, jobFunctionArgs) ?? supabaseAdmin.from(targetTable)).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active"), jobFunctionArgs);
       // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
       // built, so it is inserted there rather than moved to one end.
       query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
@@ -1905,7 +1919,7 @@ async function getHandler(
      * build ff4de768, `cheap;dur=1550` with `poolshape;desc="rows=0,bytes=0,kind=timeout"`.
      */
     const readCountryBoundedNewest = async () => {
-      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let q = narrowToJobFunction((jobFunctionRelation(supabaseAdmin, jobFunctionArgs) ?? supabaseAdmin.from(targetTable)).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active"), jobFunctionArgs);
       if (hasServiceKey) q = q.eq("is_active", true);
       if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
       // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
@@ -2536,7 +2550,7 @@ async function getHandler(
     // Only when the reader has a bound to keep. With no country and no category there is nothing to narrow to, so the
     // read would be the newest rows corpus-wide - the same set the cheap read already failed to serve - and answering
     // 200 with it would be a page the reader cannot trust. That reader gets the 503 and its retry prompt instead.
-    if (rawJobs.length === 0 && degradedReason && (eligibilityCodes.length > 0 || cheapCategoryValues.length > 0)) {
+    if (rawJobs.length === 0 && degradedReason && (eligibilityCodes.length > 0 || cheapCategoryValues.length > 0 || jobFunctionArgs)) {
       const lastResortStart = Date.now();
       const lastResortOutcome = await readCountryBoundedNewest();
       serverTiming.push(`lastresort;dur=${Date.now() - lastResortStart};desc="country"`);
@@ -2589,7 +2603,7 @@ async function getHandler(
       // is why a category with 1,935 matching rows was returning 19.
       const rankedJobs = relaxedFallbackPool
         ? rankJobsByRecommendation(candidateJobs, null, scoredAt)
-        : explicitCategory && (isPersonalized || hasResume)
+        : explicitField && (isPersonalized || hasResume)
         ? rankContinuation(candidateJobs, tierAnswers, scoredAt, {
             roleExceptions: levelExceptionTerms(strictFilters.level, tierAnswers.roles || []),
           })

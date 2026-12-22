@@ -42,6 +42,9 @@ export type FeedKeyFields = {
 export const FEED_MEMBERSHIP_FIELDS = [
   "tab",
   "category",
+  "jobFunctionCategory",
+  "jobFunctionSection",
+  "jobFunctionPill",
   "search",
   "remoteOnly",
   "location",
