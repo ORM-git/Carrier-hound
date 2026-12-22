@@ -19,6 +19,7 @@ import { leanProListFields } from "@/lib/jobs/leanList";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
+import { hasSessionCookie, readCookieSessionUser } from "@/lib/auth/cookieSession";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -299,6 +300,16 @@ async function getHandler(
   // Hoisted out of the prepool block (21 Dec): the sentinel's verdict has to reach the header assignment below, and
   // carrying it on the answers object meant widening a type the scorer owns for a value the scorer never reads.
   let resumeUnread = false;
+  /**
+   * A third attempt at the resume profile, started only when the first two missed and collected after the pool.
+   *
+   * Owner report, 22 Dec 2026: a Pro session on /jobs?category=engineering drew every card as "NOT SCORED YET". Every
+   * row's number is computed over answers that carry the reader's resume, and that resume arrives through one budgeted
+   * read; when it misses twice the route used to answer 200 with a full page of rows and no numbers on any of them.
+   * Starting the third attempt here and collecting it after the pool means the retry overlaps work the request was
+   * doing anyway, so a healthy request never pays for it and a missed one usually recovers for free.
+   */
+  let lateResumeRead: Promise<unknown> | null = null;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
@@ -450,6 +461,11 @@ async function getHandler(
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
+    // How long the late resume read may hold the page while it is collected (22 Dec). Short on purpose: the read has
+    // already had the prepool budget, its retry, and the pool's own time by the moment it is collected, so this is a
+    // grace period, not a third wait. A page that cannot be scored must still arrive as a page, and the retry block's
+    // own ceilings are what keep a slow database from becoming a slow request.
+    const LATE_RESUME_COLLECT_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_LATE_RESUME_MS", cfEnv) || "400", 10) || 400);
     // One primary-key read for the one open card's company mark. Small enough that a slow database is simply not
     // waited on: the card keeps its letter tile rather than the page arriving late.
     const OPEN_ROW_LOGO_BUDGET_MS = Math.max(100, parseInt(getRuntimeEnv("RECOMMENDED_OPEN_ROW_LOGO_BUDGET_MS", cfEnv) || "400", 10) || 400);
@@ -504,15 +520,26 @@ async function getHandler(
         RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
       });
     const authHeader = req.headers.get("authorization") || req.headers.get("Authorization");
-    if (authHeader && authHeader.startsWith("Bearer ") && hasServiceKey) {
-      const token = authHeader.replace("Bearer ", "").trim();
+    const bearerToken = authHeader && authHeader.startsWith("Bearer ") ? authHeader.replace("Bearer ", "").trim() : "";
+    // The reader is the bearer's user OR the user of the session cookie the browser is holding (owner report, 22 Dec
+    // 2026). This route knew only the bearer, so a browser request that carried the cookie alone was answered as a
+    // guest: isPro false, "Verified Employer", an empty salary, and - because a guest has no resume - no score on any
+    // card, all while the page in that same session was signed in as a comped Pro reader. It is the finding
+    // /api/jobs/search was fixed for on 20 Dec, fixed there and not here; both now read the session through
+    // src/lib/auth/cookieSession.ts so the two cannot disagree. Reading the cookie only makes this route see the person
+    // the page already sees; it does not widen who may see what, and a cookie that reads no session stays a guest.
+    const cookieSession = !bearerToken && hasSessionCookie(req);
+    if (hasServiceKey && (bearerToken || cookieSession)) {
       // Which part of this block was running when something threw. A missed budget and a thrown exception are
       // different events: the reads above already answer a miss with their fallback, so anything that reaches the
       // catch is a bug, and the log line has to say where it happened (20 Dec).
       let signedInStage = "auth";
       try {
         const authStart = Date.now();
-        const { data: { user } } = await supabaseAdmin.auth.getUser(token);
+        // A cookie-identified request resolves the same user the bearer would: one identity, two credentials.
+        const { data: { user } } = bearerToken
+          ? await supabaseAdmin.auth.getUser(bearerToken)
+          : { data: { user: await readCookieSessionUser() } };
         prepoolAuthMs = Date.now() - authStart;
         if (user) {
           timingReader = true;
@@ -620,6 +647,12 @@ async function getHandler(
             // The retry is the second chance: a profile that arrived clears the verdict, and one that did not leaves it
             // standing, because a null from here is again "did not arrive" as far as this request can tell.
             if (resumeProfile) resumeUnread = false;
+          }
+          // Still missing after the retry, and the number on every card depends on it: start the third attempt now and
+          // collect it after the pool (see the late-collect block below). Never started on the healthy path, so a
+          // request whose reads answered pays nothing for it.
+          if (resumeUnread && isOnboardingStep2EnabledServer(cfEnv)) {
+            lateResumeRead = Promise.resolve(loadResumeProfileForRanking(supabaseAdmin, user.id)).catch(() => null);
           }
           // No reads left in here: the row and the resume profile are in hand. A missing row is "no answers", which
           // is what the builder answered before when its own read failed.
@@ -3551,6 +3584,33 @@ async function getHandler(
       return out;
     }
 
+    // Collected here, after the pool has had its time, rather than before it: the read was started the moment the
+    // first two attempts missed, so by now it has usually landed and costs the reader nothing. Bounded by the request's
+    // own deadline, so it can never turn a slow page into a timeout, and skipped entirely when the first read answered.
+    //
+    // What it fixes (owner report, 22 Dec): the answers are built BEFORE the pool, so a resume that arrived after them
+    // was simply lost and the page went out with no numbers. Patching the answers here is enough because every row's
+    // score is computed at formatting time, from these same objects - the pool's column choice was made without the
+    // resume, which costs at most a skills part the row's text cannot evidence, never the number itself.
+    if (lateResumeRead) {
+      const lateResume = await settleWithin(
+        lateResumeRead,
+        Math.max(0, Math.min(LATE_RESUME_COLLECT_MS, responseDeadline - Date.now())),
+        null
+      );
+      if (lateResume && hasResumeSignals(lateResume as OnboardingAnswers["resumeProfile"])) {
+        if (displayAnswers) displayAnswers.resumeProfile = lateResume as OnboardingAnswers["resumeProfile"];
+        if (!answers.resumeProfile) answers.resumeProfile = lateResume as OnboardingAnswers["resumeProfile"];
+        resumeUnread = false;
+        resumeHeaderWord = "present";
+        serverTiming.push("lateresume;dur=collected");
+      } else {
+        // Still nothing: the page goes out as it does today, and the error log at the end of this handler is what makes
+        // it visible instead of a screen of placeholders nobody was told about.
+        serverTiming.push("lateresume;dur=missed");
+      }
+    }
+
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
       const openTopRow = openRowIdSet.has(row.id);
@@ -3771,6 +3831,39 @@ async function getHandler(
         { error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "pool-timeout-empty" },
         { status: 503, headers: { "x-cm-degraded": "pool-timeout-empty", "Retry-After": "2", "Server-Timing": timingHeaderValue(Date.now() - strictStart) } }
       );
+    }
+    // A signed-in page whose rows all carry "not-computed" is a page with no numbers on it, and until now it left no
+    // trace at all: the rows are real, the status is 200, no degraded reason is set, and the only witness was the
+    // x-cm-resume header. Owner report, 22 Dec (Pro session on /jobs?category=engineering, every card reading "NOT
+    // SCORED YET" with the "came back without a match score" line above them): the cause is upstream in the answers
+    // read - every row's number needs answers.resumeProfile, and one budgeted read produces it - so the page that loses
+    // it must say so where an operator can see it, not only on the reader's screen. Error level, because a reader who
+    // came for their matches got a page of placeholders.
+    if (isSignedIn && formattedJobs.length > 0) {
+      const unscoredRows = formattedJobs.filter((job: any) => scoreBasisOf(job.matchScore) === "not-computed").length;
+      if (unscoredRows === formattedJobs.length) {
+        log.error("Signed-in page served with no scores", {
+          rows: formattedJobs.length,
+          page,
+          viewer,
+          category: categoryParam || null,
+          personalized: isPersonalized,
+          // The three words that separate the cases: `unread` is a read that did not arrive, `none` is a reader with no
+          // resume, `present` is a resume the scorer could have used - which would make this a different bug.
+          resume: resumeHeaderWord,
+          resumeInAnswers: hasResume,
+          answers: displayAnswers ? "built" : "missing",
+          // The marks that say WHICH read spent the budget. Durations only, and only for the reader whose own page this
+          // is; the request id on the line ties it to the response.
+          prepool: {
+            authMs: prepoolAuthMs,
+            readsMs: prepoolReadsMs,
+            entitlementMs: prepoolEntitlementMs,
+            prefsMs: prepoolPrefsMs,
+            resumeMs: prepoolResumeMs,
+          },
+        });
+      }
     }
     return respond({
       jobs: formattedJobs,
