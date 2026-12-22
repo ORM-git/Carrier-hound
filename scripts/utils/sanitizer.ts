@@ -164,8 +164,12 @@ export const DESCRIPTION_STORED_MAX_CHARS = 4000;
  * bound: measured 22 Dec on 37 live postings, full text is p50 3,846, p90 9,761, max 29,429 chars, and
  * 8-18% of the postings that hit the stored cap name a technology only past it. The cap belongs on
  * storage, not on what the parser is allowed to see.
+ *
+ * 12,000 rather than open-ended: it covers p90 of the measured postings, and it bounds what one shard
+ * holds in memory to ~3x today's 4,000 per job instead of ~5x (a 50,000-row shard at p90 would otherwise
+ * carry several hundred MB more than it does now).
  */
-export const DESCRIPTION_EXTRACT_MAX_CHARS = 20000;
+export const DESCRIPTION_EXTRACT_MAX_CHARS = 12000;
 
 /**
  * The cleaned body at extraction length: same cleaning as cleanAndTruncateDescription, no storage cap.
