@@ -323,7 +323,12 @@ export class RipplingAdapter implements SourceAdapter {
         const err: Error & { challenge?: boolean } = new Error(
           `rippling: the v1 list fallback produced no body for any of ${out.length} postings on ${slug}`
         );
-        err.challenge = true;
+        // Both flags on purpose. `challenge` is what ingest reads to keep the board in rotation without counting a
+        // failed board. `noBodyAtSource` is the finer state the drain needs: the board answered and carries no body
+        // at all, which is neither progress nor a failure, so it gets its own number instead of failing the fire.
+        const refusal = err as Error & { challenge?: boolean; noBodyAtSource?: boolean };
+        refusal.challenge = true;
+        refusal.noBodyAtSource = true;
         throw err;
       }
       if (withBody.length < out.length) {

@@ -164,6 +164,14 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   }
   assert.ok(threw, "a v1 board with no body for any posting is not returned as rows");
   assert.strictEqual(threw?.challenge, true, "it is recorded as a challenge, so the board stays in rotation and retries v2");
+  // The drain needs to tell this apart from a board that failed: nothing is readable here, so there is nothing the
+  // run did wrong and nothing it can fill. Without the flag the drain reads zero written against a non-zero backlog
+  // and exits 4 - which is what made every fire red on expo, by construction, on 21 Dec.
+  assert.strictEqual(
+    threw?.noBodyAtSource,
+    true,
+    "and it is flagged as a board with no body at all, so the drain counts it as its own state and not as a failed source"
+  );
   assert.strictEqual(rows.length, 0, "and nothing was written from it");
 
   // --- the floor's two sides -------------------------------------------------------------------------------------
@@ -225,7 +233,7 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
 
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
-  console.log("rippling list fallback test: 13 + 5 + 6 passed");
+  console.log("rippling list fallback test: 13 + 5 + 6 + 1 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
