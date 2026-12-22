@@ -1,0 +1,2523 @@
+{
+ "note": "Pinned ACTUAL behavior of each evaluator on the edge corpus (Pack 4 A-2). Crashes and fabricated values are pinned, not fixed; see the PR description for the owner questions.",
+ "results": {
+  "c20-istanbul-dotted-i": {
+   "evaluator": "row20",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [],
+     "exactDuplicates": [],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:07ddb55b04806719d7ef4f5a3c57926f0682647fc0a507355da2742725817baa",
+       "employer": "name:istanbul yazılım a.ş.",
+       "title": "yazilim mühendisi",
+       "bucket": "TR",
+       "members": [
+        "tr1"
+       ],
+       "locations": [
+        "İstanbul"
+       ],
+       "sources": [
+        "greenhouse"
+       ]
+      },
+      {
+       "canonicalVacancyId": "cv1:9579c24a2c7bdd2811727c6050e5d4f7a7b1a547cdc35b6ce1c53fc2fed9a98b",
+       "employer": "name:istanbul yazılım a.ş.",
+       "title": "yazılım mühendisi",
+       "bucket": "TR",
+       "members": [
+        "tr2"
+       ],
+       "locations": [
+        "Istanbul"
+       ],
+       "sources": [
+        "lever"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 2,
+      "excluded": 0,
+      "exactDuplicates": 0,
+      "groups": 2,
+      "multiMemberGroups": 0,
+      "largestGroup": 1,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "c24-french-title": {
+   "evaluator": "row24",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Développeur Logiciel Senior – Montréal",
+     "coreTitle": "développeur logiciel senior montréal",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"développeur logiciel senior montréal\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "c24-german-comma-city": {
+   "evaluator": "row24",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Software Engineer, München",
+     "coreTitle": "software engineer münchen",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"software engineer münchen\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "c24-turkish-title": {
+   "evaluator": "row24",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Yazılım Mühendisi – İstanbul",
+     "coreTitle": "yazılım mühendisi istanbul",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"yazılım mühendisi istanbul\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "c26-german-headings": {
+   "evaluator": "row26",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1079,
+    "head": "fbf5a6af83972cb889e453c36a49a9faaa113c53"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "unsplit",
+     "reason": "no explicit heading markers",
+     "sections": {},
+     "headings": [],
+     "boilerplate": [],
+     "markup": {
+      "entityPasses": 0,
+      "tags": [],
+      "droppedBlocks": [],
+      "residue": []
+     },
+     "text": "Aufgaben\n- APIs entwickeln\nAnforderungen\n- 3 Jahre Go\nWir bieten\n- 85.000 € p.a."
+    }
+   }
+  },
+  "c27-locale-numbers-in-skills": {
+   "evaluator": "row27",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "extracted",
+     "reason": null,
+     "required": null,
+     "preferred": null,
+     "unspecified": [
+      {
+       "skill": "C#",
+       "id": "c#",
+       "raw": ".NET",
+       "evidence": "C# / .NET (₹12,00,000 budget)",
+       "provenance": "section:Skills"
+      },
+      {
+       "skill": "SQL",
+       "id": "sql",
+       "raw": "SQL",
+       "evidence": "٣+ سنوات SQL",
+       "provenance": "section:Skills"
+      }
+     ],
+     "bucketReasons": {
+      "required": "not stated in source",
+      "preferred": "not stated in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "c28-indian-degree-forms": {
+   "evaluator": "row28",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1085,
+    "head": "90d886d5e1b271d504ce61ff60016f3c0cf94126"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row28-extract-education-v1",
+     "education": {
+      "value": [
+       {
+        "levels": [
+         "bachelor",
+         "master"
+        ],
+        "field": null,
+        "orEquivalent": false,
+        "bucket": "required",
+        "evidence": "B.Tech or M.Tech in Computer Science, CTC ₹12,00,000"
+       }
+      ],
+      "evidence": [
+       "B.Tech or M.Tech in Computer Science, CTC ₹12,00,000"
+      ]
+     },
+     "languages": {
+      "value": [
+       {
+        "language": "Hindi",
+        "proficiency": null,
+        "bucket": "required",
+        "evidence": "Hindi and English communication skills"
+       },
+       {
+        "language": "English",
+        "proficiency": null,
+        "bucket": "required",
+        "evidence": "Hindi and English communication skills"
+       }
+      ],
+      "evidence": [
+       "Hindi and English communication skills"
+      ]
+     },
+     "ambiguous": []
+    }
+   }
+  },
+  "c34-turkish-dotted-staffing": {
+   "evaluator": "row34",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": false,
+      "rule": null,
+      "reason": "no_explicit_agency_term"
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_alias_evidence"
+     }
+    }
+   }
+  },
+  "c37-currency-and-vendor": {
+   "evaluator": "row37",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1070,
+    "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rows": 1,
+     "rowsWithLeak": 1,
+     "leaks": [
+      {
+       "id": "de1",
+       "field": "description",
+       "kind": "vendor_name",
+       "token": "workday"
+      }
+     ],
+     "byField": {
+      "title": 0,
+      "company": 0,
+      "location": 0,
+      "description": 1
+     }
+    }
+   }
+  },
+  "c84-structured-currency-value": {
+   "evaluator": "row84",
+   "category": "currency_locale",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "c84",
+     "fields": {
+      "benefits": {
+       "value": "€1.500 Weiterbildungsbudget",
+       "evidence": "Perks: €1.500 Weiterbildungsbudget"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  },
+  "d30-founded-year-prefix": {
+   "evaluator": "row30",
+   "category": "dates",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "facts": 1,
+     "verified": 1,
+     "snapshotChecked": 1,
+     "findings": [],
+     "counts": {
+      "missing_provenance": 0,
+      "incomplete_provenance": 0,
+      "no_source_field": 0,
+      "unregistered_fact_key": 0,
+      "dangling_source_field": 0,
+      "source_field_not_in_snapshot": 0,
+      "value_not_stated_by_source": 0,
+      "orphan_provenance": 0
+     }
+    }
+   }
+  },
+  "d30-malformed-retrieved-at": {
+   "evaluator": "row30",
+   "category": "dates",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "facts": 1,
+     "verified": 1,
+     "snapshotChecked": 0,
+     "findings": [],
+     "counts": {
+      "missing_provenance": 0,
+      "incomplete_provenance": 0,
+      "no_source_field": 0,
+      "unregistered_fact_key": 0,
+      "dangling_source_field": 0,
+      "source_field_not_in_snapshot": 0,
+      "value_not_stated_by_source": 0,
+      "orphan_provenance": 0
+     }
+    }
+   }
+  },
+  "d38-bad-now": {
+   "evaluator": "row38",
+   "category": "dates",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "invalid",
+     "rows": [],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 0,
+      "missing_first_seen": 0,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 0,
+     "reason": "params need now (ISO), staleAfterHours > 0, stampToleranceSeconds >= 0; no defaults"
+    }
+   }
+  },
+  "d38-future-and-swapped": {
+   "evaluator": "row38",
+   "category": "dates",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "future",
+       "violations": [
+        {
+         "kind": "future_timestamp",
+         "detail": "first_seen_at=2027-01-01T00:00:00Z is after now"
+        },
+        {
+         "kind": "future_timestamp",
+         "detail": "last_seen_at=2027-01-02T00:00:00Z is after now"
+        }
+       ]
+      },
+      {
+       "id": "swapped",
+       "violations": [
+        {
+         "kind": "last_seen_before_first_seen",
+         "detail": "2026-11-01T00:00:00Z < 2026-12-02T00:00:00Z"
+        },
+        {
+         "kind": "created_after_last_seen",
+         "detail": "2026-12-02T00:00:00Z > 2026-11-01T00:00:00Z"
+        },
+        {
+         "kind": "stale_but_listed",
+         "detail": "not seen for 768h > 72h"
+        }
+       ]
+      },
+      {
+       "id": "extreme",
+       "violations": [
+        {
+         "kind": "future_timestamp",
+         "detail": "first_seen_at=+275760-09-13T00:00:00Z is after now"
+        }
+       ]
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 3,
+      "missing_first_seen": 0,
+      "last_seen_before_first_seen": 1,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 1,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 1,
+      "expired_but_listed": 0
+     },
+     "clean": 0
+    }
+   }
+  },
+  "d38-malformed": {
+   "evaluator": "row38",
+   "category": "dates",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "m13",
+       "violations": [
+        {
+         "kind": "unparseable_timestamp",
+         "detail": "first_seen_at=\"2026-13-45T00:00:00Z\""
+        },
+        {
+         "kind": "missing_first_seen",
+         "detail": "first_seen_at not stated"
+        }
+       ]
+      },
+      {
+       "id": "words",
+       "violations": [
+        {
+         "kind": "unparseable_timestamp",
+         "detail": "first_seen_at=\"yesterday\""
+        },
+        {
+         "kind": "missing_first_seen",
+         "detail": "first_seen_at not stated"
+        }
+       ]
+      },
+      {
+       "id": "feb30",
+       "violations": [
+        {
+         "kind": "last_seen_before_first_seen",
+         "detail": "2026-03-01T00:00:00Z < 2026-02-30T00:00:00Z"
+        }
+       ]
+      },
+      {
+       "id": "space-sep",
+       "violations": []
+      },
+      {
+       "id": "no-tz",
+       "violations": []
+      },
+      {
+       "id": "date-only",
+       "violations": []
+      },
+      {
+       "id": "legacy",
+       "violations": []
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 2,
+      "future_timestamp": 0,
+      "missing_first_seen": 2,
+      "last_seen_before_first_seen": 1,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 4
+    }
+   }
+  },
+  "d38-non-string": {
+   "evaluator": "row38",
+   "category": "dates",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "epoch",
+       "violations": [
+        {
+         "kind": "unparseable_timestamp",
+         "detail": "first_seen_at=1796256000000"
+        },
+        {
+         "kind": "unparseable_timestamp",
+         "detail": "last_seen_at=true"
+        },
+        {
+         "kind": "missing_first_seen",
+         "detail": "first_seen_at not stated"
+        }
+       ]
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 2,
+      "future_timestamp": 0,
+      "missing_first_seen": 1,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 0
+    }
+   }
+  },
+  "d82-naive-now": {
+   "evaluator": "row82",
+   "category": "dates",
+   "source": {
+    "pr": 1077,
+    "head": "77f3fa067fc038674ca5daa5b9bd44350d130414"
+   },
+   "result": {
+    "outcome": "error",
+    "error": "ValueError: now must be a timezone-aware datetime (injected; the wall clock is never read)"
+   }
+  },
+  "d82-run-dates": {
+   "evaluator": "row82",
+   "category": "dates",
+   "source": {
+    "pr": 1077,
+    "head": "77f3fa067fc038674ca5daa5b9bd44350d130414"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "contractVersion": "alerts-sources-v1",
+     "status": "OFFLINE_ONLY",
+     "now": "2026-12-03T06:00:00Z",
+     "latest_run_id": "ok",
+     "runs_evaluated": 1,
+     "alerts": [],
+     "skipped": [
+      {
+       "reason": "run_without_valid_finished_at",
+       "run_id": "bad"
+      },
+      {
+       "reason": "run_without_valid_finished_at",
+       "run_id": "naive"
+      },
+      {
+       "reason": "run_after_now",
+       "run_id": "future"
+      },
+      {
+       "reason": "source_silent_no_baseline",
+       "source": "greenhouse:acme",
+       "baseline_runs": 0
+      },
+      {
+       "reason": "coverage_no_expected_boards"
+      },
+      {
+       "reason": "listed_job_unverifiable_last_seen_at",
+       "source": "greenhouse:acme",
+       "id": "fut"
+      }
+     ],
+     "sent": false,
+     "wired": false
+    }
+   }
+  },
+  "dup20-same-id-different-postings": {
+   "evaluator": "row20",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [],
+     "exactDuplicates": [
+      {
+       "id": "r3",
+       "of": "r1"
+      }
+     ],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:d999af9a9765e31b4eefd06c66da246d0094f81671464dea2b1b2b883afab720",
+       "employer": "name:synthco-002",
+       "title": "analyst",
+       "bucket": "IN",
+       "members": [
+        "r1",
+        "r1"
+       ],
+       "locations": [],
+       "sources": [
+        "greenhouse"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 3,
+      "excluded": 0,
+      "exactDuplicates": 1,
+      "groups": 1,
+      "multiMemberGroups": 1,
+      "largestGroup": 2,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "dup27-same-skill-three-spellings": {
+   "evaluator": "row27",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "extracted",
+     "reason": null,
+     "required": [
+      {
+       "skill": "Python",
+       "id": "python",
+       "raw": "Python",
+       "evidence": "requiredSkills: Python",
+       "provenance": "structured:requiredSkills"
+      }
+     ],
+     "preferred": null,
+     "unspecified": null,
+     "bucketReasons": {
+      "preferred": "not stated in source",
+      "unspecified": "not stated in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "dup30-employer-and-provenance": {
+   "evaluator": "row30",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "facts": 2,
+     "verified": 1,
+     "snapshotChecked": 0,
+     "findings": [
+      {
+       "employerId": "e",
+       "factKey": "website",
+       "flag": "no_source_field",
+       "reason": "provenance names no source field (page-level only)"
+      }
+     ],
+     "counts": {
+      "missing_provenance": 0,
+      "incomplete_provenance": 0,
+      "no_source_field": 1,
+      "unregistered_fact_key": 0,
+      "dangling_source_field": 0,
+      "source_field_not_in_snapshot": 0,
+      "value_not_stated_by_source": 0,
+      "orphan_provenance": 0
+     }
+    }
+   }
+  },
+  "dup37-same-id-two-leaks": {
+   "evaluator": "row37",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1070,
+    "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rows": 2,
+     "rowsWithLeak": 1,
+     "leaks": [
+      {
+       "id": "d",
+       "field": "title",
+       "kind": "board_slug",
+       "token": "acme-2"
+      },
+      {
+       "id": "d",
+       "field": "description",
+       "kind": "url_fragment",
+       "token": "boards.greenhouse.io"
+      },
+      {
+       "id": "d",
+       "field": "description",
+       "kind": "vendor_name",
+       "token": "greenhouse"
+      }
+     ],
+     "byField": {
+      "title": 1,
+      "company": 0,
+      "location": 0,
+      "description": 2
+     }
+    }
+   }
+  },
+  "dup38-same-id-twice": {
+   "evaluator": "row38",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "same",
+       "violations": []
+      },
+      {
+       "id": "same",
+       "violations": [
+        {
+         "kind": "stale_but_listed",
+         "detail": "not seen for 744h > 72h"
+        }
+       ]
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 0,
+      "missing_first_seen": 0,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 1,
+      "expired_but_listed": 0
+     },
+     "clean": 1
+    }
+   }
+  },
+  "dup82-run-and-job-ids": {
+   "evaluator": "row82",
+   "category": "duplicate_ids",
+   "source": {
+    "pr": 1077,
+    "head": "77f3fa067fc038674ca5daa5b9bd44350d130414"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "contractVersion": "alerts-sources-v1",
+     "status": "OFFLINE_ONLY",
+     "now": "2026-12-03T06:00:00Z",
+     "latest_run_id": "r",
+     "runs_evaluated": 2,
+     "alerts": [
+      {
+       "type": "stale_but_listed",
+       "source": "greenhouse:acme",
+       "evidence": {
+        "stale_listed_jobs": 2,
+        "listed_jobs": 2,
+        "oldest_last_seen_age_hours": 774
+       },
+       "threshold": {
+        "max_age_hours": 72,
+        "min_stale_jobs": 1
+       }
+      }
+     ],
+     "skipped": [
+      {
+       "reason": "source_silent_no_baseline",
+       "source": "greenhouse:acme",
+       "baseline_runs": 1
+      }
+     ],
+     "sent": false,
+     "wired": false
+    }
+   }
+  },
+  "h20-two-huge-identical": {
+   "evaluator": "row20",
+   "category": "huge_description",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [],
+     "exactDuplicates": [],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:78d7b5d57ea9cbd80b52beaf9adfa02252694e1910a8475cf5848b4fc8d021f3",
+       "employer": "name:synthco-001",
+       "title": "backend engineer",
+       "bucket": "DE",
+       "members": [
+        "h1",
+        "h2"
+       ],
+       "locations": [],
+       "sources": [
+        "greenhouse",
+        "lever"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 2,
+      "excluded": 0,
+      "exactDuplicates": 0,
+      "groups": 1,
+      "multiMemberGroups": 1,
+      "largestGroup": 2,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "h24-10kb-title": {
+   "evaluator": "row24",
+   "category": "huge_description",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": {
+      "$len": 10500,
+      "$sha256": "98a5e7c4e68f8f2794383beba19d85805d8bac4842f5dab4efe165f792a8d7a4"
+     },
+     "coreTitle": {
+      "$len": 10492,
+      "$sha256": "bc439e95bbdc9e464b5c252f386aaa58c4c878631a21e9c5d137b1816b5bc0aa"
+     },
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": null,
+     "reason": {
+      "$len": 10545,
+      "$sha256": "cad9bee50b3c5ee2388861c2fd5b8400fce9bb962bf7968715d338512df71e56"
+     }
+    }
+   }
+  },
+  "h26-sections-after-120kb": {
+   "evaluator": "row26",
+   "category": "huge_description",
+   "source": {
+    "pr": 1079,
+    "head": "fbf5a6af83972cb889e453c36a49a9faaa113c53"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "split",
+     "reason": null,
+     "sections": {
+      "requirements": [
+       "Go",
+       "SQL"
+      ],
+      "benefits": [
+       "Health insurance"
+      ]
+     },
+     "headings": [
+      {
+       "section": "requirements",
+       "line": 2101,
+       "text": "Requirements"
+      },
+      {
+       "section": "benefits",
+       "line": 2104,
+       "text": "Benefits"
+      }
+     ],
+     "boilerplate": [
+      {
+       "kind": "eeo",
+       "matched": "Equal Opportunity Employer",
+       "line": 2106
+      }
+     ],
+     "markup": {
+      "entityPasses": 0,
+      "tags": [],
+      "droppedBlocks": [],
+      "residue": []
+     },
+     "text": {
+      "$len": 117690,
+      "$sha256": "397cc4ea477e4965bdbe57cafe3f74afa39ba8ed00ef1e04a0b7b29599db6ce6"
+     }
+    }
+   }
+  },
+  "h27-requirements-in-huge": {
+   "evaluator": "row27",
+   "category": "huge_description",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "extracted",
+     "reason": null,
+     "required": [
+      {
+       "skill": "Kubernetes",
+       "id": "kubernetes",
+       "raw": "Kubernetes",
+       "evidence": "Kubernetes and Go",
+       "provenance": "section:Requirements"
+      },
+      {
+       "skill": "Go",
+       "id": "golang",
+       "raw": "Go",
+       "evidence": "Kubernetes and Go",
+       "provenance": "section:Requirements"
+      }
+     ],
+     "preferred": [
+      {
+       "skill": "GraphQL",
+       "id": "graphql",
+       "raw": "GraphQL",
+       "evidence": "GraphQL",
+       "provenance": "section:Nice to have"
+      }
+     ],
+     "unspecified": null,
+     "bucketReasons": {
+      "unspecified": "not stated in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "h28-4000-identical-bullets": {
+   "evaluator": "row28",
+   "category": "huge_description",
+   "source": {
+    "pr": 1085,
+    "head": "90d886d5e1b271d504ce61ff60016f3c0cf94126"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row28-extract-education-v1",
+     "education": {
+      "value": null,
+      "reason": "not stated in source"
+     },
+     "languages": {
+      "value": {
+       "$items": 4000,
+       "$sha256": "610316d86a3381451a27a47fff3a4f97db68507e0497001cf8f634819e2dc01e",
+       "$first": {
+        "language": "English",
+        "proficiency": "Fluent",
+        "bucket": "unspecified",
+        "evidence": "Fluent English"
+       }
+      },
+      "evidence": [
+       "Fluent English"
+      ]
+     },
+     "ambiguous": []
+    }
+   }
+  },
+  "h28-huge-languages-bullet": {
+   "evaluator": "row28",
+   "category": "huge_description",
+   "source": {
+    "pr": 1085,
+    "head": "90d886d5e1b271d504ce61ff60016f3c0cf94126"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row28-extract-education-v1",
+     "education": {
+      "value": null,
+      "reason": "not stated in source"
+     },
+     "languages": {
+      "value": [
+       {
+        "language": "English",
+        "proficiency": null,
+        "bucket": "unspecified",
+        "evidence": {
+         "$len": 104999,
+         "$sha256": "770bbbba54d6d2e623fcf0c569f55fc574a8faddd508aab74f01dec8803a2053"
+        }
+       }
+      ],
+      "evidence": [
+       {
+        "$len": 104999,
+        "$sha256": "770bbbba54d6d2e623fcf0c569f55fc574a8faddd508aab74f01dec8803a2053"
+       }
+      ]
+     },
+     "ambiguous": [
+      {
+       "field": "languages",
+       "reason": "proficiency not attributable to one language",
+       "evidence": {
+        "$len": 104999,
+        "$sha256": "770bbbba54d6d2e623fcf0c569f55fc574a8faddd508aab74f01dec8803a2053"
+       }
+      }
+     ]
+    }
+   }
+  },
+  "h37-vendor-at-the-end": {
+   "evaluator": "row37",
+   "category": "huge_description",
+   "source": {
+    "pr": 1070,
+    "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rows": 1,
+     "rowsWithLeak": 1,
+     "leaks": [
+      {
+       "id": "h37",
+       "field": "description",
+       "kind": "url_fragment",
+       "token": "jobs.lever.co"
+      },
+      {
+       "id": "h37",
+       "field": "description",
+       "kind": "vendor_name",
+       "token": "greenhouse"
+      }
+     ],
+     "byField": {
+      "title": 0,
+      "company": 0,
+      "location": 0,
+      "description": 2
+     }
+    }
+   }
+  },
+  "h84-huge-benefits-list": {
+   "evaluator": "row84",
+   "category": "huge_description",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "h84",
+     "fields": {
+      "benefits": {
+       "value": [
+        "Health insurance with dental cover"
+       ],
+       "evidence": "(benefits heading): Health insurance with dental cover"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  },
+  "n20-title-variants": {
+   "evaluator": "row20",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [
+      {
+       "id": "t-empty",
+       "reason": "missing_title"
+      },
+      {
+       "id": "t-null",
+       "reason": "missing_title"
+      },
+      {
+       "id": "t-missing",
+       "reason": "missing_title"
+      },
+      {
+       "id": "cc-empty",
+       "reason": "location_bucket_unstated"
+      },
+      {
+       "id": "remote-string",
+       "reason": "location_bucket_unstated"
+      },
+      {
+       "id": "",
+       "reason": "missing_identity"
+      }
+     ],
+     "exactDuplicates": [],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:f6bde47c99684622a7e1fa0148a113725729eb212cc0d6d0b7d36b69855b6ed0",
+       "employer": "name:acme",
+       "title": "analyst",
+       "bucket": "US",
+       "members": [
+        "cid-empty"
+       ],
+       "locations": [],
+       "sources": [
+        "s"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 7,
+      "excluded": 6,
+      "exactDuplicates": 0,
+      "groups": 1,
+      "multiMemberGroups": 0,
+      "largestGroup": 1,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "n24-blank-title": {
+   "evaluator": "row24",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "   ",
+     "coreTitle": null,
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "no title stated"
+    }
+   }
+  },
+  "n24-null-title": {
+   "evaluator": "row24",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": null,
+     "coreTitle": null,
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "no title stated"
+    }
+   }
+  },
+  "n24-only-brackets": {
+   "evaluator": "row24",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "(m/w/d)",
+     "coreTitle": null,
+     "stripped": {
+      "brackets": [
+       "m/w/d"
+      ],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "title empty after normalization"
+    }
+   }
+  },
+  "n26-empty-markup": {
+   "evaluator": "row26",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1079,
+    "head": "fbf5a6af83972cb889e453c36a49a9faaa113c53"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "unsplit",
+     "reason": "no explicit heading markers",
+     "sections": {},
+     "headings": [],
+     "boilerplate": [],
+     "markup": {
+      "entityPasses": 0,
+      "tags": [
+       "div",
+       "p"
+      ],
+      "droppedBlocks": [],
+      "residue": []
+     },
+     "text": ""
+    }
+   }
+  },
+  "n26-none": {
+   "evaluator": "row26",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1079,
+    "head": "fbf5a6af83972cb889e453c36a49a9faaa113c53"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "unsplit",
+     "reason": "empty description",
+     "sections": {},
+     "headings": [],
+     "boilerplate": [],
+     "markup": null,
+     "text": ""
+    }
+   }
+  },
+  "n27-empty-job": {
+   "evaluator": "row27",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "not_stated",
+     "reason": "no skills field or skills/requirements section in source",
+     "required": null,
+     "preferred": null,
+     "unspecified": null,
+     "bucketReasons": {
+      "required": "no skills field or skills/requirements section in source",
+      "preferred": "no skills field or skills/requirements section in source",
+      "unspecified": "no skills field or skills/requirements section in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "n27-empty-structured-list": {
+   "evaluator": "row27",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "not_stated",
+     "reason": "skill sources present but no skill in row27-skill-alias-table-v1",
+     "required": null,
+     "preferred": null,
+     "unspecified": null,
+     "bucketReasons": {
+      "required": "skill sources present but no skill in row27-skill-alias-table-v1",
+      "preferred": "skill sources present but no skill in row27-skill-alias-table-v1",
+      "unspecified": "skill sources present but no skill in row27-skill-alias-table-v1"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "n27-junk-structured-values": {
+   "evaluator": "row27",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "extracted",
+     "reason": null,
+     "required": [
+      {
+       "skill": "Python",
+       "id": "python",
+       "raw": "Python",
+       "evidence": "requiredSkills: Python",
+       "provenance": "structured:requiredSkills"
+      }
+     ],
+     "preferred": null,
+     "unspecified": null,
+     "bucketReasons": {
+      "preferred": "not stated in source",
+      "unspecified": "not stated in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": [
+      "requiredSkills: None",
+      "requiredSkills: ",
+      "requiredSkills: 5"
+     ]
+    }
+   }
+  },
+  "n28-empty-bullet": {
+   "evaluator": "row28",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1085,
+    "head": "90d886d5e1b271d504ce61ff60016f3c0cf94126"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row28-extract-education-v1",
+     "education": {
+      "value": null,
+      "reason": "not stated in source"
+     },
+     "languages": {
+      "value": null,
+      "reason": "not stated in source"
+     },
+     "ambiguous": []
+    }
+   }
+  },
+  "n30-null-fact-value-with-snapshot": {
+   "evaluator": "row30",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "error",
+    "error": "TypeError: Cannot read properties of null (reading 'normalize')"
+   }
+  },
+  "n30-prototype-fact-key": {
+   "evaluator": "row30",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "error",
+    "error": "TypeError: (SOURCE_FIELDS[key] ?? []).includes is not a function"
+   }
+  },
+  "n30-provenance-gaps": {
+   "evaluator": "row30",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "facts": 3,
+     "verified": 0,
+     "snapshotChecked": 0,
+     "findings": [
+      {
+       "employerId": "e1",
+       "factKey": "overview",
+       "flag": "incomplete_provenance",
+       "reason": "missing sourceUrl"
+      },
+      {
+       "employerId": "e1",
+       "factKey": "website",
+       "flag": "incomplete_provenance",
+       "reason": "missing sourceUrl"
+      },
+      {
+       "employerId": "e1",
+       "factKey": "headquarters",
+       "flag": "incomplete_provenance",
+       "reason": "missing sourceUrl, retrievedAt"
+      }
+     ],
+     "counts": {
+      "missing_provenance": 0,
+      "incomplete_provenance": 3,
+      "no_source_field": 0,
+      "unregistered_fact_key": 0,
+      "dangling_source_field": 0,
+      "source_field_not_in_snapshot": 0,
+      "value_not_stated_by_source": 0,
+      "orphan_provenance": 0
+     }
+    }
+   }
+  },
+  "n34-blank-name": {
+   "evaluator": "row34",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": false,
+      "rule": null,
+      "reason": "no_name_stated"
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_name_stated"
+     }
+    }
+   }
+  },
+  "n34-null-name": {
+   "evaluator": "row34",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": false,
+      "rule": null,
+      "reason": "no_name_stated"
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_name_stated"
+     }
+    }
+   }
+  },
+  "n37-null-fields": {
+   "evaluator": "row37",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1070,
+    "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rows": 2,
+     "rowsWithLeak": 1,
+     "leaks": [
+      {
+       "id": "x1",
+       "field": "description",
+       "kind": "vendor_name",
+       "token": "greenhouse"
+      }
+     ],
+     "byField": {
+      "title": 0,
+      "company": 0,
+      "location": 0,
+      "description": 1
+     }
+    }
+   }
+  },
+  "n38-empty-null-missing": {
+   "evaluator": "row38",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "p-empty",
+       "violations": []
+      },
+      {
+       "id": "p-null",
+       "violations": []
+      },
+      {
+       "id": "p-missing",
+       "violations": [
+        {
+         "kind": "missing_last_seen_while_listed",
+         "detail": "active row with no last_seen_at"
+        }
+       ]
+      },
+      {
+       "id": "active-string",
+       "violations": []
+      },
+      {
+       "id": "status-null",
+       "violations": []
+      },
+      {
+       "id": "",
+       "violations": [
+        {
+         "kind": "missing_first_seen",
+         "detail": "first_seen_at not stated"
+        },
+        {
+         "kind": "missing_last_seen_while_listed",
+         "detail": "active row with no last_seen_at"
+        }
+       ]
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 0,
+      "missing_first_seen": 1,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 2,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 4
+    }
+   }
+  },
+  "n38-missing-params": {
+   "evaluator": "row38",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "invalid",
+     "rows": [],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 0,
+      "missing_first_seen": 0,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 0,
+     "reason": "params need now (ISO), staleAfterHours > 0, stampToleranceSeconds >= 0; no defaults"
+    }
+   }
+  },
+  "n82-listed-job-no-last-seen": {
+   "evaluator": "row82",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1077,
+    "head": "77f3fa067fc038674ca5daa5b9bd44350d130414"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "contractVersion": "alerts-sources-v1",
+     "status": "OFFLINE_ONLY",
+     "now": "2026-12-03T06:00:00Z",
+     "latest_run_id": null,
+     "runs_evaluated": 0,
+     "alerts": [],
+     "skipped": [
+      {
+       "reason": "coverage_no_expected_boards"
+      },
+      {
+       "reason": "listed_job_unverifiable_last_seen_at",
+       "source": "greenhouse:acme",
+       "id": "j1"
+      },
+      {
+       "reason": "listed_job_unverifiable_last_seen_at",
+       "source": "greenhouse:acme",
+       "id": "j2"
+      }
+     ],
+     "sent": false,
+     "wired": false
+    }
+   }
+  },
+  "n82-missing-lists": {
+   "evaluator": "row82",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1077,
+    "head": "77f3fa067fc038674ca5daa5b9bd44350d130414"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "contractVersion": "alerts-sources-v1",
+     "status": "OFFLINE_ONLY",
+     "now": "2026-12-03T06:00:00Z",
+     "latest_run_id": null,
+     "runs_evaluated": 0,
+     "alerts": [],
+     "skipped": [
+      {
+       "reason": "coverage_no_expected_boards"
+      }
+     ],
+     "sent": false,
+     "wired": false
+    }
+   }
+  },
+  "n84-description-missing": {
+   "evaluator": "row84",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "j2",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  },
+  "n84-description-null": {
+   "evaluator": "row84",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "j1",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  },
+  "n84-missing-id": {
+   "evaluator": "row84",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "error",
+    "error": "Error: invalid input for undefined: source, sourceJobId, sourceRowId and parserVersion are required"
+   }
+  },
+  "n84-structured-empty-values": {
+   "evaluator": "row84",
+   "category": "null_empty_missing",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "j3",
+     "fields": {
+      "benefits": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured benefits field and no explicit benefits heading with bullets"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  },
+  "u20-arabic-same-vacancy": {
+   "evaluator": "row20",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [],
+     "exactDuplicates": [],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:cb90a837918fad98e7ea25865e513dc0bf6180dfed6894f0ac558ee9c4aa611f",
+       "employer": "name:شركة النور للتقنية",
+       "title": "مهندس برمجيات",
+       "bucket": "AE",
+       "members": [
+        "a1",
+        "a2"
+       ],
+       "locations": [],
+       "sources": [
+        "greenhouse",
+        "lever"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 2,
+      "excluded": 0,
+      "exactDuplicates": 0,
+      "groups": 1,
+      "multiMemberGroups": 1,
+      "largestGroup": 2,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "u20-rlo-wrapped-employer": {
+   "evaluator": "row20",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1064,
+    "head": "d7bf2b00a67911119800342034bdbf8c6b878237"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "policyVersion": "row20-cv-eval-v1",
+     "excluded": [],
+     "exactDuplicates": [],
+     "groups": [
+      {
+       "canonicalVacancyId": "cv1:29acab47f4a2e6e3f7c3676331230cde5aca70f99176292a4d5f065943d099cc",
+       "employer": "name:acme",
+       "title": "data analyst",
+       "bucket": "US",
+       "members": [
+        "b1"
+       ],
+       "locations": [],
+       "sources": [
+        "greenhouse"
+       ]
+      },
+      {
+       "canonicalVacancyId": "cv1:684b122692b9a5f813e03f3ccbfb49fa1fc3d9871445a10dd514ee520f55fc30",
+       "employer": "name:‮acme‬",
+       "title": "data analyst",
+       "bucket": "US",
+       "members": [
+        "b2"
+       ],
+       "locations": [],
+       "sources": [
+        "ashby"
+       ]
+      }
+     ],
+     "risks": [],
+     "summary": {
+      "rows": 2,
+      "excluded": 0,
+      "exactDuplicates": 0,
+      "groups": 2,
+      "multiMemberGroups": 0,
+      "largestGroup": 1,
+      "risks": {
+       "key_match_below_threshold": 0,
+       "borderline_merge": 0,
+       "transitive_chain": 0,
+       "description_unstated": 0
+      }
+     }
+    }
+   }
+  },
+  "u24-arabic-location-suffix": {
+   "evaluator": "row24",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Senior Software Engineer – القاهرة",
+     "coreTitle": "software engineer القاهرة",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": null,
+     "reason": "core title \"software engineer القاهرة\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "u24-arabic-title": {
+   "evaluator": "row24",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "مهندس برمجيات أول",
+     "coreTitle": "مهندس برمجيات أول",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"مهندس برمجيات أول\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "u24-emoji-title": {
+   "evaluator": "row24",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Software Engineer 👩‍💻",
+     "coreTitle": "software engineer 👩 💻",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"software engineer 👩 💻\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "u24-fullwidth-seniority": {
+   "evaluator": "row24",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "ＳＥＮＩＯＲ Software Engineer",
+     "coreTitle": "software engineer",
+     "stripped": {
+      "brackets": [],
+      "location": null,
+      "seniority": [
+       "senior"
+      ]
+     },
+     "occupation": {
+      "code": "15-1252",
+      "system": "SOC-2018",
+      "label": "Software Developers",
+      "validated": false
+     },
+     "reason": null
+    }
+   }
+  },
+  "u24-spanish-mwd": {
+   "evaluator": "row24",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1073,
+    "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rawTitle": "Ingeniero de Software Sr. (m/w/d)",
+     "coreTitle": "ingeniero de software sr",
+     "stripped": {
+      "brackets": [
+       "m/w/d"
+      ],
+      "location": null,
+      "seniority": []
+     },
+     "occupation": null,
+     "reason": "core title \"ingeniero de software sr\" is not in row24-title-occupation-map-v1"
+    }
+   }
+  },
+  "u26-rtl-marks-around-heading": {
+   "evaluator": "row26",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1079,
+    "head": "fbf5a6af83972cb889e453c36a49a9faaa113c53"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "unsplit",
+     "reason": "no explicit heading markers",
+     "sections": {},
+     "headings": [],
+     "boilerplate": [],
+     "markup": {
+      "entityPasses": 0,
+      "tags": [],
+      "droppedBlocks": [],
+      "residue": []
+     },
+     "text": "‏Requirements‏\n- Python\nالمتطلبات\n- خبرة ٣ سنوات"
+    }
+   }
+  },
+  "u27-fullwidth-skill": {
+   "evaluator": "row27",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1082,
+    "head": "5ed37fc6f68e32e8777145fbc6e63f9dc1588ea8"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row27-skill-alias-table-v1",
+     "status": "extracted",
+     "reason": null,
+     "required": [
+      {
+       "skill": "SQL",
+       "id": "sql",
+       "raw": "SQL",
+       "evidence": "ＰＹＴＨＯＮ و SQL",
+       "provenance": "section:Requirements"
+      },
+      {
+       "skill": "Docker",
+       "id": "docker",
+       "raw": "Docker",
+       "evidence": "خبرة في Docker",
+       "provenance": "section:Requirements"
+      }
+     ],
+     "preferred": null,
+     "unspecified": null,
+     "bucketReasons": {
+      "preferred": "not stated in source",
+      "unspecified": "not stated in source"
+     },
+     "ambiguous": [],
+     "unrecognizedStructured": []
+    }
+   }
+  },
+  "u28-arabic-language-names": {
+   "evaluator": "row28",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1085,
+    "head": "90d886d5e1b271d504ce61ff60016f3c0cf94126"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "version": "row28-extract-education-v1",
+     "education": {
+      "value": null,
+      "reason": "not stated in source"
+     },
+     "languages": {
+      "value": [
+       {
+        "language": "Arabic",
+        "proficiency": "Fluent",
+        "bucket": "unspecified",
+        "evidence": "Fluent Arabic"
+       }
+      ],
+      "evidence": [
+       "Fluent Arabic"
+      ]
+     },
+     "ambiguous": [
+      {
+       "field": "languages",
+       "reason": "no language named",
+       "evidence": "العربية بطلاقة"
+      }
+     ]
+    }
+   }
+  },
+  "u30-arabic-nfd-vs-nfc": {
+   "evaluator": "row30",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1069,
+    "head": "bdd8c43b03f3dbed3b6062d73f325d386c53e0e6"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "facts": 1,
+     "verified": 1,
+     "snapshotChecked": 1,
+     "findings": [],
+     "counts": {
+      "missing_provenance": 0,
+      "incomplete_provenance": 0,
+      "no_source_field": 0,
+      "unregistered_fact_key": 0,
+      "dangling_source_field": 0,
+      "source_field_not_in_snapshot": 0,
+      "value_not_stated_by_source": 0,
+      "orphan_provenance": 0
+     }
+    }
+   }
+  },
+  "u34-arabic-staffing-word": {
+   "evaluator": "row34",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": false,
+      "rule": null,
+      "reason": "no_explicit_agency_term"
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_alias_evidence"
+     }
+    }
+   }
+  },
+  "u34-fullwidth-staffing": {
+   "evaluator": "row34",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": true,
+      "rule": "staffing",
+      "reason": "name contains \"staffing\""
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_alias_evidence"
+     }
+    }
+   }
+  },
+  "u34-rlo-recruitment": {
+   "evaluator": "row34",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": true,
+      "rule": "recruitment",
+      "reason": "name contains \"recruitment\""
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_alias_evidence"
+     }
+    }
+   }
+  },
+  "u34-zwj-inside-name": {
+   "evaluator": "row34",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1065,
+    "head": "5289b8323f65c6710f193486dcf3278bde9fbe4f"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "classify": {
+      "flagged": false,
+      "rule": null,
+      "reason": "no_explicit_agency_term"
+     },
+     "resolve": {
+      "employer": null,
+      "reason": "no_alias_evidence"
+     }
+    }
+   }
+  },
+  "u37-vendor-next-to-arabic": {
+   "evaluator": "row37",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1070,
+    "head": "972bf3d975345f54f12e6ae1e55575dddfba4e46"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "rows": 2,
+     "rowsWithLeak": 1,
+     "leaks": [
+      {
+       "id": "c1",
+       "field": "title",
+       "kind": "vendor_name",
+       "token": "greenhouse"
+      }
+     ],
+     "byField": {
+      "title": 1,
+      "company": 0,
+      "location": 0,
+      "description": 0
+     }
+    }
+   }
+  },
+  "u38-unicode-id": {
+   "evaluator": "row38",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1067,
+    "head": "d0d6ea9932eda7d8c0fd1f696f786837132ffb56"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "status": "ok",
+     "rows": [
+      {
+       "id": "وظيفة-١",
+       "violations": []
+      }
+     ],
+     "counts": {
+      "unparseable_timestamp": 0,
+      "future_timestamp": 0,
+      "missing_first_seen": 0,
+      "last_seen_before_first_seen": 0,
+      "posted_after_first_seen": 0,
+      "created_after_last_seen": 0,
+      "suspected_stamped_posted_at": 0,
+      "missing_last_seen_while_listed": 0,
+      "stale_but_listed": 0,
+      "expired_but_listed": 0
+     },
+     "clean": 1
+    }
+   }
+  },
+  "u84-arabic-benefits": {
+   "evaluator": "row84",
+   "category": "unicode_rtl",
+   "source": {
+    "pr": 1071,
+    "head": "611fe575746fb49ede8be9af43098a5ae3220b16"
+   },
+   "result": {
+    "outcome": "ok",
+    "output": {
+     "id": "u84",
+     "fields": {
+      "benefits": {
+       "value": [
+        "تأمين صحي",
+        "إجازة مدفوعة"
+       ],
+       "evidence": "(benefits heading): تأمين صحي | إجازة مدفوعة"
+      },
+      "why_join": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no structured why-join field and no explicit why-join heading with bullets"
+      },
+      "recruiter": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured recruiter field"
+      },
+      "easy_apply": {
+       "value": null,
+       "reason": "not stated in source",
+       "detail": "no source-supplied structured easy-apply field"
+      }
+     }
+    }
+   }
+  }
+ }
+}
