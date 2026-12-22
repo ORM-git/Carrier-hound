@@ -32,7 +32,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 37 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+These 39 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
 same patch fails the config drift step. The workflow rows are not a list anyone maintains: `coveredFiles()` scans
 `.github/workflows/`, so a workflow added tomorrow is covered the moment it exists. `EXCLUDED_WORKFLOWS` in
 `scripts/check-config-drift.ts` is the only way out, and each entry carries its reason.
@@ -53,6 +53,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |
 | `.github/workflows/retention-cron.yml` | Retention sweep |
+| `.github/workflows/check-resume-reparse-parity.yml` | Resume re-parse parity (dispatch-only, read-only): compares a stored profile's skills array to a fresh parse of the same document |
 | `.github/workflows/security-scan.yml` | Security scan |
 | `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
 | `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
