@@ -7,6 +7,7 @@
  */
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { viewerTierOf } from "@/lib/jobs/viewerHeader";
+import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -133,7 +134,17 @@ export async function cheapDegradedResponse(
   // Pro request that hit this deadline came back isPro:false with 0 of 25 rows scored, so a paying reader was told they
   // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
   // instead of claiming Free.
-  const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
+  // Identity comes from EITHER credential, exactly as the two routes already do it (`readerToken = bearerToken ||
+  // readSessionCookieToken(req)`): a browser carries the session cookie and no header, so reading the header alone made
+  // every signed-in reader look like a guest on this path. Measured 22 Dec on build 9bae39be3: a signed-in browser with
+  // no headers answered `x-cm-viewer: guest`, personalized false, every card masked, while the next two requests on the
+  // same session answered free and personalized - the degraded path was dropping identity, not losing the session.
+  // One token and one boolean, so the entitlement read below cannot gate on a different answer than the viewer word does.
+  const bearerToken = (req.headers.get("authorization") || req.headers.get("Authorization") || "")
+    .replace(/^Bearer\s+/i, "")
+    .trim();
+  const readerToken = bearerToken || readSessionCookieToken(req) || "";
+  const signedIn = Boolean(readerToken);
   // Which of the three sources the answers came from, as one of four state words. Published as a header (20 Dec): the
   // only witness used to be a worker-tail log line, and every diagnosis of "why is this page unscored" tonight was
   // inference from numbers that could not distinguish a cold cache from a reader with no resume. Declared here because
@@ -212,7 +223,7 @@ export async function cheapDegradedResponse(
   // employer names at all. If the read does not answer, the honest answer is the retryable one. Guests are untouched.
   let deadlineIsPro: boolean | null = resolved?.isPro ?? null;
   if (signedIn && deadlineIsPro === null) {
-    const token = (req.headers.get("authorization") || req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+    const token = readerToken;
     if (token) {
       const adminForEntitlement = getSupabaseAdminClient(cfEnv, true);
       let timer: ReturnType<typeof setTimeout> | undefined;
