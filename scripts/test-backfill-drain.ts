@@ -402,10 +402,17 @@ async function run() {
 
   // A run that writes nothing must not report success. The failure this covers: an apply run that attempted writes and
   // completed none printed the same "Done." as a run that finished the corpus.
-  check(drainOutcome(true, 250, 0) === 'skip', 'a dry run is a skip even with candidates, because it wrote nothing on purpose');
-  check(drainOutcome(false, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
-  check(drainOutcome(false, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
-  check(drainOutcome(false, 250, 0) === 'failed', 'an apply run that attempted writes and wrote none is a failure');
+  check(drainOutcome(true, 250, 250, 0) === 'skip', 'a dry run is a skip even with candidates, because it wrote nothing on purpose');
+  check(drainOutcome(false, 0, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
+  check(drainOutcome(false, 250, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
+  check(
+    drainOutcome(false, 250, 13, 0) === 'failed',
+    'bodies were fetched and none was written - the workable case, 22 Dec: 13 attempted, 0 written'
+  );
+  check(
+    drainOutcome(false, 250, 0, 0) === 'ok',
+    'nothing was fetched to write - the breezy case, 22 Dec: 1,129 rows needed a body, 0 had one to fetch. Dead rows, not a failed drain'
+  );
 
   // The late-body fill, at the write path a real run uses. Keeper-measured on the first cut: the updates array was
   // built from five fields and dropped scoring_inputs, so the guard read undefined and re-derived a value for rows that
