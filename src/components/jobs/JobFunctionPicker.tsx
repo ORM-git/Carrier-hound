@@ -135,7 +135,7 @@ export default function JobFunctionPicker({
           read "no sections anywhere" as the product. Flag off answers 404 and says nothing. */}
       {tree.degraded && (
         <p className="px-1 text-[11px] text-[#B45309]" data-testid={`${idPrefix}-tree-degraded`}>
-          Sections and pills aren't available right now. Categories still work.
+          Sections and pills aren&apos;t available right now. Categories still work.
         </p>
       )}
 
