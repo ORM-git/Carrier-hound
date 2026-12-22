@@ -250,7 +250,7 @@ describe("the degraded path reads the session cookie, not only the bearer (22 De
     };
   }
 
-  async function answerWith(headers: Record<string, string>) {
+  async function answerWith(headers: Record<string, string>, resolved?: { isPro: boolean | null; userId?: string | null; answers?: any }) {
     const seen: string[] = [];
     (globalThis as any).__mockSupabaseClient = recordingClient(seen);
     const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
@@ -260,7 +260,7 @@ describe("the degraded path reads the session cookie, not only the bearer (22 De
     // path has to resolve it itself.
     const res = await cheapDegradedResponse(
       req, recommendationTiming(null), 900, 800, undefined,
-      { isPro: null, userId: null }, { server: [], stage: [], on: false }, Date.now() + 3000,
+      resolved ?? { isPro: null, userId: null }, { server: [], stage: [], on: false }, Date.now() + 3000,
     );
     return { res, seen };
   }
@@ -273,6 +273,25 @@ describe("the degraded path reads the session cookie, not only the bearer (22 De
     expect(res.headers.get("x-cm-viewer")).not.toBe("guest");
     expect(seen).toContain("tok-cookie");
   });
+
+  it("a Pro reader's degraded page says personalized, and does not disagree with its own rows (22 Dec)", async () => {
+    // Live on 65c83637, San Francisco, x-cm-degraded: deadline-fallback: a Pro page came back as `personalized: false` beside
+    // `isPro: true`, 0 masked rows and 25 of 25 scored. The field was a hardcoded false, so the answer contradicted itself and a
+    // client that keys on it would render the guest experience for a reader whose rows say otherwise - the identity defect one
+    // field further in. The rows here are scored from the reader's own answers, so the body has to say so.
+    const { res } = await answerWith({ cookie: cookieFor("tok-cookie") }, { isPro: true, userId: "u-1", answers: { roles: ["Engineer"], experienceLevel: "senior" } });
+    const body = await res.json();
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+    expect(body.isPro).toBe(true);
+    expect(body.personalized).toBe(true);
+    // The other side of the same field, so the assertion is about the evidence and not about a constant that flipped from
+    // false to true: the same path with no answers to score from must still say personalized false. This harness's fixture rows
+    // carry no scoring inputs, so "the rows were scored" cannot be asserted here - the two-sided field check is what keeps the
+    // field tied to the answers rather than to a hardcoded value in either direction.
+    const withoutAnswers = await answerWith({ cookie: cookieFor("tok-cookie") }, { isPro: true, userId: "u-1" });
+    const withoutBody = await withoutAnswers.res.json();
+    expect(withoutBody.personalized).toBe(false);
+  }, 25000);
 
   it("a genuinely anonymous request still answers guest, and reads no token at all", async () => {
     // The direction a careless fix breaks: a cookie fallback that treats "no header" as "signed in" would hand a guest
