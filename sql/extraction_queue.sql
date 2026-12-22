@@ -57,3 +57,32 @@ $$;
 --
 -- Pre-check: select count(*) from public.job_enrichment_queue;   -- the view's own size
 -- Post-check: select proname from pg_proc where proname = 'claim_extraction_row';
+
+-- Handing an attempt back.
+--
+-- The claim increments attempts, which is right for a row's own failure and wrong for the provider's. A quota outage
+-- or a 5xx for ten minutes would otherwise walk every row it touched up its attempt ceiling (3), after which the claim
+-- function will not offer the row again and a perfectly good row is gone. Measured 22 Dec: the free tier is 100
+-- requests per DAY per model, so an exhausted key is a normal daily event, not an exception.
+--
+-- So a provider refusal releases the attempt it took. Contract rejections do not: those are the row's own fault and
+-- stay counted against it.
+create or replace function public.release_extraction_attempt(
+  p_job_id uuid, p_field_group text, p_error text default null
+) returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.job_enrichment
+     set attempts = greatest(attempts - 1, 0),
+         status = 'pending',
+         last_error = p_error,
+         updated_at = now()
+   where job_id = p_job_id
+     and field_group = p_field_group
+     and status <> 'ok';
+$$;
+
+-- Pre-check:  select proname from pg_proc where proname = 'release_extraction_attempt';
+-- Post-check: select job_id, attempts, status from public.job_enrichment where field_group = 'job-extraction-v1' limit 5;

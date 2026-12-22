@@ -24,7 +24,7 @@ import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
-import { extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
+import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
 const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
@@ -68,7 +68,7 @@ interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProv
 
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
-  rate_limited: 0, released: 0,
+  provider_stopped: 0, released: 0,
   issues_by_code: {} as Record<string, number>,
 };
 
@@ -168,6 +168,20 @@ async function callModel(text: string): Promise<ModelResponse> {
   return extractViaSpace(text, { baseUrl: base, authToken: process.env.EXTRACT_AUTH_TOKEN ?? null });
 }
 
+/**
+ * Hands back the attempt the claim took, so a provider outage costs a row nothing. Additive function, see
+ * sql/extraction_queue.sql. Falls back to leaving the row pending if the function is not deployed yet.
+ */
+async function releaseAttempt(jobId: string, reason: string): Promise<void> {
+  const { error } = await db().rpc('release_extraction_attempt', {
+    p_job_id: jobId, p_field_group: FIELD_GROUP, p_error: reason,
+  });
+  if (error) {
+    console.warn(`[worker] release failed for ${jobId}: ${error.message}; leaving it pending`);
+    await markState(jobId, 'pending', reason);
+  }
+}
+
 /** The queue is a view, so a row's state lives in job_enrichment, not in the queue. */
 async function markState(jobId: string, status: 'pending' | 'failed' | 'skipped' | 'ok', error?: string): Promise<void> {
   await db().from('job_enrichment')
@@ -225,11 +239,11 @@ async function main(): Promise<void> {
   counts.claimed = batch.length;
   console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID}`);
 
-  let rateLimited = false;
+  let providerStopped = false;
   const processed = new Set<string>();
 
   for (const row of batch) {
-    if (rateLimited) break;
+    if (providerStopped) break;
     const { text, origin, provenance } = await resolveText(row);
     processed.add(row.job_id);
     if (text.length < MIN_BODY_CHARS) {
@@ -244,15 +258,17 @@ async function main(): Promise<void> {
       response = await callModel(text);
     } catch (err) {
       const message = (err as Error).message;
-      // A rate limit is not this row's fault: stop the run and put everything unprocessed back, rather than spending
-      // the rest of the batch on 429s. Measured 22 Dec: the free tier is 100 requests per DAY, so a batch that keeps
-      // going after the first 429 burns attempts for nothing.
-      if (/\b429\b/.test(message)) {
-        rateLimited = true;
-        counts.rate_limited = (counts.rate_limited ?? 0) + 1;
-        await markState(row.job_id, 'pending', `rate limited: ${message}`.slice(0, 400));
+      // The provider's problem is not this row's problem. A quota outage or a 5xx must cost the row nothing: the
+      // attempt the claim took is handed back, the row stays pending, and the run stops rather than spending the rest
+      // of the batch against a service that is refusing. Otherwise a ten-minute outage quietly pushes every row it
+      // touched towards its attempt ceiling and they never get claimed again.
+      if (classifyModelError(message) === 'provider') {
+        providerStopped = true;
+        counts.provider_stopped = (counts.provider_stopped ?? 0) + 1;
+        await releaseAttempt(row.job_id, `provider: ${message}`.slice(0, 400));
         break;
       }
+      // The row's own failure: a malformed object, an answer that is not JSON. Bounded, then left alone.
       counts.failed_model++;
       const retryable = row.attempts < MAX_ATTEMPTS;
       await markState(row.job_id, retryable ? 'pending' : 'failed', `model: ${message}`.slice(0, 400));
@@ -298,7 +314,7 @@ async function main(): Promise<void> {
     counts.released = (counts.released ?? 0) + 1;
   }
 
-  if (rateLimited) console.error('[worker] stopped early on a provider rate limit; remaining rows released.');
+  if (providerStopped) console.error('[worker] stopped early on a provider refusal; the row was released unspent and the remaining rows are pending.');
   console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, ...counts }, null, 1));
 }
 

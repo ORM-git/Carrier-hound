@@ -29,6 +29,23 @@ export function numberedLines(text: string): string {
 /** gpt-oss spends output tokens on reasoning before it writes anything; ask it for less and budget more. */
 const REASONING_MODEL = /gpt-oss/i;
 
+/**
+ * Is this error the provider's problem or the row's?
+ *
+ * The distinction decides whether a row spends an attempt. A quota outage or a 5xx for ten minutes must cost nothing:
+ * if those stamp attempts, every row served during the outage reaches its attempt ceiling and becomes unclaimable
+ * while still being perfectly good. Only a row's own failure (a malformed object, a validator refusal) may cost it.
+ */
+export type ModelErrorKind = "provider" | "row";
+
+export function classifyModelError(message: string): ModelErrorKind {
+  // 429 quota, 5xx upstream, and the ways a dead endpoint presents: a timeout, a refused connection, a DNS failure.
+  if (/\b(429|500|502|503|504)\b/.test(message)) return "provider";
+  if (/timeout|timed out|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|fetch failed|socket hang up/i.test(message)) return "provider";
+  if (/every key refused/i.test(message)) return "provider";
+  return "row";
+}
+
 export interface GroqOptions {
   keys: string[];
   model: string;

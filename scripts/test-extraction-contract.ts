@@ -16,7 +16,7 @@ import {
   type Extraction,
 } from '../src/lib/jobs/extraction/contract';
 import { describeInput } from '../src/lib/jobs/extraction/input';
-import { numberedLines } from '../src/lib/jobs/extraction/transport';
+import { classifyModelError, numberedLines } from '../src/lib/jobs/extraction/transport';
 
 const POSTING = [
   'Senior Backend Engineer',
@@ -371,11 +371,29 @@ const codes = (payload: unknown) => {
   assert.strictEqual(whole.trimmed, 0);
   assert.strictEqual(whole.payload, cutPayload, 'a complete body comes back byte-exact');
 
+  // 30 - the provider's problem is not the row's problem, and the split decides whether a row spends an attempt.
+  for (const message of [
+    'groq: every key refused the request (last 429)',
+    'groq returned 503: upstream unavailable',
+    'model returned 429: quota',
+    'The operation was aborted due to timeout',
+    'fetch failed',
+    'connect ECONNREFUSED 127.0.0.1:8080',
+  ]) {
+    assert.strictEqual(classifyModelError(message), 'provider', `${message} is the provider's fault, not the row's`);
+  }
+  for (const message of [
+    'groq returned unparseable content (finish_reason=length, 0 chars): ',
+    'model returned 400: bad request',
+  ]) {
+    assert.strictEqual(classifyModelError(message), 'row', `${message} is this row's own failure`);
+  }
+
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
 }
 
-console.log('extraction contract: 29 cells passed');
+console.log('extraction contract: 30 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 
