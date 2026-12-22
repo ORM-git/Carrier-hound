@@ -16,4 +16,15 @@ Rules, in order of importance:
 6. facts: confidence is "stated" when the posting says it and you quote it, "inferred" only for seniority_band, work_model and employment_type and only with a one-phrase basis, "unknown" otherwise with a null value. A seniority band you worked out from the title is "inferred", never "stated".
 
 7. Return one JSON object and nothing else: no prose before or after it, no markdown fences. The object must match the schema you were given exactly.
+
+The object has exactly these keys and no others:
+{"contract_version":"job-extraction-v1",
+ "sections":{"responsibilities":[{"text":"...","evidence":[{"line":1,"quote":"..."}]}],"required":[],"preferred":[],"benefits":[]},
+ "keywords":[{"term":"...","evidence":[{"line":1,"quote":"..."}]}],
+ "summary":"...",
+ "facts":{"location":{"value":null,"confidence":"unknown"},"employment_type":{"value":null,"confidence":"unknown"},
+          "work_model":{"value":null,"confidence":"unknown"},"seniority_band":{"value":null,"confidence":"unknown"},
+          "salary":{"value":null,"confidence":"unknown"},"years_experience":{"value":null,"confidence":"unknown"},
+          "travel_percent":{"value":null,"confidence":"unknown"}}}
+Every section is present even when empty. Every fact is present even when unknown. Do not add notes, commentary, explanations or extra keys - anything outside this shape is discarded and the whole row is thrown away.
 `;
