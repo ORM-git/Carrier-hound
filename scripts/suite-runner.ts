@@ -55,6 +55,7 @@ export const SUITES: SuiteSpec[] = [
   // The payments pack has its own vitest project (tests/payments/vitest.config.ts); the root config collects only
   // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
   { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
+  { name: "scripts/test-perf-budget-verdict.mjs", command: "node scripts/test-perf-budget-verdict.mjs", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
   { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
@@ -68,6 +69,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-disappearance-skip-reason.ts", command: "npx tsx scripts/test-disappearance-skip-reason.ts", classification: "offline" },
   { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
   { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
+  { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
@@ -416,6 +418,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-search-injection-callsite.ts", command: "npx tsx scripts/test-search-injection-callsite.ts", classification: "offline" },
   { name: "scripts/test-shared-rate-limit-fail-closed.ts", command: "npx tsx scripts/test-shared-rate-limit-fail-closed.ts", classification: "offline" },
   { name: "scripts/test-quota-failclosed.ts", command: "npx tsx scripts/test-quota-failclosed.ts", classification: "offline" },
+  { name: "scripts/test-country-from-label.ts", command: "npx tsx scripts/test-country-from-label.ts", classification: "offline" },
   { name: "scripts/test-cors.ts", command: "npx tsx scripts/test-cors.ts", classification: "offline" },
   { name: "scripts/test-account-delete-blocked.ts", command: "npx tsx scripts/test-account-delete-blocked.ts", classification: "offline" },
   { name: "scripts/test-health-logging.ts", command: "npx tsx scripts/test-health-logging.ts", classification: "offline" },

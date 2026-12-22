@@ -965,7 +965,15 @@ export function detectCountryCode(
   if (!location || typeof location !== 'string') {
     return atsCountryCode;
   }
-  const loc = location.trim();
+  let loc = location.trim();
+  // "Country - Remote" (21 Dec 2026). The parsers below read the other order - "Remote - India", "Remote (US)" -
+  // and a rippling board whose label read "Belarus - Remote" stored no country at all. Rewriting the label into the
+  // order they already read is what keeps this additive: the string is touched only when it names a remote with the
+  // country first, and never when it is an ordinary place ("Lebanon, IN" is a town, not a country).
+  const countryFirstRemote = /^(.+?)\s*[-\u2013\u2014]\s*remote$/i.exec(loc);
+  if (countryFirstRemote && !/remote/i.test(countryFirstRemote[1]) && !countryFirstRemote[1].includes(';')) {
+    loc = `Remote - ${countryFirstRemote[1].trim()}`;
+  }
   if (!loc) {
     return atsCountryCode;
   }
@@ -977,6 +985,9 @@ export function detectCountryCode(
   // meaning "we could not resolve this". A location that does name a country still resolves to it first.
   const REMOTE_ANYWHERE_LOCATIONS = new Set([
     'remote', 'worldwide', 'global', 'anywhere', 'work from anywhere', 'anywhere in the world', 'any location',
+    // Spelled wrong by the source: observed on a rippling board on 21 Dec, where the label was "Wordwide" and the
+    // row stored no country at all. A misspelling is not ambiguity, so it resolves the way the word it means does.
+    'wordwide',
     'distributed', 'all regions', 'multiple locations', 'various locations', 'location tbd', 'tbd', 'unspecified',
     'emea', 'apac', 'latam', 'americas', 'europe', 'eu', 'european union', 'north america', 'asia', 'africa',
     'middle east',
@@ -993,6 +1004,17 @@ export function detectCountryCode(
     if (trap?.ambiguous) return null;
     if (trap?.code) return trap.code;
     if (COUNTRY_MAP[target]) return COUNTRY_MAP[target];
+    // Names COUNTRY_MAP does not carry, resolved only when a remote qualifier makes the country reading the only
+    // reading: "Belarus - Remote" and "Remote - Albania" name a country, while "Lebanon, IN" and "West Macedonia
+    // Region, Greece" are towns and regions and must keep resolving the way they already did. Measured on 21 Dec
+    // 2026: 13 of the 33 null-country rippling rows were this shape. Kept out of COUNTRY_MAP on purpose - putting
+    // them there changed "Lebanon, IN" from US to LB and "Karpero, West Macedonia Region, Greece" from GR to null.
+    const qualifiedOnly: Record<string, string> = {
+      belarus: 'BY', iran: 'IR', iraq: 'IQ', albania: 'AL', libya: 'LY', lebanon: 'LB',
+      macedonia: 'MK', 'north macedonia': 'MK', sudan: 'SD', tajikistan: 'TJ', tunisia: 'TN',
+      yemen: 'YE', azerbaijan: 'AZ', 'bosnia and herzegovina': 'BA', bosnia: 'BA',
+    };
+    if (qualifiedOnly[target]) return qualifiedOnly[target];
     const targetUpper = target.toUpperCase();
     if (targetUpper === 'US' || targetUpper === 'GB' || targetUpper === 'UK') {
       return targetUpper === 'UK' ? 'GB' : targetUpper;
