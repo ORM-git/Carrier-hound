@@ -157,6 +157,52 @@ describe("batched ingest bookkeeping", () => {
     expect(boards.length).toBe(400);
   });
 
+
+  it("carries the company name, so the bookkeeping upsert inserts and the job count reaches the column", async () => {
+    const ingest = await loadIngest();
+    const sources = [board(0), board(1)];
+    const state = {
+      companies: sources.map((s, i) => ({
+        id: `c-${i}`,
+        slug: s.target,
+        name: `Company ${i}`,
+        last_job_count: 0,
+        failure_count: 2,
+        enabled: false,
+      })),
+      company_boards: [] as Row[],
+      jobs: [] as Row[],
+    };
+    const db = withUpsert(makeDb(state));
+    // companies.name is NOT NULL and PostgREST checks it on the insert it proposes before ON CONFLICT
+    // resolves, so a payload without a name fails the whole chunk. The fake enforces that.
+    const baseUpsert = db.upsert;
+    db.upsert = (table: string) => (rows: Row[], opts?: any) => {
+      if (table === "companies" && rows.some((row) => !row.name)) {
+        return Promise.resolve({
+          data: null,
+          error: { message: 'null value in column "name" of relation "companies" violates not-null constraint' },
+        }) as any;
+      }
+      return baseUpsert(table)(rows, opts);
+    };
+
+    const prefetched = await ingest.prefetchCompanyState(db.client, sources);
+    expect(prefetched.companyNames.size).toBe(2);
+    const entries = sources.map((s, i) => ({
+      atsType: s.type,
+      target: s.target,
+      companyId: `c-${i}`,
+      jobCount: 7,
+    }));
+
+    await ingest.flushBoardHealth(db.client, entries, prefetched);
+
+    // The count moved, which is the thing the fallback could never do.
+    expect(state.companies.every((c) => c.last_job_count === 7)).toBe(true);
+    expect(state.companies.every((c) => c.failure_count === 0 && c.enabled === true)).toBe(true);
+  });
+
   it("writes one row per company when several boards share an employer", async () => {
     const ingest = await loadIngest();
     const sources = Array.from({ length: 40 }, (_, i) => board(i));
