@@ -98,6 +98,14 @@ export function cleanText(input: string | null | undefined, maxLength?: number):
   return cleaned.slice(0, maxLength - 3).trimEnd() + '...';
 }
 
+/** UTF-16 surrogate halves, so a truncation can be kept on a code-point boundary. */
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
 /**
  * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
  * Prevents bloated database storage for 100k jobs scale.
@@ -108,8 +116,18 @@ export function cleanAndTruncateDescription(raw: string | null | undefined, maxC
   let text = stripHtml(stripScriptAndStyleBlocks(raw));
   if (!text) return null;
   if (text.length > maxChars) {
-    const cut = Math.max(0, maxChars - 3);
-    return text.substring(0, cut).trim() + '...';
+    let cut = Math.max(0, maxChars - 3);
+    // Never cut between the two halves of a surrogate pair. The half left behind is a lone surrogate, JSON.stringify
+    // escapes it as \udXXX, and Postgres refuses the whole request body with "invalid input syntax for type json".
+    // Measured 22 Dec 2026: bamboohr kintiga, koltin and euna plus workable huzzle all truncated at 3,997 in the
+    // middle of an emoji, and every fire lost those boards' whole batch - 102 rows in one fire, the same boards on
+    // 20, 21 and 22 Dec, while the jobs reported success around them. A description that is a code unit shorter is
+    // not a loss; a batch that cannot be written at all is.
+    if (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1)) && isLowSurrogate(text.charCodeAt(cut))) cut -= 1;
+    let kept = text.substring(0, cut).trim();
+    // Belt and braces: a source that already carries half a pair must not hand one on either.
+    if (kept.length > 0 && isHighSurrogate(kept.charCodeAt(kept.length - 1))) kept = kept.slice(0, -1);
+    return kept + '...';
   }
   return text;
 }
