@@ -13,7 +13,7 @@ const ACTIVE_VALUE = (v: string | null | undefined): boolean => {
 };
 
 const FILTER_PARAMS = [
-  "category", "country_code", "location", "jobType", "level", "workModel", "datePosted", "date", "experience", "exp",
+  "category", "jobFunctionCategory", "jobFunctionSection", "jobFunctionPill", "country_code", "location", "jobType", "level", "workModel", "datePosted", "date", "experience", "exp",
   "salaryMin", "salary_min", "sourceType", "source_type", "company",
   // Saved-constraint params the client sends with the feed. Without these a request whose only filter was
   // industry, IC/manager, staffing, clearance/citizen, required years or excluded skills counted as unfiltered,

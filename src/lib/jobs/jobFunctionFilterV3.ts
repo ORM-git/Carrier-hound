@@ -62,7 +62,11 @@ export function jobFunctionFilterArgs(input: {
 }): JobFunctionFilterArgs | null {
   const p_category = parseJobFunctionNames(input.category);
   const p_section = parseJobFunctionNames(input.section);
-  const p_pill = parseJobFunctionNames(input.pill);
+  // Eight pill names carry a comma ("Machine Learning, Deep Learning"), and the picker sends one pill at a time, so
+  // the whole value is a candidate too. Splitting alone asked for two names that do not exist and answered no jobs.
+  const wholePill = (input.pill ?? "").trim().replace(/\s+/g, " ");
+  const splitPills = parseJobFunctionNames(input.pill);
+  const p_pill = splitPills.length > 1 && wholePill.length <= MAX_VALUE_LENGTH ? [wholePill, ...splitPills] : splitPills;
   if (!p_category.length && !p_section.length && !p_pill.length) return null;
   return {
     p_category: p_category.length ? p_category : null,
@@ -101,4 +105,54 @@ export function jobFunctionFilterServable(input: {
   if (!input.hasServiceKey) return { servable: false, reason: "no-service-key" };
   if (input.industryActive) return { servable: false, reason: "industry-conflict" };
   return { servable: true, reason: null };
+}
+
+/** The three levels as the page and the feed service hold them. Empty strings mean unset. */
+export type JobFunctionPick = { category: string; section: string; pill: string };
+export const NO_JOB_FUNCTION: JobFunctionPick = { category: "", section: "", pill: "" };
+
+/** The pick a URL carries. One reader for the first load and for back/forward, so neither can miss a level. */
+export function jobFunctionPickFromParams(params: URLSearchParams): JobFunctionPick {
+  return {
+    category: params.get(JOB_FUNCTION_CATEGORY_PARAM) || "",
+    section: params.get(JOB_FUNCTION_SECTION_PARAM) || "",
+    pill: params.get(JOB_FUNCTION_PILL_PARAM) || "",
+  };
+}
+
+/** Puts the pick on a request. Sent only when set, so a request without one is the request that shipped before. */
+export function appendJobFunctionParams(
+  params: URLSearchParams,
+  pick: { jobFunctionCategory?: string | null; jobFunctionSection?: string | null; jobFunctionPill?: string | null }
+): void {
+  if (pick.jobFunctionCategory) params.set(JOB_FUNCTION_CATEGORY_PARAM, pick.jobFunctionCategory);
+  if (pick.jobFunctionSection) params.set(JOB_FUNCTION_SECTION_PARAM, pick.jobFunctionSection);
+  if (pick.jobFunctionPill) params.set(JOB_FUNCTION_PILL_PARAM, pick.jobFunctionPill);
+}
+
+/** The filter a request may be served with: null when the flag is off, the columns are unreachable, or none was asked. */
+export function jobFunctionArgsFromRequest(
+  params: URLSearchParams,
+  input: { flag: string | undefined | null; hasServiceKey: boolean }
+): JobFunctionFilterArgs | null {
+  if (!jobFunctionPillFilterEnabled(input.flag)) return null;
+  return jobFunctionArgsForReader({ args: jobFunctionFilterArgs(jobFunctionPickFromParams(params)), hasServiceKey: input.hasServiceKey });
+}
+
+/**
+ * The relation function a feed read starts from when a pill is set, else null and the read starts from its own table.
+ * Only a pill needs it, because only the pill lives outside public.jobs; a category or a section is a column, which
+ * narrowToJobFunction filters on any relation. The table read stays spelled in the route, where the source-policy
+ * guard counts it.
+ */
+export function jobFunctionRelation(client: any, args: JobFunctionFilterArgs | null): any {
+  return args?.p_pill ? client.rpc(JOB_FUNCTION_FILTER_RPC, args) : null;
+}
+
+/** The category and section predicate, on whichever relation the read uses. */
+export function narrowToJobFunction(query: any, args: JobFunctionFilterArgs | null): any {
+  let narrowed = query;
+  if (args?.p_category) narrowed = narrowed.in("job_function_category", args.p_category);
+  if (args?.p_section) narrowed = narrowed.in("job_function_section", args.p_section);
+  return narrowed;
 }

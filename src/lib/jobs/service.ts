@@ -674,6 +674,7 @@ export interface FeedTailCursor {
 // same encoding rather than a second one. Re-exported here for the browser path that still reads it.
 import { encodeFeedTailCursor, parseFeedTailCursor } from "@/lib/pagination/feedTailCursor";
 import { otherCategoryClause } from "@/lib/jobs/otherCategory";
+import { appendJobFunctionParams } from "@/lib/jobs/jobFunctionFilterV3";
 export { encodeFeedTailCursor, parseFeedTailCursor };
 
 /** Everything strictly older than the anchor row, in the tail's own order (posted_at desc, nulls last, id desc). */
@@ -791,6 +792,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     (location && location !== "all") ||
     remoteOnly ||
     (category && category !== "all") ||
+    options.jobFunctionCategory || options.jobFunctionSection || options.jobFunctionPill ||
     effectiveDatePosted ||
     isRequiredYearsRangeActive(requiredYears)
   );
@@ -884,6 +886,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
         }
         if (category && category !== "all") recParams.set("category", category);
+        appendJobFunctionParams(recParams, options);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
         if (effectiveLevel && effectiveLevel !== "all") {
@@ -1122,6 +1125,7 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
         pageSize: String(pageSize),
       });
       if (category && category !== "all") params.set("category", category);
+      appendJobFunctionParams(params, options);
       if (remoteOnly) params.set("remoteOnly", "true");
       if (location && location !== "all") params.set("location", location);
       if (effectiveLevel && effectiveLevel !== "all") {
@@ -2093,9 +2097,7 @@ export function openRowsRequestParams(input: {
   });
   if (input.category && input.category !== "all") params.set("category", input.category);
   // Jobright job function. Sent only when set, so a request without them is the request that shipped before.
-  if (input.jobFunctionCategory) params.set("jobFunctionCategory", input.jobFunctionCategory);
-  if (input.jobFunctionSection) params.set("jobFunctionSection", input.jobFunctionSection);
-  if (input.jobFunctionPill) params.set("jobFunctionPill", input.jobFunctionPill);
+  appendJobFunctionParams(params, input);
   if (input.remoteOnly) params.set("remoteOnly", "true");
   if (input.location && input.location !== "all") params.set("location", input.location);
   if (input.jobType && input.jobType !== "all") params.set("jobType", input.jobType);

@@ -38,6 +38,7 @@ import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { expandCategoryFilter } from "@/lib/taxonomy";
+import { JOB_FUNCTION_PILL_FILTER_FLAG, jobFunctionArgsFromRequest, jobFunctionRelation, narrowToJobFunction } from "@/lib/jobs/jobFunctionFilterV3";
 
 /**
  * Extra rows a paged read fetches while a skill exclusion is active. The exclusion drops rows after the fetch, so
@@ -391,6 +392,8 @@ export async function cheapDegradedResponse(
     const excludedParse = parseExcludedSkillParams(params);
     const excludedSkillKeys = hasServiceKey && excludedParse.ok ? excludedParse.keys : [];
     const slug = (params.get("category") || "").toLowerCase().trim();
+    // The picker's job function, on every read this answer makes: like the category, it is what the page says it shows.
+    const jobFunctionArgs = jobFunctionArgsFromRequest(params, { flag: getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv), hasServiceKey });
     const cats = slug && slug !== "all" ? expandCategoryFilter([slug]).filter((c) => /^[a-z0-9-]+$/.test(c)) : [];
     // The reader's filters, read here because this answer is composed outside the handler that normally parses them.
     // It used to read pageSize and category only: a Pro session with Location = San Francisco was answered with a
@@ -457,7 +460,7 @@ export async function cheapDegradedResponse(
       // What this read actually attached, so the answer can name the difference between two reads instead of a list
       // written by hand. The bug this path is fixing was a header claiming a filter gave way that was never dropped.
       const applied: Relaxation[] = [];
-      let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let q = narrowToJobFunction((jobFunctionRelation(admin, jobFunctionArgs) ?? admin.from(targetTable)).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active"), jobFunctionArgs);
       if (hasServiceKey) q = q.eq("is_active", true);
       // The filters this path CAN carry, using the same predicates the pool itself uses so the rows are the reader's:
       // the location filter through the shared resolver (the trigram clause the pool applies), the eligibility subset

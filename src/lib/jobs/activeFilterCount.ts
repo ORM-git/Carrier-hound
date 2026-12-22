@@ -13,6 +13,7 @@ export interface ActiveFilterValues {
   countryCode?: string;
   location?: string;
   category?: string;
+  jobFunctionCategory?: string;
   level?: string;
   jobType?: string;
   workModel?: string;
@@ -37,7 +38,7 @@ export function activeFilterGroupCount(values: ActiveFilterValues, opts: { years
   return (
     (on(values.countryCode) ? 1 : 0) +
     (on(values.location) ? 1 : 0) +
-    (on(values.category) ? 1 : 0) +
+    (on(values.category) || on(values.jobFunctionCategory) ? 1 : 0) +
     (on(values.level) ? 1 : 0) +
     (on(values.jobType) ? 1 : 0) +
     (on(values.workModel) ? 1 : 0) +
@@ -65,7 +66,7 @@ export function activeFilterGroupCount(values: ActiveFilterValues, opts: { years
 export function activeFilterLabels(values: ActiveFilterValues, opts: { yearsOn?: boolean } = {}): string[] {
   const yearsOn = opts.yearsOn === true;
   const labels: string[] = [];
-  if (on(values.category)) labels.push("category");
+  if (on(values.category) || on(values.jobFunctionCategory)) labels.push("category");
   if (on(values.workModel)) labels.push("work model");
   if (on(values.location)) labels.push("location");
   if (on(values.countryCode)) labels.push("country");

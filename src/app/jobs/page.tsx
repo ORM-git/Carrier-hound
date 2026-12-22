@@ -76,6 +76,7 @@ import {
   type CanonicalExperienceLevel,
 } from "@/lib/jobs/experienceLevels";
 import { categoryPickLabel } from "@/lib/jobs/jobFunctions";
+import { NO_JOB_FUNCTION, jobFunctionPickFromParams, type JobFunctionPick } from "@/lib/jobs/jobFunctionFilterV3";
 import { reportClientError } from "@/components/monitoring/GlobalErrorReporter";
 import { reportNonDeadlineDegradedAnswer } from "@/app/jobs/degradedServeReport";
 import {
@@ -396,11 +397,13 @@ function JobsPageInner() {
    * before this existed is unchanged. A pill is always sent with its section, so a pill that no longer exists
    * degrades to its section through the API's relaxation ladder rather than to an empty list.
    */
-  const [selectedJobFunction, setSelectedJobFunction] = useState<{ category: string; section: string; pill: string }>({
-    category: "",
-    section: "",
-    pill: "",
-  });
+  const [selectedJobFunction, setJobFunctionState] = useState<JobFunctionPick>(NO_JOB_FUNCTION);
+  // Same pick, same object: back/forward re-reads the URL on every step, and a fresh object would re-run the feed.
+  const setSelectedJobFunction = useCallback((next: JobFunctionPick) => {
+    setJobFunctionState((prev) =>
+      prev.category === next.category && prev.section === next.section && prev.pill === next.pill ? prev : next
+    );
+  }, []);
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [selectedLocation, setSelectedLocation] = useState("");
   const [selectedLevel, setSelectedLevel] = useState("");
@@ -1275,6 +1278,8 @@ function JobsPageInner() {
     if (qYears.mode !== "inherit") setSelectedYears(qYears);
     if (qSearch) setSearch(qSearch);
     if (qCategory) setSelectedCategory(qCategory);
+    const qJobFunction = jobFunctionPickFromParams(params);
+    if (qJobFunction.category || qJobFunction.section || qJobFunction.pill) setSelectedJobFunction(qJobFunction);
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
     if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
     if (qLocation) setSelectedLocation(qLocation);
@@ -1400,6 +1405,7 @@ function JobsPageInner() {
     activeTab,
     debouncedSearch,
     selectedCategory,
+    selectedJobFunction,
     selectedLocation,
     selectedLevel,
     selectedJobType,
@@ -1507,6 +1513,7 @@ function JobsPageInner() {
       setSessionFiltersReset(false);
       setSearch(qSearch);
       setSelectedCategory(qCategory);
+      setSelectedJobFunction(jobFunctionPickFromParams(params));
       setRemoteOnly(qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel)));
       setSelectedLocation(qLocation);
       setSelectedLevel(qLevel);
@@ -1580,7 +1587,7 @@ function JobsPageInner() {
 
     window.addEventListener("popstate", handlePopState);
     return () => window.removeEventListener("popstate", handlePopState);
-  }, [liveJobs, isPro]);
+  }, [setSelectedJobFunction, liveJobs, isPro]);
 
   // Leaving the page cancels any selection still loading, so a late detail never lands on an unmounted page.
   useEffect(() => {
@@ -2512,6 +2519,7 @@ function JobsPageInner() {
   }, [
     retryNonce,
     selectedCategory,
+    selectedJobFunction,
     debouncedSearch,
     remoteOnly,
     selectedLocation,
@@ -3410,6 +3418,7 @@ function JobsPageInner() {
     setSessionFiltersReset(true);
     setSearch("");
     setSelectedCategory("");
+    setSelectedJobFunction(NO_JOB_FUNCTION);
     setSelectedCountryCode("");
     setRemoteOnly(false);
     setSelectedLocation("");
@@ -3437,6 +3446,9 @@ function JobsPageInner() {
       p.delete("search");
       p.delete("category");
       p.delete("categories");
+      p.delete("jobFunctionCategory");
+      p.delete("jobFunctionSection");
+      p.delete("jobFunctionPill");
       p.delete("country");
       p.delete("country_code");
       p.delete("remote");
@@ -4021,7 +4033,7 @@ function JobsPageInner() {
     { label: "Search", value: search.trim() },
     { label: "Country", value: selectedCountryCode },
     { label: "Location", value: selectedLocation },
-    { label: "Category", value: categoryPickLabel(selectedCategory) },
+    { label: "Category", value: selectedJobFunction.pill || selectedJobFunction.section || selectedJobFunction.category || categoryPickLabel(selectedCategory) },
     { label: "Level", value: parseExperienceLevels(selectedLevel).map((l) => EXPERIENCE_LEVEL_LABELS[l]).join(", ") },
     { label: "Job type", value: filterValuesLabel(JOB_TYPE_FILTER_LABELS, selectedJobType) },
     { label: "Work model", value: filterValueLabel(WORK_MODEL_FILTER_LABELS, selectedWorkModel || (remoteOnly ? "remote" : "")) },
@@ -4077,7 +4089,7 @@ function JobsPageInner() {
 
   const activeFiltersCount =
     (search.trim() ? 1 : 0) +
-    (selectedCategory ? 1 : 0) +
+    (selectedCategory || selectedJobFunction.category ? 1 : 0) +
     (selectedCountryCode ? 1 : 0) +
     (remoteOnly || selectedWorkModel ? 1 : 0) +
     (selectedLocation ? 1 : 0) +
@@ -4172,6 +4184,7 @@ function JobsPageInner() {
     selectedCountryCode,
     selectedLocation,
     selectedCategory,
+    selectedJobFunction,
     selectedLevel,
     selectedJobType,
     selectedWorkModel,
@@ -4235,6 +4248,14 @@ function JobsPageInner() {
       setSelectedCategory(patch.category);
       if (patch.category) setRejectedCategory("");
     }
+    // The two taxonomies are alternatives, so naming either one settles both.
+    if (patch.category || patch.jobFunctionCategory !== undefined) {
+      setSelectedJobFunction({
+        category: patch.jobFunctionCategory || "",
+        section: patch.jobFunctionSection || "",
+        pill: patch.jobFunctionPill || "",
+      });
+    }
     if (patch.level !== undefined) setSelectedLevel(patch.level);
     if (patch.jobType !== undefined) setSelectedJobType(patch.jobType);
     if (patch.workModel !== undefined) {
@@ -4295,6 +4316,11 @@ function JobsPageInner() {
     setSelectedCountryCode(updated.countryCode || "");
     setSelectedLocation(updated.location);
     setSelectedCategory(updated.category);
+    setSelectedJobFunction({
+      category: updated.jobFunctionCategory || "",
+      section: updated.jobFunctionSection || "",
+      pill: updated.jobFunctionPill || "",
+    });
     setSelectedLevel(updated.level);
     setSelectedJobType(updated.jobType);
     setSelectedWorkModel(updated.workModel);
@@ -4633,13 +4659,16 @@ function JobsPageInner() {
                     // The category rows drive the page's own category filter - the same setter the All Filters drawer
                     // ends at - so the phone reaches ?category= and a hard filter instead of a saved preference that
                     // only re-ranked. activeCategory feeds the row's checked state back after a pick.
-                    onPickCategory={setSelectedCategory}
+                    onPickCategory={(category) => {
+                      setSelectedCategory(category);
+                      if (category) setSelectedJobFunction(NO_JOB_FUNCTION);
+                    }}
                     activeCategory={selectedCategory}
                     // Sections and pills on the phone, beside the role search. A pick clears the old category for
                     // the same reason the desktop does: the two vocabularies are alternatives, and sending both
                     // ANDs them into nothing.
                     onPickJobFunction={(sel) => {
-                      setSelectedJobFunction(sel ?? { category: "", section: "", pill: "" });
+                      setSelectedJobFunction(sel ?? NO_JOB_FUNCTION);
                       if (sel) setSelectedCategory("");
                     }}
                     activeJobFunction={selectedJobFunction}
