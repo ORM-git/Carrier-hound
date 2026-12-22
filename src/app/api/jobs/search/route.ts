@@ -147,7 +147,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1002,7 +1002,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // set's last row); every cursor read leaves it at 0 and keeps its plain limit, because its anchor has already
       // advanced the position.
       anchorOffset = 0,
-      // A lookup by primary key needs neither the sort nor the limit (23 Dec). Only the id-first hydrate passes this:
+      // A lookup by primary key needs neither the sort nor the limit (22 Dec). Only the id-first hydrate passes this:
       // its ids came back already ordered and `orderSurvivors` puts the rows into that order afterwards, so the ORDER BY
       // was work whose result nothing read - and worse than useless, because `where id in (...26 ids...) order by
       // posted_at desc` makes the planner choose between a list-index walk that skips every row it is not looking for
@@ -1269,6 +1269,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     if (noOrder) {
       // No order and no limit: the caller holds the ids, and the order it will serve is restored from them.
       queryShape = "hydrate-by-id";
+      dbTiming.shape = queryShape;
       return query;
     }
 
@@ -1285,9 +1286,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
 
     if (isMultiWord) {
       queryShape = "multi-word-limit-200";
+      dbTiming.shape = queryShape;
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).limit(200);
     } else if (winCursor) {
       queryShape = "keyset-cursor";
+      dbTiming.shape = queryShape;
       // Keyset cursor pagination (no OFFSET, 0ms on 100k+ rows). The predicate follows the exact sort order:
       // the match sort leads with verified, so its cursor carries verified (legacy 2-part cursors keep the old predicate).
       const kc = { ...winCursor, id: String(winCursor.id) };
@@ -1302,6 +1305,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         : query.limit(winLimit);
     } else if (page > 1 && !cursorParam && winFrom > 0) {
       queryShape = "offset-range";
+      dbTiming.shape = queryShape;
       // Legacy offset pagination fallback for backward compatibility
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -1309,6 +1313,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       query = query.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).range(winFrom, winFrom + winLimit - 1);
     } else {
       queryShape = "page-1-keyset";
+      dbTiming.shape = queryShape;
       // Page 1 initial keyset query
       if (matchLeadsWithVerified()) {
         query = query.order("verified", { ascending: false });
@@ -1769,7 +1774,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
       // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
       // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
-      // ...and only where the shape actually narrows (23 Dec 2026). The pass exists because "sparse filter shapes
+      // ...and only where the shape actually narrows (22 Dec 2026). The pass exists because "sparse filter shapes
       // heap-fetch every candidate when 26 columns are selected" - a claim about a FILTERED read. On a bare page 1 there
       // is no sparse shape to avoid: the ordered scan returns its first 26 rows, and the pass repeats that same scan,
       // with the same visibility predicate (which touches heap columns, so the id-only select is not index-only either),
@@ -1781,7 +1786,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead &&
         hasActiveFilter;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
-        if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
+        // Timed like every other statement on this route (22 Dec). Until the id-first gate this branch only ran with the
+        // flag off, so the omission never showed; with the gate on, a plain page 1 took this branch and the response
+        // reported `db;dur=0` with no read count at all - a page that had just read 25 rows from the database claiming
+        // the database cost nothing. Measured live on 28b40356, guest, page 1: `db;dur=0` with no `reads` desc.
+        if (!idFirstPage) return withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter));
         const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
@@ -3131,7 +3140,10 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   if (paused) return appendServerTiming(platformPausedResponse("PLATFORM_JOBS_API_PAUSED"), "flags", flagMs, flagSource);
   // The same two marks the cheap endpoints carry: `app` is this whole request, `db` is the database work inside it,
   // accumulated where each list query is awaited. A slow search then reads as one side or the other.
-  const timing = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
+  // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
+  // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3181,7 +3193,10 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   const res = outcome.res;
   // The count rides on the mark only when something was counted: a path that never reached the database has a duration
   // worth reading and no count at all, because "zero reads" is a claim we have no evidence for (main, 21 Dec).
-  appendServerTiming(res, "db", timing.dbMs, dbReadCountDesc(timing.dbQueries));
+  // The count, and which shape that count belongs to (22 Dec). A bare `reads 1` still left a reader asking "one read of
+  // what" - the question this whole investigation started from - and the shape was already computed here; it was only
+  // being written to a log line. `reads 2 hydrate-by-id` says both things in one mark.
+  appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
