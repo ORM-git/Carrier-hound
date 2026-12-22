@@ -39,7 +39,7 @@ Rules, in order of importance:
 2. If the posting does not state something, leave it out. An empty section is correct when the posting has no such section. A null with confidence "unknown" is correct when a fact is not stated. Never fill a gap with what is typical for the role.
 3. Section text is the posting's own wording, lightly cleaned: trailing periods removed, no rewriting, no merging two bullets into one.
 4. keywords: 6 to 11 terms, 1 to 4 words each, Title Case, singular, each traceable to a requirement or responsibility. Assign them from the text; do not copy the employer's own keyword line.
-5. summary: plain prose, no bullet points, no marketing, and HARD LIMIT 315 characters including spaces. Aim for 260. Say what the person will do and what the role needs. Count the characters: a summary of 403 characters is rejected and the whole row is thrown away, so write three sentences, then cut it to under 300 characters.
+5. summary: 2 to 3 sentences of plain prose, no bullet points, no marketing. Say what the person will do and what the role needs. Do not count characters: the caller trims the summary to its limit in code.
 6. facts: confidence is "stated" when the posting says it and you quote it, "inferred" only for seniority_band, work_model and employment_type and only with a one-phrase basis, "unknown" otherwise with a null value. A seniority band you worked out from the title is "inferred", never "stated".
 
 7. Return one JSON object and nothing else: no prose before or after it, no markdown fences. The object must match the schema you were given exactly.
