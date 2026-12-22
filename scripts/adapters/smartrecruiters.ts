@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -333,6 +334,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         // every 60-character body gate downstream, so 30,289 active rows looked described (measured
         // 20 Dec 2026) and the scorer refused them for a requirement they never carried.
         description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : null;
+        const descriptionFull = sectionsText ? cleanDescriptionForExtraction(sectionsText) : null;
       } else {
         description = null;
       }
@@ -423,6 +425,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         job_type: jobType,
         seniority,
         description,
+        descriptionFull,
         apply_url: applyUrl,
         source_url: sourceUrl,
         salary_text: salaryText,
