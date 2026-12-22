@@ -8,6 +8,13 @@ on:
     - cron: '0 4 * * 1'
   workflow_dispatch:
 
+# One run per pull request. A push to a branch that already has a run in flight replaces it: a superseded head's
+# result describes a commit that no longer exists, so cancelling it loses nothing, and the head that lands still gets
+# its full run. The weekly security cron and any main-branch run keep cancel-in-progress false, so they never cancel each other.
+concurrency:
+  group: security-scan-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
   pull-requests: read
