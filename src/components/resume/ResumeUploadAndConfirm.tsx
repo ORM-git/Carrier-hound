@@ -32,6 +32,7 @@ import {
 import { extractTextFromFile, parseResumeText, getSampleCandidateProfile, validateResumeUploadFile, RESUME_ACCEPT_ATTR } from "@/lib/resume/parser";
 import { unionSectionSkills } from "@/lib/resume/skillsSectionUnion";
 import { resumeUploadCompleted, resumeUploadFailed, resumeUploadStarted } from "@/lib/analytics/resumeUploadEvents";
+import { phCapture } from "@/lib/analytics/posthog";
 import {
   getCandidateProfile,
   saveCandidateProfileLocally,
@@ -148,6 +149,20 @@ export default function ResumeUploadAndConfirm({
         profileResult = unionSectionSkills(await extractResumeFactsWithGroq(text, parsed.profile), text);
       }
       if (reviewOnly) parsedFileRef.current = file;
+      // A parse that yields no skills is the one failure this screen cannot show by being empty: the box looks like a
+      // field the reader has not filled in yet. Measured 22 Dec 2026 on two accounts, both times with a skills line
+      // plainly in the document, and nothing on the account to inspect afterwards (the review path stores nothing
+      // until Confirm). These three booleans are what tells the next occurrence apart: no text at all, text with a
+      // skills heading whose items were not read, or text with a list-shaped line and no heading. No text and no
+      // filename ever leave the browser.
+      if (profileResult.skills.length === 0) {
+        phCapture("resume_parse_zero_skills", {
+          surface: "profile",
+          chars: text.length,
+          has_skills_heading: /^[ \t]*(?:technical[ \t]+|core[ \t]+|key[ \t]+)?skills\b/im.test(text),
+          has_list_line: /[^\n]*[,|\u2022\u00b7;][^\n]*[,|\u2022\u00b7;][^\n]*/.test(text),
+        });
+      }
       setProfile(profileResult);
       if (reported) resumeUploadCompleted(true, "profile");
     } catch (err: any) {
@@ -792,8 +807,18 @@ export default function ResumeUploadAndConfirm({
                 </span>
               ))}
 
+              {/* An empty box is not an answer. Measured 22 Dec 2026: a plain-text PDF listing nine skills reached this
+                  screen with none of them here, and the box said only "No skills added yet" - which reads as a blank
+                  field the reader forgot, not as a file we could not read skills out of. Skills are what the match
+                  score is built from, so the empty case says what happened. */}
               {profile.skills.length === 0 && (
-                <span className="text-xs text-slate-400 italic">No skills added yet. Type below to add.</span>
+                <span role="status" data-testid="skills-empty-note" className="text-xs text-amber-700 italic">
+                  {parsedFileRef.current || selectedFile
+                    ? /^[ \t]*(?:technical[ \t]+|core[ \t]+|key[ \t]+)?skills\b/im.test(profile.rawText || "")
+                      ? "Your file has a skills section, but we couldn't read the skills out of it. Add the ones you use below - your match score is built from them."
+                      : "We couldn't find a skills list in this file. Your match score is built from skills, so add the ones you use below."
+                    : "No skills added yet. Type below to add."}
+                </span>
               )}
             </div>
 

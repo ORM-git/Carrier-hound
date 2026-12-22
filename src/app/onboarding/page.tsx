@@ -22,10 +22,11 @@ import OnboardingStep1 from "@/components/onboarding/OnboardingStep1";
 import AppLoadScreen from "@/components/auth/AppLoadScreen";
 import OnboardingStep2, { ResumeParseSummary } from "@/components/onboarding/OnboardingStep2";
 import { setFirstJobsMarker } from "@/components/onboarding/onboardingMarkers";
-import { isOnboardingActive } from "@/config/onboarding";
+import { isOnboardingActive, isOnboardingStep2EnabledClient } from "@/config/onboarding";
 import { normalizeUserCountries } from "@/lib/countries";
 import { parseWorkAuth, serializeWorkAuth } from "@/lib/onboarding/workAuth";
-import { DEMO_REQUIRE_RESUME_PARAM, requiresResumeOnboarding } from "@/lib/demo/demoFunnel";
+import { fetchOnboardingResumePresence, resumeStateFrom } from "@/lib/resume/presence";
+import { getCandidateProfile } from "@/lib/resume/storage";
 
 /**
  * How long Finish waits for the preferences save before it stops waiting. The answers are usually already saved by the
@@ -66,12 +67,18 @@ function OnboardingPageInner() {
 
   const mode = searchParams.get("mode") || searchParams.get("edit");
   const isEditMode = mode === "edit" || mode === "true";
-  // Owner, 14 Dec (demo funnel): a reader who paid on the way out of the demo onboards with the resume required, so
-  // the match score and the feed have something to score against. Only an arrival carrying the flag is held to it -
-  // the skip path everywhere else is unchanged.
-  const resumeRequired = !isEditMode && requiresResumeOnboarding(searchParams.get(DEMO_REQUIRE_RESUME_PARAM));
+  // Owner, 12 Dec 2026: "Resume ko mandatory kardo". The resume is required for every onboarding arrival now, not
+  // only the demo funnel's paid path that first asked for it: the feed and the match score are built from it, so an
+  // account without one has nothing to be shown. Edit mode stays exempt - a reader editing saved preferences is not
+  // onboarding, and must not be made to upload a resume again to change a job type.
+  //
+  // The step-2 flag is the other exemption, and it is not a loophole: with that flag off this screen renders no upload
+  // control at all, so a requirement here would be a step nobody can satisfy. The server gate is what stops that
+  // deploy's readers at /jobs, and the flag is on in production (a live Free account completed onboarding with a
+  // resume on 20 Dec).
+  const resumeRequired = !isEditMode && isOnboardingStep2EnabledClient();
 
-  const [currentStep, setCurrentStep] = useState<1 | 2>(1);
+  const [currentStep, setCurrentStep] = useState<1 | 2>(searchParams.get("step") === "2" ? 2 : 1);
   const [userId, setUserId] = useState<string | undefined>(undefined);
   const [authToken, setAuthToken] = useState<string | undefined>(undefined);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -158,7 +165,27 @@ function OnboardingPageInner() {
         }
 
         const isCompleted = await checkAccountOnboardingCompleted(supabase, user.id, { readTombstones: false });
-        if (!isOnboardingActive() || (isCompleted && !isEditMode)) {
+        // A finished profile with no readable resume is sent here by the feed gate, so it must not be bounced straight
+        // back to /jobs - that circle is what the feed gate's own comment calls out. The resume step is the screen the
+        // reader actually needs; both doors are read because either one can hold the resume the scorer uses.
+        if (isCompleted && !isEditMode) {
+          const [candidate, presence] = await Promise.all([
+            getCandidateProfile(user.id).catch(() => null),
+            fetchOnboardingResumePresence(user.id).catch(() => null),
+          ]);
+          const resumeReady = resumeStateFrom(Boolean(candidate?.confirmedAt), presence) === "confirmed";
+          if (!isOnboardingActive() || resumeReady) {
+            router.replace(next);
+            return;
+          }
+          // The reader has a file on record, so the step opens on it instead of asking for a second upload: the
+          // filename is the stored object's own name, and the parse state is what the stored row says.
+          if (presence?.hasUpload && presence.storagePath) {
+            const name = presence.storagePath.split("/").pop() || "Your resume";
+            setSavedResumeName(name);
+            setSavedResumeParse(presence.usable ? { status: "parsed" } : { status: "failed", reason: "parse_error" });
+          }
+        } else if (!isOnboardingActive()) {
           router.replace(next);
           return;
         }
@@ -366,9 +393,17 @@ function OnboardingPageInner() {
   // Finish: reuse the save that is already in flight or settled, then navigate with nothing in between.
   const handleFinishOnboarding = async () => {
     if (!userId || isSaving) return;
-    // The funnel's paid path cannot finish without a resume: a feed with no resume has no scores to show.
-    if (resumeRequired && !savedResumeName && !savedResumeFile && !savedResumeParse) {
-      setProcessingError("Add your resume to finish - your match scores and job feed are built from it.");
+    // The resume is mandatory for every new account now (owner, 12 Dec), and a file we could not read is not a
+    // resume: it yields no fields, so the feed would have nothing to score. The second sentence is the honest one -
+    // the reader is told the file was not read, not left to assume it was.
+    const hasResumeFile = Boolean(savedResumeName || savedResumeFile || savedResumeParse);
+    const resumeUnreadable = savedResumeParse?.status === "failed";
+    if (resumeRequired && (!hasResumeFile || resumeUnreadable)) {
+      setProcessingError(
+        resumeUnreadable
+          ? "We couldn't read your resume, so it can't build your matches yet. Upload a PDF or DOCX we can read - if it came from another app, re-export it first."
+          : "Add your resume to finish - your match scores and job feed are built from it."
+      );
       return;
     }
     setIsSaving(true);

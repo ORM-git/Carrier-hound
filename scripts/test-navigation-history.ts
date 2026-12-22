@@ -159,10 +159,13 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
   // Unauthenticated mount guard (guest login) and completed-account auto-redirect on `/onboarding` replace protected URL
   {
     file: "src/app/onboarding/page.tsx",
-    expectedCount: 2,
+    // 3 since the resume gate landed (22 Dec): the completed-account redirect split into two branches - the reader
+    // whose resume is ready, and the reader whose resume is already on record but whose onboarding flag is not set.
+    // Both replace `next`; the login guard is unchanged.
+    expectedCount: 3,
     requiredSnippets: [
       { snippet: "router.replace(`/login?returnTo=${encodeURIComponent(returnUrl)}`)", count: 1 },
-      { snippet: "router.replace(next)", count: 1 },
+      { snippet: "router.replace(next)", count: 2 },
     ],
   },
   // Unauthenticated mount guard on `/profile` replaces protected URL to prevent Back-button loop

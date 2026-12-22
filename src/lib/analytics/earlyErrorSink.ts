@@ -10,6 +10,14 @@
  * between the capture and the drain - errors from before they agreed. The head script therefore stamps every entry
  * with whether consent was present at that moment, and this sink drops anything not stamped true. An unstamped entry
  * (a script cached from a build before the stamp existed) is dropped too: it cannot be shown to be post-consent.
+ *
+ * What an error count before 22 Dec 2026 can be read from, and what it cannot. Until the `$exception_list` fix that
+ * day, PostHog rejected every `$exception` this sink sent for Error Tracking (`serde error: missing field
+ * $exception_list`), so the Error Tracking product holds no early errors from before that date, and anything that
+ * filters on a valid `$exception_list` is blind to them. The events themselves were still stored: they sit in the
+ * events table with `error_name`, `error_message` and `route` intact. The fix makes future errors land properly; it
+ * does not retroactively make the pre-fix events visible to Error Tracking, so that period has to be read from the
+ * events table filtered on `error_name`, not from the product.
  */
 import { phCapture } from "@/lib/analytics/posthog";
 
@@ -33,6 +41,17 @@ export function installEarlyErrorSink(): void {
     // now. The drain calls this same function, so both paths are gated here rather than in the loop.
     if (e.consent !== true) return;
     phCapture("$exception", {
+      // PostHog's ingestion rejects a client `$exception` that has no `$exception_list` ("serde error: missing
+      // field `$exception_list`"), so every early error this sink sent was dropped at the door and the event we
+      // stored was the rejection, not the error. Same shape errorCapture.ts sends: one entry, type and value,
+      // marked handled because it came from our handler rather than the SDK's own instrumentation.
+      $exception_list: [
+        {
+          type: text(e.error_name, MAX_NAME),
+          value: text(e.error_message, MAX_MESSAGE),
+          mechanism: { handled: true, synthetic: false },
+        },
+      ],
       error_name: text(e.error_name, MAX_NAME),
       error_message: text(e.error_message, MAX_MESSAGE),
       // No stack from a script that had no bundle to walk: the count is honestly zero rather than invented.

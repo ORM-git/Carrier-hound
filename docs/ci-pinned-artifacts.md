@@ -49,6 +49,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/daily-digest-cron.yml` | Scheduled digest |
 | `.github/workflows/demo-warmup.yml` | Warms the demo after a production deploy; makes real requests to the live site |
 | `.github/workflows/ingest.yml` | Ingest entry point |
+| `.github/workflows/enrich-worker.yml` | Enrichment worker: the first scheduled job that spends money and writes model output, so its cadence is pinned twice (config drift here, and the cron fallback registry) |
 | `.github/workflows/ingest-cleanup-cron.yml` | Ingest cleanup sweep |
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |

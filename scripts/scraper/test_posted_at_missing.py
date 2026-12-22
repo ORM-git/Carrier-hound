@@ -78,7 +78,9 @@ def test_repeated_fetch_does_not_make_an_undated_job_look_newly_posted() -> None
         second = _build(None)
     assert first["posted_at"] is None and second["posted_at"] is None
     assert (first["last_seen_at"], second["last_seen_at"]) == (CLOCK_1, CLOCK_2)
-    assert {k: v for k, v in first.items() if k != "last_seen_at"} == {k: v for k, v in second.items() if k != "last_seen_at"}
+    # A re-fetch touches only lifecycle stamps: last_seen_at, and expires_at since the expiry-on-write change.
+    lifecycle = {"last_seen_at", "expires_at"}
+    assert {k: v for k, v in first.items() if k not in lifecycle} == {k: v for k, v in second.items() if k not in lifecycle}
 
 
 # --------------------------------------------------------------------------- providers (offline fixtures)
@@ -180,7 +182,7 @@ def test_insert_payload_sends_explicit_null_so_the_db_default_now_never_applies(
     assert "first_seen_at" not in inserts[0]  # set once by the database on insert, never by the writer
 
 
-def test_refetch_of_undated_job_only_touches_last_seen() -> None:
+def test_refetch_of_undated_job_only_touches_lifecycle_stamps() -> None:
     first = _workday_fetch(CLOCK_1)[0]
     stored = {**{k: v for k, v in first.items()}, "id": "row-1", "first_seen_at": CLOCK_1}
     second = _workday_fetch(CLOCK_2)[0]
@@ -188,7 +190,8 @@ def test_refetch_of_undated_job_only_touches_last_seen() -> None:
     assert not result["persistence_failed"]
     assert result["updated"] == 0  # no synthetic repost / content change
     patches = [body for method, body in writes if method == "PATCH"]
-    assert patches and all(set(p) == {"last_seen_at"} for p in patches)
+    # A re-fetch touches only lifecycle stamps: last_seen_at, and expires_at since the expiry-on-write change.
+    assert patches and all("last_seen_at" in p and set(p) - {"last_seen_at"} <= {"expires_at"} for p in patches)
 
 
 def test_refetch_without_source_date_preserves_existing_valid_posted_at() -> None:

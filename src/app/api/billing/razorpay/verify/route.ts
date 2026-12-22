@@ -5,6 +5,7 @@ import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { rpcWithRetry } from "@/lib/db/rpcRetry";
 import { getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { checkOfferOrderStillPayable } from "@/lib/billing/offers";
+import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { capturePaymentEvent, paymentPersonProperties } from "@/lib/analytics/posthogServer";
 
 import { reportRequestErrorToSentry } from "@/lib/monitoring/sentryServerReporter";
@@ -462,6 +463,55 @@ export async function POST(req: Request) {
           });
         }
       } catch (_) {}
+    }
+
+    // A captured payment on an order the abandoned-order sweep retired must still grant: the reader paid, and
+    // fulfil_payment_order refuses anything outside ('created','paid'). Reopen it first, narrowly, or hand it to a
+    // human. The capture itself was proven above (captured status, exact amount, exact currency).
+    if (orderRow.status === "expired") {
+      const reopen = await reopenExpiredOrderForCapture(supabaseAdmin, {
+        orderId: orderRow.id,
+        providerOrderId: orderId,
+        userId: user.id,
+        capturedAmountPaise: rzpAmount,
+        capturedCurrency: rzpCurrency,
+      });
+      if (!reopen.reopened) {
+        if (reopen.reason === "ALREADY_GRANTED") {
+          return NextResponse.json({
+            success: true,
+            message: "Order already verified and paid",
+            alreadyPaid: true,
+            testMode: serverMode === "test",
+            isPro: serverMode === "live" && Boolean(orderRow.plan_code),
+            orderId: orderRow.id,
+          });
+        }
+        log.error("Captured payment on an expired order could not be reopened", { orderId, reason: reopen.reason });
+        try {
+          await recordFailedEvent({
+            source: "razorpay_verify",
+            eventId: `verify-expired:${serverMode}:${paymentId}`,
+            payload: {
+              order_id: orderId,
+              user_id: user.id,
+              mode: serverMode,
+              plan_code: orderRow.plan_code,
+              addon_code: orderRow.addon_code,
+              reason: reopen.reason,
+            },
+            error: new Error(`expired order reopen refused: ${reopen.reason}`),
+            supabaseClient: supabaseAdmin,
+          });
+        } catch (_) {}
+        return NextResponse.json(
+          {
+            error: "This payment needs a manual check. Nothing has been charged again; contact support with the reference.",
+            code: "EXPIRED_ORDER_RECOVERY_REQUIRED",
+          },
+          { status: 409 }
+        );
+      }
     }
 
     // Fulfillment happens only through the atomic SQL RPC fulfil_payment_order

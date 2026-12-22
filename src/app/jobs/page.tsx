@@ -2204,8 +2204,11 @@ function JobsPageInner() {
       loadedPageRef.current = restored.p;
       refillTargetRef.current = restored.p;
       hasNextPageRef.current = restored.n;
-      cursorRef.current = null;
-      lastGoodCursorRef.current = null;
+      // The cursor travels with the restored rows: resuming by page number is an OFFSET on the server, and past
+      // offset 250 that read costs 23-27 seconds (measured 21 Dec). A snapshot from before this field has none, and
+      // null is the old behaviour for a list that had reached its end.
+      cursorRef.current = restored.c ?? null;
+      lastGoodCursorRef.current = restored.c ?? null;
       emptyEndStreakRef.current = { cursor: null, count: 0 };
       tailCursorRef.current = null;
       seenCursorsRef.current = new Set();
@@ -3653,6 +3656,8 @@ function JobsPageInner() {
       p: loadedPageRef.current,
       n: hasNextPageRef.current,
       s: window.scrollY,
+      // The way forward, not the position in a numbered list: a restored page resumes by cursor when there is one.
+      c: cursorRef.current ?? lastGoodCursorRef.current ?? null,
     });
     // Always a /jobs URL: the demo's cards are tapped on /demo, and the way back from a payment is the feed, never
     // the demo route. The reader's own search params are what travel.
@@ -4692,6 +4697,7 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  salaryCurrency={salaryFloorCurrency}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}

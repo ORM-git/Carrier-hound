@@ -55,6 +55,7 @@ export const SUITES: SuiteSpec[] = [
   // The payments pack has its own vitest project (tests/payments/vitest.config.ts); the root config collects only
   // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
   { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
+  { name: "scripts/test-perf-budget-verdict.mjs", command: "node scripts/test-perf-budget-verdict.mjs", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
   { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
@@ -68,6 +69,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-disappearance-skip-reason.ts", command: "npx tsx scripts/test-disappearance-skip-reason.ts", classification: "offline" },
   { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
   { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
+  { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
@@ -137,7 +139,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-no-dummy-jobs.ts", command: "npx tsx scripts/test-no-dummy-jobs.ts", classification: "offline" },
   { name: "scripts/test-auth-guard.ts", command: "npx tsx scripts/test-auth-guard.ts", classification: "offline" },
   { name: "scripts/test-request-id.ts", command: "npx tsx scripts/test-request-id.ts", classification: "offline" },
-  { name: "scripts/test-prompt5-base.cjs", command: "node scripts/test-prompt5-base.cjs", classification: "offline" },
+  { name: "scripts/test-prompt5-base.cjs", command: "node scripts/test-prompt5-base.cjs", classification: "offline", needs: ["export"] },
   { name: "scripts/test-admin-bypass-removal.ts", command: "npx tsx scripts/test-admin-bypass-removal.ts", classification: "offline" },
   { name: "scripts/test-pro-unlock-errors.ts", command: "npx tsx scripts/test-pro-unlock-errors.ts", classification: "offline" },
   { name: "scripts/test-job-detail-redesign.ts", command: "npx tsx scripts/test-job-detail-redesign.ts", classification: "offline" },
@@ -351,6 +353,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-cross-source-dedupe.ts", command: "npx tsx scripts/test-cross-source-dedupe.ts", classification: "offline" },
   { name: "scripts/test-search-alert-dispatcher.ts", command: "npx tsx scripts/test-search-alert-dispatcher.ts", classification: "offline" },
   { name: "scripts/test-payment-reconciliation.ts", command: "npx tsx scripts/test-payment-reconciliation.ts", classification: "offline" },
+  { name: "scripts/test-order-sweep.ts", command: "npx tsx scripts/test-order-sweep.ts", classification: "offline" },
   { name: "scripts/test-outbox-queue.ts", command: "npx tsx scripts/test-outbox-queue.ts", classification: "offline" },
   { name: "scripts/test-row-version-lock.ts", command: "npx tsx scripts/test-row-version-lock.ts", classification: "offline" },
   { name: "scripts/test-mass-assignment-variable-writes.ts", command: "npx tsx scripts/test-mass-assignment-variable-writes.ts", classification: "offline" },
@@ -415,6 +418,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-search-injection-callsite.ts", command: "npx tsx scripts/test-search-injection-callsite.ts", classification: "offline" },
   { name: "scripts/test-shared-rate-limit-fail-closed.ts", command: "npx tsx scripts/test-shared-rate-limit-fail-closed.ts", classification: "offline" },
   { name: "scripts/test-quota-failclosed.ts", command: "npx tsx scripts/test-quota-failclosed.ts", classification: "offline" },
+  { name: "scripts/test-country-from-label.ts", command: "npx tsx scripts/test-country-from-label.ts", classification: "offline" },
   { name: "scripts/test-cors.ts", command: "npx tsx scripts/test-cors.ts", classification: "offline" },
   { name: "scripts/test-account-delete-blocked.ts", command: "npx tsx scripts/test-account-delete-blocked.ts", classification: "offline" },
   { name: "scripts/test-health-logging.ts", command: "npx tsx scripts/test-health-logging.ts", classification: "offline" },
@@ -521,6 +525,10 @@ export const WEIGHTS_STALE_AFTER_DAYS = 90;
 export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   "scripts/test-zoom-reflow.ts",
   "scripts/test-url-state-assertions.ts",
+  // Reads out/ from a server it starts, in a path its current cells do not exercise. Declared anyway: the scan in
+  // scripts/test-suite-runner-shard-needs.ts cannot tell an exercised read from an unexercised one, and declaring is
+  // cheaper than an allowlist that has to be maintained.
+  "scripts/test-prompt5-base.cjs",
 ]);
 
 /** Seconds a suite is expected to take, from the declared weights. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { skillsForStorage } from "../onboarding/resumeProfile";
+import { normalizeStoredProfile, skillsForStorage } from "../onboarding/resumeProfile";
 
 /**
  * The write side of the debris fix, for the door the read cleaner does not cover.
@@ -60,5 +60,41 @@ describe("a skills list is cleaned before it is stored", () => {
 
   it("drops an item that is only punctuation or a section heading", () => {
     expect(skillsForStorage(["---", "•", "Skills", "React"])).toEqual(["React"]);
+  });
+});
+
+/**
+ * One document, one stored shape (22 Dec 2026).
+ *
+ * The same resume stored "AWS (ECS, S3, Lambda)" as one skill when it was uploaded through today's path, and as
+ * "AWS (ECS, S3" beside "Lambda)" - 21 skills where the whole version is 20 - when it went through the older one. The
+ * parse side has read a parenthesised list whole since 21 Dec; these cells pin the storage cleaner to the same rule,
+ * which is the half that writes and re-reads the row.
+ */
+describe("a parenthesised skill list is stored as one skill, whichever path writes it", () => {
+  it("keeps the exact string whole", () => {
+    expect(skillsForStorage(["AWS (ECS, S3, Lambda)"])).toEqual(["AWS (ECS, S3, Lambda)"]);
+  });
+
+  it("does not cut at a comma inside brackets, and still splits one outside them", () => {
+    expect(skillsForStorage(["Python (NumPy, Pandas)", "SQL (PostgreSQL, MySQL)"])).toEqual([
+      "Python (NumPy, Pandas)",
+      "SQL (PostgreSQL, MySQL)",
+    ]);
+    // The control: a comma at depth 0 is still two skills, so the rule above is brackets, not "never split".
+    expect(skillsForStorage(["Python, SQL"])).toEqual(["Python", "SQL"]);
+  });
+
+  it("puts back the two halves the older path stored apart", () => {
+    expect(skillsForStorage(["AWS (ECS, S3", "Lambda)"])).toEqual(["AWS (ECS, S3, Lambda)"]);
+  });
+
+  it("loses only the stray bracket when the opener is already gone", () => {
+    expect(skillsForStorage(["Lambda)"])).toEqual(["Lambda"]);
+  });
+
+  it("cleans a stored row the same way when it is read back", () => {
+    const row = normalizeStoredProfile({ skills: ["AWS (ECS, S3", "Lambda)", "Docker"], jobTitles: [], preferredRoles: [] });
+    expect(row?.skills).toEqual(["AWS (ECS, S3, Lambda)", "Docker"]);
   });
 });

@@ -27,9 +27,19 @@ const plan = vi.hoisted(() => ({ state: "unpaid" as "paid" | "unpaid" | "unknown
  * purpose: a finished account must have a profiles row and must NOT have a deletion tombstone.
  */
 function chainFor(table: string) {
+  const POINTER = "reader/onboarding/cv.pdf";
   const answer = () => {
     if (db.mode === "completed" && table === "profiles") {
       return { data: { user_id: READER.id, onboarding_completed_at: "2026-01-01T00:00:00Z" }, error: null };
+    }
+    // A finished account holds a readable resume too (22 Dec: the feed gate now asks). Without these two rows the
+    // fixture would be an account that completed onboarding with nothing to score, which the gate sends back to the
+    // resume step - and this cell would then be measuring the resume gate instead of the paid one.
+    if (db.mode === "completed" && table === "onboarding_resume_uploads") {
+      return { data: { storage_path: POINTER }, error: null };
+    }
+    if (db.mode === "completed" && table === "onboarding_resume_profiles") {
+      return { data: { parse_status: "parsed", source_storage_path: POINTER }, error: null };
     }
     return { data: null, error: null };
   };

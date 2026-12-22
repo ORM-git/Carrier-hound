@@ -6,7 +6,7 @@
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { fixtureJob, flush, h, installBrowserStandIns, page, range, resetHarness } from "./jobsHarness";
+import { fixtureJob, flush, h, installBrowserStandIns, io, page, range, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
 vi.mock("@/lib/auth/session", async () => (await import("./jobsHarness")).sessionMock());
@@ -122,6 +122,51 @@ describe("guest Back from a card tap (row 69)", () => {
     h.calls = [];
     await visit();
     expect(h.calls[0]?.page).toBe(1);
+  }, 20000);
+
+
+  // 21 Dec 2026: the snapshot carried rows, page, hasNext and scroll but NOT the continuation cursor, and the restore
+  // nulled it (page.tsx:2199). A reader who scrolled, tapped a card and came back therefore resumed by PAGE NUMBER,
+  // which the server turns into an OFFSET: measured on production, 6.7ms at offset 0, 61ms at 100, and
+  // 23,610-27,223ms from 250 up, against 45ms for the same page by cursor. These two cells are the ones that can fail
+  // on the old code: the first reads the snapshot the tap wrote, the second reads the request the return makes.
+  it("the snapshot a tap writes carries the cursor the list was holding", async () => {
+    h.transport = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true, 100, `cur-${p}`);
+    await visit();
+    // One load-more puts a cursor in the client's hand; without it there is nothing to restore.
+    await act(async () => { fireEvent.scroll(window); });
+    await flush();
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(1), { timeout: 10000 });
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: /^Fixture Analyst/ })[0]); });
+    await flush();
+    const snap = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "null");
+    expect(snap, "the tap writes a snapshot").not.toBeNull();
+    expect(snap.c, "the snapshot keeps the cursor, not just the page number").toBe(`cur-${h.calls.length}`);
+  });
+
+  it("the load-more after a return continues from the restored cursor, not a page number", async () => {
+    // A snapshot restore answers from storage and asks the server for nothing (the cell above proves that), so the
+    // cursor's job is the FIRST load-more after the return: with it the server does a keyset seek, without it the
+    // same request becomes OFFSET 75 and up, which is the 23-second path measured on production.
+    h.transport = async ({ page: p }: any) => page(jobs(range((p - 1) * 25 + 1, p * 25)), true, 100, `cur-${p}`);
+    await visit();
+    await act(async () => { fireEvent.scroll(window); });
+    await flush();
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(1), { timeout: 10000 });
+    await act(async () => { fireEvent.click(screen.getAllByRole("heading", { level: 2, name: /^Fixture Analyst/ })[0]); });
+    await flush();
+    const snap = JSON.parse(sessionStorage.getItem("cm_feed_back_v1") || "null");
+    cleanup();
+    window.history.replaceState(null, "", "/jobs?resume=1");
+    h.calls = [];
+    await visit();
+    expect(h.calls.length, "the return itself is served from the snapshot").toBe(0);
+    await act(async () => { io.enter(); });
+    await flush();
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(0), { timeout: 10000 });
+    // Truthy first: on the old code both sides are undefined and a bare equality would pass while seeing nothing.
+    expect(h.calls[0].cursor, "the continuation sends a cursor at all").toBeTruthy();
+    expect(h.calls[0].cursor, "the continuation resumes from the restored cursor").toBe(snap.c);
   }, 20000);
 
   it("a snapshot older than the window is not restored, even on a return link", async () => {

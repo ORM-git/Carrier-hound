@@ -180,6 +180,14 @@ async function runOnboardingSuite() {
     user_id: "user-completed",
     onboarding_completed_at: "2026-11-14T10:00:00Z",
   });
+  // The resume gate reads a second door (owner, 12 Dec: the resume is mandatory). A completed account with no
+  // readable resume is deliberately not bounced from /onboarding to /jobs - the feed gate sends that reader here, so
+  // redirecting them back would be a circle. This fixture is the redirect case, so it carries a confirmed resume.
+  dbState.candidate_profiles.set("user-completed", {
+    user_id: "user-completed",
+    confirmed_at: "2026-11-14T09:55:00Z",
+    raw_resume_text: "Senior frontend engineer, 6 years, React and TypeScript.",
+  });
   const isDirectCompleted = await checkAccountOnboardingCompleted(mockClient as any, "user-completed");
   assert.strictEqual(
     isDirectCompleted,

@@ -16,6 +16,19 @@ export interface FeedSnapshot {
   p: number;
   n: boolean;
   s: number;
+  /**
+   * The continuation cursor the list was holding when the reader left (21 Dec 2026).
+   *
+   * Without it a restored list resumes by PAGE NUMBER, and a page number is an OFFSET on the server: measured on
+   * production the same read is 6.7ms at offset 0, 61ms at 100, and 23,610-27,223ms from 250 up, because the planner
+   * abandons the ordering index for a bitmap scan and never switches back. The cursor is 45ms at page 40 on the same
+   * read. So a reader who had scrolled and came back was paying the deepest, slowest read in the product for one
+   * tap on a card.
+   *
+   * Absent on a snapshot written before this field existed: `null` means "no cursor", which is the old behaviour and
+   * is correct for a list that had reached its end.
+   */
+  c?: string | null;
 }
 
 export function saveFeedSnapshot(input: Omit<FeedSnapshot, "id" | "a">, now: number = Date.now()): boolean {
