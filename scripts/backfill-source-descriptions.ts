@@ -256,7 +256,12 @@ export type BoardOutcome = 'refused' | 'failed' | 'written';
  * The board answered us - it gave a listing, it just carried no body - so the 403 it raised is spent.
  *
  * A 429 or a 503 is the host telling us to stop, and it survives a refusal: that is the one case where the board's
- * own answer does not overrule the transport.
+ * own answer does not overrule the transport. A board answering with a listing and no body is not the host telling
+ * us to stop.
+ *
+ * The general lesson, which is why this is a function and not an `if` inside the catch: the exit code must describe
+ * what the source did, not what its first board did. Any per-board outcome that ends a source encodes an assumption
+ * about every board behind it, and this one had stopped being true for 494 of them.
  */
 export function blockAfterBoard(blocked: string | null, outcome: BoardOutcome): string | null {
   if (outcome !== 'refused') return blocked;
