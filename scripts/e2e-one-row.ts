@@ -16,7 +16,7 @@
 import { readFileSync } from 'fs';
 import { createServer } from 'http';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
-import { locateMissingEvidence, validateExtraction } from '../src/lib/jobs/extraction/contract';
+import { locateMissingEvidence, trimTruncatedItems, validateExtraction } from '../src/lib/jobs/extraction/contract';
 import { describeInput, type InputSource } from '../src/lib/jobs/extraction/input';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
@@ -36,7 +36,8 @@ async function run(name: string, text: string, source: InputSource, raw: string,
     return;
   }
   const located = locateMissingEvidence(response.extraction as never, text);
-  const result = validateExtraction(located.payload, text);
+  const trimmed = trimTruncatedItems(located.payload, provenance.truncated);
+  const result = validateExtraction(trimmed.payload, text);
   const would_write = result.ok
     ? {
         status: 'ok',
@@ -44,6 +45,7 @@ async function run(name: string, text: string, source: InputSource, raw: string,
         evidence: {
           ...provenance,
           located: located.located,
+          trimmed_items: trimmed.trimmed,
           unlocatable: located.notFound.slice(0, 20),
           model: `${response.model?.repo ?? 'unknown'}/${response.model?.file ?? ''}`,
           tokens_in: response.usage?.prompt_tokens ?? 0,

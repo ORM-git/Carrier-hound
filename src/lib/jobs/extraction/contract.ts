@@ -208,6 +208,68 @@ export function locateMissingEvidence<T extends { sections: Record<string, { tex
  * Validate a model response against the contract. Anything that fails is not written: the caller counts the issues and
  * leaves the row null, which is worth more than a guess that looks like data.
  */
+/**
+ * A body cut at the 4,000 cap ends mid-word, and a model that copies the last requirement line faithfully copies the
+ * cut with it: the live row on 22 Dec stored "Successfully applied some Agile/XP/Scrum practices and are enthusias...".
+ * Dropping the item throws away a real requirement to tidy one word; keeping it puts a broken word in front of a reader.
+ *
+ * So: trim the partial word and the dangling joining words, keep the requirement.
+ *
+ * Three rules, which are the owner's:
+ * 1. Only when the row is truncated. A complete body's text is stored byte-exact, however odd it looks.
+ * 2. No ellipsis, truncation marker or bracketed note ever reaches the stored text. The cut is carried by the row's
+ *    provenance label, not by the prose.
+ * 3. Trimmed text is never re-quoted against the source. It is a prefix of a real line. `validateExtraction` compares
+ *    evidence quotes to the source and never compares an item's text to its own quote, so a trimmed prefix cannot fail
+ *    as a mismatched quote. If that ever changes, the truncated case must be allowed explicitly rather than by
+ *    loosening the quote match for every row.
+ */
+const CAP_MARKER = /(?:\.\.\.|\u2026)\s*$/;
+/** Words a cut sentence leaves dangling once the partial word is gone: "practices and are" is not a requirement. */
+const TRAILING_STOPWORDS = new Set([
+  "and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "at", "for", "with", "as", "is", "are", "be", "was",
+  "were", "that", "which", "who", "whom", "whose", "your", "our", "their", "its", "it", "this", "these", "those", "by",
+  "from", "into", "onto", "than", "then", "so", "if", "when", "while", "will", "can", "must", "should", "we", "you",
+]);
+
+export function trimTruncatedTail(text: string): string {
+  if (!CAP_MARKER.test(text)) return text;
+  const withoutMarker = text.replace(CAP_MARKER, "").replace(/[\s,;:.\-\u2013\u2014]+$/, "").trim();
+  const tokens = withoutMarker ? withoutMarker.split(/\s+/) : [];
+  // The token before the marker was cut mid-word, so it goes whatever it looks like.
+  if (tokens.length) tokens.pop();
+  const bare = (t: string) => t.toLowerCase().replace(/[^\p{L}']/gu, "");
+  while (tokens.length && TRAILING_STOPWORDS.has(bare(tokens[tokens.length - 1]))) tokens.pop();
+  return tokens.join(" ");
+}
+
+/**
+ * Applies the trim to every section item on a truncated row, and to nothing else. Returns the payload it was given
+ * when the row is whole, so a caller cannot accidentally reword a complete posting.
+ */
+export function trimTruncatedItems(payload: unknown, truncated: boolean): { payload: unknown; trimmed: number } {
+  if (!truncated || typeof payload !== "object" || payload === null) return { payload, trimmed: 0 };
+  const root = payload as Record<string, unknown>;
+  const sections = root.sections;
+  if (typeof sections !== "object" || sections === null || Array.isArray(sections)) return { payload, trimmed: 0 };
+  let trimmed = 0;
+  const nextSections: Record<string, unknown> = { ...(sections as Record<string, unknown>) };
+  for (const key of Object.keys(nextSections)) {
+    const items = nextSections[key];
+    if (!Array.isArray(items)) continue;
+    nextSections[key] = items.map((item) => {
+      if (typeof item !== "object" || item === null) return item;
+      const it = item as Record<string, unknown>;
+      if (typeof it.text !== "string") return item;
+      const cleaned = trimTruncatedTail(it.text);
+      if (cleaned === it.text) return item;
+      trimmed++;
+      return { ...it, text: cleaned };
+    });
+  }
+  return { payload: { ...root, sections: nextSections }, trimmed };
+}
+
 export function validateExtraction(payload: unknown, sourceText: string): ValidationResult {
   const issues: Issue[] = [];
   const add = (path: string, code: Issue["code"], detail: string) => issues.push({ path, code, detail });

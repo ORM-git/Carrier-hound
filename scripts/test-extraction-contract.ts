@@ -345,8 +345,37 @@ const codes = (payload: unknown) => {
   assert.strictEqual(describeInput(stripped, 'stored_text').truncated, false, 'stripped length alone cannot see the cut');
   assert.strictEqual(describeInput(stripped, 'stored_text', rawStored).truncated, true, 'the stored string shows the cut');
   assert.strictEqual(describeInput(stripped, 'ingest_full', rawStored).truncated, false, 'the adapter copy is whole');
+
+  // 27 - a cut body's last line ends mid-word and the model copies it faithfully. The item keeps the requirement and
+  // loses the broken word and the words left dangling after it. Real text, job 4b5c2b51, 22 Dec.
+  const { trimTruncatedItems: trim, trimTruncatedTail } = require('../src/lib/jobs/extraction/contract') as typeof import('../src/lib/jobs/extraction/contract');
+  assert.strictEqual(
+    trimTruncatedTail('Successfully applied some Agile/XP/Scrum practices and are enthusias...'),
+    'Successfully applied some Agile/XP/Scrum practices',
+    'the partial word and the dangling joining words go, the requirement stays',
+  );
+  assert.strictEqual(trimTruncatedTail('8+ years of experience in a similar role'), '8+ years of experience in a similar role', 'a text with no marker is untouched');
+
+  const cutPayload: any = base();
+  cutPayload.sections.required[0] = {
+    text: 'Successfully applied some Agile/XP/Scrum practices and are enthusias...',
+    evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }],
+  };
+  const trimmedPayload = trim(cutPayload, true);
+  assert.strictEqual(trimmedPayload.trimmed, 1);
+  assert.strictEqual((trimmedPayload.payload as any).sections.required[0].text, 'Successfully applied some Agile/XP/Scrum practices');
+  assert.ok(validateExtraction(trimmedPayload.payload, POSTING).ok, 'the trimmed payload still validates, and the quote was not re-checked against the text');
+
+  // 28 - a whole row is never reworded, marker or not.
+  const whole = trim(cutPayload, false);
+  assert.strictEqual(whole.trimmed, 0);
+  assert.strictEqual(whole.payload, cutPayload, 'a complete body comes back byte-exact');
+
+  // 29 - no marker anywhere means no change, even on a truncated row.
+  const noMarker: any = base();
+  assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
 }
 
-console.log('extraction contract: 26 cells passed');
+console.log('extraction contract: 29 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 
