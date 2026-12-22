@@ -359,9 +359,16 @@ async function runMobileOnboardingSuite() {
       code.includes('searchParams.get("mode")') || code.includes('mode === "edit"'),
       "onboarding/page.tsx must parse mode from searchParams"
     );
+    // The redirect was restructured when the resume gate landed (22 Dec): the completed check is now
+    // `isCompleted && !isEditMode` with the onboarding-active / resume-ready decision inside it. The rule this cell
+    // exists for is unchanged, so it is pinned by its parts rather than by one exact line.
     assert.ok(
-      code.includes("if (!isOnboardingActive() || (isCompleted && !isEditMode))"),
+      code.includes("isCompleted && !isEditMode"),
       "onboarding/page.tsx must NOT redirect completed users when isEditMode is true"
+    );
+    assert.ok(
+      code.includes("!isOnboardingActive() ||"),
+      "onboarding/page.tsx must still consult isOnboardingActive() before redirecting a completed user"
     );
   });
 
