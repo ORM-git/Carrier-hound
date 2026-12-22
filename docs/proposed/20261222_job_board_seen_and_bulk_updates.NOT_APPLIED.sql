@@ -27,9 +27,15 @@
 --   2. record_job_boards_seen takes one jsonb array and returns the row count.
 --   3. job_expiry_candidates takes its window as parameters (now, the unseen
 --      cutoff, the posted cutoff, the usable floor, the skip flag, the row limit)
---      and returns the candidate rows plus total_count, so one function serves
---      both the live read and the dry run's backlog number. The spec named the
---      function but not its signature.
+--      and returns the candidate rows. The spec named the function but not its
+--      signature.
+--      SUPERSEDED IN PRODUCTION (23 Dec 2026): the SQL lane split the backlog
+--      count out of this function, because count(*) over () made one call do the
+--      work of two. Production now has job_expiry_candidates without total_count
+--      and a second function, job_expiry_candidate_count, with the same arguments
+--      minus p_limit, returning bigint. This file carries that shape; scripts/
+--      cleanup.ts calls both, and a dry run whose backlog number comes back
+--      undefined is a failed stage, never a blank line.
 --   4. jobs_apply_updates returns the ids it actually applied, so the ingest can
 --      keep treating "not returned" as a lost race. It builds its SET list from
 --      the keys each row carries, so it needs no hard-coded column list and
@@ -91,6 +97,11 @@ union all
 select 'P5  record_job_boards_seen(jsonb) function',
        to_regprocedure('public.record_job_boards_seen(jsonb)') is not null,
        coalesce(to_regprocedure('public.record_job_boards_seen(jsonb)')::text, 'ABSENT - this file creates it')
+union all
+select 'P6  job_expiry_candidate_count(...) function',
+       to_regprocedure('public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean)') is not null,
+       coalesce(to_regprocedure('public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean)')::text,
+                'ABSENT - this file creates it')
 union all
 select 'P6  job_expiry_candidates(...) function',
        to_regprocedure('public.job_expiry_candidates(timestamptz,timestamptz,timestamptz,timestamptz,boolean,integer)') is not null,
@@ -348,8 +359,13 @@ create or replace trigger jobs_stamp_last_seen_on_close
 --
 -- The parameters are the window cleanup already computes, so the function and the
 -- caller cannot disagree about what "7 days" means. p_limit bounds the read exactly
--- as MAX_EXPIRY_ROWS_PER_RUN does today; total_count is the whole filtered set, so
--- the dry run's backlog number comes from the same call and cannot drift from it.
+-- as MAX_EXPIRY_ROWS_PER_RUN does today.
+--
+-- The backlog number is NOT in this result. It was, as count(*) over (), and the SQL
+-- lane split it out on 23 Dec: the window function made every page pay for a count
+-- over the whole set, and the count alone is now 322 ms through the function and
+-- 436 ms through the index, against 12,182 ms before it. job_expiry_candidate_count
+-- below is the same predicate without the rows.
 create or replace function public.job_expiry_candidates(
   p_now            timestamptz,
   p_unseen_cutoff  timestamptz,
@@ -367,8 +383,7 @@ returns table (
   source_type  text,
   last_seen_at timestamptz,
   posted_at    timestamptz,
-  expires_at   timestamptz,
-  total_count  bigint
+  expires_at   timestamptz
 )
 language sql
 stable
@@ -376,8 +391,7 @@ security definer
 set search_path = public
 as $$
   select j.id, j.title, j.company, j.source, j.source_id, j.source_type,
-         j.last_seen_at, j.posted_at, j.expires_at,
-         count(*) over () as total_count
+         j.last_seen_at, j.posted_at, j.expires_at
     from public.jobs j
    where j.is_active = true
      and (
@@ -397,6 +411,46 @@ $$;
 
 revoke all on function public.job_expiry_candidates(timestamptz,timestamptz,timestamptz,timestamptz,boolean,integer) from public, anon, authenticated;
 grant execute on function public.job_expiry_candidates(timestamptz,timestamptz,timestamptz,timestamptz,boolean,integer) to service_role;
+
+-- ----------------------------------------------------------------------------
+-- 2.4b job_expiry_candidate_count - the backlog number, without the rows.
+-- ----------------------------------------------------------------------------
+-- Same predicate and same window as the function above, minus the row limit: the
+-- dry run's backlog is the whole filtered set, and the live run's read is one run's
+-- worth of it. Two functions rather than one with a flag, because the count was the
+-- expensive half of the combined call (23 Dec: 322 ms against 12,182 ms before the
+-- index landed) and a caller that wants rows should not pay for it.
+create or replace function public.job_expiry_candidate_count(
+  p_now            timestamptz,
+  p_unseen_cutoff  timestamptz,
+  p_posted_cutoff  timestamptz,
+  p_usable_floor   timestamptz,
+  p_skip_unseen    boolean
+)
+returns bigint
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select count(*)::bigint
+    from public.jobs j
+   where j.is_active = true
+     and (
+           j.expires_at < p_now
+        or (not coalesce(p_skip_unseen, false) and j.last_seen_at < p_unseen_cutoff)
+        or (j.posted_at < p_posted_cutoff and j.posted_at >= p_usable_floor)
+         )
+     and not exists (
+           select 1
+             from public.job_board_seen b
+            where b.source_id = j.source_id
+              and b.seen_at >= p_now - interval '7 days'
+         );
+$$;
+
+revoke all on function public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean) from public, anon, authenticated;
+grant execute on function public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean) to service_role;
 
 -- ----------------------------------------------------------------------------
 -- 2.5 jobs_apply_updates - one call for a batch of changed jobs.
@@ -507,6 +561,9 @@ select 'V3 job_expiry_candidates',
 union all
 select 'V4 jobs_apply_updates', to_regprocedure('public.jobs_apply_updates(jsonb)')::text
 union all
+select 'V3b job_expiry_candidate_count',
+       to_regprocedure('public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean)')::text
+union all
 select 'V5 jobs_stamp_last_seen_on_close', (select pg_get_triggerdef(t.oid)
                                               from pg_trigger t
                                              where t.tgrelid = 'public.jobs'::regclass
@@ -518,7 +575,9 @@ select 'V5 jobs_stamp_last_seen_on_close', (select pg_get_triggerdef(t.oid)
 -- old predicate plus the board exclusion and nothing else.
 select 'V6 expiry candidates through the function' as check_name,
        count(*)::bigint as rows_returned,
-       max(total_count)::bigint as total_count
+       (select public.job_expiry_candidate_count(
+          now(), now() - interval '7 days', now() - interval '45 days', now() - interval '1825 days', false
+        )) as backlog_total
   from public.job_expiry_candidates(
          now(),
          now() - interval '7 days',
@@ -558,6 +617,7 @@ commit;
 --   drop function if exists public.stamp_job_last_seen_on_close();
 --   drop function if exists public.record_job_boards_seen(jsonb);
 --   drop function if exists public.job_expiry_candidates(timestamptz,timestamptz,timestamptz,timestamptz,boolean,integer);
+--   drop function if exists public.job_expiry_candidate_count(timestamptz,timestamptz,timestamptz,timestamptz,boolean);
 --   drop function if exists public.jobs_apply_updates(jsonb);
 --   drop table if exists public.job_board_seen;
 -- ============================================================================
