@@ -86,3 +86,24 @@ $$;
 
 -- Pre-check:  select proname from pg_proc where proname = 'release_extraction_attempt';
 -- Post-check: select job_id, attempts, status from public.job_enrichment where field_group = 'job-extraction-v1' limit 5;
+
+-- Measured on the live database, 22 Dec 2026, EXPLAIN (ANALYZE, BUFFERS) on the candidate query the worker issues:
+--
+--   Limit (actual time=13824.708..14035.285 rows=100)
+--     -> Nested Loop Left Join (actual time=13824.706..14035.221 rows=100)
+--          -> Parallel Seq Scan on jobs j (actual time=0.685..12883.334 rows=381637 loops=2)
+--          -> Sort Method: external merge  Disk: 17888kB / 16944kB
+--   Buffers: shared hit=1878 read=253400, temp read=1666 written=4362
+--
+-- 14.0 seconds, a sequential scan of 763k active rows, and a disk sort on a computed expression (missing_count) that
+-- no index can serve. It is tolerable while this is the only thing asking, and it is not worth optimising: the
+-- served-jobs design replaces this query with an indexed read on job_served (see sql/002_served_jobs.sql).
+--
+-- Interim, recorded rather than implemented: ordering by first_seen_at and capping the scan removes the disk sort, not
+-- the scan. What was implemented instead is the thing that matters more: a claim that fails or times out reports
+-- outcome 'claim_unavailable' with its elapsed time and exit code 3, so the run log can never confuse it with an empty
+-- queue.
+--
+-- Run ids carry their origin: the worker writes 'worker-<id>', the bench lane writes 'bench-<id>'. Counting rows by
+-- field group alone is not safe - the bench's first batch wrote 'job-job-extraction', and its rows are separable today
+-- only by model and run_id. A `purpose` column is in the owner's 27 Dec SQL batch.
