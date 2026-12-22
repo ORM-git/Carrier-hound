@@ -12,7 +12,7 @@
  *
  * Run: npx tsx scripts/test-ingest-fetch-instant-guard.ts
  */
-import { touchUnchangedLastSeen, updateExistingJobs } from './ingest';
+import { HEARTBEAT_MIN_AGE_HOURS, KNOWN_JOB_REUSE_HOURS, touchUnchangedLastSeen, updateExistingJobs } from './ingest';
 
 let passed = 0;
 let failed = 0;
@@ -133,12 +133,27 @@ async function main() {
     check('the skipped heartbeat issues no write', writes.length === 0, writes);
   }
   {
-    const rows: FakeRow[] = [{ id: 'job-1', last_seen_at: STORED_BEFORE_BOTH, title: 'x' }];
-    const { client, writes } = fakeClient(rows);
+    const before = (minutes: number) =>
+      new Date(Date.parse(FETCHED_BY_OLD_RUN) - (HEARTBEAT_MIN_AGE_HOURS * 60 + minutes) * 60_000).toISOString();
+    const due: FakeRow[] = [{ id: 'job-1', last_seen_at: before(1), title: 'x' }];
+    const first = fakeClient(due);
+    await touchUnchangedLastSeen(first.client, ['job-1'], stats(), 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
+    check('a heartbeat that is due moves last_seen_at to the fetch instant',
+      first.writes.length === 1 && due[0].last_seen_at === FETCHED_BY_OLD_RUN, due[0].last_seen_at);
+
+    // The row was seen recently enough for every reader of the column, so the most expensive write on the table is
+    // not made. It is still counted as touched: the run did see it, and nothing about it failed.
+    const fresh: FakeRow[] = [{ id: 'job-1', last_seen_at: before(-1), title: 'x' }];
+    const second = fakeClient(fresh);
     const s = stats();
-    await touchUnchangedLastSeen(client, ['job-1'], s, 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
-    check('a heartbeat whose data is newer moves last_seen_at to the fetch instant',
-      writes.length === 1 && rows[0].last_seen_at === FETCHED_BY_OLD_RUN, rows[0].last_seen_at);
+    await touchUnchangedLastSeen(second.client, ['job-1'], s, 0, 50, 'fixture', FETCHED_BY_OLD_RUN);
+    check('a row heartbeaten inside the window is not written again',
+      second.writes.length === 0 && fresh[0].last_seen_at === before(-1), fresh[0].last_seen_at);
+    check('the skipped row is not a failure', s.failed === 0 && s.unchangedTouched === 1, s);
+    check('a daily visit skips one heartbeat and writes the next, well before the 7-day expiry',
+      HEARTBEAT_MIN_AGE_HOURS > 24 && HEARTBEAT_MIN_AGE_HOURS < 47, HEARTBEAT_MIN_AGE_HOURS);
+    check('detail reuse still covers a row whose heartbeat was skipped',
+      KNOWN_JOB_REUSE_HOURS >= HEARTBEAT_MIN_AGE_HOURS + 24, KNOWN_JOB_REUSE_HOURS);
   }
 
   // 5. The production call site must pass the fetch instant, or the fix is dead code: a source's writes have to be

@@ -1474,7 +1474,22 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
  * Rows already stored for one source, for an adapter that can reuse a detail instead of refetching it.
  * Bounded and best-effort: a failed preload leaves the adapter on its old path rather than failing a fetch.
  */
-const KNOWN_JOB_REUSE_HOURS = 24;
+/**
+ * A row heartbeaten within this many hours is not heartbeaten again.
+ *
+ * last_seen_at is an indexed column, so stamping it costs a new entry in every index on public.jobs. ingest.yml runs one
+ * shard of twelve per fire, so a source that is reached every day is stamped every other visit. A run that stops at its
+ * deadline leaves the rest of its shard for the next day, and a source visited every second day is stamped every time.
+ *
+ * Do not raise it without checking who reads the stamp. cleanup.ts expires a job at 7 unseen days and expires_at is
+ * the stamp plus 7 days, so a longer window leaves fewer missed visits before a live job expires (at 40 hours the
+ * stamp is normally at most two days old). The Python expiry uses 72 hours. Disappearance detection compares the
+ * returned ids and does not read the stamp.
+ */
+export const HEARTBEAT_MIN_AGE_HOURS = 40;
+
+/** The heartbeat window is added because a skipped heartbeat must not make a daily-seen row look unseen here. */
+export const KNOWN_JOB_REUSE_HOURS = 24 + HEARTBEAT_MIN_AGE_HOURS;
 
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
@@ -2119,6 +2134,7 @@ export async function upsertLegacyTypedJobs(
 /** Unchanged rows are heartbeaten in batches of this many ids per statement. */
 export const UNCHANGED_TOUCH_CHUNK = 50;
 
+
 export interface PlannedUpdate {
   id: string;
   item: any;
@@ -2210,6 +2226,9 @@ export async function touchUnchangedLastSeen(
   // only ever moves last_seen_at FORWARD. An old run resuming late must not mark a row fresher than a newer run
   // already did, and it must never move the column backward either, because cleanup expires rows on how old it is.
   const touchedAt = fetchInstant ?? new Date().toISOString();
+  // Rows stamped later than this are fresh enough and are left alone by the statement's own filter, so no read is
+  // needed to find them. It is always earlier than touchedAt, so the forward-only rule above still holds.
+  const staleBefore = new Date(Date.parse(touchedAt) - HEARTBEAT_MIN_AGE_HOURS * 60 * 60 * 1000).toISOString();
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize);
     // Both halves, one inside the other: the run's write gate (#2954) decides whether a statement may run at all and
@@ -2225,7 +2244,7 @@ export async function touchUnchangedLastSeen(
         .from('jobs')
         .update({ last_seen_at: touchedAt, expires_at: expiresAtForFetch(touchedAt) })
         .in('id', chunk)
-        .lt('last_seen_at', touchedAt);
+        .lt('last_seen_at', staleBefore);
     const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
     if (firstTouch.status === 'deferred') {
       countDeferred(stats, chunk.length);
