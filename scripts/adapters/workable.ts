@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -67,6 +68,7 @@ export class WorkableAdapter implements SourceAdapter {
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
         // created_at is the requisition's creation date and is what the freshness gate trusts: measured over 48
         // hours on 15 Dec 2026, published_on moved on 2 of 5,596 postings to the day of observation while
         // created_at stayed months old, so published_on is bumped by an edit or a republish and cannot order
@@ -95,6 +97,7 @@ export class WorkableAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+        descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

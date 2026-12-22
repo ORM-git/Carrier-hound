@@ -153,6 +153,44 @@ export function cleanAndTruncateDescription(raw: string | null | undefined, maxC
  *   "Data Entry" is strictly excluded from matching entry.
  * - unknown: default fallback.
  */
+/**
+ * What we STORE per posting. Unchanged since the description offload: 4,000 characters keeps
+ * job_descriptions bounded at ~2.1 GB for ~710k rows.
+ */
+export const DESCRIPTION_STORED_MAX_CHARS = 4000;
+
+/**
+ * What extraction may READ per posting. Deliberately larger than what we store, and only a safety
+ * bound: measured 22 Dec on 37 live postings, full text is p50 3,846, p90 9,761, max 29,429 chars, and
+ * 8-18% of the postings that hit the stored cap name a technology only past it. The cap belongs on
+ * storage, not on what the parser is allowed to see.
+ *
+ * 12,000 rather than open-ended: it covers p90 of the measured postings, and it bounds what one shard
+ * holds in memory to ~3x today's 4,000 per job instead of ~5x (a 50,000-row shard at p90 would otherwise
+ * carry several hundred MB more than it does now).
+ */
+export const DESCRIPTION_EXTRACT_MAX_CHARS = 12000;
+
+/**
+ * The cleaned body at extraction length: same cleaning as cleanAndTruncateDescription, no storage cap.
+ * Callers keep storing cleanAndTruncateDescription(raw) exactly as today; this value is carried
+ * alongside as `descriptionFull` and is used only to derive skills and stated years.
+ */
+export function cleanDescriptionForExtraction(
+  raw: string | null | undefined,
+  maxChars = DESCRIPTION_EXTRACT_MAX_CHARS
+): string | null {
+  if (!raw || !raw.trim()) return null;
+  const text = stripHtml(stripScriptAndStyleBlocks(raw));
+  if (!text) return null;
+  if (text.length <= maxChars) return text;
+  let cut = Math.max(0, maxChars - 3);
+  // Same rule as cleanAndTruncateDescription: never cut between the halves of a surrogate pair, or Postgres
+  // refuses the whole batch with "invalid input syntax for type json".
+  while (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1))) cut -= 1;
+  return text.slice(0, cut).trimEnd() + '...';
+}
+
 export function detectSeniority(title: string = ''): 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown' {
   if (!title || typeof title !== 'string') return 'unknown';
   const t = title.trim();

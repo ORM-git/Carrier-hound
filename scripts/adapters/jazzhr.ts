@@ -5,6 +5,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -84,6 +85,7 @@ export class JazzHRAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, j.type || undefined),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(j.description, 4000),
+        descriptionFull: cleanDescriptionForExtraction(j.description),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,

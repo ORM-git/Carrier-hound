@@ -6,6 +6,7 @@ import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescripti
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -239,6 +240,7 @@ export class RipplingAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
     const employmentTypeById = new Map<string, unknown>();
     for (const { item } of byId.values()) {
@@ -261,7 +263,9 @@ export class RipplingAdapter implements SourceAdapter {
         // The expo detail captured by test-rippling-detail uses a vendor code rather than a display label.
         employmentTypeById.set(item.id, label === 'SALARIED_FT' ? 'full-time' : label);
         const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
+        const descFull = cleanDescriptionForExtraction(parseRipplingDetail(detail));
         if (desc) descriptionById.set(item.id, desc);
+        if (descFull) descriptionFullById.set(item.id, descFull);
         const postedAt = parseRipplingPostedAt(detail);
         if (postedAt) postedAtById.set(item.id, postedAt);
       } catch {
@@ -298,6 +302,7 @@ export class RipplingAdapter implements SourceAdapter {
         job_type: observedEmploymentType(title, employmentTypeById.get(item.id)), // not in the list
         seniority: detectSeniority(title),
         description: descriptionById.get(item.id) ?? null,
+        descriptionFull: descriptionFullById.get(item.id) ?? null,
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

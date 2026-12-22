@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -53,6 +54,7 @@ export class RemotiveAdapter implements SourceAdapter {
         const remote = true; // Remotive is 100% remote
         const jobType = sourceEmploymentType(title, j.job_type);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
         const salary = j.salary
           ? parseSalary(j.salary, { title, location, isExplicitSalaryField: true })
           : parseSalary(description, { title, location });
@@ -76,6 +78,7 @@ export class RemotiveAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: j.url,
           source_url: j.url,
           salary_text: salary.salary_text,

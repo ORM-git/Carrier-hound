@@ -5,6 +5,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -83,6 +84,7 @@ export class PinpointAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, j.employment_type_text ?? j.employment_type),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.description, 4000),
+          descriptionFull: cleanDescriptionForExtraction(j.description),
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: stated ? j.compensation || null : null,
