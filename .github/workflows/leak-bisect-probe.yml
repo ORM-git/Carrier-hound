@@ -1,7 +1,8 @@
 name: Leak bisect probe (throwaway, never merged)
 
-# Finds the file whose leftovers make deadlineFallbackOpenRows see a rotated served order.
-# Each pair run is one vitest invocation of two files in one worker, in both orders.
+# Probe 1 result: the failing file alone passes (8), the whole recommended __tests__ directory passes (393),
+# and no pair of (neighbour, failing file) in either order reproduces the rotated order. So the writer is outside
+# the recommended directory. Probe 2 walks the other test roots, each run followed by the failing file.
 on:
   push:
     branches: [ probe/leak-bisect ]
@@ -13,7 +14,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -21,25 +22,20 @@ jobs:
           node-version-file: .node-version
           cache: 'npm'
       - run: npm ci
-      - name: Control - the file alone
-        continue-on-error: true
-        run: |
-          echo "=== CONTROL: failing file alone"
-          npx vitest run --reporter=basic src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts 2>&1 | tail -25
-      - name: Control - the whole recommended directory
-        continue-on-error: true
-        run: |
-          echo "=== DIR: the whole recommended __tests__ directory"
-          npx vitest run --reporter=basic src/app/api/jobs/recommended/__tests__ 2>&1 | tail -40
-      - name: Pairs - failing file after each neighbour, and before it
+      - name: Probe 2 - each test root, then the failing file
         continue-on-error: true
         run: |
           FAIL=src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts
-          for f in src/app/api/jobs/recommended/__tests__/*.test.ts; do
-            [ "$f" = "$FAIL" ] && continue
-            for order in after before; do
-              if [ "$order" = "after" ]; then FILES="$f $FAIL"; else FILES="$FAIL $f"; fi
-              OUT=$(npx vitest run --reporter=basic $FILES 2>&1 | grep -E "opens the first five|Tests +[0-9]" | tr '\n' ' ')
-              echo "=== PAIR $order: $(basename $f) :: $OUT"
-            done
+          for d in src/lib/__tests__ src/lib/jobs/__tests__ src/app/api/jobs src/app/api src/components src/hooks src/lib tests; do
+            [ -d "$d" ] || continue
+            OUT=$(npx vitest run --reporter=basic "$d" "$FAIL" 2>&1 | grep -E "^ +(Tests|Test Files) " | tr '\n' ' ')
+            echo "=== ROOT $d :: $OUT"
+          done
+      - name: Probe 2b - env leftovers
+        continue-on-error: true
+        run: |
+          FAIL=src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts
+          for v in RANKING_POOL_VERSION LOCK_LOCATION_SALARY_ENABLED SEARCH_ID_FIRST_PAGE_ENABLED SHARED_RANKING_CACHE_ENABLED TIER_CONTINUATION_ENABLED; do
+            OUT=$(env "$v=true" npx vitest run --reporter=basic "$FAIL" 2>&1 | grep -E "^ +(Tests|Test Files) " | tr '\n' ' ')
+            echo "=== ENV $v=true :: $OUT"
           done
