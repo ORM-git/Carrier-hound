@@ -2,7 +2,6 @@ import React from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
-import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
   title: "Cancellation & Refund Policy | Career Monke",
