@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   rpcError: null as any,
   rpcName: "",
   rpcArgs: null as any,
+  rpcHangs: false,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: h.env }) }));
@@ -21,13 +22,14 @@ vi.mock("@supabase/supabase-js", () => ({
       rpc: async (name: string, args: any) => {
         h.rpcName = name;
         h.rpcArgs = args;
+        if (h.rpcHangs) return new Promise(() => {});
         return { data: h.rpcError ? null : h.rows, error: h.rpcError };
       },
     };
   },
 }));
 
-import { GET } from "../route";
+import { FACETS_DEADLINE_MS, GET } from "../route";
 
 const rows = [
   { category: "Software", section: "Backend", pill: "Node.js", jobs: 120 },
@@ -48,6 +50,7 @@ beforeEach(() => {
   h.rpcError = null;
   h.rpcName = "";
   h.rpcArgs = null;
+  h.rpcHangs = false;
   // Nothing in process.env: whatever the route needs has to come from the request context, which is what the edge
   // runtime gives it. A test that leaves the key in process.env would pass on the broken code.
   for (const k of KEYS) {
@@ -111,5 +114,98 @@ describe("GET /api/jobs/job-functions", () => {
     const backend = software.sections.find((s: any) => s.section === "Backend");
     expect(backend.jobs).toBe(300);
     expect(backend.pills).toEqual([{ pill: "Node.js", jobs: 120 }]);
+  });
+});
+
+describe("the facets answer is cached, bounded, and honest about a filter that matches nothing", () => {
+  const makeCache = () => {
+    const store = new Map<string, Response>();
+    return {
+      store,
+      match: vi.fn(async (r: Request) => store.get(r.url)),
+      put: vi.fn(async (r: Request, res: Response) => {
+        store.set(r.url, res);
+      }),
+    };
+  };
+  let cache: ReturnType<typeof makeCache>;
+
+  beforeEach(() => {
+    cache = makeCache();
+    vi.stubGlobal("caches", { default: cache });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("serves the next reader from the cache instead of paying the scan again", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const first = await call();
+    expect(first.status).toBe(200);
+    expect(cache.put).toHaveBeenCalledTimes(1);
+
+    // If the route read again, this empty answer would come back instead of the payload it already had.
+    h.rows = [];
+    const second = await call();
+    const body = await second.json();
+
+    expect(cache.match).toHaveBeenCalledTimes(2);
+    expect(second.status).toBe(200);
+    expect(body.categories).toHaveLength(1);
+    expect(body.categories[0].category).toBe("Software");
+    // One scan for two readers: the second answer came out of the store.
+    expect(cache.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rpcError = { code: "XX000", message: "boom" };
+
+    const res = await call();
+
+    expect(res.status).toBe(503);
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("answers on its own deadline instead of sitting on the platform ceiling", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rpcHangs = true;
+    vi.useFakeTimers();
+
+    const pending = call();
+    await vi.advanceTimersByTimeAsync(FACETS_DEADLINE_MS + 10);
+    const res = await pending;
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("timeout");
+    expect(res.headers.get("retry-after")).toBe("2");
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("fails honestly when a filter matches nothing, instead of ok:true with an empty tree", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rows = [];
+
+    // The corpus's own names are "Healthcare", "Software/Internet/AI"; a display label is not one of them.
+    const res = await call("?jobFunctionCategory=Engineering%20%26%20Software");
+    const body = await res.json();
+
+    expect(res.status).toBe(422);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("unknown-job-function");
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("still returns the filtered tree when the filter does match", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call("?jobFunctionCategory=Software");
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.categories).toHaveLength(1);
   });
 });

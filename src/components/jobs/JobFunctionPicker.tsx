@@ -131,6 +131,14 @@ export default function JobFunctionPicker({
         />
       </div>
 
+      {/* The flag is on but the read failed: the flat list below is a fallback, not the feature, and a reader must not
+          read "no sections anywhere" as the product. Flag off answers 404 and says nothing. */}
+      {tree.degraded && (
+        <p className="px-1 text-[11px] text-[#B45309]" data-testid={`${idPrefix}-tree-degraded`}>
+          Sections and pills aren't available right now. Categories still work.
+        </p>
+      )}
+
       {/* Jobright tree: category, then its sections, then their pills. Rendered only when the server flag is on and
           the caller asked for the full selection; otherwise the one-level list below is exactly what shipped before. */}
       {onSelect && tree.enabled ? (
