@@ -13,6 +13,13 @@ Bounding statement timeouts provides a hard ceiling: if a query stalls, PostgreS
 
 ---
 
+### What a 15-second ceiling means for anything new
+
+Every RPC on the REST route has 15 seconds, not 120, and that is invisible from the SQL: a query that reads comfortably inside `statement_timeout = 120s` when run in the SQL editor will be cancelled at 15 through `supabase.rpc`. Anything that scans `jobs` or `job_descriptions` through PostgREST therefore has a hard ceiling the SQL does not show. Two consequences worth knowing before designing against the database's own number:
+
+- A read that plans to spend 30 seconds on the server must not be an RPC, whatever its own catalog timeout says.
+- The measured plans in this repo that already take 12-14 seconds on `jobs` (the enrichment candidate read, for one) sit inside that ceiling by three seconds. They are not slow; they are close to the edge, and the edge is 15.
+
 ## 2. Invocation Route Classification & Mechanics
 
 To apply timeouts correctly, execution must be distinguished by how callers connect to PostgreSQL:
