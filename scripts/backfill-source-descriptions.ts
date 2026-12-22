@@ -410,6 +410,8 @@ type SourceSummary = {
   written: number;
   still_missing: number;
   posted_at_fillable: number;
+  /** Rows a board actually offered a date for: the count the failure rule is about. */
+  posted_at_fetched: number;
   posted_at_differs: number;
   posted_at_written: number;
   /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
@@ -431,7 +433,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.empty_at_source} came back with no body at the source` +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
-      ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
+      ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_fetched} dates fetched, ${stats.posted_at_written} ` +
         `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
       : '')
   );
@@ -501,6 +503,7 @@ async function main() {
       written: 0,
       still_missing: 0,
       posted_at_fillable: 0,
+      posted_at_fetched: 0,
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
@@ -619,6 +622,7 @@ async function main() {
           `   ${source.id}: ${updates.length} attempted, ${written} ${isDryRun ? 'would be written' : 'written'} (${missing} missing before)`
         );
       }
+      stats.posted_at_fetched += postedFills.length;
       if (postedFills.length) {
         stats.posted_at_written += await writePostedAt(supabase, postedFills);
         console.log(
@@ -647,9 +651,18 @@ async function main() {
         `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 fetched, 0 written - nothing ` +
           'on the board to fill them with)'
       );
+    } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0 && stats.posted_at_fetched > 0) {
+      // Same rule as the body, and the same distinction: dates were fetched and none was written is a failure;
+      // rows that needed a date with no date on the board to read is dead-row debt, not a failed pass.
+      emptyRuns.push(
+        `${type} (${stats.posted_at_fillable} rows needed a posting date, ${stats.posted_at_fetched} fetched, ` +
+          '0 filled - fetched dates were not written)'
+      );
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
-      // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
-      emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
+      nothingToFetch.push(
+        `${type} (${stats.posted_at_fillable} rows needed a posting date, 0 fetched, 0 filled - nothing on the ` +
+          'board to read a date from)'
+      );
     }
     if (blocked) {
       // A refusal is a property of the host, not of the run. Record which source it stopped, reset, and let the
