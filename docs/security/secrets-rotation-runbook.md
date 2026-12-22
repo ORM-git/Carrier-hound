@@ -23,3 +23,23 @@ treated as exposed.
 After any rotation: redeploy Cloudflare Pages, re-run one scheduled cron
 manually (`workflow_dispatch` dry run), and confirm no auth errors in
 Sentry for 24h.
+
+## Cloudflare Pages env changes: what the API actually allows
+
+Added 2026-12-22, after an outage caused by a one-flag change. "Touch single keys only" is necessary and was not sufficient, because the Pages API does not let you touch a single key on one environment.
+
+- A PATCH carrying only `deployment_configs.preview` is refused: `8000066 - You must set the fail_open property value equally for production and preview environments`. So the body has to carry **both** environments.
+- A `deployment_configs` object **replaces** that environment's `env_vars` wholesale. It is not a merge.
+- Secret values read back as `""` from every surface - the project, the deployment object, all of them. A body built from a read therefore carries empty strings for every `secret_text` key and writes them back empty.
+
+That combination is how a preview flag change blanked 16 production secrets (and 8 in preview) on 22 Dec: the body had to carry production to satisfy the parity check, production was copied from a read, and every secret in it went in empty. The 9 Dec incident was the same shape with 17 secrets.
+
+Rules:
+
+1. **A preview env change on this project is a production env change.** Do not begin one without every secret's value in hand.
+2. **The dashboard, one key at a time, is the only safe interactive path.** It does per-key edits and never rewrites the whole object.
+3. If the API must be used, the body carries both environments and **every** secret's value in both, in one pass, supplied by the owner. Never read them from the API: it cannot return them.
+4. **Verify by probe, not by readback.** A readback shows `""` for a secret whether it holds a value or not. `GET /api/stats` answers `{"error":"Missing required environment variable: <NAME>","missingVariable":"<NAME>"}` and is the fastest way to see which one is missing; a working one returns counts.
+5. An env change takes effect only on a new deployment. After the values are in, trigger a fresh production deploy (or a preview build) and re-run the probe.
+
+Recovery, in order of what restores the site: `SUPABASE_SERVICE_ROLE_KEY` (every server-side read and write), `COMPANY_GROUP_ID_SECRET` (guest search 503s without it), `CRON_SECRET` (cron auth), `UNSUBSCRIBE_SECRET` (unsubscribe links fail closed), then the payment pair, then mail and AI.
