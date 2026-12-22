@@ -32,7 +32,10 @@ jobs:
         run: npm ci --ignore-scripts
       - name: Run the worker
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          # The repo has no secret named SUPABASE_URL: the project URL lives in NEXT_PUBLIC_SUPABASE_URL, and the first
+          # run on 22 Dec died on "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing" before it claimed a single row.
+          # Fall back to the public name rather than adding a second copy of the same value that can drift.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           # The model is a slot: 'space' uses EXTRACT_URL, 'groq' uses GROQ_API_KEYS + GROQ_MODEL.
           EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'groq' }}
