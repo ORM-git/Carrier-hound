@@ -36,6 +36,9 @@ import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields 
 import { enforceOpenRowCount, openRowIdsForPage } from "@/lib/jobs/openRows";
 import { cardKey } from "@/lib/jobs/openingsByCard";
 import { runtimeFlagOn, type FlagReadSource } from "@/lib/flags/flagOverrides";
+// The cookie-session helpers live in one place because two feed routes now depend on them answering the same way
+// about the same request (see the module header).
+import { hasSessionCookie, readCookieSessionUser } from "@/lib/auth/cookieSession";
 import { platformPausedResponse } from "@/lib/flags/platformPause";
 import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming } from "@/lib/observability/serverTiming";
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
@@ -2894,34 +2897,6 @@ export async function GET(req: Request) {
   appendVaryAuthorization(response);
   if (cookieSession) appendVaryToken(response, "Cookie");
   return response;
-}
-
-/**
- * True when the request carries a Supabase session cookie. The cookie is named `sb-<ref>-auth-token` and chunked as
- * `.0`, `.1` when it is large, so the match allows the chunk suffix. It says a session may be present, not that it is
- * valid - the session read decides that, and answers null when it is not.
- */
-function hasSessionCookie(req: Request): boolean {
-  const cookie = req.headers.get("cookie") || "";
-  return /(^|;\s*)sb-[^=;]*-auth-token(\.\d+)?=/.test(cookie);
-}
-
-/**
- * The reader behind the session cookie, or null.
- *
- * Deliberately narrow: it reads the session the browser already holds, through the same server client the rest of the
- * app uses, and every failure - no cookie, an expired or rotated one, a missing env var - answers null and leaves the
- * request a guest exactly as it was before. It never writes cookies: this route does not rotate a session.
- */
-async function readCookieSessionUser(): Promise<{ id: string } | null> {
-  try {
-    const { createClient } = await import("@/lib/supabase/server");
-    const supabase = await createClient();
-    const { data } = await supabase.auth.getUser();
-    return data?.user ? { id: data.user.id } : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
