@@ -379,10 +379,17 @@ export const DEFERRED_QUEUE_LIMIT = 1_500;
  * Split the never-visited sources of a slice into the ones this visit promotes and the ones it defers.
  *
  * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Order is
- * oldest-deferred first, config order breaking ties: a source that has waited two visits goes ahead of one that was
- * deferred last visit, which goes ahead of one that has never been deferred. A source deferred twice is promoted on the
- * third visit whatever the budget says (see DEFERRALS_BEFORE_UNCONDITIONAL) - without that, a deferred set larger than
- * the budget keeps the same sources at the front forever, which is the lottery this replaces, one level up.
+ * oldest-deferred first: a source that has waited two visits goes ahead of one that was deferred last visit, which goes
+ * ahead of one that has never been deferred. A source deferred twice is promoted on the third visit whatever the budget
+ * says (see DEFERRALS_BEFORE_UNCONDITIONAL) - without that, a deferred set larger than the budget keeps the same
+ * sources at the front forever, which is the lottery this replaces, one level up.
+ *
+ * Within one wait count the cheaper board is served first (22 Dec). The budget is spent in seconds, so a queue whose
+ * ties are broken by config position lets a run of detail-bearing boards eat the whole block and a cheap list-only
+ * board behind them waits on their cost: measured on shard 11, 83 promotions against 307 deferred, which at 1.5 s each
+ * would have been 124 seconds of a 1,800-second budget. Cost as the secondary key fits more sources into the same
+ * block and cannot starve the expensive ones - they reach DEFERRALS_BEFORE_UNCONDITIONAL and go regardless. Config
+ * order remains the last key, so the order stays total and stable.
  *
  * `carryOver` is the previous visit's queue for this shard: id -> how many visits it has been deferred.
  */
@@ -398,11 +405,16 @@ export function promoteNeverVisited<T extends { id: string; type: string }>(
   const ordered = slice
     .map((source, index) => ({ source, index }))
     .filter(({ source }) => !lastVisited.has(source.id))
-    .map((entry) => ({ ...entry, waited: carryOver.get(entry.source.id) ?? 0 }))
-    .sort((a, b) => (b.waited - a.waited) || (a.index - b.index));
+    .map((entry) => ({
+      ...entry,
+      waited: carryOver.get(entry.source.id) ?? 0,
+      cost: estimateVisitCostSeconds(entry.source),
+    }))
+    // Oldest wait first, then the cheaper board, then config order. The wait is the fairness key and is never
+    // overridden by cost; cost only decides among sources that have waited the same number of visits.
+    .sort((a, b) => (b.waited - a.waited) || (a.cost - b.cost) || (a.index - b.index));
   let seconds = 0;
-  for (const { source, waited } of ordered) {
-    const cost = estimateVisitCostSeconds(source);
+  for (const { source, waited, cost } of ordered) {
     const unconditional = waited >= DEFERRALS_BEFORE_UNCONDITIONAL;
     if (!unconditional && promoted.length > 0 && seconds + cost > budgetSeconds) {
       deferred.push(source);
