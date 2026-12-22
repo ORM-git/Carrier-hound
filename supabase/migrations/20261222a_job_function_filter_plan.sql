@@ -42,6 +42,7 @@
 --   category + section      26,946 / 26,946
 --   pill only                5,696 / 5,696
 --   Product + pill           5,696 / 5,696
+--   all three null           0 (refused inside the function, see the last branch)
 --
 -- Built concurrently, one at a time: a plain build holds a write lock on jobs for the whole rebuild, which on a live
 -- 764k-row table is the same mistake the reindex function makes.
@@ -112,10 +113,13 @@ as $function$
      and j.is_active
      and j.job_function_section = any (p_section)
   union all
-  -- Neither array set and no pill: a scan of the active set, bounded only by the caller's ORDER BY + LIMIT.
-  select j.* from public.jobs j
-   where p_pill is null and p_category is null and p_section is null
-     and j.is_active;
+  -- All three arguments null: refuse, do not perform.
+  --
+  -- This branch used to be `where ... and j.is_active`, i.e. a scan of the whole active set, safe only because the route
+  -- never calls the RPC without a filter. "Never" is how a full-corpus scan eventually happens: a new code path, a
+  -- request that skips the argument assembly, a debug call. A function that is dangerous when misused returns nothing
+  -- when misused, and the caller who wants every row can say so with a filter that means it.
+  select j.* from public.jobs j where false;
 $function$;
 
 -- Every function a migration creates revokes the default grant in the same statement block: Postgres grants EXECUTE to
