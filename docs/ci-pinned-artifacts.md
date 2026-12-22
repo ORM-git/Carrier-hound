@@ -80,6 +80,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/work-auth-backfill.yml` | Work Authorization Backfill (manual) |
 | `.github/workflows/workflow-failure-alert.yml` | Cron Failure Visibility Alert |
 | `.github/workflows/dead-link-dry-run.yml` | Daily dead-link dry run (read only, writes nothing) |
+| `.github/workflows/payments-pack-pr.yml` | Payments pack vitest and scripts/analysis pytest on pull requests (PR-scoped, offline, no secrets, no schedule) |
 
 Adding a workflow means adding it to the covered list in `scripts/check-config-drift.ts` and to this table in the same
 patch, then regenerating the baseline.
