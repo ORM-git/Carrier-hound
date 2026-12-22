@@ -64,11 +64,18 @@ export const FILTERS_STEP_LOCKED_DESCRIPTION =
  * "Verified Employer" with dots where location, salary and level would be. Steps 3 and 4 were still promising that
  * every card names the company and carries those facts, so the tour taught the reader not to believe the screen under
  * it. A masked reader now gets the same steps told truthfully: the open cards carry the facts, the masked ones do not.
+ *
+ * Corrected again, 22 Dec 2026, from the masked card itself rather than from the intent: that rewrite overstates what
+ * Pro hides. A masked card on the live demo reads "Product Lifecycle Coordinator / Company hidden / Engineering /
+ * [dots] / 0+ years / On-site / Mid-Senior / [dots]" - it SHOWS the role, the category, the experience, the work model
+ * and the level, and hides only the company, the location and the salary. So step 3's "keep both hidden" was false
+ * about the role, and step 4's "keep those blank" was false about the work model, the level and the experience. Both
+ * lines now say what the masking does, checked against a masked card on screen.
  */
 export const COMPANY_STEP_MASKED_DESCRIPTION =
-  "The cards you can open name the company and the role up front. The masked ones keep both hidden until Pro.";
+  "The cards you can open name the company and the role up front. A masked card still shows the role; the company stays hidden until Pro.";
 export const FACTS_STEP_MASKED_DESCRIPTION =
-  "The open cards carry location, work model, level, experience and salary. Masked cards keep those blank.";
+  "The open cards carry location, work model, level, experience and salary. A masked card hides the location and the salary, and still shows the work model, level and experience.";
 /**
  * Live, 21 Dec 2026: step 1 promised a score "against your profile" to a reader who has no profile yet. A demo's open
  * cards all read "PREVIEW SCORE", and a reader with no scorable resume has no score at all, so the step taught the
