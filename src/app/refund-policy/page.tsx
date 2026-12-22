@@ -29,21 +29,14 @@ export default function RefundPolicyPage() {
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">
-          1. Plans, Pricing, and Auto-Renewal
+          1. Plans and Pricing
         </h2>
         <p className="mb-2">
-          Career Monke offers prepaid plans (Weekly and Quarterly) as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. For these prepaid plans, there are no recurring charges and access ends when the period expires. The Monthly plan is available as an auto-renewing subscription at flat ₹799 per month for up to 12 monthly cycles unless cancelled earlier. For the Monthly auto-renew subscription, your account is charged automatically at the end of each monthly billing cycle until cancelled or the 12-cycle maximum is reached. You can view your current cycle and cancel anytime before the next renewal date from Settings &gt; Billing.
+          Career Monke offers prepaid plans as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. There are no recurring charges on any plan and access ends when the paid period expires. The Monthly plan is 30 days of premium access for a one-time payment of ₹799; nothing renews automatically and access ends at the end of the 30 days unless another plan is bought.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
-          <li>
-            <strong>How to cancel auto-renewal:</strong> You can cancel your Monthly auto-renew subscription at any time prior to renewal via Settings &gt; Billing in your account, or by writing to{" "}
-            <a href="mailto:support@careermonke.com" className="text-blue-600 underline underline-offset-2 hover:text-blue-800 transition-colors">
-              support@careermonke.com
-            </a>
-            . Cancellation takes effect at the end of your current monthly paid period. You will retain full Pro access until that date, and no further renewal charges will occur.
-          </li>
           <li>
             If you decide to stop using Career Monke before your paid period ends, you keep full premium access until the end of the period you already paid for. We do not provide prorated or partial-month refunds.
           </li>

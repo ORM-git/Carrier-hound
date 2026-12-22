@@ -5,9 +5,6 @@
  * 1) Feature flag registration in src/lib/flags/flags.ts (strict_true, default off).
  * 2) netlify.toml redirect for /api/billing/razorpay/subscription.
  * 3) Policy & Pricing page copy:
- *    - Flat 799 auto-renew.
- *    - 12 monthly billing cycles limit.
- *    - How to cancel auto-renewal in Settings.
  *    - Excludes false promises of email renewal reminders.
  * 4) Next.js route /api/billing/razorpay/subscription:
  *    - Flag off -> 503 AUTORENEW_DISABLED.
@@ -151,26 +148,28 @@ async function runAutorenewTests() {
   console.log("  ✓ Redirect present.\n");
 
   // TEST 3: Policy pages copy
-  console.log("[TEST 3] Verifying flat 799 auto-renew, 12-cycle limit, cancellation and exclusion of false reminders on policy pages...");
+  console.log("[TEST 3] Verifying the policy pages promise no auto-renewal, and still exclude false reminders...");
   const termsFile = fs.readFileSync(path.join(ROOT, "src/app/terms-and-conditions/page.tsx"), "utf8");
   const refundFile = fs.readFileSync(path.join(ROOT, "src/app/refund-policy/page.tsx"), "utf8");
   const pricingFile = fs.readFileSync(path.join(ROOT, "src/app/pricing/page.tsx"), "utf8");
 
   assert.ok(termsFile.includes("799"), "Terms must mention 799 price");
-  assert.ok(termsFile.includes("auto-renew"), "Terms must mention auto-renew");
-  assert.ok(termsFile.includes("12 monthly billing cycles"), "Terms must mention 12 monthly cycles");
+  // Owner, 22 Dec 2026: no plan renews automatically - billing is one-time prepaid on all three plans - so the
+  // policy pages must not describe an auto-renewing subscription at all.
+  assert.ok(!termsFile.includes("auto-renew"), "Terms must NOT promise auto-renew");
+  assert.ok(!termsFile.includes("12 monthly billing cycles"), "Terms must NOT promise a 12-cycle subscription");
+  assert.ok(!termsFile.includes("How to cancel auto-renewal"), "Terms must NOT explain cancelling an auto-renewal that does not exist");
   assert.ok(!termsFile.includes("reminder"), "Terms must NOT promise false email renewal reminders");
-  assert.ok(termsFile.includes("How to cancel auto-renewal"), "Terms must explain how to cancel");
 
   assert.ok(refundFile.includes("799"), "Refund must mention 799 price");
-  assert.ok(refundFile.includes("auto-renew"), "Refund must mention auto-renew");
-  assert.ok(refundFile.includes("12 monthly cycles"), "Refund must mention 12 monthly cycles");
+  assert.ok(!refundFile.includes("auto-renew"), "Refund must NOT promise auto-renew");
+  assert.ok(!refundFile.includes("12 monthly cycles"), "Refund must NOT promise a 12-cycle subscription");
+  assert.ok(!refundFile.includes("How to cancel auto-renewal"), "Refund must NOT explain cancelling an auto-renewal that does not exist");
   assert.ok(!refundFile.includes("reminders"), "Refund must NOT promise false email renewal reminders");
-  assert.ok(refundFile.includes("How to cancel auto-renewal"), "Refund must explain how to cancel");
 
   assert.ok(pricingFile.includes("autorenew-consent-checkbox"), "Pricing page must have auto-renew consent checkbox");
   assert.ok(pricingFile.includes("I authorize Career Monke to charge {formatPriceINR(PLAN_PRICING.monthly.price_inr)}/month until cancelled"), "Pricing page must have consent wording");
-  console.log("  ✓ Policy & pricing pages updated with flat 799 auto-renew terms (12 cycles, no false reminder promises).\n");
+  console.log("  ✓ Policy pages promise no auto-renewal; the gated pricing consent copy is unchanged.\n");
 
   // TEST 4: Next.js route testing
   console.log("[TEST 4] Verifying /api/billing/razorpay/subscription Next.js route semantics...");

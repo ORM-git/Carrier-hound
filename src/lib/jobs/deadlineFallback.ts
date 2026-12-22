@@ -7,11 +7,14 @@
  */
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { viewerTierOf } from "@/lib/jobs/viewerHeader";
+import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { jobHasAnySkill } from "@/lib/jobs/skillKey";
 import { parseExcludedSkillParams } from "@/lib/preferences/advancedFilters";
 import { applyLocationPoolFilter, locationAdmitsRow } from "@/lib/jobs/locationFilter";
+import { jobTypeOrClause } from "@/lib/jobs/jobFilters";
+import { buildExperienceLevelOrClause } from "@/lib/jobs/experienceLevels";
 import { loadDisplayScoreAnswers, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
@@ -28,6 +31,7 @@ import { cardKey } from "@/lib/jobs/openingsByCard";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { displayCountry } from "@/lib/countries";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
+import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
 import { rungLabels } from "@/lib/jobs/relaxationLadder";
 import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
@@ -50,6 +54,19 @@ export const EXCLUSION_OVERFETCH_ROWS = 100;
 /** How long the deadline answer may wait for the reader's plan before it answers the retryable state. */
 export const DEADLINE_ENTITLEMENT_MS = 700;
 export const CHEAP_READ_MS = 2000;
+/**
+ * What the location-relaxed read needs left on the clock before this answer is allowed to attempt it (22 Dec).
+ *
+ * The first read is bounded by CHEAP_READ_MS and by whatever is left of the allowance. A read started with less than
+ * this left answers null on its own timer, and a null read is indistinguishable from "the table is empty" in the code
+ * below - which is the one thing this path must never say when it has not looked. Live, 22 Dec, on a New York read:
+ * the handler's own country-bounded read was attempted with `lastresort;dur=0` because the budget was already gone, and
+ * that skipped read is what turned into a 503 while it looked like a read that found nothing.
+ *
+ * 900ms is not a guess: it is LAST_RESORT_BUDGET_MS, the budget the handler gives the same country-bounded newest read
+ * (route.ts, `Math.min(CHEAP_FALLBACK_BUDGET_MS, 900)`). The same read gets the same allowance on both paths.
+ */
+export const LOCATION_RELAXED_READ_FLOOR_MS = 900;
 /**
  * Owner, 16 Dec: how long the deadline answer may spend resolving the reader's answers when neither this request nor
  * the one-minute cache has them. It buys the numbers on the cards, and it is bounded because this answer is already
@@ -104,7 +121,7 @@ export async function cheapDegradedResponse(
   // A snapshot of what the handler collected before the deadline fired, taken synchronously where the response is
   // built. Passed in rather than reached for, so this function stays free of the handler's internals - and so that
   // "read once, never wait" is visible at the call site rather than implied.
-  marks: { server: string[]; stage: string[]; on: boolean } = { server: [], stage: [], on: false },
+  marks: { server: string[]; stage: string[]; on: boolean; requested?: boolean; reasons?: string[] } = { server: [], stage: [], on: false },
   // The absolute moment this answer's own reads must be done by: the request deadline plus the fallback's allowance.
   // Stated as an instant rather than as "time left", because "time left" measured from the deadline that just fired is
   // zero on every expiry, which would silently stop the signed-in answer resolving the plan and the answers at all.
@@ -122,6 +139,11 @@ export async function cheapDegradedResponse(
   // inference from numbers that could not distinguish a cold cache from a reader with no resume. Declared here because
   // the response helper below reads it, and set where the answers are resolved.
   let answersSourceWord: "resolved" | "resolved-empty" | "cache" | "read" | "none" = "none";
+  // Marks about this answer's OWN reads, kept apart from the handler's snapshot. `marks` is what the handler collected
+  // before the deadline fired; this is what happened after it, and a reader of the header has to be able to tell the
+  // two apart - the 22 Dec 503 was misdiagnosed exactly once by reading the handler's `lastresort;dur=0` as "a read
+  // that found nothing" when it meant "a read that never ran".
+  const fallbackMarks: string[] = [];
   const answer = (body: any, status: number, reason: string, relaxedHeader: string = "none") => {
     timing.finish(status);
     const response = NextResponse.json(body, {
@@ -149,11 +171,30 @@ export async function cheapDegradedResponse(
         // `prebuilder` is pushed before any pool work, so it is always present here even when nothing else is known:
         // the fallback can say how long the pre-pool phase took, which is the one span between "request received" and
         // "the query work started" nobody has ever seen on an anonymous read.
+        //
+        // For a resolved reader this branch used to publish the deadline mark ALONE and drop the collected marks on the
+        // floor - so the one reader the instrument exists for got a deadline answer with nothing in it, which reads as
+        // a complete instrument that found nothing rather than as a truncated one. It now composes what was collected,
+        // and when nothing was, it says which of the two reasons applies: the identity never confirmed (so the marks
+        // were never switched on), or they were on and the deadline simply arrived before anything was measured.
         "Server-Timing": resolved.timingReader
-          ? `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`
+          ? [
+              `deadline;dur=${Math.round(elapsedMs)};desc="budget ${budgetMs}"`,
+              ...marks.server,
+              ...marks.stage,
+              ...fallbackMarks,
+              ...(marks.reasons ?? []),
+              ...(marks.server.length + marks.stage.length > 0
+                ? []
+                : marks.on
+                  ? [`marks;dur=0;desc="none collected before deadline"`]
+                  : marks.requested
+                    ? [`marks;dur=0;desc="unavailable: deadline before identity"`]
+                    : []),
+            ].join(", ")
           : marks.on
-            ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage].join(", ")
-            : `total;dur=${Math.round(elapsedMs)}`,
+            ? [`total;dur=${Math.round(elapsedMs)}`, ...marks.server, ...marks.stage, ...fallbackMarks, ...(marks.reasons ?? [])].join(", ")
+            : [`total;dur=${Math.round(elapsedMs)}`, ...fallbackMarks, ...(marks.reasons ?? [])].join(", "),
       },
     });
     response.headers.set("X-CM-Request-ID", timing.requestId);
@@ -213,6 +254,21 @@ export async function cheapDegradedResponse(
     const admin = getSupabaseAdminClient(cfEnv, true);
     const hasServiceKey = Boolean(getRuntimeEnv("SUPABASE_SERVICE_ROLE_KEY", cfEnv));
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    // A location filter cannot run against the view (21 Dec): its location column is a CASE that returns nothing for
+    // an unpaid viewer - 0 of 754,399 rows carry it - so the filter can only match nothing, and the reader would get an
+    // empty page that reads as "no jobs there" rather than as a refusal. See locationViewGuard.
+    if (locationFilterNeedsTheTable(targetTable, new URL(req.url).searchParams.get("location"))) {
+      return answer(
+        {
+          error: "A location filter needs the jobs table, and this request did not reach it. Please try again.",
+          jobs: [],
+          totalCount: null,
+          degraded: LOCATION_VIEW_REFUSAL,
+        },
+        503,
+        LOCATION_VIEW_REFUSAL
+      );
+    }
     // Owner, 14 Dec: when this request already resolved the reader as Pro, this answer must not be the masked shape.
     // Measured live: a Pro reader whose request hit this deadline was served "Verified Employer" cards with no apply
     // link, and the page then dropped the rows it could not prove matched. Pro gets the columns a Pro card reads; a
@@ -238,12 +294,22 @@ export async function cheapDegradedResponse(
     //
     // This widens no response either way: the masked branch hardcodes "Verified Employer" whatever the row carries,
     // so only a row this page has already decided to open can name an employer, and the picker opens five.
-    const opensRows = signedIn && deadlineIsPro === false;
+    // The column choice follows the open set, not the entitlement read (21 Dec). A row this page marks open must never
+    // be built from maskedCols: that is how five open cards came to print an employer with no apply destination, and
+    // it depends on a value (deadlineIsPro) that can be null on the very requests that open rows. proShape already
+    // covers the paid shape; every other signed-in reader can have open rows, so every one of them reads the columns
+    // those rows print. The picker still decides per row - this widens what is read, never what is shown.
+    const opensRows = signedIn && !proShape;
     const maskedCols = "id, title, location, remote, remote_scope, remote_eligibility, job_type, posted_at, created_at, first_seen_at, category, country, country_code, skills, salary_text, salary_min, salary_max, salary_period, currency, description";
+    // The open rows need their apply destination (21 Dec): the five cards a signed-in Free reader gets are real cards,
+    // and without apply_url their apply affordance fell through to the detail page instead of the employer's own site.
+    // It is read for the whole page and blanked below for every row that is not open - the same shape as `company`,
+    // which is selected for the page and kept only on an open row.
+    const openCols = `${maskedCols}, apply_url`;
     const cols = proShape
       ? proCols
       : opensRows
-        ? `${maskedCols}, company`
+        ? `${openCols}, company`
         : maskedCols;
     // An excluded skill the reader can see in their own filter bar is not something this answer may ignore: measured live
     // on the globe's own path (/jobs?city=San Francisco&location=San Francisco) the drawer footer listed Terraform as
@@ -335,10 +401,32 @@ export async function cheapDegradedResponse(
     // carried here; the location and the reader's eligibility are (below). The salary floor is carried, never dropped -
     // a stated floor is not something this route gets to overrule.
     const droppedFilters: Relaxation[] = [];
-    if (jobTypeParam && jobTypeParam.toLowerCase() !== "all") droppedFilters.push("job_type");
-    if (levelParam || experienceParam) droppedFilters.push("seniority");
-    if (workModelParam || remoteOnly) droppedFilters.push("work_model");
-    if (dateParam) droppedFilters.push("date");
+    // 21 Dec 2026: these two used to be dropped unconditionally, and that is what produced a deadline page of seven
+    // identical 35s - a score made only of the skills part, on newest-rows-corpus-wide, because the reader's job type and
+    // level were never applied. Measured on build 26b23e6aae98: 81, 73, 73, ... then seven flat 35s against the
+    // pool-timeout page's 93-to-73 spread for the same account and filters. They are applied below now, so the header
+    // only names them when a clause could not be built.
+    const deadlineJobTypeClause = jobTypeParam && jobTypeParam.toLowerCase() !== "all" ? jobTypeOrClause(jobTypeParam) : null;
+    const deadlineLevelClause = levelParam ? buildExperienceLevelOrClause(levelParam) : null;
+    // Derived from the read's plan rather than kept by hand beside the read (21 Dec 2026). The four pushes that used to
+    // live here had to stay in step with what the read below actually attached, and they drifted once already - they
+    // named the country as dropped while the read was still applying it. A filter is named here only when the plan says
+    // this read drops it AND the reader actually set it, which is the same rule as before, computed instead of typed.
+    const readerSetFilters: ReaderFilter[] = [
+      ...(jobTypeParam && jobTypeParam.toLowerCase() !== "all" ? (["job_type"] as ReaderFilter[]) : []),
+      ...(levelParam || experienceParam ? (["seniority"] as ReaderFilter[]) : []),
+      ...(workModelParam || remoteOnly ? (["work_model"] as ReaderFilter[]) : []),
+      ...(dateParam ? (["date"] as ReaderFilter[]) : []),
+    ];
+    const deadlinePlanOverrides: Partial<Record<ReaderFilter, Carry>> = {
+      // The two filters this path carries only when it can build a clause for them. When it cannot, that is a drop and
+      // the header has to say so; when it can, they are applied below and the header stays quiet about them.
+      job_type: deadlineJobTypeClause ? "query" : "dropped",
+      seniority: deadlineLevelClause ? "query" : "dropped",
+    };
+    for (const filter of readerClausePlan("deadline", {}, deadlinePlanOverrides).dropped) {
+      if (readerSetFilters.includes(filter)) droppedFilters.push(filter as Relaxation);
+    }
     // The country is NOT listed here, and this is the one thing on this path that is a report rather than a widening.
     // The reader's country still bounds this read - it goes into eligibilityIndexedFilter below, exactly as it does on
     // the pool - so a header saying "Country" gave way told the reader their country filter had been dropped when it had
@@ -346,36 +434,53 @@ export async function cheapDegradedResponse(
     // samples: a San Francisco full-time read reported relaxed ["job_type","other_countries"] while the country was
     // still bounding it). Only what actually stopped applying is named. The order and the eligibility filter are
     // untouched: this changes the report, not what the read does.
-    const relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
-    const relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
-    const read = async (withCategory: boolean) => {
+    // Reassignable: the read below can widen further, and when it does the header has to name what actually gave way
+    // in that second read rather than what this line predicted.
+    let relaxedHeader = droppedFilters.length > 0 ? droppedFilters.join(",") : "none";
+    let relaxedBody = droppedFilters.length > 0 ? { relaxed: { rungs: droppedFilters, labels: rungLabels(droppedFilters) } } : {};
+    // withLocation is the one widening this read can do that the reader can see on the card, and it is the widening the
+    // 22 Dec 503 needed: a reader's location filter is what emptied the rows this read did return, and there was no
+    // second attempt without it. Passed as an argument rather than read from a mutable flag so a call site states what
+    // it is doing, and so the `relaxed` report below can name what actually gave way.
+    const read = async (withCategory: boolean, withTypedFilters = true, withLocation = true) => {
+      // What this read actually attached, so the answer can name the difference between two reads instead of a list
+      // written by hand. The bug this path is fixing was a header claiming a filter gave way that was never dropped.
+      const applied: Relaxation[] = [];
       let q = admin.from(targetTable).select(cols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
-      if (withCategory && cats.length > 0) q = q.in("category", cats);
       // The filters this path CAN carry, using the same predicates the pool itself uses so the rows are the reader's:
       // the location filter through the shared resolver (the trigram clause the pool applies), the eligibility subset
       // the route already probes with (eligibilityIndexedFilter: the partial btree on country_code and the GIN trigram
       // on location), and the salary floor. If one of these makes the cheap read too slow it answers null and the 503
       // below says so - being slow is recoverable, answering a San Francisco filter with New York is not.
-      if (locationParam) q = applyLocationPoolFilter(q, locationParam);
-      if (eligibilityCodes.length > 0 || eligibilityNames.length > 0) q = q.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames));
-      if (Number.isFinite(salaryFloor) && salaryFloor > 0) q = q.gte("salary_min", salaryFloor);
-      const query = Promise.resolve(q.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
+      // The plan decides which of the reader's filters this read carries and in what order (readerClauses.ts, read
+      // "deadline"); the clauses are the same shared builders as before, so the query this read assembles is unchanged.
+      const plan = readerClausePlan("deadline", {
+        category: withCategory && cats.length > 0 ? (x: any) => x.in("category", cats) : undefined,
+        location: withLocation && locationParam ? (x: any) => applyLocationPoolFilter(x, locationParam) : undefined,
+        job_type: withTypedFilters && deadlineJobTypeClause ? (x: any) => x.or(deadlineJobTypeClause) : undefined,
+        seniority: withTypedFilters && deadlineLevelClause ? (x: any) => x.or(deadlineLevelClause) : undefined,
+        eligibility: eligibilityCodes.length > 0 || eligibilityNames.length > 0 ? (x: any) => x.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)) : undefined,
+        salary: Number.isFinite(salaryFloor) && salaryFloor > 0 ? (x: any) => x.gte("salary_min", salaryFloor) : undefined,
+      });
+      const withPlan = applyReaderClauses(q, plan);
+      for (const step of plan.steps) {
+        if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
+      }
+      const query = Promise.resolve(withPlan.order("posted_at", { ascending: false, nullsFirst: false }).order("id", { ascending: false }).limit(rowLimit + (excludedSkillKeys.length > 0 ? EXCLUSION_OVERFETCH_ROWS : 0)));
       query.catch(() => undefined);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        return await Promise.race([
+        const result = await Promise.race([
           query.then((result: any) => result),
           new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), Math.min(CHEAP_READ_MS, fallbackRoomMs())); }),
         ]);
+        return { result, applied };
       } finally {
         if (timer !== undefined) clearTimeout(timer);
       }
     };
-    // One read, category applied when there is one: another category's rows under this heading would be a silent
-    // lie about what the user picked, so an empty cheap read is the 503 below instead.
-    const result = await read(true);
-    const fetched: any[] = result && !result.error && Array.isArray(result.data) ? result.data : [];
+    const rowsOf = (r: any): any[] => (r && !r.error && Array.isArray(r.data) ? r.data : []);
     // The exclusion, applied to the rows already fetched - a job that lists an excluded skill is dropped, a job with no
     // skill data is kept, the same rule the pool applies. A page that comes up short because of it is honest; a page that
     // carries the excluded skill is not.
@@ -384,9 +489,67 @@ export async function cheapDegradedResponse(
     // on this exact answer. It is locationAdmitsRow rather than the text predicate because the clause has a second arm -
     // `remote.eq.true` for a "remote" filter - and a text-only decision dropped a remote job whose location names a city
     // on this path alone. One function, so this answer cannot disagree with the pool about what the filter means.
-    const rows: any[] = (excludedSkillKeys.length > 0
-      ? fetched.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
-      : fetched).filter((row: any) => locationAdmitsRow(row, locationParam));
+    // The row-level location decision follows the read that produced the rows: a read that dropped the location must not
+    // have its rows dropped again here, or the widening would fetch rows and then discard exactly the ones it went
+    // looking for. Every other path keeps the shared decision.
+    const rowsFor = (f: any[], withLocation = true): any[] => (excludedSkillKeys.length > 0
+      ? f.filter((row: any) => !jobHasAnySkill(row?.skills, excludedSkillKeys))
+      : f).filter((row: any) => !withLocation || locationAdmitsRow(row, locationParam));
+    // One read, category applied when there is one: another category's rows under this heading would be a silent lie
+    // about what the user picked.
+    // Apply the reader's job type and level; if what comes back SERVES NOTHING, one re-read without them (21 Dec 2026).
+    // A deadline page that answers 503 because the filters matched nothing is worse than one that serves the newest
+    // rows and says which filter gave way - this path exists because something else already failed. Emptiness is judged
+    // after the row filters below, not on the raw read: a read full of another city's rows is empty to this reader.
+    // Bounded to a single re-read - no loop, no ladder behind it - and if the second read serves nothing either, the 503
+    // below stands as it is today.
+    const firstRead = await read(true);
+    let rows: any[] = rowsFor(rowsOf(firstRead.result));
+    let gaveWay: Relaxation[] = [];
+    // The reader's location, as the handler names it: a filter that is set and is not "all". Named "place" in the
+    // ladder's vocabulary, which is what the page and the header already read.
+    const locationBound = Boolean(locationParam) && locationParam.toLowerCase() !== "all";
+    if (rows.length === 0 && (firstRead.applied.length > 0 || locationBound)) {
+      // One retry, never two (main, 22 Dec): this is the single widened attempt, and it drops the location only when
+      // the allowance can pay for the read. A read that cannot be afforded is not attempted, because a skipped read and
+      // an empty table look the same from here and only one of them is the truth - so the retryable 503 stands instead.
+      const roomMs = fallbackRoomMs();
+      const roomForPlace = roomMs >= LOCATION_RELAXED_READ_FLOOR_MS;
+      // The one retry gives way to the LADDER's order, not to what is convenient: job type and seniority open before the
+      // place does (relaxationLadder). So the place is only the rung this retry drops when there is no typed filter ahead
+      // of it - a reader who set both gets the softer rung dropped and the city kept, which is the page the live samples
+      // demanded on 21 Dec ("answering a city filter with another city's jobs is the one thing a job search must not
+      // do"). The 22 Dec 503 set a city and no job type, which is the shape this widening exists for.
+      const dropLocation = locationBound && roomForPlace && firstRead.applied.length === 0;
+      if (locationBound && !dropLocation) {
+        // Named so the header never leaves a widening silently unattempted, and says which of the two reasons applies:
+        // the allowance could not pay for the read, or a softer rung was ahead of the place in the ladder.
+        fallbackMarks.push(roomForPlace
+          ? `lastresort;dur=0;desc="place kept ladder order"`
+          : `lastresort;dur=0;desc="place kept no room"`);
+      }
+      if (firstRead.applied.length > 0 || dropLocation) {
+        const relaxedStart = Date.now();
+        const relaxedRead = await read(true, false, !dropLocation);
+        const relaxedRows = rowsFor(rowsOf(relaxedRead.result), !dropLocation);
+        if (dropLocation) {
+          fallbackMarks.push(`lastresort;dur=${Date.now() - relaxedStart};desc="place given way"`);
+        }
+        if (relaxedRows.length > 0) {
+          rows = relaxedRows;
+          // The difference between what the first read attached and what the second did - not a hand-written pair. The
+          // bug this path is fixing was a header claiming a filter gave way that was never dropped. The location is
+          // named only when this retry actually stopped applying it.
+          gaveWay = firstRead.applied.filter((f) => !relaxedRead.applied.includes(f));
+          if (dropLocation) gaveWay = Array.from(new Set<Relaxation>([...gaveWay, "place" as Relaxation]));
+        }
+      }
+    }
+    if (gaveWay.length > 0) {
+      const named = Array.from(new Set<Relaxation>([...droppedFilters, ...gaveWay]));
+      relaxedHeader = named.join(",");
+      relaxedBody = { relaxed: { rungs: named, labels: rungLabels(named) } };
+    }
     if (rows.length === 0) {
       return answer({ error: "Jobs are taking too long right now. Please try again.", jobs: [], totalCount: null, degraded: "deadline-empty" }, 503, "deadline-empty");
     }
@@ -444,7 +607,7 @@ export async function cheapDegradedResponse(
       return withLockedFields(proShape ? {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: row.company || "Verified Employer",
+      company: row.company || "",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
@@ -470,7 +633,7 @@ export async function cheapDegradedResponse(
     } : {
       id: row.id,
       title: row.title || "Untitled Position",
-      company: isOpen ? (row.company || "Verified Employer") : "Verified Employer",
+      company: isOpen ? (row.company || "") : "Verified Employer",
       companyGroupId: null,
       location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
       date: formatPostedDate(row.posted_at || row.created_at || row.first_seen_at),
@@ -484,8 +647,10 @@ export async function cheapDegradedResponse(
       country: displayCountry(row.country_code, row.country),
       type: wireJobType(row.job_type),
       directSource: Boolean(row.verified ?? true),
-      applyUrl: "",
-      applyDestination: classifyApplyDestination(""),
+      // An open card carries the employer's own destination; a masked one carries none, so the field is not a hole a
+      // reader can read a masked card's apply link out of.
+      applyUrl: isOpen ? (row.apply_url || "") : "",
+      applyDestination: classifyApplyDestination(isOpen ? (row.apply_url || "") : ""),
       description: "",
       skills: [],
       postedAt: row.posted_at || row.created_at,

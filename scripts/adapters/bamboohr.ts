@@ -7,6 +7,7 @@ import {
   normalizeDate,
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -94,6 +95,7 @@ export class BambooHRAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
+    const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
     for (const j of rawList) {
       const jobId = String(j.id || j.jobOpeningId || '');
@@ -116,6 +118,8 @@ export class BambooHRAdapter implements SourceAdapter {
         const opening = detail?.result?.jobOpening;
         const desc = cleanAndTruncateDescription(opening?.description, 4000);
         if (desc) descriptionById.set(jobId, desc);
+        const descFull = cleanDescriptionForExtraction(opening?.description);
+        if (descFull) descriptionFullById.set(jobId, descFull);
         const postedAt = normalizeDate(opening?.datePosted);
         if (postedAt) postedAtById.set(jobId, postedAt);
       } catch {
@@ -157,6 +161,7 @@ export class BambooHRAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, j.employmentStatusLabel),
           seniority: detectSeniority(title),
           description: descriptionById.get(jobId) || null,
+          descriptionFull: descriptionFullById.get(jobId) || null,
           apply_url: applyUrl,
           source_url: `https://${slug}.bamboohr.com/careers`,
           category: source.category || detectCategory(title, [j.departmentLabel || '']),

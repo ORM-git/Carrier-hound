@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { encodeCursor, decodeCursor, keysetAfterFilter } from "@/lib/pagination/cursor";
 
 // Row 70: the match sort is verified desc (NULL first on DESC), then posted_at desc NULLS LAST, then id desc.
@@ -256,5 +256,160 @@ describe("the tail continues the walk without re-serving a row", () => {
     // ...and the whole walk is each row once: not "40 rows over a 36-row corpus".
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length).toBe(rows.length);
+  });
+});
+
+// ---- A relaxed (place-widened) page, walked by cursor (22 Dec) ------------------------------------------------
+//
+// Measured live on build 16aaeba904f8 / 17c12e6c, `location=Kohima&pageSize=25`, guest: page 1 served 21 rows
+// descending and then four rows dated 18:18, 17:13, 17:08 and 17:50 after one dated 17:06; its cursor decoded to
+// [17:06:59, 5e6f3b66, null, 1]; hop 2 served page 1 again, row for row; four hops served 100 rows, 75 unique. The
+// unfiltered walk was clean, so it was the relaxed path - the one that reaches the ladder - and not cursors at large.
+//
+// Two defects sat behind it. The page was in date order (the location filter makes the shape "unindexed", so the
+// route takes the date-order query and puts verified rows first inside the window), but its cursor said
+// `verified: null`, which reads as "the anchor row's verified is NULL" - the null arm of keysetAfterFilter admits
+// every row, so the anchor was dropped and the walk restarted. And the page was re-ranked by company AFTER the
+// cursor was minted, so the served page was not the order the cursor described.
+describe("a relaxed page is one ordered set, and its cursor describes it", () => {
+  const country = "IN";
+  // 80 rows, distinct companies except two pairs, so a page-local company ranking has something to move.
+  const relaxedRows = (anchorVerified: boolean | null = true) => {
+    const rows: any[] = [];
+    for (let n = 1; n <= 80; n++) {
+      const row = mk(n, n % 2 === 0 ? true : false, n, country);
+      row.location = "Bengaluru, India";
+      // One employer holds six of the newest rows, so the guest rule (at most 3 per company on page 1) has to move
+      // three of them down the page - the shape that makes the display order differ from the sort order.
+      row.company_id = n <= 6 ? "co_big" : n === 30 ? "co_1" : n === 55 ? "co_2" : `co_${n}`;
+      rows.push(row);
+    }
+    // The anchor the walk stops on: its own verified flag must not change the window the next hop serves.
+    rows[24] = { ...rows[24], verified: anchorVerified };
+    return rows;
+  };
+  const qs = (extra: string) => `pageSize=25&location=Kohima&${extra}`;
+  const monotonic = (jobs: any[]) => {
+    for (let i = 1; i < jobs.length; i++) {
+      const prev = String(jobs[i - 1].postedAt ?? "");
+      const cur = String(jobs[i].postedAt ?? "");
+      if (cur > prev) return false;
+    }
+    return true;
+  };
+
+  beforeEach(() => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED = "true";
+    const rows = relaxedRows();
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows };
+  });
+  afterEach(() => {
+    delete process.env.TIER_CONTINUATION_ENABLED;
+    delete process.env.SEARCH_SKIP_VERIFIED_FIRST_ENABLED;
+  });
+
+  it("page 1 keeps the guest cap, and its cursor is the row the SORT ends on, in date order", async () => {
+    const j: any = await (await search(req(qs("")))).json();
+    expect(j.jobs).toHaveLength(25);
+    // The guest cap re-ranks the page, so the display order is not the sort order (the next cell proves the cursor
+    // does not follow the display). The cap's own rule is pinned by the caps suite, which this change must not touch.
+    // The rows came from the ladder, so the page is labelled as such...
+    expect(j.jobs.every((r: any) => r.tierProvenance?.tier === 1)).toBe(true);
+    // ...and the display order is NOT the sort order (that is the cap doing its job), yet the cursor is the row the
+    // sort ends on: the oldest row the page served, which is where the next hop must continue.
+    const sortLast = [...j.jobs].sort((a: any, b: any) =>
+      String(a.postedAt).localeCompare(String(b.postedAt)) || String(a.id).localeCompare(String(b.id)))[0];
+    const decoded = decodeCursor(j.nextCursor)!;
+    expect(decoded.id).toBe(sortLast.id);
+    expect(decoded.posted_at).toBe(sortLast.postedAt);
+    // The anchor's real verified value is NOT in the cursor: this page was minted in date order, and saying
+    // `verified: null` here is what made the next hop read the anchor as a NULL-verified row and drop it.
+    expect(decoded.verified).toBeUndefined();
+    expect(decoded.dateOrder).toBe(true);
+    expect(decoded.rung).toBe(1);
+    expect(JSON.parse(Buffer.from(j.nextCursor, "base64url").toString())).toEqual([String(sortLast.postedAt), sortLast.id, "date", 1]);
+  });
+
+  it("the cursor follows the sort order, not the display order", async () => {
+    // The case that broke the walk: the last row DISPLAYED is not the last row by the sort key, because the cap moved
+    // it. A cursor taken from the array's last element describes the display, and the next hop then re-serves rows.
+    const j: any = await (await search(req(qs("")))).json();
+    const displayedLast = j.jobs[j.jobs.length - 1];
+    const sortLast = [...j.jobs].sort((a: any, b: any) =>
+      String(a.postedAt).localeCompare(String(b.postedAt)) || String(a.id).localeCompare(String(b.id)))[0];
+    expect(displayedLast.id).not.toBe(sortLast.id);
+    expect(decodeCursor(j.nextCursor)!.id).toBe(sortLast.id);
+    // And the next hop starts below the anchor: no row of page 1 comes back.
+    const next: any = await (await search(req(qs(`cursor=${encodeURIComponent(j.nextCursor)}`)))).json();
+    const page1Ids = new Set(j.jobs.map((r: any) => r.id));
+    for (const r of next.jobs) expect(page1Ids.has(r.id)).toBe(false);
+  });
+
+  it("when the display order is the sort order, the cursor is the last row served, as before", async () => {
+    // No employer repeats on this page, so the cap moves nothing and the ordinary case is unchanged.
+    const rows = Array.from({ length: 40 }, (_, n) => {
+      const row = mk(n + 1, n % 2 === 0 ? true : false, n + 1, country);
+      row.location = "Bengaluru, India";
+      return row;
+    });
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows };
+    const j: any = await (await search(req(qs("")))).json();
+    expect(j.jobs).toHaveLength(25);
+    expect(monotonic(j.jobs)).toBe(true);
+    const decoded = decodeCursor(j.nextCursor)!;
+    expect(decoded.id).toBe(j.jobs[24].id);
+    expect(decoded.posted_at).toBe(String(j.jobs[24].postedAt));
+  });
+
+  it("three hops serve 75 rows, none twice - asserted on ids", async () => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    for (let hop = 0; hop < 3; hop++) {
+      const j: any = await (await search(req(qs(cursor ? `cursor=${encodeURIComponent(cursor)}` : "")))).json();
+      expect(j.jobs).toHaveLength(25);
+      ids.push(...j.jobs.map((r: any) => r.id));
+      cursor = j.hasNextPage ? j.nextCursor : null;
+      expect(cursor).toBeTruthy();
+    }
+    expect(ids).toHaveLength(75);
+    expect(new Set(ids).size).toBe(75);
+  });
+
+  it("the anchor's own verified value does not decide the window the next hop serves", async () => {
+    // The A/B that looked like the cause and was only the lever: the same anchor, minted by a date-ordered page,
+    // must continue at the same place whether the anchor row is verified or not.
+    const walk = async () => {
+      const j: any = await (await search(req(qs("")))).json();
+      const next: any = await (await search(req(qs(`cursor=${encodeURIComponent(j.nextCursor)}`)))).json();
+      return next.jobs.map((r: any) => r.id);
+    };
+    const anchorVerified = relaxedRows(true);
+    state.tables = { ...state.tables, jobs: anchorVerified, jobs_public: anchorVerified };
+    const withVerified = await walk();
+    const anchorUnverified = relaxedRows(false);
+    state.tables = { ...state.tables, jobs: anchorUnverified, jobs_public: anchorUnverified };
+    const withUnverified = await walk();
+    expect(withVerified).toEqual(withUnverified);
+    // And neither hop re-serves a row from page 1.
+    const page1: any = await (await search(req(qs("")))).json();
+    const page1Ids = new Set(page1.jobs.map((r: any) => r.id));
+    for (const id of withVerified) expect(page1Ids.has(id)).toBe(false);
+  });
+
+  it("the default feed is unchanged: six unfiltered hops serve 150 rows, none twice", async () => {
+    const rows = Array.from({ length: 160 }, (_, n) => mk(n + 1, n % 3 === 0 ? true : false, n + 1, country));
+    state.tables = { ...state.tables, jobs: rows, jobs_public: rows };
+    const ids: string[] = [];
+    let cursor: string | null = null;
+    for (let hop = 0; hop < 6; hop++) {
+      const j: any = await (await search(req(`pageSize=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`))).json();
+      expect(j.jobs).toHaveLength(25);
+      ids.push(...j.jobs.map((r: any) => r.id));
+      cursor = j.hasNextPage ? j.nextCursor : null;
+      expect(cursor).toBeTruthy();
+    }
+    expect(ids).toHaveLength(150);
+    expect(new Set(ids).size).toBe(150);
   });
 });

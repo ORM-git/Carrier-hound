@@ -5,6 +5,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -113,6 +114,7 @@ export class IcimsAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
         description: cleanAndTruncateDescription(j.snippet, 4000),
+        descriptionFull: cleanDescriptionForExtraction(j.snippet),
         apply_url: j.url,
         source_url: j.url,
         salary_text: null,
