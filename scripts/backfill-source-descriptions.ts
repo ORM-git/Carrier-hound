@@ -154,9 +154,19 @@ export function hasNoBodyAtAll(text: string | null | undefined): boolean {
  * that had rows needing a body and completed none is a failure, not a quiet success: a drain that writes nothing
  * looks exactly like one that finished the corpus.
  */
-export function drainOutcome(isDry: boolean, candidates: number, written: number): 'skip' | 'ok' | 'failed' {
+export function drainOutcome(
+  isDry: boolean,
+  candidates: number,
+  fetched: number,
+  written: number
+): 'skip' | 'ok' | 'failed' {
   if (isDry || candidates === 0) return 'skip';
-  return written > 0 ? 'ok' : 'failed';
+  if (written > 0) return 'ok';
+  // Nothing was fetched to write. The rows needed a body and the source had none to give - the postings are gone
+  // from the board, which is the normal end state of a backlog that is older than the listings. That is not a
+  // failed drain, and calling it one is how an alert becomes noise (breezy, 22 Dec: 1,129 rows needed a body,
+  // 2,493 postings fetched, 0 had a body to write).
+  return fetched === 0 ? 'ok' : 'failed';
 }
 
 /**
@@ -324,8 +334,29 @@ export async function writeDescriptions(
           ignoreDuplicates: true,
         })
         .select('job_id');
-      if (error) console.error(`   job_descriptions insert failed: ${error.message}`);
-      else for (const row of (inserted as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
+      if (!error) {
+        for (const row of (inserted as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
+      } else {
+        // One body the request could not carry (a lone surrogate out of a truncation, a raw control byte) fails the
+        // WHOLE statement, so one bad row cost thirteen on workable huzzle on 22 Dec and the source reported 0
+        // written. Retry this batch a row at a time: the good bodies land, the bad row is named, and the source's
+        // count says how many landed instead of zero.
+        console.error(`   job_descriptions insert failed (${error.message}); retrying ${fresh.length} row(s) one at a time`);
+        for (const u of fresh) {
+          const one = await supabase
+            .from('job_descriptions')
+            .upsert([{ job_id: u.id, description_text: u.description, updated_at: now }], {
+              onConflict: 'job_id',
+              ignoreDuplicates: true,
+            })
+            .select('job_id');
+          if (one.error) {
+            console.error(`   job_descriptions insert failed for ${u.id}: ${one.error.message}`);
+            continue;
+          }
+          for (const row of (one.data as Array<{ job_id: string }> | null) ?? []) wrote.add(row.job_id);
+        }
+      }
     }
     for (const u of empty) {
       // The row exists but holds nothing. The guard is a compare-and-set on the exact text this run read: null,
@@ -409,6 +440,8 @@ function summaryLine(type: string, stats: SourceSummary): string {
 async function main() {
   const supabase = client();
   const emptyRuns: string[] = [];
+  // Rows that needed a body and had none to fetch: printed, never fatal.
+  const nothingToFetch: string[] = [];
   const blockedSources: string[] = [];
   const summary: Record<string, SourceSummary> = {};
 
@@ -600,8 +633,20 @@ async function main() {
     if (deadlineHit) break;
     // Rows a board refused are removed from the failure rule: the source has nothing for them, and failing the run
     // for that would make every fire red by construction on a source whose fallback carries no bodies.
-    if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0) {
-      emptyRuns.push(`${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 written)`);
+    // Exit 4 means one thing: bodies were fetched and not written. A source that fetched and found nothing to
+    // write has not failed, it has found dead rows - it goes in its own line so the number is still visible, but it
+    // does not fail the fire. The distinction has to be in the message too, or the next reader cannot tell which
+    // case they are looking at.
+    if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0 && stats.attempted > 0) {
+      emptyRuns.push(
+        `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, ${stats.attempted} fetched, ` +
+          `${stats.written} written - fetched bodies were not written)`
+      );
+    } else if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0) {
+      nothingToFetch.push(
+        `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 fetched, 0 written - nothing ` +
+          'on the board to fill them with)'
+      );
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
       // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
       emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
@@ -645,7 +690,12 @@ async function main() {
     }),
     { candidates: 0, attempted: 0, written: 0, refused: 0 }
   );
-  const outcome = drainOutcome(isDryRun, totals.candidates - totals.refused, totals.written);
+  const outcome = drainOutcome(isDryRun, totals.candidates - totals.refused, totals.attempted, totals.written);
+  if (nothingToFetch.length > 0) {
+    // Visible, and not a failure: the number a reader needs, without the alarm that would teach them to ignore it.
+    console.error(`\nNothing to fetch for ${nothingToFetch.length} source(s): ${nothingToFetch.join(', ')}. Not a failure.`);
+  }
+
   if (outcome === 'failed' || emptyRuns.length > 0) {
     // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
     // an ingest run that expires rows and prints success: silence must not read as done.

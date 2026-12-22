@@ -716,7 +716,12 @@ export async function cheapDegradedResponse(
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
-      personalized: false,
+      // A degraded answer is still the reader's own answer when it was scored from their own answers (22 Dec). This field was
+      // a hardcoded false, so a Pro reader's fallback page came back as `personalized: false` beside `isPro: true`, unmasked
+      // rows and 25 of 25 scored - live on 65c83637, San Francisco, x-cm-degraded: deadline-fallback. A client that keys on
+      // this field renders the guest experience for a reader whose rows say otherwise, which is the same defect the identity
+      // fix closed one field up. `scoreAnswers` is the same evidence the rows above were scored from, so the two cannot disagree.
+      personalized: Boolean(scoreAnswers),
       page: 1,
       pageSize,
       ...anchor,

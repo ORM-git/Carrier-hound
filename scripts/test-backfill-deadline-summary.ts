@@ -179,12 +179,15 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     assert.strictEqual(clean.code, 0, 'a run with nothing to do exits 0');
     assertSummaryIsTheLastLine(clean, 'clean');
 
-    // Cell 4 - the failure exits. A source with a bodyless row that writes nothing leaves with a non-zero code, and
-    // that is exactly the fire whose numbers used to go missing: the run left before printing the JSON, so the
-    // workflow's `tail -n 1` copied a per-source line into the job summary. Both failure exits are covered by the
-    // same assertion because both had the same hole: 4 when the source wrote nothing, 3 when the board was blocked.
-    // The cell does not depend on what the board answers - a board that answers gives rows it cannot write to a stub
-    // database, and a board that refuses or cannot be reached gives none - so the code is allowed to be either.
+    // Cell 4 - "nothing to fetch" is not a failure (22 Dec). This stub database answers with one bodyless row and
+    // nothing else, so the run fetches no body to write: the rows needed one and the source had none to give, which
+    // is the normal end state of a backlog older than the listings. That used to exit 4 and is now a clean exit that
+    // says so on stderr, because calling it a failure is how an alert becomes noise (breezy, 22 Dec: 1,129 rows
+    // needed a body, 2,493 postings fetched, 0 had a body to write).
+    //
+    // The failure exit it used to cover - bodies fetched and none written - is pinned in scripts/test-backfill-drain.ts
+    // against drainOutcome directly, which is where that decision lives now. This harness cannot reach it: the board
+    // is not served here, so fetched is always 0 and the run cannot land in the failed branch.
     const bodyless = await startDb('bodyless');
     let notOk: Run;
     try {
@@ -195,8 +198,8 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
       bodyless.close();
     }
     console.log('not-ok cell: code', notOk.code, 'stdout:', JSON.stringify(notOk.stdout.slice(0, 400)), 'stderr:', JSON.stringify(notOk.stderr.slice(0, 300)));
-    assert.ok(notOk.code === 4 || notOk.code === 3, `a source with rows and nothing written exits 4, or 3 if the board was blocked (got ${notOk.code})`);
-    assert.ok(/NOT OK|BLOCKED/.test(notOk.stderr), 'and names on stderr what went wrong');
+    assert.strictEqual(notOk.code, 0, `a source with rows and no body to fetch exits 0, not a failure (got ${notOk.code})`);
+    assert.ok(/Not a failure/.test(notOk.stderr), 'and says on stderr that nothing was fetched, rather than staying silent');
     assertSummaryIsTheLastLine(notOk, 'not-ok');
 
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,

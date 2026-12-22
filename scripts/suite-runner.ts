@@ -89,6 +89,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-write-gate.ts", command: "npx tsx scripts/test-ingest-write-gate.ts", classification: "offline" },
   { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
   { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
+  { name: "scripts/test-ingest-expiry-refresh.ts", command: "npx tsx scripts/test-ingest-expiry-refresh.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },

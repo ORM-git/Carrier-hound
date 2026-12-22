@@ -26,8 +26,9 @@ from .fetchers import (
     fetch_workday_cxs,
     enrich_greenhouse_pay_transparency,
 )
-from .persistence import (POSTED_AT_CLAMPED, db_error_diagnostic, is_duplicate_apply_url, key_set_summary,
-                          parse_timestamp, prevalidate_jobs, rejection, sanitize_future_posted_at, sanitize_salaries)
+from .persistence import (POSTED_AT_CLAMPED, db_error_diagnostic, expires_at_for_fetch, is_duplicate_apply_url,
+                          key_set_summary, parse_timestamp, prevalidate_jobs, rejection, sanitize_future_posted_at,
+                          sanitize_salaries)
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -983,7 +984,7 @@ class SupabaseSetDiffWriter:
             "salary_max", "salary_period", "currency", "description", "apply_url", "logo_url",
             "source", "source_type", "source_id", "source_job_id", "source_url",
             "source_priority", "dedupe_hash", "verified", "canonical_domain", "posted_at",
-            "last_seen_at", "is_active", "status",
+            "last_seen_at", "expires_at", "is_active", "status",
         }
         if years_columns_enabled():
             db_columns.update(YEARS_FIELDS)
@@ -1078,7 +1079,8 @@ class SupabaseSetDiffWriter:
 
             # Unchanged jobs must still refresh last_seen_at
             if unchanged_ids:
-                now_iso = datetime.now(timezone.utc).isoformat()
+                touched_at = datetime.now(timezone.utc)
+                now_iso = touched_at.isoformat()
                 for k in range(0, len(unchanged_ids), 50):
                     u_chunk = unchanged_ids[k : k + 50]
                     quoted_u = ",".join(f'"{uid}"' for uid in u_chunk)
@@ -1086,7 +1088,9 @@ class SupabaseSetDiffWriter:
                         touch_resp = await client.patch(
                             f"{self.base_url}/jobs?id=in.({quoted_u})",
                             headers={**self.headers, "Prefer": "return=representation"},
-                            json={"last_seen_at": now_iso},
+                            # expires_at rides with the heartbeat: a row this run saw is live now, so its expiry
+                            # moves forward with its freshness instead of staying frozen where it was last set.
+                            json={"last_seen_at": now_iso, "expires_at": expires_at_for_fetch(touched_at)},
                         )
                         touch_rows = touch_resp.json() if touch_resp.status_code < 300 and isinstance(touch_resp.json(), list) else []
                         confirmed_ids = [row["id"] for row in touch_rows if isinstance(row, dict) and row.get("id")]

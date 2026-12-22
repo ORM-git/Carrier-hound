@@ -95,6 +95,7 @@ import { orderPageRows } from "@/lib/jobs/pageOrder";
 import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
+import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -310,10 +311,16 @@ async function getHandler(
    * doing anyway, so a healthy request never pays for it and a missed one usually recovers for free.
    */
   let lateResumeRead: Promise<unknown> | null = null;
+  /** True when the pool answered with one arm's rows instead of waiting for both (22 Dec). Declared before respond so every
+   * early return sees the default; set where the pool read settles. */
+  let poolArmsPartial = false;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
+    // A pool built from one arm is a smaller pool, not a broken one. Said in the header and in the body, so a partial answer
+    // can never be mistaken for a complete one - the same rule every degraded marker follows.
+    if (poolArmsPartial) response.headers.set("x-cm-pool-arms", "one");
     response.headers.set("x-cm-resume", resumeHeaderWord);
     // This answer is per-reader: it carries their scores, their hidden jobs and, with the debug flag on, a
     // breakdown of their profile. It had no Cache-Control at all, so a shared cache was free to keep it.
@@ -1723,6 +1730,14 @@ async function getHandler(
     // down for tests; it can no longer raise the cap above the tier.
     const STRICT_CAP_CEILING_MS = Math.max(400, parseInt(getRuntimeEnv("RECOMMENDED_STRICT_CAP_MS", cfEnv) || String(TIER_BUDGET_MS), 10) || TIER_BUDGET_MS);
     const STRICT_SLOW_MS = strictCapMs({ ceilingMs: STRICT_CAP_CEILING_MS, tierBudgetMs: TIER_BUDGET_MS });
+    /**
+     * How long the pool's two arms wait for each other once one of them has answered (22 Dec).
+     *
+     * Long enough that a pool whose second arm is merely a little slower is still complete, short enough to leave room under
+     * the 4,134ms cap to compose and send the page. Measured the same minute: the guest read of New York is 936ms and of San
+     * Francisco 1,099ms; the Pro read of the same two is 3,962ms and 4,134ms - the cap - ending in a 503 with zero rows.
+     */
+    const ARM_HEDGE_MS = 1500;
     // The last resort before an empty page gets its own small budget: the pool budget is already spent by the time
     // it runs, so it cannot borrow from a deadline that has passed.
     const CHEAP_FALLBACK_BUDGET_MS = Math.min(2500, Math.max(800, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)));
@@ -2047,10 +2062,27 @@ async function getHandler(
             return res;
           });
       };
-      return Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
+      const armHedgeMs = Number.isFinite(STRICT_SLOW_MS) ? Math.max(400, Math.min(ARM_HEDGE_MS, STRICT_SLOW_MS - 600)) : ARM_HEDGE_MS;
+      const bothArms = Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
         const error = countryRes?.error || remoteRes?.error;
         if (error) return { data: null, error };
         return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowCount), error: null };
+      });
+      // 22 Dec, live: the response waited for the SLOWER arm, so a paying reader got a 503 with zero rows on New York and San
+      // Francisco (Pro 3,962ms and 4,134ms, exactly on the strict cap) while a guest got 25 rows on the same cities in the same
+      // minute (936ms and 1,099ms). The hedge is its own read of the faster arm, issued only if the primary is still
+      // outstanding at the delay, and it marks a one-arm pool partial. Its contract is pinned directly in
+      // src/lib/jobs/__tests__/poolArmHedge.test.ts, where a slow arm can be expressed without teaching the route harness a
+      // seam the whole suite would carry.
+      return hedgePoolArms({
+        primary: bothArms,
+        readFastArm: () => readArm("remote"),
+        // mergePoolArms takes ARMS (row[][]) and the hedge hands back one arm's flat rows, so it goes in as a single arm.
+        // 22 Dec: passing the flat list made it iterate a row object and throw "(arm || []) is not iterable", which
+        // rejected the race and turned the hedge - the fix for a slow pool - into a 500.
+        merge: (rows) => mergePoolArms([rows], poolRowCount),
+        delayMs: armHedgeMs,
+        onHedge: (rows) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="rows=${rows}"`),
       });
     };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
@@ -2139,6 +2171,7 @@ async function getHandler(
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
     serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
     markPoolShape("pool", poolOutcome);
+    poolArmsPartial = poolOutcome.kind === "ok" && Boolean((poolOutcome.result as any)?.armsPartial);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
     // way (a slow request that served one cheap row was cached for the whole TTL and served back seconds later). Every
     // fallback path below is excluded by these conditions, and a request that took one writes nothing.
@@ -3869,6 +3902,8 @@ async function getHandler(
     }
     return respond({
       jobs: formattedJobs,
+      // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
+      ...(poolArmsPartial ? { poolArms: "one" } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
       // anything watching) is told so in the data rather than being left to infer it from a cursor that never moves.
       ...(tailFailed || cursorTerminalFailed || rungReadFailed

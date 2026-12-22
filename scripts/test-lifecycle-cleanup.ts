@@ -157,6 +157,13 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
       "schedulePoolFallback arms this timer and returns take()/cancel(); both call the same disarm() closure, which clearTimeout()s the handle before the read starts or is aborted, and the route calls one of them on every path - cancel when strict answers or the request is abandoned, take when strict times out. The scanner pairs clears by same-scope AST text and does not follow a returned closure.",
   },
   {
+    file: "src/lib/jobs/poolArmHedge.ts",
+    kind: "timeout",
+    snippetMatch: "args.readFastArm()",
+    reason:
+      "hedgePoolArms arms this hedge timer inside a Promise executor and clears it in the finally() of the very Promise.race it guards, so the timer is cleared on every outcome - hedged answer, primary answer, rejection, or an abandoned request. The scanner pairs clearTimeout by same-scope AST text and does not follow a clear that sits in a .finally() callback.",
+  },
+  {
     file: "src/lib/analytics/onboardingStartFlush.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener(COOKIE_CONSENT_EVENT",

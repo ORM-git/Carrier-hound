@@ -14,6 +14,19 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+# How long a job stays live after the last fetch that listed it. The same 7 days the TS write path stamps
+# (src/lib/ingest/jobExpiry.ts) and the window cleanup.ts expires an unseen row on, so both ingest lanes and
+# the cleanup rule agree about what expires_at means.
+JOB_EXPIRY_DAYS = 7
+
+
+def expires_at_for_fetch(fetch_instant: datetime) -> str:
+    """The expires_at a write stamps for a job the fetch instant `fetch_instant` saw listed."""
+    if fetch_instant.tzinfo is None:
+        fetch_instant = fetch_instant.replace(tzinfo=timezone.utc)
+    return (fetch_instant + timedelta(days=JOB_EXPIRY_DAYS)).astimezone(timezone.utc).isoformat()
+
+
 # public.jobs CHECK constraints (NOT VALID ones still apply to new/updated rows).
 ALLOWED: dict[str, frozenset[Any]] = {
     "job_type": frozenset({"job", "internship", "full-time", "part-time", "contract", "other"}),

@@ -392,8 +392,10 @@ async function main() {
   const touchStats = stats();
   const touchErr = await touchUnchangedLastSeen(unchangedWrites.client, unchangedPlan.unchanged.map((r) => r.id), touchStats);
   check('the unchanged row is heartbeated in one batched statement', unchangedWrites.log.batchedTouches.length === 1 && unchangedWrites.log.batchedTouches[0].ids.length === 1, unchangedWrites.log.batchedTouches);
-  check('the heartbeat writes last_seen_at and nothing else',
-    Object.keys(unchangedWrites.log.batchedTouches[0].payload).join() === 'last_seen_at', unchangedWrites.log.batchedTouches[0].payload);
+  // last_seen_at plus expires_at, and nothing else: the heartbeat is not a content write, but it does re-stamp
+  // the expiry of a job the fetch still lists (scripts/test-ingest-expiry-refresh.ts proves the date moves).
+  check('the heartbeat writes the liveness stamps and nothing else',
+    Object.keys(unchangedWrites.log.batchedTouches[0].payload).sort().join() === 'expires_at,last_seen_at', unchangedWrites.log.batchedTouches[0].payload);
   check('the heartbeat is counted, not counted as a content write',
     touchErr === null && touchStats.unchangedTouched === 1 && touchStats.updated === 0, touchStats);
 
