@@ -3529,7 +3529,14 @@ async function getHandler(
       // last word: hydration is decoration on rows already in hand, so it gets whatever is left of the answer window
       // and the page goes out unhydrated rather than late.
       const hydrateDeadline = cappedBy(Date.now() + HYDRATE_BUDGET_MS);
+      // What hydration is actually asked for, and in how many calls. The slice is otherwise only inferable as total
+      // minus strict minus tier, and the page's row count is not that number: tail rows are excluded from the page
+      // slice, and a refill asks for the rest of the pool rather than for the one row it is replacing.
+      let hydrateIds = 0;
+      let hydrateCalls = 0;
       const hydrate = async (ids: string[]) => {
+        hydrateIds += ids.length;
+        hydrateCalls += 1;
         const outcome = await withQueryBudget(
           supabaseAdmin
             .from("jobs")
@@ -3577,6 +3584,9 @@ async function getHandler(
       // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
       // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
+      // How much that slice was asked to do, which its duration cannot say: 500ms carrying 25 ids in one call is a
+      // different fact from 500ms carrying the page plus a refill of the rest of the pool in two.
+      serverTiming.push(`hydrateids;dur=0;desc="n=${hydrateIds},calls=${hydrateCalls}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
