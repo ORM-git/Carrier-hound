@@ -7,8 +7,10 @@
  *
  * This is a repair of our own stored strings, not a change of meaning, so it is bounded twice:
  * - it only rewrites items the merged `cleanSkillItem` changes;
- * - and it refuses to apply if ANY change is more than a split being rejoined. A change that alters anything other
- *   than whitespace (or a hyphen the extractor spaced) stops the run before a single row is written.
+ * - and it only rewrites a change that is a split being rejoined (whitespace removed, nothing else). Every other
+ *   change the cleaner makes - stripping a "Tools: " heading, dropping a trailing full stop - is SKIPPED and the item
+ *   is left exactly as stored, then listed so the second pass can be built from the list. This run cannot make a
+ *   change outside the split class, whatever the stored data contains.
  *
  * Dry run is the default. `--apply` writes.
  *
@@ -55,7 +57,7 @@ async function main() {
   const rows = (data ?? []).filter((r: any) => Array.isArray(r?.profile?.skills) && r.profile.skills.length > 0);
   let changedRows = 0;
   let changedItems = 0;
-  const illegal: string[] = [];
+  const skipped: string[] = [];
   const collisions: string[] = [];
   const updates: Array<{ user_id: string; profile: any }> = [];
 
@@ -63,25 +65,30 @@ async function main() {
     const before: string[] = row.profile.skills.filter((s: unknown) => typeof s === 'string');
     const after: string[] = [];
     for (const item of before) {
-      const cleaned = cleanSkillItem(item);
-      const next = cleaned ?? item;
-      if (next !== item) {
-        if (!isSplitRepair(item, next)) illegal.push(`${row.user_id}: "${item}" -> "${next}"`);
-        else {
-          changedItems += 1;
-          console.log(`  ${row.user_id}  "${item}"  ->  "${next}"`);
-        }
+      const next = cleanSkillItem(item) ?? item;
+      if (next === item) {
+        after.push(item);
+        continue;
       }
+      // Outside the split class: this pass leaves the item exactly as stored and reports it instead. The item is not
+      // dropped, not rewritten and not "fixed" a second way - the heading/punctuation class is its own apply.
+      if (!isSplitRepair(item, next)) {
+        skipped.push(`${row.user_id}: "${item}" -> "${next}"`);
+        after.push(item);
+        continue;
+      }
+      // No de-duplication here (22 Dec, main's call): this run writes exactly the split repair, so the diff is one
+      // class and provable. A repaired item that collides with one already stored is left as a collision and reported,
+      // not merged - the duplicate question is decided after this repair has landed.
+      const already = before.some((other) => other !== item && other.toLowerCase() === next.toLowerCase());
+      if (already) {
+        collisions.push(`${row.user_id}: "${item}" -> "${next}" collides with an item already stored`);
+        after.push(item);
+        continue;
+      }
+      changedItems += 1;
+      console.log(`  ${row.user_id}  "${item}"  ->  "${next}"`);
       after.push(next);
-    }
-    // No de-duplication here (22 Dec, main's call): this run writes exactly the split repair, so the diff is one
-    // class and provable. A repaired item that collides with one already stored is left as a collision and reported,
-    // not merged - the duplicate question is decided after this repair has landed.
-    for (const item of before) {
-      const cleaned = cleanSkillItem(item);
-      if (!cleaned || cleaned === item) continue;
-      const already = before.some((other) => other !== item && other.toLowerCase() === cleaned.toLowerCase());
-      if (already) collisions.push(`${row.user_id}: "${item}" -> "${cleaned}" collides with an item already stored`);
     }
     if (after.some((s, i) => s !== before[i])) {
       changedRows += 1;
@@ -98,10 +105,9 @@ async function main() {
     console.log(`\ncollisions left alone (${collisions.length}) - a repaired item that matches one already stored:`);
     for (const line of collisions) console.log(`  ${line}`);
   }
-  if (illegal.length > 0) {
-    console.error(`\nREFUSING TO APPLY - ${illegal.length} change(s) are not a split repair:`);
-    for (const line of illegal) console.error(`  ${line}`);
-    process.exit(1);
+  if (skipped.length > 0) {
+    console.log(`\nskipped, left exactly as stored (${skipped.length}) - a change outside the split class, for the second pass:`);
+    for (const line of skipped) console.log(`  ${line}`);
   }
   if (!APPLY) {
     console.log('\nDRY RUN: nothing written. Re-run with --apply.');
