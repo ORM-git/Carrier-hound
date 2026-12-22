@@ -63,6 +63,7 @@ import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoring
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { isTestPostingTitle } from '@/lib/ingest/testPostingTitle';
 import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
@@ -1446,6 +1447,10 @@ function loadSourcesConfig(): SourceConfig[] {
  */
 function isValidJob(job: NormalizedJob): boolean {
   if (!job.title || job.title.trim().length === 0) return false;
+  // An employer's own test posting ("Test Job - Do Not Delete") is a real board entry that a reader can land on.
+  // Narrow by design: see src/lib/ingest/testPostingTitle.ts for the three patterns and the fourth one that was
+  // rejected because it matched real copywriting titles.
+  if (isTestPostingTitle(job.title)) return false;
   if (!job.company || job.company.trim().length === 0) return false;
   if (!job.apply_url || !job.apply_url.startsWith('http')) return false;
   return true;
