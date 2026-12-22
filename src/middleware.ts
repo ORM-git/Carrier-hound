@@ -6,6 +6,7 @@ import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
+import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
 import {
   DEMO_CATEGORY_PHASE,
   DEMO_PHASE_PARAM,
@@ -956,6 +957,10 @@ async function middlewareImpl(request: NextRequest) {
         }
         return response;
       }
+      // No service-role client: the gate cannot run at all, so this is a deploy fault rather than a reader state.
+      // The page is still served (fail open, exactly as for a failed read), but this case reports an error event -
+      // a deploy that cannot gate must be loud, not quiet. See lib/auth/onboardingGateConfig.ts.
+      reportOnboardingGateOpen(request, "unconfigured");
     }
   }
 
