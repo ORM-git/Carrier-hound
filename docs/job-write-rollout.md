@@ -56,6 +56,26 @@ Both are about proving the run that says it is green actually exercised the new 
 1. **The dry run must name the path it read.** The dry-run output carries a line that starts `🧭 [Cleanup] DRY RUN candidate read:` and says either `job_expiry_candidates (the new path: boards read in the last 7 days are excluded)` or `the existing PostgREST predicate (the new path was not used)`. The result object carries the same fact as `expiryReadSource`. A dry run that says "existing PostgREST predicate" after the SQL is applied proves nothing about the new path — check the reason before reading the numbers.
 2. **No cleanup run may be in flight across the switch.** An old run finishing after board-seen goes on would read per-job stamps that have stopped moving and expire live rows. Check the runs list for the cleanup workflow and wait out anything queued or running before setting the flag.
 
+## Turning a flag off
+
+Set the repository variable back to `false`. Nothing else has to be undone, and rows already written are correct either
+way: the guard refuses a second write of a row that already landed, so a re-run is a no-op.
+
+Turn `INGEST_BULK_UPDATES` off immediately if any of these is true:
+
+- any `[Bulk Updates]` warning appears in the fire's log (the call failed and the chunk went one-by-one);
+- `bulk_update_fn=false` in the capabilities line while the variable is `true`;
+- the fire's Σ`write_ms` / Σ`written` is not lower than the pre-flag fire's same figure - a new write path with no
+  measured gain is not worth its risk;
+- any `[Write Error]` line, or the run row's status is `failed`.
+
+And the one that is not a condition but a rule: if anything about the fire looks wrong in a way none of the four names,
+turn it off and say so. Those four are the floor, not the ceiling. A flag left on during an unexplained anomaly is a
+variable in an experiment nobody is running.
+
+For `INGEST_BOARD_SEEN`, the same rule applies plus the two preconditions above: a dry run that printed the
+`🧭 ... job_expiry_candidates` line with a real backlog number, and no cleanup run in flight across the switch.
+
 ## Failure behaviour
 
 - `job_expiry_candidates` raising is a **failed stage** and expires nothing. It does not fall back to the old predicate: a candidate set nobody read is not evidence about any job. Only "the function does not exist" (`PGRST202`) falls back, and that is the pre-SQL state.

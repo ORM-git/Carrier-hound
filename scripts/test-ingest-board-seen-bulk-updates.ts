@@ -21,6 +21,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   __setBoardSeenCapabilitiesForTests,
+  bulkUpdateStats,
+  bulkUpdateSummaryLine,
+  resetBulkUpdateStats,
   applyBoardSeen,
   buildBulkUpdateRow,
   buildJobUpdateFields,
@@ -627,6 +630,43 @@ async function main() {
     await updateExistingJobs(partial, rows, partialStats, false, 0, 25, iso(0));
     assert.strictEqual(partialStats.updated, 1, 'only the returned row counts as written');
     assert.strictEqual(partialStats.raceSkipped, 1, 'the row that was not returned is a lost race');
+    delete process.env.INGEST_BULK_UPDATES;
+  }
+
+  // -----------------------------------------------------------------------------------------------------------------
+  // The run's one line: positive evidence that the bulk path ran, and a fallback that reads differently from silence.
+  // -----------------------------------------------------------------------------------------------------------------
+  {
+    resetBulkUpdateStats();
+    assert.ok(
+      /calls=0 rows=0 fallbacks=0 deferred=0/.test(bulkUpdateSummaryLine()),
+      'a run that never took the path says so, rather than leaving a reader to infer it from silence'
+    );
+
+    process.env.INGEST_BULK_UPDATES = 'true';
+    __setBoardSeenCapabilitiesForTests({ bulkFunction: true });
+    const rows = ['id-a1', 'id-a2'].map((id, i) => ({
+      id,
+      item: { title: `Engineer ${i}`, skills: [] },
+      original: { source_job_id: `a${i + 1}` } as any,
+    }));
+
+    const working = makeClient({ jobs: boardJobs() });
+    await updateExistingJobs(working, rows, emptyStats(), false, 0, 25, iso(0));
+    assert.strictEqual(bulkUpdateStats.calls, 1, 'one call that answered is one call');
+    assert.strictEqual(bulkUpdateStats.rows, 2, 'and it carries its rows');
+    assert.strictEqual(bulkUpdateStats.fallbacks, 0, 'no fallback');
+    assert.ok(/calls=1 rows=2/.test(bulkUpdateSummaryLine()), 'the line carries the numbers a keeper can grep');
+
+    // A path that ran and fell back must not read like a path that never ran: the two used to be the same absence.
+    resetBulkUpdateStats();
+    const failing = makeClient({ jobs: boardJobs(), rpcResult: () => ({ data: null, error: { message: 'function exploded' } }) });
+    await updateExistingJobs(failing, rows, emptyStats(), false, 0, 25, iso(0));
+    assert.strictEqual(bulkUpdateStats.calls, 0, 'a failed call is not counted as a call that answered');
+    assert.strictEqual(bulkUpdateStats.fallbacks, 1, 'it is counted as a fallback');
+    assert.ok(/fallbacks=1/.test(bulkUpdateSummaryLine()), 'and the line says so');
+
+    resetBulkUpdateStats();
     delete process.env.INGEST_BULK_UPDATES;
   }
 
