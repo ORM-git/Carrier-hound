@@ -4,6 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 
 // Softgarden career sites (https://{tenant}.softgarden.io/) are server-rendered Wicket pages. The root redirects to
 // /{lang}/vacancies, which lists every vacancy on one page (the pager is client-side, so one GET per board):
@@ -14,6 +15,63 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 export const SOFTGARDEN_SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/;
 export const SOFTGARDEN_INTERVAL_MS = 2000;
 export const SOFTGARDEN_MAX_JOBS = 2000;
+/**
+ * Detail fetches per board per run. A vacancy body is one more GET on the tenant's host, paced at the same 2s, so a
+ * 1,000-posting board cannot be read in one visit: the shard fills the first few and the backfill drains the rest.
+ * Before this existed the adapter wrote `description: ''` on every row by construction - 1,993 rows in four minutes
+ * on 22 Dec, none of them scorable - which is the defect this pass exists to close.
+ */
+export const SOFTGARDEN_DETAIL_MAX_PER_BOARD = 12;
+
+/**
+ * The posting body out of a vacancy page.
+ *
+ * The list carries only the title and the meta; the body is server-rendered into `<div id="main">` (the sections
+ * inside it hold the free text), and the page's own footer and apply block follow it. Comments are stripped first
+ * because these pages ship commented-out paragraphs that would otherwise read as body text.
+ */
+export function parseSoftgardenDetail(html: string): string | null {
+  const cleaned = html.replace(/<!--[\s\S]*?-->/g, '');
+  // Only the posting's own container counts. Falling back to the whole document would hand back the page's chrome -
+  // a nav bar and a footer are more than 60 characters - and a body-shaped stub is the defect this pass exists to
+  // end, so a page without either container yields null and the row stays body-less for the backfill.
+  const from = cleaned.indexOf('<div id="main">');
+  const freeText = cleaned.indexOf('class="free-text"');
+  if (from < 0 && freeText < 0) return null;
+  const body = from >= 0 ? cleaned.slice(from) : cleaned.slice(freeText);
+  const stops = ['id="footer"', 'class="footer', 'Jetzt bewerben', 'jetzt-bewerben'].map((m) => body.indexOf(m)).filter((i) => i > 0);
+  const slice = body.slice(0, stops.length > 0 ? Math.min(...stops) : 12000);
+  const text = cleanText(stripHtml(slice));
+  if (text.length >= DESCRIPTION_STUB_FLOOR) return text;
+  const fallback = freeText >= 0 ? cleanText(stripHtml(cleaned.slice(freeText, freeText + 12000))) : '';
+  const best = fallback.length > text.length ? fallback : text;
+  return best.length > 0 ? best : null;
+}
+
+/**
+ * The currency a Softgarden board pays in. The provider is German-speaking (every tenant observed is DE, AT or CH),
+ * and the salary fields are null today, so this is a default rather than a conversion: USD was simply wrong, and a
+ * wrong currency that is inert today is how a wrong value survives a year.
+ */
+export function softgardenCurrency(countryCode: string | null | undefined): string {
+  return String(countryCode || '').toUpperCase() === 'CH' ? 'CHF' : 'EUR';
+}
+
+/**
+ * The currency of a BOARD, which is what the currency is here: one tenant is one employer in one country, and its
+ * postings are not priced individually. Read off the board's own locations rather than one row's, so a Swiss board
+ * stays CHF where a single city does not resolve on its own (Winterthur, Genf and Vaduz all return null).
+ */
+export function softgardenBoardCurrency(locations: Iterable<string | null | undefined>): string {
+  let swiss = 0;
+  let elsewhere = 0;
+  for (const location of locations) {
+    const code = detectCountryCode(String(location || ''));
+    if (code === 'CH') swiss++;
+    else if (code) elsewhere++;
+  }
+  return softgardenCurrency(swiss > elsewhere ? 'CH' : 'DE');
+}
 
 export interface SoftgardenRow { id: string; slug: string; title: string; date: string | null; location: string; category: string }
 
@@ -56,8 +114,12 @@ export function parseSoftgardenRows(html: string): SoftgardenRow[] {
 
 export class SoftgardenAdapter implements SourceAdapter {
   readonly type = 'softgarden';
+  /** A body costs one more request, so the pipeline's stored bodies are reused instead of refetched. */
+  readonly preloadsKnownJobs = true;
+  maxDetailFetchesPerBoard = SOFTGARDEN_DETAIL_MAX_PER_BOARD;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
+    const startedAt = (ctx?.now ?? Date.now)();
     const slug = source.target.trim().toLowerCase();
     if (!SOFTGARDEN_SLUG_RE.test(slug)) throw new Error('softgarden: target must be the tenant subdomain');
     const host = `${slug}.softgarden.io`;
@@ -74,8 +136,39 @@ export class SoftgardenAdapter implements SourceAdapter {
     if (ctx) ctx.report = { pages: [{ index: 0, status: 'ok', httpStatus: null, jobsReturned: seen.size }], reportedTotal: null };
     if (seen.size === 0) return [];
 
+    // The body pass. Known postings are skipped (the 24h reuse window), the cap and the deadline bound the rest, and
+    // a failed detail leaves the row without a body rather than failing the board - the backfill picks those up.
+    const budget = detailBudget(ctx, startedAt);
+    const detailStats = emptyDetailStats();
+    const bodies = new Map<string, string>();
+    if (this.maxDetailFetchesPerBoard > 0) {
+      for (const r of seen.values()) {
+        const known = ctx?.knownJobs?.get(`${slug}-${r.id}`);
+        if (known) {
+          if (isStubDescription(known.description)) detailStats.backlog++;
+          else detailStats.reused++;
+          continue;
+        }
+        if (detailStats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+          detailStats.deferred++;
+          continue;
+        }
+        detailStats.fetched++;
+        try {
+          const page = await politeFetchText(`https://${host}/job/${r.id}${r.slug ? `/${r.slug}` : ''}`, { rateLimitMs: SOFTGARDEN_INTERVAL_MS });
+          const body = parseSoftgardenDetail(page);
+          if (body) bodies.set(r.id, body);
+        } catch {
+          // A vacancy page that will not load is not a board failure: the row is written without a body and the
+          // backfill retries it later, exactly like a detail the cap deferred.
+        }
+      }
+      logDetailPass(source.name, detailStats);
+    }
+
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
+    const currency = softgardenBoardCurrency([...seen.values()].map((r) => r.location));
     return [...seen.values()].map((j) => {
       const location = j.location || 'Unspecified';
       const remote = detectRemote(j.title, location);
@@ -94,13 +187,13 @@ export class SoftgardenAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: '',
+        description: bodies.get(j.id) ?? '',
         apply_url: url,
         source_url: url,
         salary_text: null,
         salary_min: null,
         salary_max: null,
-        currency: 'USD',
+        currency,
         salary_period: 'yearly',
         category: source.category || detectCategory(j.title, []),
         posted_at: j.date as any,
