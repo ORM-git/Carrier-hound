@@ -109,6 +109,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -1763,6 +1764,11 @@ async function getHandler(
     // "Couldn't load more jobs" 5,500 rows in. The floor scales with the request budget like every other stage's.
     const RUNG_READ_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
+    // The posting-body hydrate (row 334): a primary-key lookup per page, but supabase-js carries no timeout, so it is
+    // bounded like the reads around it. The floor keeps a spent budget from skipping the read outright on a page that
+    // is still being served; the cap keeps a stalled table from spending the page's whole allowance.
+    const DESCRIPTION_READ_FLOOR_MS = 250;
+    const DESCRIPTION_READ_CAP_MS = Math.min(1200, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
@@ -2285,6 +2291,30 @@ async function getHandler(
     // select, so their text is fetched by id, once, for exactly those rows.
     // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
     // transform never runs on it and the existing timeout path below is untouched.
+    // Main, 23 Dec 2026: three in four of the newest cards showed no description while the site had the text. The
+    // posting body lives in job_descriptions.description_text for the ats pipeline (74.66% of the 5,000 newest active
+    // rows), and jobs.description is the column the small board sources write; 0.86% carry both. This route read the
+    // column only, so the card showed nothing and the score for those rows was derived from an empty string. The
+    // search route has hydrated from the table since 19 Dec (search/route.ts:2649); this is the same read, in the same
+    // place relative to scoring, and it must happen BEFORE the lean block below because that block's own text read is
+    // what feeds the stored-inputs fallback.
+    if (poolOutcome.kind === "ok" && !cachedIds && !dbPaging && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
+      const poolIds = poolOutcome.result.data.map((r: any) => r.id).filter(Boolean);
+      const jobDescStart = Date.now();
+      // Bounded like every other read on this path: supabase-js has no timeout of its own, so an unread table or a
+      // stalled connection would otherwise hold the whole page open. On a budget the map is empty and the rows keep
+      // whatever their own column carried, which is the behaviour every build before this one had.
+      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, poolIds), jobDescBudget, new Map<string, string>());
+      poolOutcome = {
+        kind: "ok",
+        result: {
+          ...poolOutcome.result,
+          data: poolOutcome.result.data.map((r: any) => ({ ...r, description: resolveDescription(r.description, pageDescMap.get(r.id)) })),
+        },
+      };
+      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
+    }
     if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
       const okPool = poolOutcome;
       const poolRows: any[] = okPool.result.data;
