@@ -3,8 +3,10 @@
 # which is what makes the model a slot: changing it is a rebuild with two different args.
 FROM python:3.11-slim
 
-ARG MODEL_REPO=Qwen/Qwen2.5-3B-Instruct-GGUF
-ARG MODEL_FILE=qwen2.5-3b-instruct-q4_k_m.gguf
+# Llama 3.2 3B Instruct, Apache-2.0. Qwen2.5-3B is out on licence (non-commercial research licence).
+# The bench winner among the Apache-2.0 candidates replaces these two args; nothing else in this file changes.
+ARG MODEL_REPO=bartowski/Llama-3.2-3B-Instruct-GGUF
+ARG MODEL_FILE=Llama-3.2-3B-Instruct-Q4_K_M.gguf
 ARG MODEL_URL=
 
 ENV PYTHONUNBUFFERED=1 \

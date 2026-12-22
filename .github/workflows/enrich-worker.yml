@@ -34,8 +34,12 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # The model is a slot: 'space' uses EXTRACT_URL, 'groq' uses GROQ_API_KEYS + GROQ_MODEL.
+          EXTRACT_PROVIDER: ${{ vars.EXTRACT_PROVIDER || 'groq' }}
           EXTRACT_URL: ${{ secrets.EXTRACT_URL }}
           EXTRACT_AUTH_TOKEN: ${{ secrets.EXTRACT_AUTH_TOKEN }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL || 'openai/gpt-oss-20b' }}
           WORKER_LIMIT: ${{ github.event.inputs.limit || '25' }}
           WORKER_ID: ${{ github.run_id }}
         run: npx tsx scripts/enrich-worker.ts

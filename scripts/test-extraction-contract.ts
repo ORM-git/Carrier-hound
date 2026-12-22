@@ -181,4 +181,16 @@ const codes = (payload: unknown) => {
   assert.deepStrictEqual(codes(p), ['bad_shape']);
 }
 
-console.log('extraction contract: 12 cells passed');
+// Cell 13 - the Space and the worker must send the same prompt; drift here is a silent behaviour change.
+{
+  const fs = require('node:fs') as typeof import('node:fs');
+  const { SYSTEM_PROMPT } = require('../src/lib/jobs/extraction/prompt') as typeof import('../src/lib/jobs/extraction/prompt');
+  const py = fs.readFileSync(new URL('../space/app.py', import.meta.url), 'utf8');
+  const start = py.indexOf('SYSTEM_PROMPT = """');
+  assert.ok(start >= 0, 'space/app.py no longer defines SYSTEM_PROMPT');
+  const from = start + 'SYSTEM_PROMPT = """'.length;
+  const end = py.indexOf('"""', from);
+  const spacePrompt = py.slice(from, end);
+  assert.strictEqual(spacePrompt.trim(), SYSTEM_PROMPT.trim(), 'space/app.py and src/lib/jobs/extraction/prompt.ts have drifted');
+}
+console.log('extraction contract: 13 cells passed');

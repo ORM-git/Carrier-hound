@@ -22,6 +22,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { SYSTEM_PROMPT } from '../src/lib/jobs/extraction/prompt';
 
 const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
@@ -31,6 +32,15 @@ const FIELD_GROUP = `job-${EXTRACTION_CONTRACT_VERSION}`;
 const MIN_BODY_CHARS = 600;
 const PAGE_TIMEOUT_MS = 20_000;
 const MAX_ATTEMPTS = 3;
+
+/**
+ * The model is a slot with two transports behind one interface:
+ *   space - EXTRACT_URL points at the Docker Space (space/), which serves the contract directly.
+ *   groq  - GROQ_API_KEYS and GROQ_MODEL, for when no Space is available. Same prompt, same contract, same validator.
+ * Both are health-checked before a batch is claimed, so a dead provider never costs rows.
+ */
+const PROVIDER = (process.env.EXTRACT_PROVIDER || 'space').toLowerCase();
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 
 const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
   auth: { persistSession: false },
@@ -56,6 +66,19 @@ async function sha256(text: string): Promise<string> {
 }
 
 async function assertModelHealthy(): Promise<void> {
+  if (PROVIDER === 'groq') {
+    const key = groqKeys()[0];
+    if (!key) throw new Error('GROQ_API_KEYS is not set');
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
+    if (!res?.ok) throw new Error(`groq models probe failed (${res ? res.status : 'no response'})`);
+    const body = (await res.json()) as { data?: { id: string }[] };
+    const ids = (body.data ?? []).map((m) => m.id);
+    if (!ids.includes(GROQ_MODEL)) throw new Error(`groq does not serve ${GROQ_MODEL}; it serves ${ids.slice(0, 6).join(', ')}`);
+    return;
+  }
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
   if (!base) throw new Error('EXTRACT_URL is not set');
   const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
@@ -116,7 +139,49 @@ async function resolveText(row: QueueRow): Promise<{ text: string; source: 'queu
   }
 }
 
+function groqKeys(): string[] {
+  return (process.env.GROQ_API_KEYS || '').split(',').map((k) => k.trim()).filter(Boolean);
+}
+
+/** Same prompt, same numbered lines, same contract - only the transport differs. */
+async function callGroq(text: string): Promise<SpaceResponse> {
+  const numbered = text.split('\n').map((line, i) => `${i + 1}\t${line}`).join('\n');
+  const keys = groqKeys();
+  let lastError = 'no key';
+  for (const key of keys) {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: GROQ_MODEL,
+        temperature: 0,
+        top_p: 1,
+        max_tokens: 2048,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: `Numbered posting lines:\n${numbered}` },
+        ],
+      }),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (res.status === 429 || res.status >= 500) { lastError = `${res.status}`; continue; }
+    if (!res.ok) throw new Error(`groq returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const body = (await res.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    const raw = body.choices?.[0]?.message?.content ?? '';
+    return {
+      extraction: JSON.parse(raw),
+      dropped_unevidenced: 0,
+      seconds: 0,
+      usage: { prompt_tokens: body.usage?.prompt_tokens, completion_tokens: body.usage?.completion_tokens },
+      model: { repo: GROQ_MODEL, file: 'groq' },
+    };
+  }
+  throw new Error(`groq: every key refused the request (last ${lastError})`);
+}
+
 async function callModel(text: string): Promise<SpaceResponse> {
+  if (PROVIDER === 'groq') return callGroq(text);
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
   const res = await fetch(`${base}/extract`, {
     method: 'POST',
