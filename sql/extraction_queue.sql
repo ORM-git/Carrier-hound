@@ -107,3 +107,49 @@ $$;
 -- Run ids carry their origin: the worker writes 'worker-<id>', the bench lane writes 'bench-<id>'. Counting rows by
 -- field group alone is not safe - the bench's first batch wrote 'job-job-extraction', and its rows are separable today
 -- only by model and run_id. A `purpose` column is in the owner's 27 Dec SQL batch.
+
+-- The queue's identity is the contract version, not a hardcoded string.
+--
+-- job_enrichment_queue joins job_enrichment on field_group = 'job_core' (read from pg_get_viewdef on 22 Dec). This pass
+-- writes field_group = 'job-extraction-v1', so for every row it owns the join finds nothing: finished and exhausted rows
+-- stay eligible in the view forever, claim_extraction_row refuses them, and a run can spend its whole candidate window
+-- claiming zero and reporting "claimed 0" - which reads exactly like an empty queue.
+--
+-- Decided deliberately: the contract version IS the identity of a pass. A new contract version legitimately re-extracts
+-- the corpus, so the queue must be per version. The view keeps its 'job_core' filter because that is what it was built
+-- for, and a check on 22 Dec found no other reader of it in the repository (GitHub code search: enrich-worker.ts and this
+-- file only) and no dependent view in the database, so nothing else is relying on the mismatch being harmless.
+--
+-- This function is the worker's candidate contract: same join, same ordering, same eligibility rule, with the field
+-- group as a parameter.
+create or replace function public.candidate_extraction_rows(p_field_group text, p_limit int default 100)
+returns table (job_id uuid, body_text text, missing_count integer, first_seen_at timestamptz)
+language sql
+stable
+as $$
+  select b.job_id, b.body_text, b.missing_count, b.first_seen_at
+  from (
+    select j.id as job_id,
+           coalesce(nullif(btrim(d.description_text), ''), nullif(btrim(j.description), '')) as body_text,
+           j.first_seen_at,
+           (j.salary_min is null)::integer
+             + (j.experience_years_min is null and j.experience_years_max is null)::integer
+             + (j.seniority_level is null or btrim(j.seniority_level) = '')::integer as missing_count
+    from jobs j
+    left join job_descriptions d on d.job_id = j.id
+    where j.is_active
+  ) b
+  left join job_enrichment e on e.job_id = b.job_id and e.field_group = p_field_group
+  where b.body_text is not null and length(b.body_text) >= 200
+    and (e.job_id is null
+      or (e.status in ('pending', 'failed') and e.attempts < 3)
+      or (e.status = 'ok' and e.body_hash <> encode(digest(b.body_text, 'sha256'), 'hex')))
+  order by b.missing_count desc, b.first_seen_at
+  limit greatest(p_limit, 0);
+$$;
+
+comment on function public.candidate_extraction_rows(text, int) is
+  'Eligible rows for one enrichment pass, identified by its field group. Replaces reading job_enrichment_queue, whose eligibility join is hardcoded to job_core.';
+
+-- Pre-check:  select proname from pg_proc where proname = 'candidate_extraction_rows';
+-- Post-check: select count(*) from public.candidate_extraction_rows('job-extraction-v1', 100);
