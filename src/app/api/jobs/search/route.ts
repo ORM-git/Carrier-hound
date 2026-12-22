@@ -1001,7 +1001,13 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // Rows to skip BELOW an anchor. Only a page-number request passes one (the ladder's continuation from the strict
       // set's last row); every cursor read leaves it at 0 and keeps its plain limit, because its anchor has already
       // advanced the position.
-      anchorOffset = 0
+      anchorOffset = 0,
+      // A lookup by primary key needs neither the sort nor the limit (23 Dec). Only the id-first hydrate passes this:
+      // its ids came back already ordered and `orderSurvivors` puts the rows into that order afterwards, so the ORDER BY
+      // was work whose result nothing read - and worse than useless, because `where id in (...26 ids...) order by
+      // posted_at desc` makes the planner choose between a list-index walk that skips every row it is not looking for
+      // and a sort of the matches, instead of the primary-key lookup it is asking for.
+      noOrder = false
     ) => {
       const relationRpc = industryActive || Boolean(jobFunctionRelation);
       let query = (industryActive
@@ -1258,6 +1264,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           );
         }
       }
+    }
+
+    if (noOrder) {
+      // No order and no limit: the caller holds the ids, and the order it will serve is restored from them.
+      queryShape = "hydrate-by-id";
+      return query;
     }
 
     const winLimit = activeLimit ?? fetchLimit;
@@ -1757,15 +1769,23 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // SEARCH_ID_FIRST_PAGE_ENABLED: sparse filter shapes heap-fetch every candidate when 26 columns are selected.
       // Pass 1 runs the identical filtered/ordered query selecting only id (index-only); pass 2 fetches those rows
       // by id with the full column list and re-sorts into the id order. Rows, order, cursor and count are unchanged.
+      // ...and only where the shape actually narrows (23 Dec 2026). The pass exists because "sparse filter shapes
+      // heap-fetch every candidate when 26 columns are selected" - a claim about a FILTERED read. On a bare page 1 there
+      // is no sparse shape to avoid: the ordered scan returns its first 26 rows, and the pass repeats that same scan,
+      // with the same visibility predicate (which touches heap columns, so the id-only select is not index-only either),
+      // before the hydrate reads those rows a second time. Measured live on 07d4647e (build d6d02329b5be), guest, plain
+      // page 1: `db 1048ms (reads 2)` against `remote+India 592ms (reads 2)`. With a filter set the pass keeps its job,
+      // and this gate changes nothing.
       const idFirstPage =
         searchIdFirstPageEnabled(getRuntimeEnv(SEARCH_ID_FIRST_PAGE_FLAG, cfEnv)) &&
-        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead;
+        !isMultiWord && !excludedSkillKeys.length && !industryActive && !sessionRead &&
+        hasActiveFilter;
       const fetchPageRows = async (mode: "exact" | "estimated" | null, postedAfter?: string | null) => {
         if (!idFirstPage) return buildSearchQuery(mode, undefined, undefined, undefined, undefined, undefined, postedAfter);
         const idResult = await withDbTiming(buildSearchQuery(mode, undefined, undefined, undefined, "id", undefined, postedAfter));
         if (idResult.error || !Array.isArray(idResult.data) || idResult.data.length === 0) return idResult;
         const ids = idResult.data.map((r: any) => r.id);
-        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length).in("id", ids));
+        const rowResult = await withDbTiming(buildSearchQuery(null, null, 0, ids.length, undefined, undefined, undefined, 0, true).in("id", ids));
         if (rowResult.error) return rowResult;
         return { ...rowResult, data: orderSurvivors(ids, (rowResult.data || []) as any[]), count: idResult.count };
       };
