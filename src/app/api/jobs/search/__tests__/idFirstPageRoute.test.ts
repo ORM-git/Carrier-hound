@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   selects: [] as Array<{ table: string; cols: string }>,
   inFilters: [] as Array<{ table: string; col: string; vals: unknown[] }>,
+  // Every ORDER BY the route asked for, in order. The id-first hydrate must ask for none (23 Dec).
+  orders: [] as Array<{ table: string; col: string }>,
   shuffleOnIn: false,
 }));
 
@@ -31,6 +33,7 @@ vi.mock("@supabase/supabase-js", () => {
           };
         if (prop === "select") return (cols: string) => (state.selects.push({ table, cols: String(cols) }), b);
         if (prop === "in") return (c: string, vals: unknown[]) => ((usedIn = true), state.inFilters.push({ table, col: c, vals }), b);
+        if (prop === "order") return (c: string) => (state.orders.push({ table, col: c }), b);
         if (prop === "eq") return (c: string, v: unknown) => (filters.push([c, v]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: null, error: null });
         return () => b;
@@ -86,6 +89,7 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     process.env.TIER_CONTINUATION_ENABLED = "false";
     state.selects = [];
     state.inFilters = [];
+    state.orders = [];
     state.shuffleOnIn = false;
     state.users = { "tok-free": { id: "u_free", email: "free@example.com", user_metadata: {} } };
     state.tables = { jobs: [mk(1), mk(2), mk(3)], jobs_public: [mk(1), mk(2), mk(3)], subscriptions: [] };
@@ -115,6 +119,43 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(inF[0].col).toBe("id");
     expect(inF[0].vals).toEqual(state.tables.jobs.map((r) => r.id));
     expect(await ids(res)).toEqual(state.tables.jobs.map((r) => r.id));
+  });
+
+  it("flag ON with no filter at all: ONE read, because there is no sparse shape to avoid", async () => {
+    // Measured live on 07d4647e (build d6d02329b5be), guest, plain page 1: `db 1048ms (reads 2)`. The pass exists for
+    // "sparse filter shapes heap-fetch every candidate when 26 columns are selected" - a claim about a FILTERED read.
+    // On a bare page 1 the ordered scan already returns its first 26 rows, so the id-only pass repeats that scan (its
+    // visibility predicate touches heap columns, so it is not index-only) and the hydrate reads the rows a second time.
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    state.tables = { jobs: Array.from({ length: 30 }, (_, i) => mk(i + 1)), jobs_public: Array.from({ length: 30 }, (_, i) => mk(i + 1)), subscriptions: [] };
+    const res = await get("page=1&pageSize=25");
+    expect(res.status).toBe(200);
+    const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
+    expect(jobsSelects.length, `selects: ${JSON.stringify(jobsSelects)}`).toBe(1);
+    expect(jobsSelects[0].cols).not.toBe("id");
+    expect(state.inFilters.filter((f) => f.table.startsWith("jobs")).length).toBe(0);
+    // And the page is the page: the same 25 rows in the same order as the flag-off path serves.
+    const onIds = await ids(res);
+    expect(onIds).toHaveLength(25);
+    delete process.env.SEARCH_ID_FIRST_PAGE_ENABLED;
+    const offIds = await ids(await get("page=1&pageSize=25"));
+    expect(onIds).toEqual(offIds);
+  });
+
+  it("the hydrate is a lookup by id: it asks for no ORDER BY", async () => {
+    // `where id in (...26 ids...) order by posted_at desc` is not a primary-key lookup: the planner has to choose
+    // between walking the list index past every row it is not looking for and sorting the matches. The order was never
+    // read either - orderSurvivors restores it from the ids the pass returned.
+    process.env.SEARCH_ID_FIRST_PAGE_ENABLED = "true";
+    const res = await get(QS);
+    expect(res.status).toBe(200);
+    const jobsSelects = state.selects.filter((s) => s.table.startsWith("jobs"));
+    expect(jobsSelects.length, "the filtered shape still takes the id-only pass").toBe(2);
+    expect(jobsSelects[0].cols).toBe("id");
+    // One sort chain, all of it the id pass's own (verified, posted_at, id). A second chain of three would be the
+    // hydrate ordering a lookup whose order nothing reads.
+    const jobsOrders = state.orders.filter((o) => o.table.startsWith("jobs"));
+    expect(jobsOrders.map((o) => o.col), `orders: ${JSON.stringify(jobsOrders)}`).toEqual(["verified", "posted_at", "id"]);
   });
 
   it("flag OFF and flag ON return the same body: rows, order, count, cursor, hasNextPage", async () => {

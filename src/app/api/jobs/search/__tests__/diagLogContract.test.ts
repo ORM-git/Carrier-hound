@@ -64,13 +64,15 @@ describe("/api/jobs/search diag line", () => {
     expect(SRC).toContain('searchParams.get("sourceType") ?? searchParams.get("source_type")');
   });
 
-  it("tracks all four query shapes, each with its own label", () => {
+  // Five since 23 Dec 2026: the id-first hydrate is its own shape, because it is its own statement and the one a
+  // reader could not see before (a `reads=2` page with no way to tell the second read was a lookup by id).
+  it("tracks every query shape, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
       .map((m) => m[1])
       .filter((l) => l !== "unset");
     expect(new Set(labels)).toEqual(
-      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset"])
+      new Set(["multi-word-limit-200", "keyset-cursor", "offset-range", "page-1-keyset", "hydrate-by-id"])
     );
-    expect(labels.length).toBe(4);
+    expect(labels.length).toBe(5);
   });
 });
