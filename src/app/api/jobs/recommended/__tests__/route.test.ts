@@ -33,13 +33,14 @@ const state = vi.hoisted(() => ({
   // Log of executed queries on jobs tables: selected columns, count option, rows and UTF-8 response bytes.
   queries: [] as Array<{ table: string; cols: string; count?: string; rows: number; bytes: number; ids: string[] }>,
   failWhen: null as null | ((table: string, cols: string, query: { clauses: string[]; filters: string[] }) => boolean),
+  throwWhen: null as null | ((table: string, cols: string) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every job-function filter RPC the route asked for, with the args it sent. */
   rpcCalls: [] as Array<{ name: string; args: any }>,
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
-  reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[] }>,
+  reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[]; cols: string }>,
 }));
 
 /** Like PostgREST, return only the selected columns ("a, b, rel(x, y)"); "*" or aliases fall back to whole rows. */
@@ -102,6 +103,7 @@ vi.mock("@supabase/supabase-js", () => {
     let selectedCount: string | undefined;
 
     const run = () => {
+      if (state.throwWhen?.(table, selectedCols)) throw new Error("injected throw");
       if (state.failWhen?.(table, selectedCols, { clauses: [...clauses], filters: [...filters] })) return { data: null, count: null, error: { message: "injected failure" } };
       // (the failWhen seam sees only table and columns; a test that needs to fail one specific read of a table can
       // count the reads it has already seen through `state.reads`.)
@@ -111,7 +113,7 @@ vi.mock("@supabase/supabase-js", () => {
         // Only a read issued in the current test is counted. A read from an abandoned request is still answered (the
         // route is entitled to its rows) but it is not evidence about the test that is running now.
         if (issuedIn === readGeneration) {
-          state.reads.push({ table, clauses: [...clauses], filters: [...filters], calls: [...calls] });
+          state.reads.push({ table, clauses: [...clauses], filters: [...filters], calls: [...calls], cols: selectedCols });
           state.queries.push({ table, cols: selectedCols, count: selectedCount, rows: result.data.length, bytes: new TextEncoder().encode(JSON.stringify(result.data)).length, ids: result.data.map((r: any) => r.id) });
         }
       }
@@ -526,6 +528,7 @@ beforeEach(() => {
   state.reads = [];
   resumeCalls.count = 0;
   state.failWhen = null;
+  state.throwWhen = null;
   state.hangWhen = null;
   state.tables = {
     jobs: corpus,
@@ -3892,6 +3895,121 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
       expect(res.status === 200 && (body.jobs?.length ?? 0) === 0, `status=${res.status} rows=${body.jobs?.length} body=${JSON.stringify(body).slice(0, 200)}`).toBe(false);
     } finally {
       delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  }, 30000);
+
+  it("a country arm that fills the pool bounds the remote arm instead of waiting for the unbounded one", async () => {
+    // 23 Dec: the pool is cut in list order, so once the country arm has returned a full pool the remote arm can only add
+    // rows NEWER than the country arm's oldest row. The page used to wait 1.5s (the hedge delay) for the unbounded arm and
+    // then spend 2.6-3.3s in total on rows that would be cut. The bounded read returns exactly the rows that can still enter.
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    try {
+      const now = Date.now();
+      const countryRows = Array.from({ length: 30 }, (_, i) =>
+        mk(`in-${i}`, "Software Engineer", {
+          location: "Pune, India",
+          country_code: "IN",
+          remote: false,
+          remote_scope: "onsite",
+          posted_at: new Date(now - (i + 1) * 3_600_000).toISOString(),
+        }),
+      );
+      // Newer than every country row, so a correct bounded read must still bring it into the pool.
+      const freshRemote = mk("us-remote-fresh", "Software Engineer", {
+        location: "Austin, TX",
+        country_code: "US",
+        remote: true,
+        remote_scope: "worldwide",
+        posted_at: new Date(now).toISOString(),
+      });
+      state.tables.jobs = [...countryRows, freshRemote];
+      state.tables.jobs_public = [...countryRows, freshRemote];
+
+      const before = state.reads.length;
+      const body = await (
+        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
+      ).json();
+
+      const poolReads = state.reads.slice(before).filter((r) => r.table.startsWith("jobs") && !/companies\(/.test(r.cols ?? ""));
+      const bounded = poolReads.filter((r) => r.calls.some((c) => c.startsWith("gte:posted_at=")));
+      expect(bounded.length, "the remote arm is re-read with a posted_at bound once the country arm fills the pool").toBe(1);
+      // The bound is the country arm's OLDEST RETURNED row, not a guess and not the oldest row in the table: the arm is
+      // capped at the pool size, so the oldest row it served is the last one that can enter a pool cut in list order.
+      // The arm is capped at the pool size, so the oldest row it can have served is the 25th newest in the corpus.
+      const sortedDesc = [...countryRows].sort((a, b) => String(b.posted_at).localeCompare(String(a.posted_at)));
+      const oldest = sortedDesc[24].posted_at;
+      expect(bounded[0].calls, "the bound is the oldest row the country arm actually returned").toContain(`gte:posted_at=${oldest}`);
+
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served, "a remote row newer than the country arm's oldest still reaches the reader").toContain("us-remote-fresh");
+      expect(new Set(served).size, "no card twice").toBe(served.length);
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+      delete process.env.RECOMMENDED_POOL_ROWS;
+    }
+  }, 30000);
+
+  it("a rejected remote read that the bounded path no longer waits for does not become an unhandled rejection", async () => {
+    // The eager remote read is discarded when the country arm fills the pool, so its rejection needs an observer. Without
+    // one, Node 22 throws on the unhandled rejection and a page that had rows becomes a 503 (23 Dec, keeper).
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    try {
+      const now = Date.now();
+      const countryRows = Array.from({ length: 30 }, (_, i) =>
+        mk(`in-${i}`, "Software Engineer", {
+          location: "Pune, India",
+          country_code: "IN",
+          remote: false,
+          remote_scope: "onsite",
+          posted_at: new Date(now - (i + 1) * 3_600_000).toISOString(),
+        }),
+      );
+      state.tables.jobs = countryRows;
+      state.tables.jobs_public = countryRows;
+      let jobsReads = 0;
+      state.throwWhen = (table) => {
+        if (!table.startsWith("jobs")) return false;
+        jobsReads += 1;
+        return jobsReads === 2; // the eager remote arm, which the bounded path stops waiting for
+      };
+
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN));
+      const body = await res.json();
+
+      expect(res.status, `status=${res.status}`).toBe(200);
+      expect((body.jobs ?? []).length).toBeGreaterThan(0);
+    } finally {
+      state.throwWhen = null;
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+      delete process.env.RECOMMENDED_POOL_ROWS;
+    }
+  }, 30000);
+
+  it("a country arm that does not fill the pool still reads the remote arm unbounded", async () => {
+    // The thin market: bounding the remote arm here would silently truncate a small corpus, which is exactly where a reader
+    // notices a missing row. This is the case that must keep the old read.
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    process.env.RECOMMENDED_POOL_ROWS = "25";
+    try {
+      const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
+      const remoteOnly = mk("us-remote", "Software Engineer", { location: "Austin, TX", country_code: "US", remote: true, remote_scope: "worldwide" });
+      state.tables.jobs = [countryOnly, remoteOnly];
+      state.tables.jobs_public = [countryOnly, remoteOnly];
+
+      const before = state.reads.length;
+      const body = await (
+        await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN))
+      ).json();
+
+      const poolReads = state.reads.slice(before).filter((r) => r.table.startsWith("jobs") && !/companies\(/.test(r.cols ?? ""));
+      expect(poolReads.filter((r) => r.calls.some((c) => c.startsWith("gte:posted_at="))).length, "no bound on a thin market").toBe(0);
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served).toEqual(expect.arrayContaining(["in-onsite", "us-remote"]));
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+      delete process.env.RECOMMENDED_POOL_ROWS;
     }
   }, 30000);
 
