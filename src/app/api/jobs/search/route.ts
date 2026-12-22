@@ -101,6 +101,18 @@ const requestLog = (req: Request | undefined) => baseLog.child({ requestId: req?
 
 export const runtime = "edge";
 const MAX_API_PAGE_SIZE = 50;
+/**
+ * The deepest bare `page=` this route will serve. A page number with no cursor is an OFFSET read, and an offset read at
+ * depth is O(N) with a planner cliff rather than a smooth curve: measured on build 37ac41ba1, page 1500 served in db
+ * 318ms while page 2500 and page 25000 never returned at all - 503, zero rows, `db;dur=0`, `app;dur=4300`, i.e. the
+ * window closing on a read that was cancelled. The edge also moves (page 500 failed once and served twice inside the
+ * same minute), so this bound sits with margin instead of at the measured cliff.
+ *
+ * Nothing a reader reaches is capped: the UI walks with `nextCursor`, and a request that carries a cursor is unaffected
+ * however deep it goes. 100 pages is 2,500 rows in, which is where a page number stops being a way to read and starts
+ * being a way to crawl.
+ */
+const MAX_OFFSET_PAGE = 100;
 // The hard ceiling on `ids=`: one request may name at most this many rows. Above it the request is refused rather
 // than truncated, so a caller can never believe it read a set it did not. 60 is the tracker's own badge ceiling.
 const MAX_BATCH_IDS = 60;
@@ -253,6 +265,25 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const page = Number.isFinite(rawPage)
       ? Math.min(Math.floor(Number.MAX_SAFE_INTEGER / MAX_API_PAGE_SIZE), Math.max(1, rawPage))
       : 1;
+    // A bare page number past the bound is refused, not served (22 Dec). Before this, page=2500 answered 503 after
+    // 4.3s with nothing in hand - no rows, no cursor, no way forward - which is the worst of both: the reader waited and
+    // then had nothing. A 400 that names the bound and the way forward is honest, and it costs no database read at all.
+    if (!cursorParam && page > MAX_OFFSET_PAGE) {
+      return NextResponse.json(
+        {
+          error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
+          code: "OFFSET_PAGE_OUT_OF_RANGE",
+          reason: "offset-page-out-of-range",
+          page: page,
+          maxPage: MAX_OFFSET_PAGE,
+          howToContinue: "request page 1 and follow nextCursor for deeper pages",
+          jobs: [],
+          totalCount: null,
+          nextCursor: null,
+        },
+        { status: 400 }
+      );
+    }
     const rawPageSize = parseInt(searchParams.get("pageSize") || "25", 10);
     // Server-side cap: 50 rows per page, whatever the client asks. A non-numeric value falls back to 25.
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(MAX_API_PAGE_SIZE, Math.max(1, rawPageSize)) : 25;
@@ -1424,9 +1455,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // and the rows already found were thrown away with an empty 503 - measured at 6.6s on 17 Dec, which is how the
       // partial-page answer below stayed dead code until it was checked on the live build. The derived budget holds
       // back the ladder's floor and the send, so what follows the expiry can still happen inside the deadline.
-      // Forced (debug only, two keys required): spend the scan budget at once so the fallback runs on a live read. Every
-      // normal request keeps exactly the budget it had.
-      const searchBudgetMs = opts.forcedDeadline ? 1 : resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
+      // Forced (debug only, two keys required) cuts at the first window that came back with the reader's own rows, not
+      // after 1ms of wall clock. The 1ms budget made the instrument a race, because `budgetExpired()` is checked BEFORE
+      // the first window is issued: a machine that took 1ms to reach the loop answered the zero-row 503 having issued no
+      // read at all. Measured on this tree 22 Dec - 30 forced attempts, 1 came back 503 with `reads=0` and no
+      // `x-cm-ladder`, which is the shape CI kept failing on (job 157604708716, `expected 503 to be 200`). A predicate
+      // cannot be raced, so the instrument now always reaches the cut path with rows in hand, and the zero-row 503 stays
+      // what it is meant to be: a scan that looked and found nothing.
+      const forcedCut = opts.forcedDeadline === true;
+      const searchBudgetMs = forcedCut ? configuredBudgetMs : resolveWindowedBudgetMs(configuredBudgetMs, opts.deadlineAt);
       const searchDeadline = Date.now() + searchBudgetMs;
       // A signal as well as a deadline. The deadline alone stops the route waiting and starting more queries, but
       // the slow query itself would run to the statement timeout (48-54s measured on the salary path) and keep
@@ -1436,7 +1473,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // Hand the same deadline and signal to the relaxation ladder below: a rung must not get a fresh budget of its own.
       scanDeadlineAt = searchDeadline;
       scanAbortSignal = searchBudgetSignal;
-      const budgetExpired = () => Date.now() >= searchDeadline;
+      const budgetExpired = () =>
+        forcedCut ? windowCount > 0 && accumulatedEligible.length > 0 : Date.now() >= searchDeadline;
       // Every query this branch issues is bounded twice: by the scan's budget (the abort signal, which stops the
       // statement) and by the handler's own deadline, which resolves as a synthetic error rather than a response. The
       // second bound is what makes the loop able to answer before the wrapper does: the wrapper's response carries no
@@ -1817,9 +1855,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         opts.deadlineAt,
       );
       const queryDeadline = Date.now() + queryBudgetMs;
-      // The width of the window, marked once, because it is the number that gets misread: 4300 on live is this window
-      // (6500 request ceiling minus the 2200 reserve), not a query that took 4300ms. A failing read reports
-      // `app;dur=4300` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
+      // The width of the window, marked once, because it is the number that gets misread: this mark is the window
+      // (6500 request ceiling minus the 3100 reserve), not a query that took that long. A failing read reports
+      // `app;dur=<window>` and `db;dur=0`, and without this mark the two read as a slow query rather than a closed window.
       debugMark(opts.debug, "querybudget_window", queryBudgetMs);
       /**
        * One page read, raced against the window. `label` names the attempt so the trace says WHICH read answered -
@@ -2207,7 +2245,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // search repeated the first, which is an endless feed of one screen. With no position there is no honest page to
     // build, so the walk ends the way a failed count ends it.
     if (rows.length === 0 && from > 0 && !cursor && pageNumberAnchor === null && rungFrom === 0) pageNumberRefused = true;
-    if (ladderOn && sessionServed === null && !rowsCache.hit && !isEligibilityFilterActive && excludedSkillKeys.length === 0
+    // Eligibility no longer switches the ladder off (22 Dec). It used to: one reader with work authorisation set had
+    // the whole rung disabled, so a small-town search whose single row the eligibility predicate removed answered an
+    // empty page with nothing to explain it, while a guest got 25 rows for the same query. The reader who told us more
+    // got less. Eligibility is a HARD constraint and stays one - the rung's own rows go through the same predicate
+    // below - while the place rung relaxes, which is what it is for.
+    if (ladderOn && sessionServed === null && !rowsCache.hit && excludedSkillKeys.length === 0
       && !pageNumberRefused
       // A page the handler's deadline cut is not a short page: the scan ran out of TIME, not out of rows, so there is
       // nothing to widen and no time to widen it. Stepping a rung here is what lost the rows on the first honest run of
@@ -2259,7 +2302,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
-            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, need + 1, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
+            // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
+            // back short by however many the predicate removes - and a short page is how a feed looks like it is running
+            // out. Ask for more than the page needs when the predicate will run, so the page can still fill; the cap
+            // keeps a rung from turning into a scan.
+            const rungFetch = need + 1 + (isEligibilityFilterActive ? Math.min(need * 3, 75) : 0);
+            const rungQuery: any = buildSearchQuery(null, rungAnchor, rungFrom, rungFetch, undefined, undefined, undefined, rungAnchor ? rungFrom : 0);
             // The offset belongs to the first rung read: the rows it skips are the ones the pages before this one
             // served, and every rung after this one starts at its own top.
             rungFrom = 0;
@@ -2274,10 +2322,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             const rungResult: any = rungOutcome.value;
             if (rungResult?.error || !Array.isArray(rungResult?.data)) continue;
             const fresh = (rungResult.data as any[]).filter((r) => !have.has(String(r.id)));
+            // The hard constraint, applied to the rung's own rows exactly as it is applied to the strict page above: a
+            // rung may widen where a job is, never who may take it. Without this line the ladder would be the one path
+            // that hands a reader a job their work authorisation excludes.
+            const eligibleFresh = isEligibilityFilterActive
+              ? applyEligibilityFilter(fresh, normalizedUserCountries.codes, { filterEnabled: true }).eligibleJobs
+              : fresh;
             // T7: the country rung holds worldwide/open remote only - never a restricted region or an on-site row.
             const usable = rung === "other_countries"
-              ? fresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
-              : fresh;
+              ? eligibleFresh.filter((r) => r.remote === true && (r.remote_scope === "worldwide" || r.remote_eligibility === "worldwide"))
+              : eligibleFresh;
             // Dry below this anchor: nothing was served, so stepping on does not mix two rungs on the page.
             if (usable.length === 0) {
               if (pageNumberWalk && i < rungs.length - 1) {

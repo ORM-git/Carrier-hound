@@ -15,10 +15,12 @@
  * What is deliberately NOT compared here:
  *  - insert-only columns (discovered_at, first_seen_at, created_at): they are never written on
  *    update, so a difference in them cannot mean "this row needs a write".
- *  - liveness columns (last_seen_at, is_active, status): last_seen_at is the heartbeat and is
- *    written by the batched touch for every unchanged row; is_active/status are handled by
- *    isRowLive() below, which forces a write when the row is not currently live, so the existing
- *    "a listed job is reactivated" behaviour is preserved.
+ *  - liveness columns (last_seen_at, expires_at, is_active, status): last_seen_at is the heartbeat and is
+ *    written by the batched touch for every unchanged row; expires_at is re-stamped by the same write (a
+ *    job the fetch listed is live for JOB_EXPIRY_DAYS from that fetch, see src/lib/ingest/jobExpiry.ts), so
+ *    it differs on every run by design and can never mean "this row needs a content write"; is_active/status
+ *    are handled by isRowLive() below, which forces a write when the row is not currently live, so the
+ *    existing "a listed job is reactivated" behaviour is preserved.
  */
 
 /** Never written by an update: insert-only, so they cannot justify one. */
@@ -33,7 +35,7 @@ export const INSERT_ONLY_JOB_COLUMNS = ["discovered_at", "first_seen_at", "creat
 export const PER_RUN_STAMP_JOB_COLUMNS = ["verified_at"] as const;
 
 /** The heartbeat and the liveness flags. Handled outside the content comparison. */
-export const LIVENESS_JOB_COLUMNS = ["last_seen_at", "is_active", "status"] as const;
+export const LIVENESS_JOB_COLUMNS = ["last_seen_at", "expires_at", "is_active", "status"] as const;
 
 const INSERT_ONLY = new Set<string>(INSERT_ONLY_JOB_COLUMNS);
 const LIVENESS = new Set<string>(LIVENESS_JOB_COLUMNS);

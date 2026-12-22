@@ -4261,6 +4261,16 @@ function JobsPageInner() {
     if (patch.company !== undefined) setSelectedCompany(patch.company);
     if (patch.hidden !== undefined) setViewHiddenJobs(patch.hidden);
     if (patch.sort !== undefined) setSortBy(patch.sort);
+    // The taxonomy tree writes its own three fields, and this handler used to drop them: the pick arrived, the
+    // category chip was cleared by the picker, and nothing replaced it, so a section or pill never reached the URL
+    // or the request. Live, 22 Dec: pick a section, press Confirm, URL unchanged.
+    if (patch.jobFunctionCategory !== undefined || patch.jobFunctionSection !== undefined || patch.jobFunctionPill !== undefined) {
+      setSelectedJobFunction({
+        category: patch.jobFunctionCategory ?? "",
+        section: patch.jobFunctionSection ?? "",
+        pill: patch.jobFunctionPill ?? "",
+      });
+    }
     setPage(1);
   };
 
@@ -4312,6 +4322,15 @@ function JobsPageInner() {
     if (nextYears) setSelectedYears(nextYears);
     setViewHiddenJobs(updated.hidden);
     setSortBy(updated.sort);
+    // Same drop as the bar's handler, on the drawer's path: the draft carries the tree's three fields
+    // (AllFiltersDrawer.tsx:711-713, passed whole at :416) and this handler applied none of them.
+    if (updated.jobFunctionCategory !== undefined || updated.jobFunctionSection !== undefined || updated.jobFunctionPill !== undefined) {
+      setSelectedJobFunction({
+        category: updated.jobFunctionCategory ?? "",
+        section: updated.jobFunctionSection ?? "",
+        pill: updated.jobFunctionPill ?? "",
+      });
+    }
     setPage(1);
     setAllFiltersDrawerOpen(false);
     setMobileFiltersOpen(false);
@@ -4697,6 +4716,7 @@ function JobsPageInner() {
                   onApply={handleApplyAllFilters}
                   onResetAll={handleResetFilters}
                   activeCount={activeFilterGroupCount(badgeFilterValues, { yearsOn: yearsFilterReady === true })}
+                  salaryCurrency={salaryFloorCurrency}
                   triggerRef={allFiltersTriggerRef}
                   savedFallback={{ countryCode: resolveFeedCountry(queryCountryCode, savedDisplay?.countryCode) }}
                   categoryTier={categoryTier}
@@ -4973,6 +4993,7 @@ function JobsPageInner() {
                           reason={noticeReason}
                           windowDays={noticeWindowDays}
                           needsResume={deadlineNeedsResume}
+                          resumeUnknown={!resumeSettled}
                           scored={deadlineAnswerScored}
                           onRetry={() => {
                             setIsDegraded(false);

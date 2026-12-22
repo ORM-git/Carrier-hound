@@ -156,10 +156,14 @@ export function nextRefillTarget(args: {
  */
 export function isStalledCursor(
   sent: string | null,
-  res: { hasNextPage?: boolean; nextCursor?: string | null },
+  res: { hasNextPage?: boolean; nextCursor?: string | null; retryRead?: string | null },
   seen: ReadonlySet<string>
 ): boolean {
   if (!res.hasNextPage) return false;
+  // A response that names a read to retry is not a stall (22 Dec). The server used to say "retry" only by promising
+  // more and handing nothing back, which is the same shape as a cursor that never advanced - so the client read a
+  // retry as the end of the list. The explicit field is the difference, and it wins over the shape.
+  if (res.retryRead) return false;
   if (res.nextCursor) return res.nextCursor === sent || seen.has(res.nextCursor);
   return sent !== null;
 }
@@ -177,6 +181,20 @@ export function nextContinuation(
   sent: string | null,
   res: { hasNextPage?: boolean; nextCursor?: string | null }
 ): { cursor: string | null; missing: boolean } {
+  // Known shape, and the condition under which it becomes a defect (22 Dec 2026).
+  //
+  // `sent !== null` means a response with `hasNextPage: true` and no cursor on a FIRST continuation (nothing sent yet)
+  // is not treated as missing: the page counter advances with no cursor to carry, so the client walks bare `page=N`
+  // requests. That is safe today only because the sole route that bounds a bare page number is `/api/jobs/search`
+  // (400, OFFSET_PAGE_OUT_OF_RANGE, past page 100), and this client does not call it; the route it does call,
+  // `/api/jobs/recommended`, has no page bound at all and a pool capped at RECOMMENDED_POOL_SIZE (500 rows), so a page
+  // number there cannot run the offset away.
+  //
+  // Whoever adds a bound to `/api/jobs/recommended` has to change this line first, and the change is not one line:
+  // dropping the `sent !== null` guard stops the walk, and 18 cells in `src/app/jobs/__tests__/jobsPaginationIntegration.test.tsx`
+  // model a server that answers "more, no cursor" and page by number, so they stop with it. Their fixtures cannot be
+  // fixed by inventing a cursor string either - the client PARSES the cursor it is handed, and a fake throws
+  // `RangeError: Invalid time value` inside the page's fetch. A real fix needs an encoded cursor in the harness.
   const missing = Boolean(res.hasNextPage) && !res.nextCursor && sent !== null;
   return { cursor: missing ? sent : (res.nextCursor ?? null), missing };
 }

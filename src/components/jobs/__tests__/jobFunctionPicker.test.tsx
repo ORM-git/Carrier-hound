@@ -52,6 +52,38 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+describe("the section tree is a feature, not a silent fallback", () => {
+  const stubRoutes = (treeResponse: () => Response) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: any) => {
+        if (String(url).includes("/api/jobs/job-functions")) return treeResponse();
+        return new Response(JSON.stringify(catalogBody()), { status: 200 });
+      })
+    );
+  };
+
+  it("tells the reader when the tree degraded, and keeps the flat list usable", async () => {
+    // The flag is on (no 404) and the read failed - the live shape on 22 Dec: 503 at 15.3s while the sheet silently
+    // showed 23 flat pills, so a reader read "there are no sections" as the product.
+    stubRoutes(() => new Response(JSON.stringify({ ok: false, error: "timeout" }), { status: 503 }));
+
+    openDrawer();
+
+    await waitFor(() => expect(screen.getByTestId("af-job-category-tree-degraded")).toBeTruthy());
+    expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy();
+  });
+
+  it("says nothing when the flag is off, because a flat list is then the product", async () => {
+    stubRoutes(() => new Response(JSON.stringify({ ok: false, error: "job function filter is off" }), { status: 404 }));
+
+    openDrawer();
+
+    await waitFor(() => expect(screen.getByRole("listbox", { name: "Job function categories" })).toBeTruthy());
+    expect(screen.queryByTestId("af-job-category-tree-degraded")).toBeNull();
+  });
+});
+
 describe("every category the data can return has a label in the map", () => {
   it("no id in the picker's own value sets renders as a bare slug", () => {
     const ids = [...JOB_FUNCTION_VALUES, ...EXTRA_CATEGORY_VALUES];

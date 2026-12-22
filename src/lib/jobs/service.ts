@@ -8,6 +8,7 @@ import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { createClient } from "../supabase/client";
 import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTerms";
 import { wireJobType } from "@/lib/jobs/formatJobType";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
@@ -2007,7 +2008,7 @@ function liveJobFromOpenRow(row: any): LiveJob {
   const location = stripHtmlAndExecutableMarkup(row.location || (row.remote ? "Remote (Worldwide)" : "Remote"));
   return {
     id: String(row.id),
-    title: row.title || "Untitled Position",
+    title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
     company: stripHtmlAndExecutableMarkup(row.company || ""),
     // The group key the page's own rows bucket by (keeper, 19 Dec). Without it this card keys on the company NAME while
     // every other row for the same employer keys on the group id, so the same employer and role land in two buckets -
@@ -2126,7 +2127,7 @@ export function poolRowToLiveJob(
   const resolvedKeywords = extractTopKeywords(row.title, null, null, 8);
   return {
     id: row.id,
-    title: row.title || "Untitled Position",
+    title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
     company: (isPro && row.company && row.company !== "Verified Employer")
       ? row.company
       : "Verified Employer",
@@ -2690,7 +2691,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
               status: "found",
               job: {
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: "Verified Employer",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.created_at),
@@ -2745,7 +2746,7 @@ export async function getAllActiveJobs(): Promise<LiveJob[]> {
 function mapActiveJobRow(row: any): LiveJob {
   return {
     id: row.id,
-    title: row.title || "Untitled Position",
+    title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
     company: "Verified Employer",
     location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
     date: formatPostedDate(row.posted_at || row.created_at),

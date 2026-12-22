@@ -1,8 +1,18 @@
 // @vitest-environment jsdom
 // Row 9: an unconfirmed order lives on the account, not in this tab. Pricing read only sessionStorage, so a reader
 // whose earlier checkout was never confirmed saw the ordinary sales page. This mounts the real page with one
-// unconfirmed order on the account and asserts the notice is above the plans, names the order reference, says an
-// order older than a day is unlikely to still be settling, and does NOT lock buying (main's call, 20 Dec).
+// unconfirmed order on the account and asserts the notice is above the plans, names the order reference, and does
+// NOT lock buying (main's call, 20 Dec).
+//
+// 21 Dec 2026: the copy stopped claiming a check. Nothing was ever checking: no cron, function or worker touched
+// payment_orders, and the abandoned-order sweep now retires the rows the provider proves were never attempted.
+//
+// 22 Dec 2026: the copy also stopped branching on age. "Was never completed, nothing added" is only sayable when the
+// provider shows zero attempts and zero paid, and attempts/paymentsCount are not columns on payment_orders - they come
+// from the provider, and decideSweep leaves a row with an attempt at `created` on purpose. So the oldest row in this
+// notice is the one most likely to have had an attempt, which is exactly the row the old age branch misdescribed. The
+// assertions below are that every age renders the uncertain register, that no age renders a non-completion claim, and
+// that a source read proves the claim is gone rather than merely unused.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -95,13 +105,22 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
     await mountPage();
 
-    expect(container!.textContent).toContain("A payment from an earlier checkout is still being checked");
+    expect(container!.textContent).toContain("A checkout from an earlier visit was not confirmed");
     expect(container!.textContent).toContain("order_unconfirmed_1");
     // The notice states the facts rather than commanding the reader (live, 20 Dec: it said "Do not pay again" above
     // three enabled Buy buttons). Buying stays open, so the sentence may not tell them what to do.
     expect(container!.textContent).toContain("has not been confirmed yet");
-    expect(container!.textContent).toContain("a duplicate is refundable, so the choice is yours");
+    // 22 Dec, later: the site may not promise money the published policy does not promise. The policy refunds only a
+    // "duplicate or failed-but-debited payment", defines a duplicate as multiple debits for the same order, and calls
+    // even that a review inside 5-7 business days - so a second checkout paid twice is not it, and the sentence now
+    // offers the support route instead of a refund.
+    expect(container!.textContent).toContain("if both went through, contact support and we will sort it out");
+    expect(container!.textContent).not.toContain("refundable");
+    expect(container!.textContent).not.toContain("may be refundable");
     expect(container!.textContent).not.toContain("Do not pay again");
+    // 21 Dec: nothing checks a payment, so no branch may say something is being checked.
+    expect(container!.textContent).not.toContain("being checked");
+    expect(container!.textContent).not.toContain("We check the same payment");
     // Above the plans: the notice precedes the first plan card in the document.
     // Read the DOM order directly rather than scanning the rendered HTML string - the repo-wide
     // XSS sink audit rejects any use of the raw HTML property outside the JSON-LD component,
@@ -122,21 +141,72 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     expect(q.eq).toHaveBeenCalledWith("status", "created");
   });
 
-  it("an unconfirmed order older than a day says so instead of implying it is still settling", async () => {
+  it("an order older than the sweep window keeps the uncertain register, never a non-completion claim", async () => {
     mockFrom.mockReturnValue(
       ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 3 * DAY).toISOString() })], error: null }),
     );
     await mountPage();
 
-    expect(container!.textContent).toContain("more than a day old");
-    expect(container!.textContent).toContain("unlikely to still be settling");
+    // The row may well have had an attempt the banner cannot see, so no age may claim it was never completed.
+    expect(container!.textContent).not.toContain("was never completed");
+    expect(container!.textContent).not.toContain("never completed");
+    expect(container!.textContent).not.toContain("Nothing has been added");
+    expect(container!.textContent).toContain("has not been confirmed yet");
+    expect(container!.textContent).toContain("If you were debited, contact");
+    expect(container!.textContent).not.toContain("unlikely to still be settling");
+    // Outside the window nothing writes to the row, so "Check again" could not change the answer.
+    const buttons = Array.from(container!.querySelectorAll("button")).map((b) => b.textContent || "");
+    expect(buttons.some((t) => t.includes("Check again"))).toBe(false);
+    // The reader can still retire it themselves.
+    expect(buttons.some((t) => t.includes("Cancel this order"))).toBe(true);
+  });
+
+  it("a row inside the window and a row outside it render the same sentence", async () => {
+    mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
+    await mountPage();
+    const fresh = container!.querySelector('[data-testid="pricing-unconfirmed-order"]')!.textContent || "";
+    act(() => root?.unmount());
+    container?.remove();
+
+    mockFrom.mockReturnValue(
+      ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 30 * DAY).toISOString() })], error: null }),
+    );
+    await mountPage();
+    const old = container!.querySelector('[data-testid="pricing-unconfirmed-order"]')!.textContent || "";
+
+    // Same body sentence at 30 minutes and at 30 days: the age branch is gone, only the "Check again" button differs.
+    // The stamp inside the sentence is the order's own time, so the comparison starts at the fixed phrase.
+    const tail = (t: string) => (t.match(/has not been confirmed yet\.[\s\S]*?sort it out\./) || [""])[0];
+    expect(tail(fresh)).not.toBe("");
+    expect(tail(old)).toBe(tail(fresh));
+    // The only age-dependent element left is the re-read control: it can change the answer only inside the window.
+    expect(fresh).toContain("Check again");
+    expect(old).not.toContain("Check again");
+    expect(old).toContain("Cancel this order");
+  });
+
+  it("the component source cannot reintroduce a non-completion claim", async () => {
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    const src = readFileSync(
+      path.join(process.cwd(), "src/components/billing/UnconfirmedOrdersNotice.tsx"),
+      "utf8",
+    );
+    // The claim is not merely unreachable - it is not in the file, so no future age branch can bring it back unnoticed.
+    expect(src).not.toContain("was never completed");
+    expect(src).not.toContain("Nothing has been added");
+    // And no money promise: the policy's refund is a reviewed exception for a duplicate debit on one order, not an
+    // entitlement a pricing page can announce.
+    expect(src).not.toContain("a duplicate is refundable");
+    // And the copy is not branched on created_at at all: one sentence, rendered for every row.
+    expect(src).not.toContain("? `A checkout you started");
   });
 
   it("no unconfirmed order: no notice, the ordinary sales page", async () => {
     mockFrom.mockReturnValue(ordersQuery({ data: [], error: null }));
     await mountPage();
 
-    expect(container!.textContent).not.toContain("A payment from an earlier checkout is not confirmed");
+    expect(container!.textContent).not.toContain("A checkout from an earlier visit was not confirmed");
     expect(container!.querySelectorAll("button[data-plan-code]").length).toBeGreaterThan(0);
   });
 
@@ -144,7 +214,7 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     mockFrom.mockReturnValue(ordersQuery({ error: { message: "boom" } }));
     await mountPage();
 
-    expect(container!.textContent).not.toContain("A payment from an earlier checkout is not confirmed");
+    expect(container!.textContent).not.toContain("A checkout from an earlier visit was not confirmed");
     expect(container!.querySelectorAll("button[data-plan-code]").length).toBeGreaterThan(0);
   });
 

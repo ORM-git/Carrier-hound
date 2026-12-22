@@ -7,6 +7,7 @@
  */
 import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { viewerTierOf } from "@/lib/jobs/viewerHeader";
+import { readSessionCookieToken } from "@/lib/auth/cookieSession";
 import { LOCATION_VIEW_REFUSAL, locationFilterNeedsTheTable } from "@/lib/jobs/locationViewGuard";
 import { recommendationTiming } from "@/lib/jobs/recommendationTiming";
 import { wireJobType } from "@/lib/jobs/formatJobType";
@@ -34,7 +35,7 @@ import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { applyReaderClauses, readerClausePlan, type Carry, type ReaderFilter } from "@/lib/jobs/readerClauses";
 import { type Relaxation } from "@/lib/checklist/tierContinuation";
 import { rungLabels } from "@/lib/jobs/relaxationLadder";
-import { signFeedTailCursor, readFeedTailCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
+import { signFeedTailCursor, readFeedTailCursor, readRankedFeedCursor, feedCursorSecret } from "@/lib/pagination/feedTailCursorSigning";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { expandCategoryFilter } from "@/lib/taxonomy";
 
@@ -133,7 +134,17 @@ export async function cheapDegradedResponse(
   // Pro request that hit this deadline came back isPro:false with 0 of 25 rows scored, so a paying reader was told they
   // were Free. The card already has an honest state for "we do not know" ("Plan unconfirmed"); this path has to say so
   // instead of claiming Free.
-  const signedIn = Boolean(req.headers.get("authorization") || req.headers.get("Authorization"));
+  // Identity comes from EITHER credential, exactly as the two routes already do it (`readerToken = bearerToken ||
+  // readSessionCookieToken(req)`): a browser carries the session cookie and no header, so reading the header alone made
+  // every signed-in reader look like a guest on this path. Measured 22 Dec on build 9bae39be3: a signed-in browser with
+  // no headers answered `x-cm-viewer: guest`, personalized false, every card masked, while the next two requests on the
+  // same session answered free and personalized - the degraded path was dropping identity, not losing the session.
+  // One token and one boolean, so the entitlement read below cannot gate on a different answer than the viewer word does.
+  const bearerToken = (req.headers.get("authorization") || req.headers.get("Authorization") || "")
+    .replace(/^Bearer\s+/i, "")
+    .trim();
+  const readerToken = bearerToken || readSessionCookieToken(req) || "";
+  const signedIn = Boolean(readerToken);
   // Which of the three sources the answers came from, as one of four state words. Published as a header (20 Dec): the
   // only witness used to be a worker-tail log line, and every diagnosis of "why is this page unscored" tonight was
   // inference from numbers that could not distinguish a cold cache from a reader with no resume. Declared here because
@@ -212,7 +223,7 @@ export async function cheapDegradedResponse(
   // employer names at all. If the read does not answer, the honest answer is the retryable one. Guests are untouched.
   let deadlineIsPro: boolean | null = resolved?.isPro ?? null;
   if (signedIn && deadlineIsPro === null) {
-    const token = (req.headers.get("authorization") || req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+    const token = readerToken;
     if (token) {
       const adminForEntitlement = getSupabaseAdminClient(cfEnv, true);
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -676,7 +687,14 @@ export async function cheapDegradedResponse(
     // An unverifiable cursor is treated as no cursor everywhere else in the route, so it is treated as no cursor here
     // too - including for the promise of another page. Echoing a cursor we cannot verify, or promising more because
     // one arrived, is a promise made without evidence (owner, 15 Dec).
-    const incomingCursorVerified = incomingCursor ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) : false;
+    // A cursor the reader holds is a place in a walk, and a fallback page did not walk: its rows came from the cheap read
+    // and were never part of the chain. So this page echoes the cursor it was called with, whatever rows the pool has
+    // left, and the retry from that cursor serves the page the fallback displaced (owner, 14 Dec: the chain must not
+    // shorten because a read was slow). That holds for BOTH cursor kinds - a ranked cursor is verified here too, so a
+    // reader walking rank keeps their place instead of being re-anchored to a tail cursor they never asked for (22 Dec).
+    const incomingCursorVerified = incomingCursor
+      ? Boolean(await readFeedTailCursor(incomingCursor, cursorSecret)) || Boolean(await readRankedFeedCursor(incomingCursor, cursorSecret))
+      : false;
     const mintFromServed: { nextCursor?: string } = lastServed
       ? { nextCursor: await signFeedTailCursor(lastServed.posted_at ? { at: lastServed.posted_at, id: String(lastServed.id) } : { at: null, id: String(lastServed.id) }, cursorSecret) }
       : {};
@@ -695,6 +713,16 @@ export async function cheapDegradedResponse(
     // field is absent, and the card renders the "Plan unconfirmed" state for the rows this page carries.
     return answer({
       jobs,
+      // This answer's rows are the cheap read's newest-first rows, so the order it is SERVING is recency - and until now
+      // it was the one response that did not say so (22 Dec). A reader walked from a ranked page into this one had no way
+      // to tell what they were looking at, and a client keying on `order` read an absent field as "no claim".
+      order: "recency",
+      // `orderNext` follows the cursor this answer hands back, so the claim and the cursor cannot disagree: an echoed
+      // ranked cursor continues the ranked walk the reader was already in, an echoed or minted tail cursor continues
+      // recency, and a page that carries no cursor promises nothing.
+      ...(anchor.nextCursor
+        ? { orderNext: (anchor.nextCursor === incomingCursor && String(incomingCursor).startsWith("r1|") ? "ranked" : "recency") as "ranked" | "recency" }
+        : {}),
       totalCount: null,
       degraded: reason,
       ...relaxedBody,
@@ -705,7 +733,12 @@ export async function cheapDegradedResponse(
       // A resolved Pro reader is told Pro, and the rows above are theirs to read. Only a request whose entitlement is
       // still unknown says so, instead of claiming Free.
       ...(proShape ? { isPro: true } : signedIn ? { entitlementUnknown: true } : { isPro: false }),
-      personalized: false,
+      // A degraded answer is still the reader's own answer when it was scored from their own answers (22 Dec). This field was
+      // a hardcoded false, so a Pro reader's fallback page came back as `personalized: false` beside `isPro: true`, unmasked
+      // rows and 25 of 25 scored - live on 65c83637, San Francisco, x-cm-degraded: deadline-fallback. A client that keys on
+      // this field renders the guest experience for a reader whose rows say otherwise, which is the same defect the identity
+      // fix closed one field up. `scoreAnswers` is the same evidence the rows above were scored from, so the two cannot disagree.
+      personalized: Boolean(scoreAnswers),
       page: 1,
       pageSize,
       ...anchor,

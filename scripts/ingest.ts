@@ -13,6 +13,7 @@ import {
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
+import { reuseWindowMs } from './utils/ingestWindows';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -58,10 +59,12 @@ export async function recordSourceEvidence(supabase: SupabaseClient, input: Sour
 }
 
 import { rowSkillsForIngest } from '@/lib/ingest/rowSkills';
+import { expiresAtForFetch } from '@/lib/ingest/jobExpiry';
 import { deriveScoringInputs, needsScoringInputsDerivation, saysNothing, scoringInputsForIngestRow, scoringInputsForLateBody, bodyGrewMaterially } from '../src/lib/jobs/scoringInputs';
 import { shouldReplaceStoredBody, STORED_BODY_READ_CHUNK } from '../src/lib/ingest/descriptionWrite';
 
 import { buildSourceRunEvidence, type SourceRunEvidenceInput } from '@/lib/ingestion/sourceRunEvidence';
+import { isTestPostingTitle } from '@/lib/ingest/testPostingTitle';
 import { buildRunOrder, partitionSources, rotationPhase } from '../src/lib/ingestion/sourceRotation';
 import { persistFetchEvidence, type PersistResult } from '@/lib/ingestion/persistFetchEvidence';
 import { loadPausedSources, partitionPaused } from '../src/lib/admin/sourceControls';
@@ -276,6 +279,63 @@ export const INGEST_VISIT_ORDER_FLAG = 'INGEST_VISIT_ORDER';
 export function visitOrderEnabled(value: string | undefined | null): boolean {
   const normalised = (value ?? '').trim().toLowerCase();
   return !(normalised === 'off' || normalised === 'false' || normalised === '0');
+}
+
+/**
+ * Board-seen (22 Dec 2026): one "seen" row per board instead of a stamp per unchanged job.
+ *
+ * The cost this removes: last_seen_at is indexed, so stamping it writes a new entry in every index on public.jobs
+ * even when the job itself did not change. Measured on 21-22 Dec: 14,308 to 21,103 unchanged jobs stamped per run,
+ * at about 77 ms each. A whole board's liveness is one fact, so one row per board carries it.
+ *
+ * The safety rule this flag cannot break: a board row may replace job stamps only after the visit read the WHOLE
+ * board and expired the jobs it no longer lists. Every other outcome - an empty, partial or capped listing, a lost
+ * guard, a failed read, a failed expiry, a failed board write - falls back to stamping the jobs exactly as today.
+ * That is why the fallback is not an error path but the default one: the board row is the exception.
+ *
+ * Default off. INGEST_BOARD_SEEN must be exactly 'true'; an absent variable is off, because this changes what a
+ * cleanup run sees and it is the owner's call when that starts.
+ */
+export const INGEST_BOARD_SEEN_FLAG = 'INGEST_BOARD_SEEN';
+
+/**
+ * Bulk updates (22 Dec 2026): changed jobs written 25 to a call instead of one request each.
+ *
+ * Measured on the same three logs: about 449 ms per changed job, most of it waiting, against a target of 100 ms or
+ * less. The rows are the same rows and the guard is the same guard; only the number of round trips changes.
+ *
+ * Default off, and it goes on AFTER board-seen has been measured on its own: two changes measured at once cannot
+ * tell you which one moved the number.
+ */
+export const INGEST_BULK_UPDATES_FLAG = 'INGEST_BULK_UPDATES';
+
+/** Rows per bulk update call. The spec's number, and the same 25 the one-by-one fallback re-walks on a failed call. */
+export const BULK_UPDATE_CHUNK = 25;
+
+/** A flag that is off unless the variable says exactly 'true'. Absent, empty and 'false' all mean off. */
+export function ingestFlagOn(value: string | undefined | null): boolean {
+  return (value ?? '').trim().toLowerCase() === 'true';
+}
+
+/** What the batch loop does with the unchanged ids it collected. */
+export type UnchangedStampPlan = 'touch' | 'collect';
+
+/**
+ * The one decision that turns board-seen on for a source, in one place so a cell can drive it.
+ *
+ * 'collect' means: hold the ids and let the bookkeeping flush decide, once the whole board has been read. 'touch'
+ * means: stamp them now, exactly as the run has always done. Anything the board row cannot honestly describe is
+ * 'touch', which is why the conditions below are all positive ones.
+ */
+export function unchangedStampPlan(
+  flagValue: string | undefined | null,
+  ctx: { isAts: boolean; sourceId: string | null; hasBoardSeenTable: boolean }
+): UnchangedStampPlan {
+  if (!ingestFlagOn(flagValue)) return 'touch';
+  if (!ctx.isAts) return 'touch';
+  if (!ctx.sourceId) return 'touch';
+  if (!ctx.hasBoardSeenTable) return 'touch';
+  return 'collect';
 }
 
 /**
@@ -759,6 +819,12 @@ export function __setSourceIdColumnForTests(value: boolean): void {
   hasSourceIdColumn = value;
 }
 
+/** Test seam: the two 22 Dec capabilities, set the way detectSchemaCapabilities would set them. */
+export function __setBoardSeenCapabilitiesForTests(value: { table?: boolean; bulkFunction?: boolean }): void {
+  if (typeof value.table === 'boolean') hasBoardSeenTable = value.table;
+  if (typeof value.bulkFunction === 'boolean') hasBulkUpdateFunction = value.bulkFunction;
+}
+
 /** Test seam: the degraded-feature collector is module-level state. */
 export function __setDegradedFeatureForTests(feature: string, reason: string | null): void {
   if (reason === null) degradedFeatures.delete(feature);
@@ -819,6 +885,10 @@ let hasSupplementalColumns = false; // proposal 20261204g (row 84), probed only 
 let hasOccupationColumns = false; // proposal 20261204f (rows 24/15), probed only when OCCUPATION_CLASSIFIER_ENABLED is on
 let hasApplicantCountColumns = false; // 20261206o (row 86), applied in prod 6 Dec; probed so older DBs still write everything else
 let hasWorkAuthColumn = false; // proposal 20261204e (row 29), probed only when WORK_AUTH_REQUIREMENTS_ENABLED is on
+/** public.job_board_seen (22 Dec 2026 SQL). Probed, not assumed: a database without it stamps jobs as it always has. */
+let hasBoardSeenTable = false;
+/** public.jobs_apply_updates(jsonb) (22 Dec 2026 SQL). Probed with an empty call, which writes nothing. */
+let hasBulkUpdateFunction = false;
 
 // Entry-count guard, not a measured performance claim. Evicted companies
 // follow the existing DB lookup path; correctness does not depend on a hit.
@@ -927,6 +997,30 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
     // 20261216a: derived match-score inputs (skills + stated years, one value). Absent until the owner applies it.
     const { error: scoringInputsErr } = await supabase.from('jobs').select('scoring_inputs').limit(1);
     hasScoringInputsColumn = !scoringInputsErr;
+    // 22 Dec 2026: the board-seen table and the bulk update function. Both are the owner's SQL; both are probed so a
+    // database without them runs exactly as it did before, and so the ingest never writes to a table it has not seen.
+    // The function probe is an empty call: p_updates = [] loops over no rows and returns no rows, so it proves the
+    // signature without touching a job. A missing function answers 404 and costs one round trip per run.
+    // Each probe is guarded on its own: a client without rpc, or a table read that throws instead of answering, must
+    // leave the capability off rather than land in the catch below and blank every other capability with it.
+    try {
+      const { error: boardSeenErr } = await supabase.from('job_board_seen').select('source_id').limit(1);
+      hasBoardSeenTable = !boardSeenErr;
+    } catch {
+      hasBoardSeenTable = false;
+    }
+    try {
+      const { error: bulkFnErr } = await supabase.rpc('jobs_apply_updates', { p_updates: [] });
+      hasBulkUpdateFunction = !bulkFnErr;
+    } catch {
+      hasBulkUpdateFunction = false;
+    }
+    if (ingestFlagOn(process.env[INGEST_BOARD_SEEN_FLAG]) && !hasBoardSeenTable) {
+      console.warn(`[Board Seen] ${INGEST_BOARD_SEEN_FLAG} is on but public.job_board_seen is absent; every board stamps its jobs as before.`);
+    }
+    if (ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && !hasBulkUpdateFunction) {
+      console.warn(`[Bulk Updates] ${INGEST_BULK_UPDATES_FLAG} is on but public.jobs_apply_updates(jsonb) is absent; updates stay one row per call.`);
+    }
     const { error: appCntErr } = await supabase.from('jobs').select('applicant_count, applicant_count_source, applicant_count_at').limit(1);
     hasApplicantCountColumns = !appCntErr;
     if (process.env[SUPPLEMENTAL_FLAG] === 'true') {
@@ -956,7 +1050,7 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
   // error is retried and then aborts the run, never falling back to writes without source_id.
   hasSourceIdColumn = await probeJobsColumn(supabase, 'source_id');
 
-  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}`);
+  console.log(`Schema capabilities: companies=${hasCompaniesTable} (hv=${hasHighVolumeCompanyColumns}), job_descriptions=${hasJobDescriptionsTable} (sections=${hasDescriptionSectionsColumn}), edulang_cols=${hasEduLangColumns}, ingest_runs=${hasIngestRunsTable}, coverage_col=${hasCoverageColumn}, verified_col=${hasVerifiedColumn}, hv_job_cols=${hasHighVolumeJobColumns}, normalization_cols=${hasNormalizationColumns}, employer_identity_col=${hasEmployerIdentityColumn}, seniority_experience_cols=${hasSeniorityExperienceColumns}, eligible_countries_col=${hasEligibleCountriesColumn}, date_provenance_col=${hasDateProvenanceColumn}, source_id_col=${hasSourceIdColumn}, board_seen_table=${hasBoardSeenTable}, bulk_update_fn=${hasBulkUpdateFunction}`);
 }
 
 /**
@@ -1376,6 +1470,178 @@ export async function expireDisappeared(
   return { expired, boards, skipped };
 }
 
+/** Rows one board-seen read asks for at a time. PostgREST returns at most 1,000 by default. */
+export const BOARD_SEEN_PAGE = 1000;
+
+/** One board's pending board-seen decision: its check, the unchanged ids it collected, and whose stats they belong to. */
+export interface BoardSeenEntry {
+  check: DisappearanceCheck;
+  ids: string[];
+  stats: SourceStats;
+  sourceName: string;
+  /** The instant this run fetched the board. The board row's seen_at, and the guard on which rows may be expired. */
+  fetchInstant: string;
+}
+
+/** What the board-seen pass did with a board. 'stamp' always means the jobs were stamped as the old path does. */
+export type BoardSeenOutcome =
+  | { mode: 'board'; expired: number; boardRows: number }
+  | { mode: 'stamp'; reason: string };
+
+/**
+ * Every active row of one board, read in pages of 1,000 ordered by id.
+ *
+ * This is the read today's expireDisappeared does not have: it selects the board's active rows in one statement and
+ * PostgREST stops at 1,000, so on a board with more than that the comparison is against a truncated set - a row past
+ * the cap would look removed and be expired while the board still lists it. Paging by id is the fix, and it is why
+ * board-seen could not simply reuse the existing read.
+ *
+ * Throws on a failed page: the caller turns that into stamps, never into an expiry.
+ */
+export async function readActiveBoardRows(
+  supabase: any,
+  sourceId: string
+): Promise<Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }>> {
+  const rows: Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }> = [];
+  let cursor: string | null = null;
+  for (;;) {
+    let query = supabase
+      .from('jobs')
+      .select('id, source_job_id, last_seen_at')
+      .eq('source_id', sourceId)
+      .eq('is_active', true)
+      .order('id', { ascending: true })
+      .limit(BOARD_SEEN_PAGE);
+    if (cursor) query = query.gt('id', cursor);
+    const { data, error } = await query;
+    if (error) throw new Error(error.message || String(error));
+    const page = (data || []) as Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }>;
+    rows.push(...page);
+    if (page.length < BOARD_SEEN_PAGE) return rows;
+    cursor = page[page.length - 1].id;
+  }
+}
+
+/**
+ * Close the jobs a board no longer lists.
+ *
+ * Same statement expireDisappeared issues, kept as one function so the two paths cannot write a different shape:
+ * is_active = false, status = 'expired', expires_at = now. The caller has already applied the destructive guard.
+ */
+export async function expireJobIds(supabase: any, ids: string[]): Promise<{ expired: number; error: string | null }> {
+  if (ids.length === 0) return { expired: 0, error: null };
+  const now = new Date().toISOString();
+  let expired = 0;
+  for (let i = 0; i < ids.length; i += INGEST_DB_CHUNK) {
+    const chunk = ids.slice(i, i + INGEST_DB_CHUNK);
+    const { error } = await supabase
+      .from('jobs')
+      .update({ is_active: false, status: 'expired', expires_at: now })
+      .in('id', chunk);
+    if (error) return { expired, error: error.message || String(error) };
+    expired += chunk.length;
+  }
+  return { expired, error: null };
+}
+
+/**
+ * One board's board-seen decision, made once the whole board has been read (22 Dec 2026).
+ *
+ * The rule, in order, and every failure lands on the same safe side:
+ *   1. the listing must be complete - an empty, partial, capped or failed fetch is not a board read, so it stamps;
+ *   2. the board's active rows are read in full, paged (see readActiveBoardRows);
+ *   3. the destructive guard is the existing one: more than 5 active rows and under half of them returned means the
+ *      board is mid-outage, not emptied, so it stamps and expires nothing;
+ *   4. the jobs the board no longer lists are closed, skipping any whose last_seen_at is at or after this fetch,
+ *      because a later run wrote those;
+ *   5. only then is the board row written. The order matters: the row is what cleanup reads to decide a board is
+ *      live, so it must never exist for a board whose expiry did not land;
+ *   6. collected ids that are not among the board's active rows are stamped the old way - they are the rows this
+ *      board row cannot speak for (another run closed them, or they moved identity).
+ *
+ * A board that ends up stamped here is handed back to the caller, which runs the old expiry path on it. That is why
+ * 'stamp' is not "did nothing": it is "this board is judged exactly as it was before the change".
+ */
+export async function applyBoardSeen(supabase: any, entry: BoardSeenEntry): Promise<BoardSeenOutcome> {
+  const { check, ids, stats, sourceName, fetchInstant } = entry;
+
+  const stamp = async (reason: string): Promise<BoardSeenOutcome> => {
+    if (ids.length > 0) {
+      const touchError = await touchUnchangedLastSeen(
+        supabase,
+        ids,
+        stats,
+        UPDATE_RETRY_DELAY_MS,
+        UNCHANGED_TOUCH_CHUNK,
+        sourceName,
+        fetchInstant
+      );
+      if (touchError) console.warn(`   \u26a0\ufe0f [Board Seen] ${sourceName}: fallback stamp failed: ${touchError}`);
+    }
+    return { mode: 'stamp', reason };
+  };
+
+  if (!check.sourceId) return stamp('no canonical source id');
+  if (check.skipReason) return stamp(`listing was ${check.skipReason}`);
+
+  let active: Array<{ id: string; source_job_id: string | null; last_seen_at: string | null }>;
+  try {
+    active = await readActiveBoardRows(supabase, check.sourceId);
+  } catch (err: any) {
+    return stamp(`active rows unreadable (${err?.message || err})`);
+  }
+
+  if (active.length > 5 && check.returned.size < active.length * 0.5) {
+    console.warn(
+      `   \u26a0\ufe0f [Destructive Safety] ${check.atsType}/${check.target}: returned ${check.returned.size} jobs vs ` +
+        `${active.length} active in DB (>50% drop). Stamping jobs and expiring nothing.`
+    );
+    return stamp('more than half the board vanished');
+  }
+
+  const gone = active
+    .filter((row) => !check.returned.has(row.source_job_id || ''))
+    .filter((row) => !row.last_seen_at || row.last_seen_at < fetchInstant)
+    .map((row) => row.id);
+  const expiry = await expireJobIds(supabase, gone);
+  if (expiry.error) return stamp(`expiry failed (${expiry.error})`);
+
+  const boardWrite = await jobsWrite(
+    () =>
+      supabase.rpc('record_job_boards_seen', {
+        p_boards: [{ source_id: check.sourceId, seen_at: fetchInstant, job_count: check.returned.size }],
+      }),
+    { rows: 1 }
+  );
+  if (boardWrite.status === 'deferred') return stamp('board row deferred by the write gate');
+  const boardError = (boardWrite.value as { error?: { message?: string } | null } | undefined)?.error;
+  if (boardError) return stamp(`board row failed (${boardError.message || 'unknown'})`);
+
+  // The collected ids this board row cannot speak for. Normally empty: they came from the board's own lookup.
+  const activeIds = new Set(active.map((row) => row.id));
+  const orphans = ids.filter((id) => !activeIds.has(id));
+  if (orphans.length > 0) {
+    const touchError = await touchUnchangedLastSeen(
+      supabase,
+      orphans,
+      stats,
+      UPDATE_RETRY_DELAY_MS,
+      UNCHANGED_TOUCH_CHUNK,
+      sourceName,
+      fetchInstant
+    );
+    if (touchError) console.warn(`   \u26a0\ufe0f [Board Seen] ${sourceName}: ${orphans.length} orphan stamp(s) failed: ${touchError}`);
+  }
+
+  if (expiry.expired > 0) {
+    console.log(
+      `   \ud83d\udc89 Board Seen: ${check.atsType}/${check.target} expired ${expiry.expired} job(s) the board no longer lists, ` +
+        `and wrote one row instead of ${ids.length} stamp(s).`
+    );
+  }
+  return { mode: 'board', expired: expiry.expired, boardRows: 1 };
+}
+
 /**
  * Fallback for a schema without jobs.source_id: the previous per-board queries, unchanged in
  * behaviour. Not used once the column exists.
@@ -1445,6 +1711,10 @@ function loadSourcesConfig(): SourceConfig[] {
  */
 function isValidJob(job: NormalizedJob): boolean {
   if (!job.title || job.title.trim().length === 0) return false;
+  // An employer's own test posting ("Test Job - Do Not Delete") is a real board entry that a reader can land on.
+  // Narrow by design: see src/lib/ingest/testPostingTitle.ts for the three patterns and the fourth one that was
+  // rejected because it matched real copywriting titles.
+  if (isTestPostingTitle(job.title)) return false;
   if (!job.company || job.company.trim().length === 0) return false;
   if (!job.apply_url || !job.apply_url.startsWith('http')) return false;
   return true;
@@ -1472,8 +1742,12 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
 /**
  * Rows already stored for one source, for an adapter that can reuse a detail instead of refetching it.
  * Bounded and best-effort: a failed preload leaves the adapter on its old path rather than failing a fetch.
+ *
+ * The window is not a literal here any more (22 Dec 2026): it is the one number in scripts/config/ingest-windows.json,
+ * read through scripts/utils/ingestWindows.ts, and scripts/scraper/ingest_windows.py reads the same file for the
+ * Python set-diff's own skip. Two windows is how a detail gets fetched twice: the reader reuses rows the writer had
+ * just decided were stale, or refetches rows the writer had just stamped.
  */
-const KNOWN_JOB_REUSE_HOURS = 24;
 
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
@@ -1483,6 +1757,15 @@ export interface KnownJobPreloadCapabilities {
   sourceIdColumn: boolean;
   /** job_descriptions exists, so a stored body lives there rather than on jobs.description. */
   jobDescriptionsTable: boolean;
+  /**
+   * The board was read inside the shared reuse window, so its active rows are the rows this fetch will see.
+   *
+   * With board-seen on, an unchanged row's last_seen_at stops moving, so filtering the preload on last_seen_at would
+   * return nothing for a board read an hour ago and every detail would be fetched again - the change would save
+   * writes and pay for them in fetches. is_active is the right filter in that case: the board was read inside the
+   * window, so its active rows are current by the board's own record.
+   */
+  boardSeenReuse?: boolean;
 }
 
 export async function loadKnownJobsForSource(
@@ -1493,18 +1776,19 @@ export async function loadKnownJobsForSource(
   const known = new Map<string, KnownJob>();
   // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
   if (!caps.sourceIdColumn) return { known, degraded: null };
-  const since = new Date(Date.now() - KNOWN_JOB_REUSE_HOURS * 60 * 60 * 1000).toISOString();
+  const since = new Date(Date.now() - reuseWindowMs()).toISOString();
   try {
     // `description` is read from job_descriptions, not from jobs: since the description offload, the
     // ingest never writes jobs.description (see the offload branch below), so this preload read null
     // for every row and detail reuse was dead - SmartRecruiters refetched up to 50 details per board
     // per run, every run. This is a fix, not a refactor.
-    const { data, error } = await supabase
+    const preload = supabase
       .from('jobs')
       .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text')
-      .eq('source_id', buildSourceId(source.type, source.target))
-      .gte('last_seen_at', since)
-      .limit(2000);
+      .eq('source_id', buildSourceId(source.type, source.target));
+    // Board seen inside the window: its active rows are current even though their stamps are not (see
+    // KnownJobPreloadCapabilities.boardSeenReuse). Otherwise the old rule stands, unchanged.
+    const { data, error } = await (caps.boardSeenReuse ? preload.eq('is_active', true) : preload.gte('last_seen_at', since)).limit(2000);
     if (error) {
       const why = `known-job preload failed (${error.message})`;
       console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
@@ -1556,12 +1840,38 @@ export async function preloadKnownJobs(
   source: SourceConfig,
   stats: SourceStats
 ): Promise<Map<string, KnownJob>> {
+  // Board-seen on: the board's own row says when it was last read, and that is the fact the reuse window is about once
+  // unchanged rows stop being stamped. Read before the preload because the preload's filter depends on it.
+  const boardSeenReuse = ingestFlagOn(process.env[INGEST_BOARD_SEEN_FLAG])
+    ? await boardSeenWithinWindow(supabase, buildSourceId(source.type, source.target))
+    : false;
   const { known, degraded } = await loadKnownJobsForSource(supabase, source, {
     sourceIdColumn: hasSourceIdColumn,
     jobDescriptionsTable: hasJobDescriptionsTable,
+    boardSeenReuse,
   });
   if (degraded) recordSourceFailure(stats, new Error(degraded));
   return known;
+}
+
+/**
+ * Whether this board was read inside the shared reuse window, from public.job_board_seen.
+ *
+ * Best effort, and false on any problem: false is the old behaviour (filter the preload on last_seen_at), so a failed
+ * read costs a refetch, never a wrong reuse. One row by primary key, once per source per run.
+ */
+export async function boardSeenWithinWindow(supabase: SupabaseClient, sourceId: string): Promise<boolean> {
+  if (!hasBoardSeenTable) return false;
+  try {
+    const { data, error } = await supabase.from('job_board_seen').select('seen_at').eq('source_id', sourceId).maybeSingle();
+    if (error) return false;
+    const seenAt = (data as { seen_at?: string | null } | null)?.seen_at;
+    if (!seenAt) return false;
+    const at = Date.parse(seenAt);
+    return Number.isFinite(at) && Date.now() - at <= reuseWindowMs();
+  } catch {
+    return false;
+  }
 }
 
 /** One adapter fetch raced against the per-source timeout. The flag-OFF path and each self-heal attempt both go through here, unchanged. */
@@ -2215,8 +2525,16 @@ export async function touchUnchangedLastSeen(
     // counts the rows it deferred, and row 46's forward-only guard stays on the statement itself, so the heartbeat
     // still never moves last_seen_at backward. Taking either side alone loses the other: the branch's bare doTouch()
     // drops the gate, and main's unguarded update lets an old run stamp a row fresher than a newer one.
+    // expires_at rides with the heartbeat for the same reason last_seen_at does: a row the run saw is live now,
+    // and a date frozen at the moment it once expired (or at first sight) is a claim the fetch just disproved.
+    // Writing it here is what keeps a re-fetched posting's date in the future, so the column means something
+    // a reader can enforce instead of a stale stamp nobody can act on.
     const doTouch = () =>
-      supabase.from('jobs').update({ last_seen_at: touchedAt }).in('id', chunk).lt('last_seen_at', touchedAt);
+      supabase
+        .from('jobs')
+        .update({ last_seen_at: touchedAt, expires_at: expiresAtForFetch(touchedAt) })
+        .in('id', chunk)
+        .lt('last_seen_at', touchedAt);
     const firstTouch = await jobsWrite(doTouch, { rows: chunk.length });
     if (firstTouch.status === 'deferred') {
       countDeferred(stats, chunk.length);
@@ -2472,6 +2790,140 @@ async function readStoredBodies(supabase: any, ids: string[]): Promise<Map<strin
   return stored;
 }
 
+/**
+ * Exactly the columns the single-row update writes, and nothing else (22 Dec 2026).
+ *
+ * One builder for both paths on purpose: the bulk call has to send the same columns the per-row call sends, and the
+ * only way that stays true is if neither path can name a column the other does not. buildBulkUpdateRow adds the id and
+ * nothing else, which is what a cell asserts.
+ */
+export function buildJobUpdateFields(item: any, seenAt: string): Record<string, unknown> {
+  return {
+    ...buildJobUpdatePayload(item, seenAt),
+    last_seen_at: seenAt,
+    // A re-fetch of a still-listed job extends its expiry. Without this a row that cleanup or a board drop once
+    // expired keeps that past date when the same posting comes back, which is how 4,060 live rows ended up past
+    // their own expires_at on 21 Dec while being refreshed every day.
+    expires_at: expiresAtForFetch(seenAt),
+    is_active: true,
+    status: 'active',
+  };
+}
+
+/** One row of a bulk call: the same fields the per-row update sends, plus the id it applies to. */
+export function buildBulkUpdateRow(id: string, item: any, seenAt: string): Record<string, unknown> {
+  return { ...buildJobUpdateFields(item, seenAt), id };
+}
+
+/** The stamp a row's write carries: its own if it has one, else this run's fetch instant. Shared by both paths. */
+export function updateSeenAt(item: any, fetchInstant: string | undefined): string {
+  return (item as any)?.__seenAt ?? fetchInstant ?? new Date().toISOString();
+}
+
+/**
+ * Write one chunk of changed jobs in a single call (22 Dec 2026).
+ *
+ * Returns true when the call answered and the chunk is settled - including a chunk where every row lost its race,
+ * and a chunk the write gate deferred. Returns false when the caller must run the chunk the old way, which happens on
+ * a failed call, a missing function, or a response it cannot read.
+ *
+ * Double counting is impossible by construction, not by care: the function is one statement per row inside one
+ * transaction, so a call either lands every row it returns or none of them, and a row that did land is refused by the
+ * guard on any later attempt (`j.last_seen_at < the row's stamp` no longer holds). That is why the fallback after a
+ * failed or unreadable call is safe even when some rows applied.
+ */
+export async function tryBulkUpdateChunk(
+  supabase: any,
+  chunk: Array<{ id: string; item: any; original: NormalizedJob }>,
+  stats: SourceStats,
+  fetchInstant: string | undefined,
+  onApplied: (row: { id: string; item: any; original: NormalizedJob }) => void,
+  onRaceLost: () => void
+): Promise<boolean> {
+  const rows = chunk.map(({ id, item }) => buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant)));
+  const write = await jobsWrite(() => supabase.rpc('jobs_apply_updates', { p_updates: rows }), { rows: rows.length });
+  if (write.status === 'deferred') {
+    countDeferred(stats, rows.length);
+    return true;
+  }
+  const { data, error } = (write.value ?? {}) as { data?: unknown; error?: { message?: string } | null };
+  if (error) {
+    console.warn(
+      `   \u26a0\ufe0f [Bulk Updates] ${error.message || error}: ${rows.length} row(s) go through the one-by-one path instead.`
+    );
+    return false;
+  }
+  if (!Array.isArray(data)) {
+    // The call answered but not in a shape we can read. The rows may well have applied; the guard makes re-running
+    // them a no-op, so the one-by-one path is safe, and it is the only path that can still count what happened.
+    console.warn(`   \u26a0\ufe0f [Bulk Updates] unreadable response for ${rows.length} row(s); one-by-one path instead.`);
+    return false;
+  }
+  const applied = new Set<string>();
+  for (const row of data as Array<{ job_id?: string }>) if (row && row.job_id) applied.add(row.job_id);
+  for (const row of chunk) {
+    if (applied.has(row.id)) onApplied(row);
+    else onRaceLost();
+  }
+  return true;
+}
+
+/**
+ * The bookkeeping a written row owes, in one place (22 Dec 2026).
+ *
+ * It was inline in the per-row update loop until the bulk path needed the same work for the rows its call confirmed.
+ * Two copies of this is how a bulk write stops growing a stored body, or stops re-deriving a value the new body
+ * changes - and neither failure shows up in a row count. Both paths call this, so both owe the same thing.
+ */
+function recordAppliedUpdate(args: {
+  id: string;
+  original: NormalizedJob | undefined;
+  stats: SourceStats;
+  hasJobDescriptionsTable: boolean;
+  storedBodies: Map<string, string> | null;
+  descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>>;
+  rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }>;
+}): void {
+  const { id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows } = args;
+  stats.updated++;
+  if (original?.source_job_id) stats.writtenSourceJobIds?.add(original.source_job_id);
+  if (
+    hasJobDescriptionsTable &&
+    original?.description &&
+    storedBodies &&
+    shouldReplaceStoredBody(storedBodies.get(id), original.description)
+  ) {
+    descRows.push({
+      job_id: id,
+      description_text: original.description,
+      updated_at: new Date().toISOString(),
+      ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
+    });
+    // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
+    // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
+    // the provenance rule against that value's own `from`. This is what stops a value taken from a 300-character
+    // snippet from outliving the real body that replaced it - the second half of the freeze rule.
+    const storedBody = (storedBodies.get(id) ?? '').trim();
+    const nextBody = original.description.trim();
+    // The growth test compares what is STORED (that is what the stored value was derived from); the
+    // derivation itself reads the extraction-length body.
+    const nextExtractionBody = (original.descriptionFull ?? original.description).trim();
+    if (bodyGrewMaterially(storedBody.length, nextBody.length)) {
+      try {
+        const derived = deriveScoringInputs({
+          title: original.title ?? '',
+          description: nextExtractionBody,
+          skills: rowSkillsForIngest(original),
+          category: original.category ?? undefined,
+        });
+        if (!saysNothing(derived)) rescoreRows.push({ id, scoring_inputs: derived });
+      } catch (deriveErr) {
+        console.warn(`   ⚠️ scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
+      }
+    }
+  }
+}
+
 export async function updateExistingJobs(
   supabase: any,
   toUpdate: Array<{ id: string; item: any; original: NormalizedJob }>,
@@ -2498,6 +2950,24 @@ export async function updateExistingJobs(
     const chunk = toUpdate.slice(i, i + chunkSize);
     const descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>> = [];
     const rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }> = [];
+    // Bulk path first (22 Dec 2026). One call for the chunk; if it cannot answer, the per-row loop below runs the same
+    // chunk exactly as it always has, so the flag can only change how many round trips a run makes, never what a row
+    // ends up holding.
+    const bulkSettled =
+      ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && hasBulkUpdateFunction && chunk.length > 1
+        ? await tryBulkUpdateChunk(
+            supabase,
+            chunk,
+            stats,
+            fetchInstant,
+            ({ id, original }) =>
+              recordAppliedUpdate({ id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows }),
+            () => {
+              raceLost++;
+            }
+          )
+        : false;
+    if (!bulkSettled) {
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
         // Conditional on this run's stamp being newer than the row's stored last_seen_at. Two overlapping runs can
@@ -2511,20 +2981,16 @@ export async function updateExistingJobs(
         // the older content through and the row ended up holding the older fetch. Newer must mean newer data, not a
         // later writer. With no fetch instant supplied the write-time stamp is kept, which is the behaviour every
         // caller had before this.
-        const seenAt = (item as any)?.__seenAt ?? fetchInstant ?? new Date().toISOString();
+        const seenAt = updateSeenAt(item, fetchInstant);
         // An unknown source date must not erase a previously known posting date; discovered_at is
         // insert-only. Same builder the change decision compares against, so the two cannot drift. The sighting is
         // passed in so a re-fetch extends expires_at instead of leaving it at the source's own date.
-        const updateItem = buildJobUpdatePayload(item, seenAt);
+        // The same builder the bulk path uses: one definition of what an update writes, so the two paths cannot
+        // send different columns for the same row.
         const doUpdate = () =>
           supabase
             .from('jobs')
-            .update({
-              ...updateItem,
-              last_seen_at: seenAt,
-              is_active: true,
-              status: 'active',
-            })
+            .update(buildJobUpdateFields(item, seenAt))
             .eq('id', id)
             .lt('last_seen_at', seenAt)
             .select('id');
@@ -2556,43 +3022,7 @@ export async function updateExistingJobs(
         }
 
         if (!updErr) {
-          stats.updated++;
-          if (original?.source_job_id) stats.writtenSourceJobIds?.add(original.source_job_id);
-          if (
-            hasJobDescriptionsTable &&
-            original?.description &&
-            storedBodies &&
-            shouldReplaceStoredBody(storedBodies.get(id), original.description)
-          ) {
-            descRows.push({
-              job_id: id,
-              description_text: original.description,
-              updated_at: new Date().toISOString(),
-              ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
-            });
-            // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
-            // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
-            // the provenance rule against that value's own `from`. This is what stops a value taken from a 300-character
-            // snippet from outliving the real body that replaced it - the second half of the freeze rule.
-            const storedBody = (storedBodies.get(id) ?? '').trim();
-            const nextBody = original.description.trim();
-            // The growth test compares what is STORED (that is what the stored value was derived from); the
-            // derivation itself reads the extraction-length body.
-            const nextExtractionBody = (original.descriptionFull ?? original.description).trim();
-            if (bodyGrewMaterially(storedBody.length, nextBody.length)) {
-              try {
-                const derived = deriveScoringInputs({
-                  title: original.title ?? '',
-                  description: nextExtractionBody,
-                  skills: rowSkillsForIngest(original),
-                  category: original.category ?? undefined,
-                });
-                if (!saysNothing(derived)) rescoreRows.push({ id, scoring_inputs: derived });
-              } catch (deriveErr) {
-                console.warn(`   ⚠️ scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
-              }
-            }
-          }
+          recordAppliedUpdate({ id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows });
         } else if (isLockTimeout(updErr)) {
           // Contention, not data (21 Dec). A row another writer held says nothing about the source, and the budget
           // exists to catch a source writing bad rows - so it gets its own counter and one retry at the end of the
@@ -2615,6 +3045,7 @@ export async function updateExistingJobs(
         }
       })
     );
+    }
     // One batched upsert per chunk instead of one request per row (pg_stat_statements: 1.78M single calls).
     if (descRows.length > 0) {
       // A duplicate job_id inside one batch makes Postgres reject the whole upsert: keep the last row per id.
@@ -3569,6 +4000,8 @@ async function main() {
   const INGEST_FLUSH_EVERY = 200;
   const healthQueue: BoardHealth[] = [];
   const detectQueue: DisappearanceCheck[] = [];
+  // Board-seen (22 Dec 2026): the boards whose unchanged ids are held for the flush instead of stamped here.
+  const boardSeenQueue: BoardSeenEntry[] = [];
   let companyState: CompanyPrefetch = { slugIndex: new Map(), boardRows: new Map() };
   if (supabase && !isDryRun) {
     try {
@@ -3587,7 +4020,8 @@ async function main() {
     if (!supabase || isDryRun) return;
     const health = healthQueue.splice(0, healthQueue.length);
     const checks = detectQueue.splice(0, detectQueue.length);
-    if (health.length === 0 && checks.length === 0) return;
+    const boardSeenEntries = boardSeenQueue.splice(0, boardSeenQueue.length);
+    if (health.length === 0 && checks.length === 0 && boardSeenEntries.length === 0) return;
     try {
       if (health.length > 0) await flushBoardHealth(supabase, health, companyState);
     } catch (err: any) {
@@ -3602,10 +4036,36 @@ async function main() {
         console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] ${c.atsType}/${c.target} had an incomplete or capped fetch. Skipping disappearance detection.`);
       }
     }
+    // Board-seen first, and it decides per board (22 Dec 2026). A board the board-seen pass could not judge comes back
+    // as 'stamp': its jobs are stamped and it is handed to the old expiry path below, unchanged. A board it judged is
+    // NOT in that list, so nothing is expired twice and no board is judged by two different rules in one flush.
+    const legacyChecks: DisappearanceCheck[] = [];
+    const boardSeenByCheck = new Map<DisappearanceCheck, BoardSeenEntry>();
+    for (const entry of boardSeenEntries) boardSeenByCheck.set(entry.check, entry);
+    for (const c of checks) {
+      const entry = boardSeenByCheck.get(c);
+      if (!entry) {
+        legacyChecks.push(c);
+        continue;
+      }
+      try {
+        const outcome = await applyBoardSeen(supabase, entry);
+        if (outcome.mode === 'board') {
+          summary.cleanup.markedExpired += outcome.expired;
+        } else {
+          legacyChecks.push(c);
+        }
+      } catch (err: any) {
+        // A throw here is a board we cannot judge; the old path still can, so hand it over rather than losing it.
+        console.warn(`   \u26a0\ufe0f [Board Seen] ${c.atsType}/${c.target}: ${err?.message || err}; using the per-job path.`);
+        recordDegradation('board seen', err);
+        legacyChecks.push(c);
+      }
+    }
     try {
       const expiry = hasSourceIdColumn
-        ? await expireDisappeared(supabase, checks)
-        : { expired: await expireDisappearedLegacy(supabase, checks), skipped: [] as ExpirySkippedBoard[] };
+        ? await expireDisappeared(supabase, legacyChecks)
+        : { expired: await expireDisappearedLegacy(supabase, legacyChecks), skipped: [] as ExpirySkippedBoard[] };
       summary.cleanup.markedExpired += expiry.expired;
       // The boards expiry declined to judge ride on the run, not only in the log (22 Dec): a run that skipped four
       // hundred boards and a run that found nothing to expire must not read the same.
@@ -3942,8 +4402,13 @@ async function main() {
 
           // Live Supabase Sync in batches of 50
           const batchSize = 50;
+          // Unchanged ids held for this board's bookkeeping flush (board-seen). Empty unless the flag is on.
+          const boardSeenCollectedIds: string[] = [];
           for (let i = 0; i < validJobs.length; i += batchSize) {
             const batchChunk = validJobs.slice(i, i + batchSize);
+            // One instant for both liveness stamps of this batch: a row is live from the fetch that listed it,
+            // so last_seen_at and expires_at are derived from the same moment and can never disagree.
+            const seenAt = new Date().toISOString();
 
             // Construct payload conforming to available columns
             const jobsPayload = batchChunk.map((j) => {
@@ -3991,7 +4456,11 @@ async function main() {
                   : {}),
                 // Row 38: persist the timezone assumption beside the instant (probe-gated, 20261206i).
                 ...(hasDateProvenanceColumn ? { posted_at_tz_provenance: normalizeDateWithProvenance(j.posted_at).tzProvenance } : {}),
-                last_seen_at: new Date().toISOString(),
+                last_seen_at: seenAt,
+                // A job a fetch lists is live for JOB_EXPIRY_DAYS from that fetch. Written on insert and moved
+                // forward by every later write (updateExistingJobs, touchUnchangedLastSeen), so the date only
+                // stands still once the source stops listing the posting.
+                expires_at: expiresAtForFetch(seenAt),
                 is_active: true,
                 status: 'active',
               };
@@ -4127,17 +4596,28 @@ async function main() {
               }
               if (unchanged.length > 0) {
                 stats.unchanged = (stats.unchanged || 0) + unchanged.length;
-                const touchError = await touchUnchangedLastSeen(
-                  supabase,
-                  unchanged.map((row) => row.id),
-                  stats,
-                  UPDATE_RETRY_DELAY_MS,
-                  UNCHANGED_TOUCH_CHUNK,
-                  source.name,
-                  sourceFetchedAt
-                );
-                if (touchError) {
-                  console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed: ${touchError}`);
+                const stampPlan = unchangedStampPlan(process.env[INGEST_BOARD_SEEN_FLAG], {
+                  isAts,
+                  sourceId: hasSourceIdColumn ? buildSourceId(source.type, source.target) : null,
+                  hasBoardSeenTable,
+                });
+                if (stampPlan === 'collect') {
+                  // Held, not stamped: one row for the board replaces these stamps, but only if the whole board was
+                  // read. The bookkeeping flush decides that, and stamps these ids the old way when it cannot.
+                  boardSeenCollectedIds.push(...unchanged.map((row) => row.id));
+                } else {
+                  const touchError = await touchUnchangedLastSeen(
+                    supabase,
+                    unchanged.map((row) => row.id),
+                    stats,
+                    UPDATE_RETRY_DELAY_MS,
+                    UNCHANGED_TOUCH_CHUNK,
+                    source.name,
+                    sourceFetchedAt
+                  );
+                  if (touchError) {
+                    console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed: ${touchError}`);
+                  }
                 }
               }
                 // A row whose ONLY new content is a posting body is still classified unchanged: the body
@@ -4184,7 +4664,9 @@ async function main() {
                   stats,
                   hasJobDescriptionsTable,
                   UPDATE_RETRY_DELAY_MS,
-                  5,
+                  // 25 with the bulk path, 5 without: the chunk is the bulk call's batch size, and leaving it at 5 when
+                  // the flag is off keeps this run's requests exactly what they were (five rows in flight, not 25).
+                  ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && hasBulkUpdateFunction ? BULK_UPDATE_CHUNK : 5,
                   sourceFetchedAt
                 );
                 if (firstUpdateError) {
@@ -4223,7 +4705,7 @@ async function main() {
           // writes moved out of the per-source path.
           if (isAts && supabase && !isDryRun) {
             healthQueue.push({ atsType: source.type, target: source.target, companyId, jobCount: validJobs.length });
-            detectQueue.push({
+            const disappearanceCheck: DisappearanceCheck = {
               sourceId: hasSourceIdColumn ? buildSourceId(source.type, source.target) : null,
               atsType: source.type,
               target: source.target,
@@ -4237,7 +4719,24 @@ async function main() {
                 listingCut || listingIsPartial(fetchCtx),
                 stats.failed
               ),
-            });
+            };
+            detectQueue.push(disappearanceCheck);
+            // Board-seen: the flush makes this board's decision once the whole board has been read. Queued for every
+            // ATS board when the flag is on, including one with no unchanged rows - the row also tells cleanup the
+            // board is live and starts the close trigger's 14 days, and neither depends on there being stamps to skip.
+            if (unchangedStampPlan(process.env[INGEST_BOARD_SEEN_FLAG], {
+              isAts: true,
+              sourceId: disappearanceCheck.sourceId,
+              hasBoardSeenTable,
+            }) === 'collect') {
+              boardSeenQueue.push({
+                check: disappearanceCheck,
+                ids: boardSeenCollectedIds.slice(),
+                stats,
+                sourceName: source.name,
+                fetchInstant: sourceFetchedAt,
+              });
+            }
           }
         }
       }

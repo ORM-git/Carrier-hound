@@ -23,7 +23,9 @@ interface UnconfirmedOrder {
   created_at: string;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+// The sweep's expiry window: `--window-hours 24` in the workflow, the docs and every example (the script has no
+// default). Both sides must stay 24 hours - the banner's only use of it is whether a re-read could change the answer.
+const SWEEP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const money = (paise: number, currency: string) =>
   new Intl.NumberFormat('en-IN', {style: 'currency', currency}).format(paise / 100);
 const formatStamp = (value: string) =>
@@ -121,7 +123,7 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
     : newest.addon_code
       ? `${newest.addon_code} add-on`
       : 'payment order';
-  const stale = Date.now() - new Date(newest.created_at).getTime() > DAY_MS;
+  const pastSweepWindow = Date.now() - new Date(newest.created_at).getTime() > SWEEP_WINDOW_MS;
 
   return (
     <section
@@ -130,44 +132,61 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
       data-testid="pricing-unconfirmed-order"
       className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800 space-y-3 break-words"
     >
-      <h2 className="font-bold">A payment from an earlier checkout is still being checked</h2>
-      {/* Live, 20 Dec 2026: the line here was "Do not pay again while we check this one", printed directly above
-          three enabled Buy buttons. A page that tells a reader not to pay and then lets them pay is warning about
-          something it does not prevent, and the reader is left to guess which half is true. The 20 Dec call stands -
-          an old order is often dead and stranding a reader who wants to pay is worse than a refundable duplicate -
-          so the notice states the facts and leaves the choice, instead of issuing a command the page contradicts. */}
+      <h2 className="font-bold">A checkout from an earlier visit was not confirmed</h2>
+      {/* 21 Dec 2026: the heading here was "A payment from an earlier checkout is still being checked", and under a
+          day old the line said "We check the same payment again without making another charge". Nothing checked
+          anything: no cron, function or worker touched payment_orders, and the only check that existed was the reader
+          pressing a button. The abandoned-order sweep now retires the rows the provider proves were never attempted,
+          so after it runs there is usually nothing here at all.
+
+          22 Dec 2026: this used to branch on age, telling a reader whose order was more than a day old that it "was
+          never completed" with "nothing added to your account". Age cannot support that sentence. decideSweep skips
+          any order whose provider facts show attempts !== 0 or a non-empty payments list and leaves it at `created` on
+          purpose, so the oldest row in this notice is exactly the row most likely to have had an attempt - and
+          attempts and paymentsCount are not columns here, they come from the provider, with a failed read meaning
+          PROVIDER_ERROR rather than zero. The banner cannot evaluate that guard without a provider call per render,
+          so it does not claim non-completion at all: every row is stated in the uncertain register, which is true
+          whatever the provider would say. `pastSweepWindow` survives only to decide whether "Check again" could change the
+          answer, because nothing writes to a row past the sweep window.
+
+          22 Dec 2026, later the same day: this sentence used to end "if the first one also went through, a duplicate is
+          refundable, so the choice is yours". The published policy (src/app/refund-policy/page.tsx) promises a refund
+          only for "a duplicate or failed-but-debited payment", defines a duplicate as "multiple debits for the same
+          order", and says it is "reviewed and refunded ... within 5-7 business days" - so a second checkout paid twice
+          is not the case it names, and even the case it names is a review, not an entitlement. A payment screen must
+          not promise money the policy does not promise, and a hedge ("may be refundable") reads worse than silence, so
+          the promise is gone from the source and the support route carries it. */}
       <p>
-        A checkout you started {formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a
-        payment is confirmed. Paying again now would charge you a second time - a duplicate is refundable, so the
-        choice is yours.
+        {`A checkout you started ${formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if both went through, contact support and we will sort it out.`}
       </p>
       <p className="text-xs break-all">
         Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)}
       </p>
-      {stale ? (
-        <p>
-          This order is more than a day old, so it is unlikely to still be settling. If you were debited, contact{' '}
-          <a className="underline" href="mailto:support@careermonke.com">support@careermonke.com</a> with the
-          reference before you pay again.
-        </p>
-      ) : (
-        <p>If you were debited, keep the reference. We check the same payment again without making another charge.</p>
-      )}
+      <p>
+        If you were debited, contact{' '}
+        <a className="underline" href="mailto:support@careermonke.com">support@careermonke.com</a> with the reference
+        before you pay again.
+      </p>
       {orders.length > 1 && (
         <p className="text-xs">{orders.length} earlier orders are unconfirmed; the newest is shown here.</p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          disabled={checking}
-          onClick={() => {
-            setChecking(true);
-            setRevision((x) => x + 1);
-          }}
-          className="rounded-lg bg-blue-600 px-4 py-3 text-white font-semibold disabled:opacity-50"
-        >
-          {checking ? 'Checking...' : 'Check again'}
-        </button>
+        {/* "Check again" re-reads the row, and nothing writes to a row past the sweep window, so outside the window
+            the button cannot change the answer. A control that cannot change anything is the same lie the heading
+            used to be, so it is only offered while a payment could still be settling. */}
+        {!pastSweepWindow && (
+          <button
+            type="button"
+            disabled={checking}
+            onClick={() => {
+              setChecking(true);
+              setRevision((x) => x + 1);
+            }}
+            className="rounded-lg bg-blue-600 px-4 py-3 text-white font-semibold disabled:opacity-50"
+          >
+            {checking ? 'Checking...' : 'Check again'}
+          </button>
+        )}
         <a className="underline" href="/settings?tab=billing">Payment history</a>
         <button
           type="button"

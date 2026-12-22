@@ -35,6 +35,8 @@ const state = vi.hoisted(() => ({
   failWhen: null as null | ((table: string, cols: string, query: { clauses: string[]; filters: string[] }) => boolean),
   /** A read that never settles: models a stalled database with no client-side timeout. */
   hangWhen: null as null | ((table: string, cols: string) => boolean),
+  /** Every job-function filter RPC the route asked for, with the args it sent. */
+  rpcCalls: [] as Array<{ name: string; args: any }>,
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
   reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[] }>,
@@ -292,6 +294,12 @@ vi.mock("@supabase/supabase-js", () => {
       getSession: async () => ({ data: { session: null }, error: null }),
     },
     from,
+    // The job-function filter is a relation function, not a table: fixtures live under `jobs_rpc_<name>` so they are
+    // recorded with the other jobs reads and a cell can assert every read in a filtered request went through it.
+    rpc: (name: string, args: any) => {
+      state.rpcCalls.push({ name, args });
+      return from(`jobs_rpc_${name}`);
+    },
   };
   return { createClient: () => client };
 });
@@ -513,6 +521,9 @@ beforeEach(() => {
   };
 
   state.queries = [];
+  // Reads accumulate too: only state.queries was reset, so every assertion that counted this request's reads
+  // was counting the file's. That is why the relation cell passes alone and failed inside the full file.
+  state.reads = [];
   resumeCalls.count = 0;
   state.failWhen = null;
   state.hangWhen = null;
@@ -2195,19 +2206,28 @@ describe("GET /api/jobs/recommended Handler & Service Integration", () => {
 
     it("a verified cursor on the deadline answer is still handed straight back", async () => {
       // The other side of the same rule, so the fix cannot be read as "this path never promises more".
-      const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25"));
+      // A filtered page 1 walks the ladder and hands back a TAIL cursor, which is the cursor this path can verify and
+      // echo. An unfiltered page 1 now mints a ranked cursor, and the deadline path verifies only tail cursors, so it
+      // would re-anchor instead of echoing - a different rule, proved by its own cell below.
+      const first = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&category=engineering"));
       const firstBody = await first.json();
       expect(firstBody.nextCursor).toBeTruthy();
       process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "300";
       const restore = await hangEdgeCacheRead();
       try {
         const res = await recommendedRoute(
-          req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&cursor=${encodeURIComponent(firstBody.nextCursor)}`)
+          req(`http://localhost/api/jobs/recommended?page=1&pageSize=25&category=engineering&cursor=${encodeURIComponent(firstBody.nextCursor)}`)
         );
         expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
         const body = await res.json();
         expect(body.nextCursor).toBe(firstBody.nextCursor);
         expect(body.hasNextPage).toBe(true);
+        // The answer says what it is doing and the cursor agrees with the claim (22 Dec): the deadline read serves the
+        // cheap newest-first rows and continues with a tail cursor, so both the order it is in and the order it hands on
+        // are recency. Asserted together because either one alone lets the body name one order and continue in another.
+        expect(body.order).toBe("recency");
+        expect(body.orderNext).toBe("recency");
+        expect(String(body.nextCursor).startsWith("t1|")).toBe(true);
       } finally {
         restore();
         delete process.env.RECOMMENDED_RESPONSE_DEADLINE_MS;
@@ -3844,6 +3864,37 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   // and merges them. The arms overlap on a remote job that also carries a saved country code, so the merge
   // must dedupe by id; without that, the duplicate eats a slot and a row that belongs in the pool goes
   // missing (measured: 47 rows short of the or() shape before the dedupe, 0 after).
+  it("neither arm settling reaches the ladder, never an empty page (22 Dec)", async () => {
+    // The negative for the arm hedge, and the cell a careless hedge fails: a hedge that resolves with nothing when nothing has
+    // arrived turns a 503 into a fast 200 with zero rows, which is worse - an empty list claims the corpus has nothing. Both
+    // arms hang here, so the hedge has nothing to offer and the fallback ladder must answer instead.
+    //
+    // The hedge's own three facts (fast arm wins and is MARKED, nothing arrives so it does not resolve, healthy pool never
+    // issues the hedged read) are pinned in src/lib/jobs/__tests__/poolArmHedge.test.ts, where a slow arm can be expressed
+    // without teaching this harness a per-read delay seam the whole suite would carry.
+    process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
+    try {
+      const inBoth = mk("in-remote", "Software Engineer", { location: "Bengaluru, India", country_code: "IN", remote: true, remote_scope: "worldwide" });
+      const countryOnly = mk("in-onsite", "Software Engineer", { location: "Pune, India", country_code: "IN", remote: false, remote_scope: "onsite" });
+      state.tables.jobs = [inBoth, countryOnly];
+      state.tables.jobs_public = [inBoth, countryOnly];
+      let poolReads = 0;
+      state.hangWhen = (table: string, cols: string) => {
+        if (table.startsWith("jobs") && !/companies\(/.test(cols ?? "")) {
+          poolReads += 1;
+          return poolReads <= 2;   // both arms hang; anything after them (the ladder) answers
+        }
+        return false;
+      };
+      const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=25&roles=Software%20Engineer&locations=India&countryCode=IN", TOKEN));
+      const body = await res.json();
+      // A successful answer with no rows is the shape this forbids. An honest 503 is allowed; silence about a failed read is not.
+      expect(res.status === 200 && (body.jobs?.length ?? 0) === 0, `status=${res.status} rows=${body.jobs?.length} body=${JSON.stringify(body).slice(0, 200)}`).toBe(false);
+    } finally {
+      delete process.env.CM_COUNTRY_EQUALITY_ONLY;
+    }
+  }, 30000);
+
   it("the saved-country pool is read as two ordered arms, merged without a duplicate card", async () => {
     process.env.CM_COUNTRY_EQUALITY_ONLY = "true";
     try {
@@ -6915,4 +6966,52 @@ describe("the forced deadline is unreachable without both keys (22 Dec)", () => 
     expect(res.status).toBe(200);
     expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
   }, 25000);
+});
+
+// Live, 22 Dec: the feed ignored jobFunctionSection and jobFunctionPill entirely - a section with 2 jobs behind it
+// came back as a full page of 25 - so the sheet's section and pill levels rendered and filtered nothing. These cells
+// pin the route half: the relation is asked for the section, and EVERY read that serves rows goes through it, because
+// a filtered page 1 with an unfiltered continuation is a worse lie than no filter at all.
+describe("a job-function section narrows the feed", () => {
+  beforeEach(() => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    const base = state.tables.jobs[0];
+    state.tables["jobs_rpc_jobs_matching_job_function_filter"] = [
+      { ...base, id: "jf-1" },
+      { ...base, id: "jf-2" },
+    ];
+    state.rpcCalls.length = 0;
+  });
+  afterEach(() => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
+    delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
+  });
+
+  it("serves the relation's rows instead of a full page, and every read goes through the relation", async () => {
+    const res = await recommendedRoute(
+      new Request(
+        "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionCategory=Healthcare&jobFunctionSection=Clinical%20%26%20Regulatory",
+        { headers: { Authorization: "Bearer tok-free-with-answers" } }
+      )
+    );
+
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
+    // Asked once, with the reader's own section.
+    expect(state.rpcCalls[0]?.name).toBe("jobs_matching_job_function_filter");
+    expect(state.rpcCalls[0]?.args?.p_section).toEqual(["Clinical & Regulatory"]);
+    expect(state.rpcCalls[0]?.args?.p_category).toEqual(["Healthcare"]);
+    // Two rows behind the section means two rows, not 25: the number is the point.
+    expect(body.jobs.length).toBe(2);
+    // Coverage: nothing read the plain table, so no page of this request can escape the filter.
+    expect(state.reads.length).toBeGreaterThan(0);
+    // A hydrate by primary key is not a leak: those ids came out of the relation, so it can only return rows the
+    // filter already allowed. Every read that can DISCOVER a row must go through the relation.
+    const discovering = state.reads.filter(
+      (r) => !r.table.startsWith("jobs_rpc_") && !r.calls.some((c) => c.startsWith("in:id="))
+    );
+    expect(discovering).toEqual([]);
+  });
 });

@@ -1,0 +1,748 @@
+{
+ "row": "24",
+ "evaluator": "scripts/analysis/title-occupation-evaluator.ts",
+ "capturedFrom": {
+  "pr": 1073,
+  "branch": "cm/row24-title-occupation-evaluator",
+  "head": "f738fa260c4b59c7f7a00ea8d7338f19c6606a6d"
+ },
+ "note": "Pinned TS evaluator inputs + output. Regenerate: python scripts/analysis/parity_check.py --capture 24 --ts-root <checkout> --pr 1073",
+ "inputs": {
+  "map": {
+   "version": "row24-title-occupation-map-v1",
+   "note": "Explicit normalization + occupation mapping table. Codes are SOC 2018 detailed occupations, NOT validated against the official list in this repo (validated:false). Only codes listed here can be emitted; owner review before any wiring.",
+   "seniorityLeading": [
+    "senior",
+    "sr",
+    "junior",
+    "jr",
+    "principal",
+    "staff",
+    "lead",
+    "associate",
+    "mid-level",
+    "mid",
+    "entry-level",
+    "graduate",
+    "intern"
+   ],
+   "seniorityTrailing": [
+    "i",
+    "ii",
+    "iii",
+    "iv",
+    "v",
+    "1",
+    "2",
+    "3",
+    "4",
+    "l1",
+    "l2",
+    "l3",
+    "l4",
+    "l5",
+    "l6"
+   ],
+   "locationTerms": [
+    "remote",
+    "hybrid",
+    "onsite",
+    "on-site",
+    "office",
+    "anywhere",
+    "worldwide",
+    "emea",
+    "apac",
+    "latam",
+    "europe",
+    "chicago",
+    "wilmington",
+    "london",
+    "berlin",
+    "bengaluru",
+    "bangalore",
+    "new york",
+    "san francisco",
+    "toronto"
+   ],
+   "locationTermsAlsoFrom": "src/lib/countries.ts COUNTRY_CODE_TO_NAME (names and ISO codes)",
+   "occupations": [
+    {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "titles": [
+      "software engineer",
+      "software developer",
+      "backend engineer",
+      "back-end engineer",
+      "frontend engineer",
+      "front-end engineer",
+      "full stack engineer",
+      "fullstack engineer",
+      "full-stack engineer"
+     ]
+    },
+    {
+     "code": "15-1253",
+     "system": "SOC-2018",
+     "label": "Software Quality Assurance Analysts and Testers",
+     "titles": [
+      "qa engineer",
+      "quality assurance engineer",
+      "test engineer",
+      "software tester"
+     ]
+    },
+    {
+     "code": "15-2051",
+     "system": "SOC-2018",
+     "label": "Data Scientists",
+     "titles": [
+      "data scientist"
+     ]
+    },
+    {
+     "code": "15-1212",
+     "system": "SOC-2018",
+     "label": "Information Security Analysts",
+     "titles": [
+      "security analyst",
+      "information security analyst"
+     ]
+    },
+    {
+     "code": "15-1244",
+     "system": "SOC-2018",
+     "label": "Network and Computer Systems Administrators",
+     "titles": [
+      "system administrator",
+      "systems administrator",
+      "network administrator"
+     ]
+    },
+    {
+     "code": "43-4051",
+     "system": "SOC-2018",
+     "label": "Customer Service Representatives",
+     "titles": [
+      "customer support specialist",
+      "customer service representative",
+      "customer support representative"
+     ]
+    },
+    {
+     "code": "13-1071",
+     "system": "SOC-2018",
+     "label": "Human Resources Specialists",
+     "titles": [
+      "people operations generalist",
+      "hr generalist",
+      "human resources generalist",
+      "recruiter"
+     ]
+    }
+   ]
+  },
+  "countries": {
+   "US": "United States",
+   "GB": "United Kingdom",
+   "CA": "Canada",
+   "IN": "India",
+   "DE": "Germany",
+   "FR": "France",
+   "NL": "Netherlands",
+   "AU": "Australia",
+   "ES": "Spain",
+   "BR": "Brazil",
+   "SG": "Singapore",
+   "IE": "Ireland",
+   "JP": "Japan",
+   "MX": "Mexico",
+   "CH": "Switzerland",
+   "SE": "Sweden",
+   "IT": "Italy",
+   "PL": "Poland",
+   "IL": "Israel",
+   "AE": "United Arab Emirates",
+   "AT": "Austria",
+   "DK": "Denmark",
+   "NO": "Norway",
+   "FI": "Finland",
+   "NZ": "New Zealand",
+   "PT": "Portugal",
+   "PH": "Philippines",
+   "BE": "Belgium",
+   "BG": "Bulgaria",
+   "HR": "Croatia",
+   "CY": "Cyprus",
+   "CZ": "Czechia",
+   "EE": "Estonia",
+   "GR": "Greece",
+   "HU": "Hungary",
+   "LV": "Latvia",
+   "LT": "Lithuania",
+   "LU": "Luxembourg",
+   "MT": "Malta",
+   "RO": "Romania",
+   "SK": "Slovakia",
+   "SI": "Slovenia",
+   "KR": "South Korea",
+   "CN": "China",
+   "VN": "Vietnam",
+   "RS": "Serbia",
+   "CO": "Colombia",
+   "TW": "Taiwan",
+   "TH": "Thailand",
+   "MY": "Malaysia",
+   "CL": "Chile",
+   "ID": "Indonesia",
+   "CR": "Costa Rica",
+   "SA": "Saudi Arabia",
+   "AR": "Argentina",
+   "TR": "Turkey",
+   "EG": "Egypt",
+   "ZA": "South Africa",
+   "NA": "Namibia",
+   "GE": "Georgia",
+   "PE": "Peru",
+   "UA": "Ukraine",
+   "LK": "Sri Lanka",
+   "PK": "Pakistan",
+   "UY": "Uruguay",
+   "PA": "Panama",
+   "IS": "Iceland",
+   "KE": "Kenya",
+   "MA": "Morocco",
+   "MU": "Mauritius",
+   "NP": "Nepal",
+   "PR": "Puerto Rico",
+   "UZ": "Uzbekistan"
+  },
+  "corpora": {
+   "adapter": [
+    "Senior Backend Engineer",
+    "Customer Support Specialist",
+    "Senior Payments Engineer",
+    "Mexico Support Specialist",
+    "Remote Analyst",
+    "Program Manager",
+    "US Remote Engineer",
+    "Remote Canada Engineer",
+    "Office Engineer",
+    "Remote Product Analyst",
+    "Remote Operations Specialist",
+    "Remote German or French Analyst",
+    "Remote European Support Specialist",
+    "Chicago Engineer",
+    "Chicago Remote Engineer",
+    "Wilmington Engineer",
+    "Wilmington Remote Engineer",
+    "Remote Germany Engineer",
+    "Remote US Canada Engineer",
+    "Remote Chicago Engineer",
+    "Chicago Hybrid Engineer",
+    "Wilmington Remote Engineer",
+    "Chicago Office Engineer",
+    "Wilmington Office Engineer",
+    "Data Engineering Lead",
+    "People Operations Generalist",
+    "Machine Learning Research Scientist",
+    "Recruiting Coordinator"
+   ],
+   "synthetic": [
+    "Senior Software Engineer",
+    "Sr. Backend Engineer II",
+    "Software Engineer - Remote",
+    "QA Engineer, Berlin",
+    "Data Scientist | Germany / France",
+    "Backend Engineer (m/w/d) [Req #4411]",
+    "Product Manager",
+    "Lead",
+    "Engineer - Payments",
+    "   "
+   ]
+  }
+ },
+ "expected": {
+  "adapter": [
+   {
+    "rawTitle": "Senior Backend Engineer",
+    "coreTitle": "backend engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": [
+      "senior"
+     ]
+    },
+    "occupation": {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Customer Support Specialist",
+    "coreTitle": "customer support specialist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": {
+     "code": "43-4051",
+     "system": "SOC-2018",
+     "label": "Customer Service Representatives",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Senior Payments Engineer",
+    "coreTitle": "payments engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": [
+      "senior"
+     ]
+    },
+    "occupation": null,
+    "reason": "core title \"payments engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Mexico Support Specialist",
+    "coreTitle": "mexico support specialist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"mexico support specialist\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Analyst",
+    "coreTitle": "remote analyst",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote analyst\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Program Manager",
+    "coreTitle": "program manager",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"program manager\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "US Remote Engineer",
+    "coreTitle": "us remote engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"us remote engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Canada Engineer",
+    "coreTitle": "remote canada engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote canada engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Office Engineer",
+    "coreTitle": "office engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"office engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Product Analyst",
+    "coreTitle": "remote product analyst",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote product analyst\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Operations Specialist",
+    "coreTitle": "remote operations specialist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote operations specialist\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote German or French Analyst",
+    "coreTitle": "remote german or french analyst",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote german or french analyst\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote European Support Specialist",
+    "coreTitle": "remote european support specialist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote european support specialist\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Chicago Engineer",
+    "coreTitle": "chicago engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"chicago engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Chicago Remote Engineer",
+    "coreTitle": "chicago remote engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"chicago remote engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Wilmington Engineer",
+    "coreTitle": "wilmington engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"wilmington engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Wilmington Remote Engineer",
+    "coreTitle": "wilmington remote engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"wilmington remote engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Germany Engineer",
+    "coreTitle": "remote germany engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote germany engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote US Canada Engineer",
+    "coreTitle": "remote us canada engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote us canada engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Remote Chicago Engineer",
+    "coreTitle": "remote chicago engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"remote chicago engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Chicago Hybrid Engineer",
+    "coreTitle": "chicago hybrid engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"chicago hybrid engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Wilmington Remote Engineer",
+    "coreTitle": "wilmington remote engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"wilmington remote engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Chicago Office Engineer",
+    "coreTitle": "chicago office engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"chicago office engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Wilmington Office Engineer",
+    "coreTitle": "wilmington office engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"wilmington office engineer\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Data Engineering Lead",
+    "coreTitle": "data engineering lead",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"data engineering lead\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "People Operations Generalist",
+    "coreTitle": "people operations generalist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": {
+     "code": "13-1071",
+     "system": "SOC-2018",
+     "label": "Human Resources Specialists",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Machine Learning Research Scientist",
+    "coreTitle": "machine learning research scientist",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"machine learning research scientist\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Recruiting Coordinator",
+    "coreTitle": "recruiting coordinator",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"recruiting coordinator\" is not in row24-title-occupation-map-v1"
+   }
+  ],
+  "synthetic": [
+   {
+    "rawTitle": "Senior Software Engineer",
+    "coreTitle": "software engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": [
+      "senior"
+     ]
+    },
+    "occupation": {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Sr. Backend Engineer II",
+    "coreTitle": "backend engineer",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": [
+      "sr",
+      "ii"
+     ]
+    },
+    "occupation": {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Software Engineer - Remote",
+    "coreTitle": "software engineer",
+    "stripped": {
+     "brackets": [],
+     "location": "Remote",
+     "seniority": []
+    },
+    "occupation": {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "QA Engineer, Berlin",
+    "coreTitle": "qa engineer",
+    "stripped": {
+     "brackets": [],
+     "location": "Berlin",
+     "seniority": []
+    },
+    "occupation": {
+     "code": "15-1253",
+     "system": "SOC-2018",
+     "label": "Software Quality Assurance Analysts and Testers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Data Scientist | Germany / France",
+    "coreTitle": "data scientist",
+    "stripped": {
+     "brackets": [],
+     "location": "Germany / France",
+     "seniority": []
+    },
+    "occupation": {
+     "code": "15-2051",
+     "system": "SOC-2018",
+     "label": "Data Scientists",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Backend Engineer (m/w/d) [Req #4411]",
+    "coreTitle": "backend engineer",
+    "stripped": {
+     "brackets": [
+      "m/w/d",
+      "Req #4411"
+     ],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": {
+     "code": "15-1252",
+     "system": "SOC-2018",
+     "label": "Software Developers",
+     "validated": false
+    },
+    "reason": null
+   },
+   {
+    "rawTitle": "Product Manager",
+    "coreTitle": "product manager",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"product manager\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Lead",
+    "coreTitle": "lead",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"lead\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "Engineer - Payments",
+    "coreTitle": "engineer payments",
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "core title \"engineer payments\" is not in row24-title-occupation-map-v1"
+   },
+   {
+    "rawTitle": "   ",
+    "coreTitle": null,
+    "stripped": {
+     "brackets": [],
+     "location": null,
+     "seniority": []
+    },
+    "occupation": null,
+    "reason": "no title stated"
+   }
+  ]
+ }
+}

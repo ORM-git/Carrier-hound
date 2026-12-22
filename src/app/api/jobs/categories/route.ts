@@ -136,12 +136,21 @@ export async function GET(request: Request) {
   // A failed read is never stored: a blip must not be served for the rest of the TTL.
   if (cache && !degraded) {
     const store = cache.put(cacheKey, response.clone()).catch(() => {});
+    // A store nobody waits on is cancelled when the response ends. Measured on the preview, 22 Dec: from one colo, one
+    // cold read in three never populated the cache - same URL, same TTL - so a reader who arrived next paid the full scan
+    // again. `waitUntil` is the right place for the write when the platform hands us one; when it does not (Pages often
+    // has no request context), the response has to carry the write to completion instead of firing it and forgetting.
+    let handedOff = false;
     try {
-      const ctx = getRequestContext();
-      if (typeof ctx?.ctx?.waitUntil === "function") ctx.ctx.waitUntil(store);
+      const ctx = getRequestContext() as any;
+      if (typeof ctx?.ctx?.waitUntil === "function") {
+        ctx.ctx.waitUntil(store);
+        handedOff = true;
+      }
     } catch {
-      // No request context (tests, or a prerender): the store still runs, it just is not waited on.
+      // No request context (tests, or a prerender): the write is awaited below.
     }
+    if (!handedOff) await store;
   }
   return response;
 }

@@ -618,6 +618,9 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     // 20 Dec: the section and pill counts are the same list for every reader - the taxonomy and the number of live
     // jobs behind each option - so a shared cache may keep them for ten minutes. The flag-off answer is a 404 and
     // carries no directive of its own, which the catalog treats the same way it treats the other flag-gated routes.
+    // Stores its own answer in the Workers Cache API (22 Dec, the facets cache fix): direct `caches.default` in
+    // the handler, a separate fact from the Cache-Control header.
+    usesWorkerCacheApi: true,
     needsRemediation: false,
   },
   "src/app/api/jobs/search/route.ts": {

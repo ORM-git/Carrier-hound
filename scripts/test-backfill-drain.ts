@@ -17,7 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, descriptionUpdatesFor } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -402,10 +402,83 @@ async function run() {
 
   // A run that writes nothing must not report success. The failure this covers: an apply run that attempted writes and
   // completed none printed the same "Done." as a run that finished the corpus.
-  check(drainOutcome(true, 250, 0) === 'skip', 'a dry run is a skip even with candidates, because it wrote nothing on purpose');
-  check(drainOutcome(false, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
-  check(drainOutcome(false, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
-  check(drainOutcome(false, 250, 0) === 'failed', 'an apply run that attempted writes and wrote none is a failure');
+  check(drainOutcome(true, 250, 250, 0) === 'skip', 'a dry run is a skip even with candidates, because it wrote nothing on purpose');
+  check(drainOutcome(false, 0, 0, 0) === 'skip', 'a run with nothing to attempt is a skip, not a failure');
+  check(drainOutcome(false, 250, 250, 249) === 'ok', 'a run that wrote anything is ok, even if a row lost a race');
+  check(
+    drainOutcome(false, 250, 13, 0) === 'failed',
+    'bodies were fetched and none was written - the workable case, 22 Dec: 13 attempted, 0 written'
+  );
+  check(
+    drainOutcome(false, 250, 0, 0) === 'ok',
+    'nothing was fetched to write - the breezy case, 22 Dec: 1,129 rows needed a body, 0 had one to fetch. Dead rows, not a failed drain'
+  );
+
+  // The exit code, which is what a reader of the run actually sees. Four states used to leave as one red: a source
+  // whose postings aged out of its listing, a source whose bodies failed to write, a refused domain and a fire that
+  // never reached its boards all exited 4, so the one that is a defect was indistinguishable from the two that are
+  // not. Each case below is the shape of a fire that happened on 21-22 Dec 2026, except the coverage case, which is
+  // the shape a fire produces when it reaches none of its boards.
+  const base = { isDry: false, candidates: 0, fetched: 0, attempted: 0, written: 0, blocked: 0 };
+  check(
+    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 13 }) === EXIT.ok,
+    'a fire that wrote what it found is ok'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 1129, fetched: 2493, attempted: 0, written: 0 }) === EXIT.ok,
+    'breezy 22 Dec: 1,129 rows needed a body, 2,493 postings fetched, none carried one - an end state, exit 0, not a red run'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 1705, fetched: 38417, attempted: 13, written: 0 }) === EXIT.writeFailed,
+    'workable 22 Dec: 1,705 rows needed a body, 38,417 postings fetched, 13 had one, 0 written - the write defect, and it must stay loud'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 6, fetched: 0, attempted: 0, written: 0, blocked: 1 }) === EXIT.blocked,
+    'a refused domain is exit 3'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 0, blocked: 1 }) === EXIT.blocked,
+    'a refusal outranks a write failure, so rippling stops hiding behind a run that is already red'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.nothingReached,
+    'candidates, nothing fetched, no refusal - coverage, exit 5, not a failure'
+  );
+  check(
+    drainExitCode({ ...base, isDry: true, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.ok,
+    'a dry run never reached anything on purpose, so it is not coverage'
+  );
+  // A per-board outcome may end the board, never the source. Rippling's expo is the case: the v2 API answers 403,
+  // the adapter falls back to v1, v1 carries no body, and the adapter refuses the board. The 403 stayed set, so the
+  // source stopped after 1 of its 495 boards and its 1,815 body-less rows could not drain at any cadence.
+  const ripplingBlock = 'HTTP 403 from https://ats.rippling.com/api/v2/board/expo/jobs?page=0';
+  check(
+    blockAfterBoard(ripplingBlock, 'refused') === null,
+    'rippling expo: the 403 this board raised is spent once the board answers with a bodyless listing, so the next of its 494 boards is visited'
+  );
+  check(
+    blockAfterBoard('HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs', 'refused') === null,
+    'a refusal clears any status: the adapter only refuses after reading the board, so a 429 on the first attempt did not stop the list answering'
+  );
+  check(
+    blockAfterBoard(ripplingBlock, 'refused') === null &&
+      blockAfterBoard('HTTP 503 from https://ats.rippling.com/', 'refused') === null,
+    'a board that answers with empty bodies produces zero blocks - Riveter Defense, Canada Rocket Company and Expo, 22 Dec'
+  );
+  check(
+    blockAfterBoard(ripplingBlock, 'failed') === ripplingBlock,
+    'a failed board does not clear a block: only an answer does'
+  );
+  check(blockAfterBoard(null, 'refused') === null, 'a refusal with no block behind it leaves nothing behind');
+
+  // Every verdict needs its own code, and that is a property of the set rather than of any pair: comparing the
+  // literals to each other is a comparison the compiler can prove apart and rejects (TS2367). Ask the object for its
+  // values as numbers and count them.
+  const codes: number[] = Object.values(EXIT);
+  check(
+    new Set(codes).size === codes.length,
+    `every verdict has its own code - one shared code is the defect this replaced (codes: ${codes.join(', ')})`
+  );
 
   // The late-body fill, at the write path a real run uses. Keeper-measured on the first cut: the updates array was
   // built from five fields and dropped scoring_inputs, so the guard read undefined and re-derived a value for rows that

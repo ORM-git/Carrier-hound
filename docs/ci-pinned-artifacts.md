@@ -25,6 +25,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 | `coverage-thresholds.json` | Coverage thresholds per area | `scripts/merge-coverage.ts` | Hand-edited | Coverage merge |
 | `docs/baselines/score-drift-golden.json` | The scorer's distribution over the golden corpus, per profile | `scripts/score-distribution-check.ts`, asserted by `src/lib/eval/__tests__/scoreDistributionCheck.test.ts` | `npx tsx scripts/score-distribution-check.ts --write-golden-baseline` | Unit Tests (vitest) |
 | `scripts/config-drift-baseline.json` | sha256 of every deployment and CI config file listed below | `scripts/check-config-drift.ts` | `npx tsx scripts/check-config-drift.ts --update` | CI, config drift |
+| `scripts/sql-function-grant-baseline.json` | Functions that existed before the grant rule and carry no revoke; anything not listed must revoke in the file that creates it | `scripts/test-sql-function-grant-policy.ts` | `npx tsx scripts/test-sql-function-grant-policy.ts --update` | CI, SQL function grant policy |
 | `scripts/config/dead-targets-baseline.json` | Ingest targets known to be dead | `scripts/check-source-health.ts` | Hand-edited: remove the entry once the board is really alive | Source Health cron |
 | `scripts/typecheck-baseline.json` | Pre-existing `tsc` errors under `tsconfig.scripts.json`; the ratchet only shrinks | `scripts/typecheck-baseline.mjs --check` | `node scripts/typecheck-baseline.mjs --update` | CI |
 | `security/audit-baseline.json` | Baselined high and critical npm advisories | `scripts/check-security-audit.cjs` | Hand-edited, with the advisory id and the reason it is accepted | `.github/workflows/security-scan.yml` |
@@ -32,7 +33,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 37 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+These 39 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
 same patch fails the config drift step. The workflow rows are not a list anyone maintains: `coveredFiles()` scans
 `.github/workflows/`, so a workflow added tomorrow is covered the moment it exists. `EXCLUDED_WORKFLOWS` in
 `scripts/check-config-drift.ts` is the only way out, and each entry carries its reason.
@@ -49,10 +50,12 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/daily-digest-cron.yml` | Scheduled digest |
 | `.github/workflows/demo-warmup.yml` | Warms the demo after a production deploy; makes real requests to the live site |
 | `.github/workflows/ingest.yml` | Ingest entry point |
+| `.github/workflows/enrich-worker.yml` | Enrichment worker: the first scheduled job that spends money and writes model output, so its cadence is pinned twice (config drift here, and the cron fallback registry) |
 | `.github/workflows/ingest-cleanup-cron.yml` | Ingest cleanup sweep |
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |
 | `.github/workflows/retention-cron.yml` | Retention sweep |
+| `.github/workflows/check-resume-reparse-parity.yml` | Resume re-parse parity (dispatch-only, read-only): compares a stored profile's skills array to a fresh parse of the same document |
 | `.github/workflows/security-scan.yml` | Security scan |
 | `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
 | `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
@@ -77,6 +80,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/work-auth-backfill.yml` | Work Authorization Backfill (manual) |
 | `.github/workflows/workflow-failure-alert.yml` | Cron Failure Visibility Alert |
 | `.github/workflows/dead-link-dry-run.yml` | Daily dead-link dry run (read only, writes nothing) |
+| `.github/workflows/payments-pack-pr.yml` | Payments pack vitest and scripts/analysis pytest on pull requests (PR-scoped, offline, no secrets, no schedule) |
 
 Adding a workflow means adding it to the covered list in `scripts/check-config-drift.ts` and to this table in the same
 patch, then regenerating the baseline.

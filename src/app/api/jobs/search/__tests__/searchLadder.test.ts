@@ -134,6 +134,46 @@ const distinctRungsOnPage = (b: any) =>
   new Set((b.jobs as any[]).map((j: any) => (j.tierProvenance?.relaxations ?? []).join("+")).filter(Boolean)).size;
 const dedup = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) === i);
 
+// Owner's report, 22 Dec 2026, via main: "Taxonomy ka nhi kaam kar rha he dhang se kuch output nhi araha he". The
+// small-town read that produced it: a signed-in reader with work authorisation set searched Kohima, the strict read
+// found one row, the eligibility predicate removed it, and the ladder was skipped by `!isEligibilityFilterActive`, so
+// the page came back empty with no header - while a guest got 25 rows for the same query. Eligibility is a hard
+// constraint and stays one; the place rung is what relaxes. These two cells are the difference.
+describe("eligibility is hard, place still relaxes", () => {
+  const US_ONSITE = mk("00000000-0000-4000-8000-0000000000a1", {
+    title: "Site Reliability Engineer", location: "Austin, TX", country_code: "US", country: "US", remote: false,
+    remote_scope: "onsite",
+  });
+
+  it("a reader with work authorisation set still gets the place rung for a small town", async () => {
+    state.tables.user_preferences = [{ user_id: "u_in", locations: ["India"], eligibility_filter: true, salary_currency: null }];
+    state.tables.jobs = [STRICT, PART_TIME, SALES, WORLDWIDE, US_ONSITE];
+    state.tables.jobs_public = [STRICT, PART_TIME, SALES, WORLDWIDE, US_ONSITE];
+
+    const res = await get("location=Kohima&pageSize=25");
+    const body: any = await res.json();
+
+    // Nothing in the fixture is in Kohima, so every row on this page came from a rung.
+    expect(body.jobs.length).toBeGreaterThan(0);
+    // And the response says which filter gave way, so the reader is not silently shown a wider set.
+    expect(res.headers.get("x-cm-relaxed")).toContain("place");
+    expect(body.jobs.every((j: any) => (j.tierProvenance?.relaxations ?? []).includes("place"))).toBe(true);
+    expect(body.appliedEligibility?.countries).toContain("India");
+  });
+
+  it("a job the reader is not eligible for never arrives through the rung", async () => {
+    state.tables.user_preferences = [{ user_id: "u_in", locations: ["India"], eligibility_filter: true, salary_currency: null }];
+    state.tables.jobs = [STRICT, PART_TIME, SALES, WORLDWIDE, US_ONSITE];
+    state.tables.jobs_public = [STRICT, PART_TIME, SALES, WORLDWIDE, US_ONSITE];
+
+    const body: any = await (await get("location=Kohima&pageSize=25")).json();
+
+    // The rung ran (the IN rows are here), and the US on-site row is not - asserted by id, not inferred from a count.
+    expect(ids(body)).toContain(STRICT.id);
+    expect(ids(body)).not.toContain(US_ONSITE.id);
+  });
+});
+
 describe("the category holds until everything softer has opened", () => {
   it("category + job type + country: the walk fills one page in ladder order, not three batches", async () => {
     // Owner, 15 Dec wired the category rung on this route. Main, 20 Dec 2026: a short page is an end-of-list, so the
@@ -484,7 +524,10 @@ describe("a page-number walk is positioned, and its cursor describes its own bod
   const rows6 = () => [R(1), R(2), R(3), R(4), R(5), R(6)];
 
   it("a page past the corpus is empty and ends the walk, never page 1 again", async () => {
-    const body: any = await (await get("category=engineering&sortBy=newest&page=1000&pageSize=2")).json();
+    // page=4, not page=1000 (22 Dec): past MAX_OFFSET_PAGE the route now refuses with a 400 before reading, so a deep
+    // page number can no longer express "past the corpus". The intent of this cell - an empty page that ENDS the walk
+    // rather than silently restarting at page 1 - is unchanged, and page 4 is past this six-row corpus at pageSize 2.
+    const body: any = await (await get("category=engineering&sortBy=newest&page=4&pageSize=2")).json();
     expect(ids(body)).toEqual([]);
     expect(body.hasNextPage).toBe(false);
     expect(body.nextCursor).toBeNull();

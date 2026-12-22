@@ -223,3 +223,81 @@ describe("the deadline read applies the reader's job type and level", () => {
     expect(res.headers.get("x-cm-relaxed") || "").not.toContain("seniority");
   });
 });
+
+// 22 Dec: the degraded path decided identity from the Authorization header alone, so a browser request - which carries
+// the session cookie and no header - was answered as a guest on this path while the same session answered free or pro
+// on the ordinary one. Measured live on 9bae39be3: `x-cm-viewer: guest`, personalized false, every card masked, then two
+// free/personalized answers seconds later on the same session. The routes had been fixed for this (readSessionCookieToken);
+// this module had not, and its own comment says the opposite of what it did - "for a signed-in reader this answer must
+// know the plan before it serves rows".
+describe("the degraded path reads the session cookie, not only the bearer (22 Dec)", () => {
+  const cookieFor = (token: string) =>
+    "sb-testproject-auth-token=" + encodeURIComponent(JSON.stringify({ access_token: token }));
+
+  // A client that records which token the identity read was given, so the cell asserts the mechanism and not just the
+  // header word: a viewer word that happens to be right while the token was never read would be the same bug wearing a
+  // better label.
+  function recordingClient(seen: string[]) {
+    const base = fakeClient(jobRows());
+    return {
+      ...base,
+      auth: {
+        getUser: async (token: string) => {
+          seen.push(token);
+          return { data: { user: { id: "u-1" } }, error: null };
+        },
+      },
+    };
+  }
+
+  async function answerWith(headers: Record<string, string>, resolved?: { isPro: boolean | null; userId?: string | null; answers?: any }) {
+    const seen: string[] = [];
+    (globalThis as any).__mockSupabaseClient = recordingClient(seen);
+    const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
+    const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
+    const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers });
+    // isPro null is the real degraded state: the handler died before it resolved the plan, which is exactly when this
+    // path has to resolve it itself.
+    const res = await cheapDegradedResponse(
+      req, recommendationTiming(null), 900, 800, undefined,
+      resolved ?? { isPro: null, userId: null }, { server: [], stage: [], on: false }, Date.now() + 3000,
+    );
+    return { res, seen };
+  }
+
+  it("a cookie-only signed-in request is never answered as a guest, and its token is the one read", async () => {
+    const { res, seen } = await answerWith({ cookie: cookieFor("tok-cookie") });
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+    // Not guest. It may be pro, free or unknown - unknown is the honest state when the plan read does not answer, and
+    // the module documents that a signed-in reader must never be given a Free verdict this path cannot support.
+    expect(res.headers.get("x-cm-viewer")).not.toBe("guest");
+    expect(seen).toContain("tok-cookie");
+  });
+
+  it("a Pro reader's degraded page says personalized, and does not disagree with its own rows (22 Dec)", async () => {
+    // Live on 65c83637, San Francisco, x-cm-degraded: deadline-fallback: a Pro page came back as `personalized: false` beside
+    // `isPro: true`, 0 masked rows and 25 of 25 scored. The field was a hardcoded false, so the answer contradicted itself and a
+    // client that keys on it would render the guest experience for a reader whose rows say otherwise - the identity defect one
+    // field further in. The rows here are scored from the reader's own answers, so the body has to say so.
+    const { res } = await answerWith({ cookie: cookieFor("tok-cookie") }, { isPro: true, userId: "u-1", answers: { roles: ["Engineer"], experienceLevel: "senior" } });
+    const body = await res.json();
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+    expect(body.isPro).toBe(true);
+    expect(body.personalized).toBe(true);
+    // The other side of the same field, so the assertion is about the evidence and not about a constant that flipped from
+    // false to true: the same path with no answers to score from must still say personalized false. This harness's fixture rows
+    // carry no scoring inputs, so "the rows were scored" cannot be asserted here - the two-sided field check is what keeps the
+    // field tied to the answers rather than to a hardcoded value in either direction.
+    const withoutAnswers = await answerWith({ cookie: cookieFor("tok-cookie") }, { isPro: true, userId: "u-1" });
+    const withoutBody = await withoutAnswers.res.json();
+    expect(withoutBody.personalized).toBe(false);
+  }, 25000);
+
+  it("a genuinely anonymous request still answers guest, and reads no token at all", async () => {
+    // The direction a careless fix breaks: a cookie fallback that treats "no header" as "signed in" would hand a guest
+    // a signed-in answer, which is worse than the bug above.
+    const { res, seen } = await answerWith({});
+    expect(res.headers.get("x-cm-viewer")).toBe("guest");
+    expect(seen).toEqual([]);
+  });
+});
