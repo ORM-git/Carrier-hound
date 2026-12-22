@@ -315,6 +315,23 @@ describe("the deferral carry-over (22 Dec)", () => {
     expect(promoted.map((s) => s.id)).toEqual(["keka-2"]);
   });
 
+  it("serves the cheaper board first among sources that have waited the same number of visits", () => {
+    // The budget is spent in seconds, so a run of detail-bearing boards at the front eats the whole block and a cheap
+    // list-only board behind them waits on their cost. Measured on shard 11 on 22 Dec: 83 promoted against 307
+    // deferred, which at 1.5 s each would have been 124 s of an 1,800 s budget.
+    const slice = [board("bamboo-0", "bamboohr"), board("ashby-0", "ashby")];
+    const carryOver = new Map([["bamboo-0", 1], ["ashby-0", 1]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, carryOver);
+    expect(promoted.map((s) => s.id)).toEqual(["ashby-0"]);
+  });
+
+  it("never lets cost outrank the wait: a cheaper board that has waited less still goes second", () => {
+    const slice = [board("ashby-0", "ashby"), board("bamboo-0", "bamboohr")];
+    const carryOver = new Map([["ashby-0", 0], ["bamboo-0", 1]]);
+    const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, carryOver);
+    expect(promoted.map((s) => s.id)).toEqual(["bamboo-0"]);
+  });
+
   it("keeps config order between sources that have waited the same number of visits", () => {
     const slice = [board("keka-0", "keka"), board("keka-1", "keka")];
     const { promoted } = promoteNeverVisited(slice, new Map(), LIST_FETCH_SECONDS_PER_SOURCE, new Map([["keka-0", 1], ["keka-1", 1]]));

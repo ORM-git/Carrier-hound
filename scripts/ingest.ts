@@ -379,10 +379,17 @@ export const DEFERRED_QUEUE_LIMIT = 1_500;
  * Split the never-visited sources of a slice into the ones this visit promotes and the ones it defers.
  *
  * At least one is always promoted, so a slice can never stall on a budget smaller than a single board's cost. Order is
- * oldest-deferred first, config order breaking ties: a source that has waited two visits goes ahead of one that was
- * deferred last visit, which goes ahead of one that has never been deferred. A source deferred twice is promoted on the
- * third visit whatever the budget says (see DEFERRALS_BEFORE_UNCONDITIONAL) - without that, a deferred set larger than
- * the budget keeps the same sources at the front forever, which is the lottery this replaces, one level up.
+ * oldest-deferred first: a source that has waited two visits goes ahead of one that was deferred last visit, which goes
+ * ahead of one that has never been deferred. A source deferred twice is promoted on the third visit whatever the budget
+ * says (see DEFERRALS_BEFORE_UNCONDITIONAL) - without that, a deferred set larger than the budget keeps the same
+ * sources at the front forever, which is the lottery this replaces, one level up.
+ *
+ * Within one wait count the cheaper board is served first (22 Dec). The budget is spent in seconds, so a queue whose
+ * ties are broken by config position lets a run of detail-bearing boards eat the whole block and a cheap list-only
+ * board behind them waits on their cost: measured on shard 11, 83 promotions against 307 deferred, which at 1.5 s each
+ * would have been 124 seconds of a 1,800-second budget. Cost as the secondary key fits more sources into the same
+ * block and cannot starve the expensive ones - they reach DEFERRALS_BEFORE_UNCONDITIONAL and go regardless. Config
+ * order remains the last key, so the order stays total and stable.
  *
  * `carryOver` is the previous visit's queue for this shard: id -> how many visits it has been deferred.
  */
@@ -398,11 +405,16 @@ export function promoteNeverVisited<T extends { id: string; type: string }>(
   const ordered = slice
     .map((source, index) => ({ source, index }))
     .filter(({ source }) => !lastVisited.has(source.id))
-    .map((entry) => ({ ...entry, waited: carryOver.get(entry.source.id) ?? 0 }))
-    .sort((a, b) => (b.waited - a.waited) || (a.index - b.index));
+    .map((entry) => ({
+      ...entry,
+      waited: carryOver.get(entry.source.id) ?? 0,
+      cost: estimateVisitCostSeconds(entry.source),
+    }))
+    // Oldest wait first, then the cheaper board, then config order. The wait is the fairness key and is never
+    // overridden by cost; cost only decides among sources that have waited the same number of visits.
+    .sort((a, b) => (b.waited - a.waited) || (a.cost - b.cost) || (a.index - b.index));
   let seconds = 0;
-  for (const { source, waited } of ordered) {
-    const cost = estimateVisitCostSeconds(source);
+  for (const { source, waited, cost } of ordered) {
     const unconditional = waited >= DEFERRALS_BEFORE_UNCONDITIONAL;
     if (!unconditional && promoted.length > 0 && seconds + cost > budgetSeconds) {
       deferred.push(source);
@@ -952,12 +964,14 @@ export async function detectSchemaCapabilities(supabase: SupabaseClient): Promis
  * description_text whenever the owner-applied columns exist. description_text stays authoritative;
  * sections carries the extracted model in storage form (unassigned prose is not duplicated).
  */
-function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null): { sections: unknown; sections_version: string } | Record<string, never> {
+function descriptionSectionsFields(description: string, source?: string | null, sourceJobId?: string | number | null, descriptionFull?: string | null): { sections: unknown; sections_version: string } | Record<string, never> {
   if (!hasDescriptionSectionsColumn) return {};
   // A sections-extraction failure must never fail a job write: degrade to no sections fields.
   try {
     const model = buildDescriptionSectionModel({
       description,
+      // Sections are a pure function of text, so the untruncated adapter body is parsed when the adapter has one.
+      descriptionFull: descriptionFull ?? null,
       source: source ?? null,
       sourceRowId: sourceJobId ?? null,
       parserVersion: DESCRIPTION_SECTIONS_VERSION,
@@ -1246,12 +1260,64 @@ export function disappearanceSkipReason(
   return null;
 }
 
+/**
+ * Whether this board's fetch is known to have returned less than its listing (22 Dec 2026).
+ *
+ * The expiry rule reads `returned` as the board's listing and expires every stored row it does not contain, so a
+ * subset is a licence to expire live jobs. Two signals say the rows in hand are a subset, and neither depends on an
+ * adapter remembering a new rule for the next adapter:
+ *   - the adapter declared it (`ctx.partialListing`) - the Rippling v1 fallback, whose detail pass only fills a
+ *     subset of the board by construction; and
+ *   - the adapter reported a page that failed, which is how every paginated adapter publishes a truncated listing
+ *     (the page ceiling path).
+ * The cost of being wrong here is one run of skipped expiry on a board; the cost of missing it is expired live jobs.
+ */
+export function listingIsPartial(
+  ctx?: { partialListing?: boolean; report?: { pages?: Array<{ status?: string }> } | null } | null
+): boolean {
+  if (!ctx) return false;
+  if (ctx.partialListing) return true;
+  return (ctx.report?.pages ?? []).some((page) => page?.status === "error");
+}
+
+/**
+ * A board this run declined to judge for disappearance (22 Dec 2026), kept so the decision survives the run.
+ *
+ * Only the boards whose listing could not be trusted are carried: a board that answered with nothing is a quiet board
+ * and would fill the list with hundreds of names every run. `incomplete` means the listing was capped, partial or
+ * failed, which is exactly the case where expiring against it would have expired live jobs.
+ */
+export interface ExpirySkippedBoard {
+  source_key: string;
+  type: string;
+  target: string;
+  reason: 'incomplete';
+}
+
 export async function expireDisappeared(
   supabase: SupabaseClient,
   checks: DisappearanceCheck[]
-): Promise<{ expired: number; boards: number }> {
+): Promise<{ expired: number; boards: number; skipped: ExpirySkippedBoard[] }> {
+  const skipped: ExpirySkippedBoard[] = checks
+    .filter((check) => check.skipReason === 'incomplete')
+    .map((check) => ({
+      source_key: `${check.atsType}:${check.target}`,
+      type: check.atsType,
+      target: check.target,
+      reason: 'incomplete' as const,
+    }));
   const live = checks.filter((check) => !check.skipReason && check.sourceId);
-  if (live.length === 0) return { expired: 0, boards: 0 };
+  // The boards expiry declined to judge, named by count rather than by name: a run that skips expiry on a hundred
+  // boards looks exactly like a run that found nothing to expire, and only one of those is a feed that is being kept.
+  const incomplete = checks.filter((check) => check.skipReason === 'incomplete');
+  if (incomplete.length > 0) {
+    console.log(
+      `   [Disappearance Detection] ${incomplete.length} board(s) skipped: the listing was partial, capped or failed, ` +
+        'so no stored row was expired against it this run.'
+    );
+  }
+  if (live.length === 0) return { expired: 0, boards: 0, skipped };
+
 
   const bySource = new Map<string, DisappearanceCheck>();
   for (const check of live) bySource.set(check.sourceId as string, check);
@@ -1292,7 +1358,7 @@ export async function expireDisappeared(
       boards += 1;
     }
   }
-  if (toExpire.length === 0) return { expired: 0, boards: 0 };
+  if (toExpire.length === 0) return { expired: 0, boards: 0, skipped };
 
   const now = new Date().toISOString();
   let expired = 0;
@@ -1307,7 +1373,7 @@ export async function expireDisappeared(
   if (expired > 0) {
     console.log(`   \ud83d\udc89 Disappearance Detection: Expired ${expired} obsolete jobs across ${boards} ATS board(s) verified removed from the source.`);
   }
-  return { expired, boards };
+  return { expired, boards, skipped };
 }
 
 /**
@@ -2305,7 +2371,7 @@ export async function insertNewJobs(
                     job_id: r.id,
                     description_text: original.description,
                     updated_at: new Date().toISOString(),
-                    ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                    ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                   };
                 })
                 .filter((x: any): x is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => x !== null);
@@ -2359,7 +2425,7 @@ export async function insertNewJobs(
                         job_id: singleRow.id,
                         description_text: singleBody,
                         updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id),
+                        ...descriptionSectionsFields(singleBody, original.source, original.source_job_id, original.descriptionFull),
                       }),
                       { rows: 1 }
                     );
@@ -2502,7 +2568,7 @@ export async function updateExistingJobs(
               job_id: id,
               description_text: original.description,
               updated_at: new Date().toISOString(),
-              ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+              ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
             });
             // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
             // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
@@ -2871,6 +2937,7 @@ export function runCoverageRecord(input: {
   coverage: Record<string, any>;
   shardProgress?: ShardProgress | null;
   sources: readonly SourceStats[];
+  expirySkipped?: readonly ExpirySkippedBoard[];
 }): Record<string, any> {
   const fromShard = input.shardProgress?.blocked ?? [];
   const blockedEntries = fromShard.length > 0
@@ -2880,6 +2947,10 @@ export function runCoverageRecord(input: {
     ...input.coverage,
     ...(input.shardProgress ? { shard_progress: input.shardProgress } : {}),
     ...(blockedEntries.length > 0 ? { blocked: blockedEntries } : {}),
+    // The same shape as `blocked`, for the same reason: a per-run decision a reader can query a week later without a
+    // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
+    // that could not say, which is the trap `blocked_boards` already documents.
+    ...(input.expirySkipped && input.expirySkipped.length > 0 ? { expiry_skipped: input.expirySkipped } : {}),
   };
 }
 
@@ -2911,10 +2982,16 @@ export interface RunRecordSummary {
   contended: number;
   /** Of `contended`, the rows still contended at the end-of-shard retry, left unwritten and never charged as failures. */
   still_contended: number;
+  /**
+   * Boards this run declined to judge for disappearance (22 Dec 2026) because the listing was capped, partial or
+   * failed. Declining is correct behaviour and changes no verdict; the number is here so a run that skipped four
+   * hundred boards cannot read as a clean success.
+   */
+  expiry_skipped: number;
 }
 
 export function runRecordSummary(
-  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded'>,
+  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded' | 'expirySkipped'>,
   degraded: { schemaDetectionError?: string | null; degradedFeatures?: Map<string, string> | null } = {}
 ): RunRecordSummary {
   const failed = Number(summary.totalFailed) || 0;
@@ -2922,6 +2999,7 @@ export function runRecordSummary(
   const blocked = summary.sources.reduce((acc, row) => acc + (row.blocked || 0), 0);
   const contended = summary.sources.reduce((acc, row) => acc + (row.contended || 0), 0);
   const stillContended = summary.sources.reduce((acc, row) => acc + (row.stillContended || 0), 0);
+  const expirySkipped = summary.expirySkipped?.length ?? 0;
   const schemaError = degraded.schemaDetectionError ?? null;
   const features: Record<string, string> = {};
   for (const [feature, reason] of degraded.degradedFeatures ?? []) features[feature] = reason;
@@ -2940,6 +3018,10 @@ export function runRecordSummary(
     // verdict on contention decides that from the count.
     contended,
     still_contended: stillContended,
+    // Visible, never a verdict: declining to judge a board is the correct answer when its listing could not be
+    // trusted, so this stays out of `warning_reasons` and out of `warnings`. A reader who wants to act on it has the
+    // count and the board list on the coverage.
+    expiry_skipped: expirySkipped,
     warning_reasons: warningReasons,
     schema_detection_error: schemaError,
     degraded_features: features,
@@ -2977,7 +3059,12 @@ export async function recordIngestRun(
         cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
       ),
     });
-    const coverageWithProgress = runCoverageRecord({ coverage: coverageData, shardProgress: opts.shardProgress, sources: summary.sources });
+    const coverageWithProgress = runCoverageRecord({
+      coverage: coverageData,
+      shardProgress: opts.shardProgress,
+      sources: summary.sources,
+      expirySkipped: summary.expirySkipped,
+    });
     // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
     // coverage carries, so a reader of either cannot be told a different story from the other.
     const composedSummary = opts.runSummary ?? runRecordSummary(summary, { schemaDetectionError, degradedFeatures });
@@ -3128,6 +3215,9 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
     // `errors`, so without these the artifact of a shard that hit a lock storm reads exactly like a clean one.
     const contended = summary.sources.reduce((acc, row) => acc + (row.contended || 0), 0);
     const stillContended = summary.sources.reduce((acc, row) => acc + (row.stillContended || 0), 0);
+    // The boards expiry declined to judge (22 Dec): declining is correct, and a run that declined four hundred of
+    // them must not read as a clean one in the artifact either.
+    const expirySkipped = summary.expirySkipped ?? [];
     const report = {
       cycle_id: CYCLE_ID,
       shard_id: SHARD_INDEX,
@@ -3148,6 +3238,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         errors: summary.totalFailed,
         contended,
         still_contended: stillContended,
+        expiry_skipped: expirySkipped.length,
       },
       coverage: shardProgress,
       sources: summary.sources.map(reportSourceRow),
@@ -3172,6 +3263,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
       `- write contention: ${contended} row(s) hit a lock timeout and were retried after the source loop${stillContended > 0 ? `, ${stillContended} still contended and left` : ''} - contention on our own table, not counted as errors`,
       `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
+      `- expiry declined: ${expirySkipped.length} board(s) not judged for disappearance (listing capped, partial or failed) - no stored row was expired against them`,
       '',
       '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -3200,6 +3292,12 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         ? ['', '## Write contention (a lock another writer held - not the source\'s data, not an error)', '',
            '| source | type | contended | still contended |', '| --- | --- | --- | --- |',
            ...contendedRows.map((row) => `| ${row.name} | ${row.type} | ${row.contended} | ${row.still_contended} |`)]
+        : []),
+      ...(expirySkipped.length
+        ? ['', '## Expiry declined (the listing could not be trusted, so no row was expired against it)', '',
+           '| source | type | reason |', '| --- | --- | --- |',
+           ...expirySkipped.slice(0, 200).map((row) => `| ${row.source_key} | ${row.type} | ${row.reason} |`),
+           ...(expirySkipped.length > 200 ? [`| ... ${expirySkipped.length - 200} more | | |`] : [])]
         : []),
       ...(zeroRows.length
         ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
@@ -3505,10 +3603,13 @@ async function main() {
       }
     }
     try {
-      const expired = hasSourceIdColumn
-        ? (await expireDisappeared(supabase, checks)).expired
-        : await expireDisappearedLegacy(supabase, checks);
-      summary.cleanup.markedExpired += expired;
+      const expiry = hasSourceIdColumn
+        ? await expireDisappeared(supabase, checks)
+        : { expired: await expireDisappearedLegacy(supabase, checks), skipped: [] as ExpirySkippedBoard[] };
+      summary.cleanup.markedExpired += expiry.expired;
+      // The boards expiry declined to judge ride on the run, not only in the log (22 Dec): a run that skipped four
+      // hundred boards and a run that found nothing to expire must not read the same.
+      if (expiry.skipped.length > 0) summary.expirySkipped = [...(summary.expirySkipped ?? []), ...expiry.skipped];
     } catch (err: any) {
       recordDegradation('expiry', err);
     }
@@ -3986,7 +4087,7 @@ async function main() {
                       job_id: r.id,
                       description_text: original.description,
                       updated_at: new Date().toISOString(),
-                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id),
+                      ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
                     };
                   })
                   .filter((item): item is ({ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>) => item !== null);
@@ -4054,7 +4155,7 @@ async function main() {
                         job_id: row.id,
                         description_text: desc,
                         updated_at: new Date().toISOString(),
-                        ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id),
+                        ...descriptionSectionsFields(desc, row.original.source, row.original.source_job_id, row.original.descriptionFull),
                       };
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
@@ -4129,7 +4230,13 @@ async function main() {
               companyName: stripBoardTypeSuffix(source.name),
               companyId,
               returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
-              skipReason: disappearanceSkipReason(validJobs.length, listingCut, stats.failed),
+              // A partial listing is an incomplete one for this decision: the board answered with less than its
+              // listing, so a stored row missing from it is not evidence that the posting was removed.
+              skipReason: disappearanceSkipReason(
+                validJobs.length,
+                listingCut || listingIsPartial(fetchCtx),
+                stats.failed
+              ),
             });
           }
         }
