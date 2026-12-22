@@ -254,16 +254,13 @@ export function getRuntimeEnv(key: string, envOverrides?: Record<string, any>): 
  * - The key is the resolved url and key, so a different env (a test's cfEnv, an anon fallback) gets its own client
  *   rather than silently borrowing another deployment's.
  */
-// The value is whatever `createClient` returned for that key. Typed `any` on purpose: `ReturnType<typeof createClient>`
-// pins one generic instantiation and the client's own schema generics then refuse it (TS2345, caught by the typecheck
-// before this patch was handed over), while the function's return type is already inferred from the call itself.
-const adminClientCache = new Map<string, any>();
-const ADMIN_CLIENT_CACHE_MAX = 8;
+import {
+  readCachedAdminClient,
+  writeCachedAdminClient,
+  _resetSupabaseAdminClientCache,
+} from "@/lib/ai/adminClientCache";
 
-/** Test seam: forget every cached client, so a cell can assert what a second call returns. */
-export function _resetSupabaseAdminClientCache(): void {
-  adminClientCache.clear();
-}
+export { _resetSupabaseAdminClientCache };
 
 export function getSupabaseAdminClient(
   envOverrides?: Record<string, any>,
@@ -303,8 +300,8 @@ export function getSupabaseAdminClient(
   // Only an untimed client is shared. The key is the resolved credentials, not the caller's env object.
   const cacheKey = onNet ? null : `${supabaseUrl}\u0000${serviceKey ?? ""}`;
   if (cacheKey) {
-    const cached = adminClientCache.get(cacheKey);
-    if (cached) return cached;
+    const cached = readCachedAdminClient(cacheKey);
+    if (cached) return cached as ReturnType<typeof createClient>;
   }
   const timedFetch: typeof fetch | undefined = onNet
     ? async (input, init) => {
@@ -320,11 +317,7 @@ export function getSupabaseAdminClient(
     auth: { persistSession: false },
     ...(timedFetch ? { global: { fetch: timedFetch } } : {}),
   });
-  if (cacheKey) {
-    // Bounded: a process that is handed many distinct envs (tests) must not grow this without limit.
-    if (adminClientCache.size >= ADMIN_CLIENT_CACHE_MAX) adminClientCache.clear();
-    adminClientCache.set(cacheKey, client);
-  }
+  if (cacheKey) writeCachedAdminClient(cacheKey, client);
   return client;
 }
 

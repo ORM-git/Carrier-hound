@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach } from "vitest";
+import { _resetSupabaseAdminClientCache } from "@/lib/ai/adminClientCache";
 
 // The two globals the suites share, reset between tests.
 //
@@ -20,4 +21,13 @@ afterEach(() => {
   else (globalThis as any).__mockSupabaseClient = INITIAL_MOCK_CLIENT;
   if (INITIAL_CACHES === undefined) delete (globalThis as any).caches;
   else (globalThis as any).caches = INITIAL_CACHES;
+});
+
+// The admin client cache is process-lifetime state (22 Dec): `getSupabaseAdminClient` memoises one client per resolved
+// url and key, and a vitest worker reuses its process across test files, so a client built under one file's mocked
+// `@supabase/supabase-js` was handed to the next file that called it - the same leak the two globals above describe,
+// one level down. Scoped to the test here rather than in a single file, because every module-level cache in this
+// codebase has the property and the next one should not have to rediscover it.
+afterEach(() => {
+  _resetSupabaseAdminClientCache();
 });
