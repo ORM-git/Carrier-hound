@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, any[]>,
   selects: [] as Array<{ table: string; cols: string }>,
   inFilters: [] as Array<{ table: string; col: string; vals: unknown[] }>,
-  // Every ORDER BY the route asked for, in order. The id-first hydrate must ask for none (23 Dec).
+  // Every ORDER BY the route asked for, in order. The id-first hydrate must ask for none (22 Dec).
   orders: [] as Array<{ table: string; col: string }>,
   shuffleOnIn: false,
 }));
@@ -134,6 +134,13 @@ describe("SEARCH_ID_FIRST_PAGE_ENABLED", () => {
     expect(jobsSelects.length, `selects: ${JSON.stringify(jobsSelects)}`).toBe(1);
     expect(jobsSelects[0].cols).not.toBe("id");
     expect(state.inFilters.filter((f) => f.table.startsWith("jobs")).length).toBe(0);
+    // And the read it did take is still REPORTED (22 Dec, found live on 28b40356): with the gate on, this branch was
+    // the only one on the route whose statement bypassed the db timer, so the response said `db;dur=0` with no read
+    // count at all - a page that had just read 25 rows claiming the database cost nothing.
+    const dbMark = (res.headers.get("Server-Timing") ?? "").split(", ").find((m) => m.startsWith("db;dur=")) ?? "";
+    // The shape is named too: a bare `reads 1` still leaves "one read of what" unanswered, and the shape was already
+    // computed here - it was only being written to a log line.
+    expect(dbMark, `server-timing: ${res.headers.get("Server-Timing")}`).toContain('desc="reads 1 page-1-keyset"');
     // And the page is the page: the same 25 rows in the same order as the flag-off path serves.
     const onIds = await ids(res);
     expect(onIds).toHaveLength(25);

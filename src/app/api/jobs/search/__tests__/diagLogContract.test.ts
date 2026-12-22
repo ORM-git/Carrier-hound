@@ -64,7 +64,7 @@ describe("/api/jobs/search diag line", () => {
     expect(SRC).toContain('searchParams.get("sourceType") ?? searchParams.get("source_type")');
   });
 
-  // Five since 23 Dec 2026: the id-first hydrate is its own shape, because it is its own statement and the one a
+  // Five since 22 Dec 2026: the id-first hydrate is its own shape, because it is its own statement and the one a
   // reader could not see before (a `reads=2` page with no way to tell the second read was a lookup by id).
   it("tracks every query shape, each with its own label", () => {
     const labels = Array.from(SRC.matchAll(/queryShape = "([a-z0-9-]+)"/g))
