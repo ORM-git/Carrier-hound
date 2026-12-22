@@ -71,7 +71,13 @@ permissions:
 jobs:
   backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # 150, not 120. Oracle finished the 00:40Z fire at 111.6 minutes - 8.4 minutes inside the old wall - and it is
+    # the largest description backlog in the corpus, so the next slow board would have cancelled it at the wall and
+    # lost its summary. On 21 Dec four jobs (oracle, careerplug, paylocity, bamboohr) were cut at exactly 120 minutes
+    # after writing steadily until then, and none could report what it did. The cadence is 6 hours and max-parallel
+    # is 9, so the matrix is one wave: the worst case is 150 minutes inside a 360-minute gap, and the only thing the
+    # extra 30 minutes costs is runner time on a genuinely hung job.
+    timeout-minutes: 150
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
