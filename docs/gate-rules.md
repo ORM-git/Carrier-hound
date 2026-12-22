@@ -129,6 +129,8 @@ git diff scripts/config-drift-baseline.json   # expect exactly the files you tou
 
 Read that diff before committing. `--update` rewrites every pin, so if it moves a file you did not touch, something else is uncommitted in your tree and you are about to bless it.
 
+A workflow has a second companion: a row on `docs/ci-pinned-artifacts.md`, which `scripts/test-pinned-artifacts-doc.ts` enforces in `Script Test Suites`. So a new workflow file lands with three things in one patch - the file, its config-drift pin, and its row naming what it pins. On 22 Dec `payments-pack-pr.yml` landed with none of the companions and took out two separate rows on every branch.
+
 ---
 
 ## Before you push: the local gate
