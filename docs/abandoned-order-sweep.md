@@ -105,7 +105,16 @@ is skipped with `ATTEMPT_EXISTS`, and stays `created`. Others pin the paid case,
 cap, the dry-run default, the write's own predicates, and the reopen/ no-double-grant rules.
 
 `src/app/pricing/__tests__/pricing-unconfirmed-order.test.tsx` pins the banner copy: no branch may say a payment is
-being checked, and "Check again" is not offered outside the window.
+being checked, no age may claim the checkout "was never completed" or that nothing was added, the same sentence
+renders at 30 minutes and at 30 days, the claim is absent from the component source rather than merely unreachable,
+and "Check again" is not offered outside the window.
+
+Why the banner never claims non-completion (22 Dec 2026): that sentence needs the provider's own guard - zero
+attempts and zero paid - and `attempts` and `paymentsCount` are not columns on `payment_orders`; they come from the
+provider, and `decideSweep` treats a failed read as `PROVIDER_ERROR`, never as zero. A row with an attempt is left at
+`created` on purpose, so the oldest row in the banner is the one most likely to have had an attempt. Age cannot
+support the claim, and the banner does not make a provider call per render, so every row is stated in the uncertain
+register: "has not been confirmed yet", plus the support route if the reader was debited.
 
 ## What this does not do
 
@@ -113,7 +122,8 @@ being checked, and "Check again" is not offered outside the window.
 - Test-mode rows are left alone (a live sweep sees `order_test_*` as "does not exist" and skips them; the banner
   filters by mode, so they never show in production).
 - An order with a failed attempt stays `created` forever. That is deliberate, and it is why the banner copy had to
-  stop claiming a check. Those rows still appear as `stale_created_order` in the reconciliation report, which is
+  stop claiming a check - and, since such a row is never retired by the sweep, why it also stopped claiming the
+  checkout was never completed. Those rows still appear as `stale_created_order` in the reconciliation report, which is
   where a human should look at them.
 - Nothing here reconciles settlement: a payment the provider has and our DB never recorded is still invisible to
   this sweep (see `docs/payment-reconciliation.md`).

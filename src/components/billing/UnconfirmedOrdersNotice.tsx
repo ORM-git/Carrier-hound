@@ -23,7 +23,9 @@ interface UnconfirmedOrder {
   created_at: string;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+// The sweep's expiry window: `--window-hours 24` in the workflow, the docs and every example (the script has no
+// default). Both sides must stay 24 hours - the banner's only use of it is whether a re-read could change the answer.
+const SWEEP_WINDOW_MS = 24 * 60 * 60 * 1000;
 const money = (paise: number, currency: string) =>
   new Intl.NumberFormat('en-IN', {style: 'currency', currency}).format(paise / 100);
 const formatStamp = (value: string) =>
@@ -121,7 +123,7 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
     : newest.addon_code
       ? `${newest.addon_code} add-on`
       : 'payment order';
-  const stale = Date.now() - new Date(newest.created_at).getTime() > DAY_MS;
+  const pastSweepWindow = Date.now() - new Date(newest.created_at).getTime() > SWEEP_WINDOW_MS;
 
   return (
     <section
@@ -130,20 +132,24 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
       data-testid="pricing-unconfirmed-order"
       className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-slate-800 space-y-3 break-words"
     >
-      <h2 className="font-bold">A checkout from an earlier visit was not completed</h2>
+      <h2 className="font-bold">A checkout from an earlier visit was not confirmed</h2>
       {/* 21 Dec 2026: the heading here was "A payment from an earlier checkout is still being checked", and under a
           day old the line said "We check the same payment again without making another charge". Nothing checked
           anything: no cron, function or worker touched payment_orders, and the only check that existed was the reader
           pressing a button. The abandoned-order sweep now retires the rows the provider proves were never attempted,
-          so after it runs there is usually nothing here at all. What remains is two honest cases: an order inside the
-          sweep window, where a payment could still be settling, and an order outside it that the sweep has not
-          retired, either because the run is behind or because the provider showed an attempt. Neither is "being
-          checked", and an order with one failed attempt stays here forever by design, so this copy must never claim a
-          check. */}
+          so after it runs there is usually nothing here at all.
+
+          22 Dec 2026: this used to branch on age, telling a reader whose order was more than a day old that it "was
+          never completed" with "nothing added to your account". Age cannot support that sentence. decideSweep skips
+          any order whose provider facts show attempts !== 0 or a non-empty payments list and leaves it at `created` on
+          purpose, so the oldest row in this notice is exactly the row most likely to have had an attempt - and
+          attempts and paymentsCount are not columns here, they come from the provider, with a failed read meaning
+          PROVIDER_ERROR rather than zero. The banner cannot evaluate that guard without a provider call per render,
+          so it does not claim non-completion at all: every row is stated in the uncertain register, which is true
+          whatever the provider would say. `pastSweepWindow` survives only to decide whether "Check again" could change the
+          answer, because nothing writes to a row past the sweep window. */}
       <p>
-        {stale
-          ? `A checkout you started ${formatStamp(newest.created_at)} was never completed, and we have no confirmed payment for it. Nothing has been added to your account. Paying again would start a new checkout.`
-          : `A checkout you started ${formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if the first one also went through, a duplicate is refundable, so the choice is yours.`}
+        {`A checkout you started ${formatStamp(newest.created_at)} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if the first one also went through, a duplicate is refundable, so the choice is yours.`}
       </p>
       <p className="text-xs break-all">
         Order: {newest.provider_order_id || newest.id} · {item} · {money(newest.amount_paise, newest.currency)}
@@ -160,7 +166,7 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
         {/* "Check again" re-reads the row, and nothing writes to a row past the sweep window, so outside the window
             the button cannot change the answer. A control that cannot change anything is the same lie the heading
             used to be, so it is only offered while a payment could still be settling. */}
-        {!stale && (
+        {!pastSweepWindow && (
           <button
             type="button"
             disabled={checking}
