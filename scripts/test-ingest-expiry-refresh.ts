@@ -188,13 +188,13 @@ function main() {
     check('the second run inserts nothing', () => assert.equal(second.writes.filter((r) => r.method === 'POST').length, 0));
     check('the re-fetch extended expires_at on every stored row', () => {
       const moved = second.rows.filter((r: any) => Date.parse(r.expires_at) > (firstDates.get(r.source_job_id) ?? Infinity));
-      assert.equal(moved.length, JOBS, expiryOf(second.rows));
+      assert.equal(moved.length, JOBS, JSON.stringify(expiryOf(second.rows)));
     });
     check('the heartbeat carried the extension, so an unchanged row is still moved forward', () => {
       const patchId = (r: RequestLog): string => new URLSearchParams(r.query).get('id') || '';
       const batched = second.writes.filter((r) => r.method === 'PATCH' && patchId(r).startsWith('in.('));
-      assert.equal(batched.length, 1, batched);
-      assert.ok('expires_at' in (batched[0].body || {}), batched[0].body);
+      assert.equal(batched.length, 1, JSON.stringify(batched));
+      assert.ok('expires_at' in (batched[0].body || {}), JSON.stringify(batched[0].body));
       assert.match(String(batched[0].body.expires_at), /^\d{4}-\d{2}-\d{2}T/);
     });
 

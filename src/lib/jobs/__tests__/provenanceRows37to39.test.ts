@@ -81,7 +81,9 @@ describe("row 38: first_seen_at is set once by the database, never by a writer",
     expect(PY_DB_COLUMNS).not.toContain("first_seen_at");
     expect(PY_DB_COLUMNS).toContain("last_seen_at");
     expect(TS_ROW_BLOCK).not.toMatch(/first_seen_at/);
-    expect(TS_ROW_BLOCK).toContain("last_seen_at: new Date().toISOString(),");
+    // The instant is taken once per batch (`const seenAt`) so last_seen_at and expires_at cannot disagree;
+    // what row 38 asserts is unchanged: the block refreshes last_seen_at and never writes first_seen_at.
+    expect(TS_ROW_BLOCK).toContain("last_seen_at: seenAt,");
     expect(read("scripts/ingest.ts")).toContain(".upsert(typed, { onConflict: 'source,source_job_id' })");
   });
 
