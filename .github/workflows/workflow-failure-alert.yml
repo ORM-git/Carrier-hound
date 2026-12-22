@@ -23,6 +23,9 @@ on:
       # matters most: it has been failing every time it ran and nobody was told, which is why the radar page sat
       # on a four-day-old cache with no alert anywhere.
       - "Radar Aggregate Refresh"
+      # The enrichment worker is the first scheduled job that spends money and writes model output. A worker that
+      # silently stops looks exactly like a queue that is simply empty, which is the failure mode this list exists for.
+      - "enrich-worker"
       - "Company Logo Repair (gated)"
       - "OSS License Guard"
       - "Plan Regression"

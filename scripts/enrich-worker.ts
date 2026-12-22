@@ -50,8 +50,10 @@ const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
  * variable crashed the process before the guard could say "the model is down", which is the more useful message and
  * the one that must arrive before anything is claimed.
  */
-let client: ReturnType<typeof createClient> | null = null;
-function db() {
+// Untyped on purpose: the repo has no generated Database types, so a typed client makes every .from() and .rpc()
+// resolve to never/undefined and buries real errors under noise. The ratchet counts what it counts.
+let client: any = null;
+function db(): any {
   if (!client) {
     if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
       throw new Error('SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY missing');
@@ -88,7 +90,7 @@ async function assertModelHealthy(): Promise<void> {
  * overlapping runs cannot both take it.
  */
 async function claimBatch(limit: number): Promise<QueueRow[]> {
-  const { data, error } = await supabase
+  const { data, error } = await db()
     .from('job_enrichment_queue')
     .select('job_id, body_text, missing_count')
     .order('missing_count', { ascending: false })

@@ -185,6 +185,10 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
   { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },
   { key: "corpus-cleanup", workflow: "ingest-cleanup-cron.yml", cadenceMinutes: 1440, slackMinutes: 360, safety: "deletes", realRun: "any-completed" },
+  // Every 30 minutes and it writes: a run that stops is invisible, because an idle worker and a broken one look the
+  // same from the outside. Slack equals the cadence, so a run from within the last hour stands the dispatch down and
+  // the two triggers cannot double-fire.
+  { key: "enrich-worker", workflow: "enrich-worker.yml", cadenceMinutes: 30, slackMinutes: 30, safety: "writes", realRun: "any-completed" },
 ];
 
 /**
