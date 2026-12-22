@@ -444,8 +444,9 @@ class RunTests(unittest.TestCase):
         self.addCleanup(os.unlink, tmp.name)
         self.seeds = tmp.name
         self.patches: list[str] = []
+        self.patch_bodies: list[bytes] = []
 
-    def run_non_workday(self, rows, *, expire=True, dry_run=False, sync_result=None):
+    def run_non_workday(self, rows, *, expire=True, dry_run=False, sync_result=None, proven=False):
         writer_cls = MagicMock()
         inst = writer_cls.return_value
         inst.persistence_failed, inst.failed_writes, inst.write_errors = False, 0, []
@@ -458,6 +459,7 @@ class RunTests(unittest.TestCase):
         def handle(req):
             if req.method == "PATCH":
                 self.patches.append(str(req.url))
+                self.patch_bodies.append(req.content)
             return httpx.Response(200, headers={"content-range": "0-0/2"}, json=[])
 
         empty = AsyncMock(return_value=([], None))
@@ -467,7 +469,10 @@ class RunTests(unittest.TestCase):
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=(rows, None))), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", empty), \
-                patch.object(run_ingestion, "fetch_arbeitnow", empty):
+                patch.object(run_ingestion, "fetch_arbeitnow", empty), \
+                patch.object(run_ingestion.fetch_evidence_live, "board_completeness",
+                             lambda _rep: ({"complete": True, "reason": "all_pages_ok_total_matches"} if proven
+                                           else {"complete": False, "reason": "total_unknown"})):
             report = asyncio.run(run_ingestion.run_master_ingestion(
                 seeds_path=self.seeds, dry_run=dry_run, allow_uncapped=not dry_run, no_expire=not expire,
                 allow_expire=expire, cohort="non-workday", transport=httpx.MockTransport(handle)))
@@ -509,10 +514,26 @@ class RunTests(unittest.TestCase):
         self.assertEqual(self.patches, [])
         self.assertTrue(engine.ingestion_has_errors(report))
 
-    def test_clean_run_still_expires_and_reports_zero_rejected(self):
+    def test_a_clean_run_on_a_board_whose_total_is_unknown_expires_nothing(self):
+        # The fetch did not throw, so `completed` is true - but a greenhouse board's total is unknown, so the read
+        # is not proven and nothing is expired on it (22 Dec).
         report, _ = self.run_non_workday([good_row(1), good_row(2)])
         self.assertEqual(report["rejected_count"], 0)
+        self.assertEqual(report["expiry_reports"][0]["status"], "skipped_unproven_read")
+        self.assertEqual(report["expiry_reports"][0]["reason"],
+                         "Board greenhouse:acme read was not proven complete this cycle (total_unknown); nothing expired.")
+        self.assertEqual(self.patches, [])
+        self.assertFalse(engine.ingestion_has_errors(report))
+
+    def test_a_clean_run_on_a_proven_board_still_expires_and_records_the_reason(self):
+        # The other direction, so the guard cannot pass by never expiring anything: a proven read expires as it
+        # always did, and the row now says why.
+        report, _ = self.run_non_workday([good_row(1), good_row(2)], proven=True)
+        self.assertEqual(report["rejected_count"], 0)
         self.assertEqual(report["expiry_reports"][0]["status"], "completed")
+        self.assertEqual(len(self.patches), 1)
+        body = json.loads(self.patch_bodies[0])
+        self.assertEqual(body["expiry_reason"], "python_expire:all_pages_ok_total_matches")
         self.assertFalse(engine.ingestion_has_errors(report))
 
     def test_dry_run_reports_rejections_without_writing(self):

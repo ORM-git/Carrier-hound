@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -72,6 +73,7 @@ export class GemAdapter implements SourceAdapter {
           job_type: sourceEmploymentType(title, rawType),
           seniority: detectSeniority(title),
           description: cleanAndTruncateDescription(j.content || j.content_plain, 4000),
+          descriptionFull: cleanDescriptionForExtraction(j.content || j.content_plain),
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: null,

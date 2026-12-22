@@ -2008,7 +2008,7 @@ function liveJobFromOpenRow(row: any): LiveJob {
   return {
     id: String(row.id),
     title: row.title || "Untitled Position",
-    company: stripHtmlAndExecutableMarkup(row.company || "Verified Employer"),
+    company: stripHtmlAndExecutableMarkup(row.company || ""),
     // The group key the page's own rows bucket by (keeper, 19 Dec). Without it this card keys on the company NAME while
     // every other row for the same employer keys on the group id, so the same employer and role land in two buckets -
     // the opened card at the head and a masked twin in place, the role printed twice. The server's open row carries the
@@ -2541,7 +2541,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
               job: {
                 id: job.id,
                 title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
-                company: stripHtmlAndExecutableMarkup(job.company || "Verified Employer"),
+                company: stripHtmlAndExecutableMarkup(job.company || ""),
                 location: job.comp_masked === true ? "" : stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
                 date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
                 salary: stripHtmlAndExecutableMarkup(job.salary_display || formatSalaryUnlessUnknown(job.salary_min, job.salary_max, job.currency, job.salary_period) || job.salary_text || ""),

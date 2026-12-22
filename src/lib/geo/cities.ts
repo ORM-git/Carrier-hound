@@ -235,8 +235,13 @@ export const TRUSTED_CITIES: GeoLocation[] = [
 
   // India
   {
+    // Owner decision, 20 Dec 2026 ("one spelling in the data, Bengaluru"): this entry's name IS the
+    // canonical spelling, because three writers take their spelling from it - the city extractor
+    // (cityFromLocation, REGISTRY_BY_TOKEN), the city backfill's registry values, and the filter's primary
+    // pattern. Renaming only the display would leave the data split. 'bangalore' stays an alias, so a reader
+    // who types either spelling still resolves here and both spellings still match in the filter.
     id: 'blr',
-    name: 'Bangalore',
+    name: 'Bengaluru',
     countryCode: 'IN',
     region: 'asia_pac',
     coordinates: [77.5946, 12.9716],

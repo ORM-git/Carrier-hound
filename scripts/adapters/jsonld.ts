@@ -6,6 +6,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -134,6 +135,7 @@ export class JsonLdAdapter implements SourceAdapter {
         job_type: observedEmploymentType(title, employmentTypeCode(p.employmentType)),
         seniority: detectSeniority(title),
         description: cleanAndTruncateDescription(str(p.description), 4000),
+        descriptionFull: cleanDescriptionForExtraction(str(p.description)),
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

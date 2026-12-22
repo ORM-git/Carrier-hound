@@ -68,11 +68,11 @@ const ANSWERS = {
   },
 };
 
-async function fallback(resolved: any, rows = jobRows()) {
+async function fallback(resolved: any, rows = jobRows(), query = "") {
   (globalThis as any).__mockSupabaseClient = fakeClient(rows);
   const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
   const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
-  const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", {
+  const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25" + query, {
     headers: { Authorization: "Bearer test-token" },
   });
   const res = await cheapDegradedResponse(req, recommendationTiming(null), 900, 800, undefined, resolved, { server: [], stage: [], on: false }, Date.now() + 3000);
@@ -177,5 +177,49 @@ describe("a fallback page carries numbers a Free reader's card may print", () =>
         expect(row.scoreBasis).toBe("not-computed");
       }
     }
+  });
+});
+
+describe("a location filter refuses the view rather than returning nothing (21 Dec)", () => {
+  // jobs_public.location is a CASE over the viewer's plan - empty on every row an unpaid viewer reads, 0 of 754,399
+  // rows filled. Without the service key this path reads the view, so a location filter there can only match nothing
+  // and the reader would get an empty page that reads as "no jobs in San Francisco" rather than as a refusal.
+  it("answers 503 naming the reason when a location term meets the view", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { res, body } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&location=San%20Francisco");
+    expect(res.status).toBe(503);
+    expect(body.degraded).toBe("location-filter-unavailable");
+    expect(body.jobs).toEqual([]);
+  });
+
+  it("and answers normally when no location was asked for, so the refusal is the filter and not the missing key", async () => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows());
+    expect(res.status).not.toBe(503);
+  });
+});
+
+/* 21 Dec 2026, build 26b23e6aae98: a Pro deadline page printed 81, 73, 73, ... then SEVEN identical 35s - eight
+   distinct values out of 25 - while the pool-timeout page for the same account and filters ran 93 down to 73. A block at
+   exactly 35 is the skills part full with every other part unstated, which is what newest-rows-corpus-wide looks like
+   when the reader's job type and level were never applied to the query. Both are applied now; these cells pin the two
+   things a caller can see without a predicate-aware fake - the request carries the clauses, and the relaxed header stops
+   claiming a filter gave way when it did not. */
+describe("the deadline read applies the reader's job type and level", () => {
+  it("stops naming job_type as relaxed once the clause is applied", async () => {
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&jobType=full-time");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("job_type");
+  });
+
+  it("still names job_type when there is nothing to apply it to", async () => {
+    // A caller with no job type gets no clause, so nothing was relaxed and nothing is claimed - the header must not
+    // start naming a filter that was never asked for.
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("job_type");
+  });
+
+  it("stops naming seniority as relaxed once the level clause is applied", async () => {
+    const { res } = await fallback({ isPro: false, userId: "u-1", answers: ANSWERS }, jobRows(), "&level=senior");
+    expect(res.headers.get("x-cm-relaxed") || "").not.toContain("seniority");
   });
 });

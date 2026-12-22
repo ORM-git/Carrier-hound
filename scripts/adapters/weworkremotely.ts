@@ -4,6 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectCategory,
   detectSeniority,
   normalizeDate,
@@ -59,6 +60,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
         }
 
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const salary = parseSalary(description, { title, location: 'Remote' });
         const jobType = sourceEmploymentType(title, undefined);
         const seniority = detectSeniority(title);
@@ -83,6 +85,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: link,
           source_url: link,
           salary_text: salary.salary_text,

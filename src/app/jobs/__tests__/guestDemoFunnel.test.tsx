@@ -503,11 +503,12 @@ describe("the controls around the tour", () => {
     expect(links.some((link) => link.getAttribute("href") === "/signup?next=%2Fjobs")).toBe(false);
   });
 
-  it("sends a signed-in reader's finished tour to payment, not back to the chooser", { timeout: 25000 }, async () => {
-    // Owner, 19 Dec 2026: "catagory choose then view demo me 5 then payment then onboarding" - the account is behind
-    // this reader, so the last step hands over the demo's own pricing visit (src/lib/demo/demoFunnel.ts demoExitHref),
-    // and that visit hands them to onboarding. The 18 Dec exit looped back to the marked chooser; this is what
-    // replaced it.
+  it("ends a signed-in reader's finished tour on the feed, not on payment", { timeout: 25000 }, async () => {
+    // Owner, 21 Dec 2026 (via main): "after step 5, it is skipping directly to payment page. we need to let people
+    // scroll and play around instead of jumping to payment." The account is behind this reader, so the last step now
+    // closes the tour where they are: the feed stays, scrollable, with the same locked cards and filters, and payment
+    // is reached only by tapping something locked (the 17 Dec rule). The 19 Dec behaviour this replaces pushed the
+    // demo's own pricing visit; against that code this cell fails on the first expectation.
     h.user = { id: "user-pay", email: "reader@example.com" } as never;
     render(<JobsPage />);
     await pickCategory();
@@ -521,12 +522,12 @@ describe("the controls around the tour", () => {
     const last = await screen.findByRole("button", { name: /^Done$/i }, { timeout: 6000 });
     fireEvent.click(last);
     await flush();
-    // The demo's own pricing visit: the marker that makes it the demo's, and the return state in its own next.
-    expect(h.router.push).toHaveBeenCalledWith(
-      `/pricing?next=${encodeURIComponent("/demo?category=engineering&phase=post_pricing")}&demo=1`
-    );
-    // And never back to the chooser, which is where it used to go.
+    // No pricing visit on completion, and no trip back to the chooser either.
+    expect(h.router.push).not.toHaveBeenCalledWith(expect.stringMatching(/^\/pricing/));
     expect(h.router.push).not.toHaveBeenCalledWith("/demo?demo=1");
+    // The tour is gone and the demo's own done mark is written, so the feed is the reader's for the rest of the visit.
+    await waitFor(() => expect(screen.queryByText(/QUICK TOUR/i)).toBeNull());
+    expect(window.localStorage.getItem("cm.demo.tourDone.v1")).toBe("1");
   });
 
   it("brings a signed-in reader who pressed Exit back to the one-open state, not a tour phase with no overlay", { timeout: 25000 }, async () => {
