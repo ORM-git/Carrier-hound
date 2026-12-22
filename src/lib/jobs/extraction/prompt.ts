@@ -14,4 +14,6 @@ Rules, in order of importance:
 4. keywords: 6 to 11 terms, 1 to 4 words each, Title Case, singular, each traceable to a requirement or responsibility. Assign them from the text; do not copy the employer's own keyword line.
 5. summary: 217 to 315 characters, plain prose, no bullet points, no marketing. Say what the person will do and what the role needs.
 6. facts: confidence is "stated" when the posting says it and you quote it, "inferred" only for seniority_band, work_model and employment_type and only with a one-phrase basis, "unknown" otherwise with a null value. A seniority band you worked out from the title is "inferred", never "stated".
+
+7. Return one JSON object and nothing else: no prose before or after it, no markdown fences. The object must match the schema you were given exactly.
 `;

@@ -57,6 +57,7 @@ interface SpaceResponse {
 
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
+  rate_limited: 0, released: 0,
   issues_by_code: {} as Record<string, number>,
 };
 
@@ -77,6 +78,24 @@ async function assertModelHealthy(): Promise<void> {
     const body = (await res.json()) as { data?: { id: string }[] };
     const ids = (body.data ?? []).map((m) => m.id);
     if (!ids.includes(GROQ_MODEL)) throw new Error(`groq does not serve ${GROQ_MODEL}; it serves ${ids.slice(0, 6).join(', ')}`);
+
+    // Quota, before a single row is claimed. Groq's free tier is per model and, on this account, 100 requests a DAY
+    // for every chat model - measured 22 Dec from these headers. A probe that is refused costs nothing, so this is
+    // cheap insurance against a run that claims a batch and then spends it on 429s.
+    const probe = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: GROQ_MODEL, messages: [{ role: 'user', content: 'ok' }], max_tokens: 1 }),
+      signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    const remaining = Number(probe?.headers.get('x-ratelimit-remaining-requests') ?? Number.NaN);
+    const limit = Number(probe?.headers.get('x-ratelimit-limit-requests') ?? Number.NaN);
+    if (Number.isFinite(remaining) && remaining < LIMIT) {
+      throw new Error(
+        `quota: ${remaining} of ${Number.isFinite(limit) ? limit : '?'} requests left today for ${GROQ_MODEL}, batch is ${LIMIT}. ` +
+        'Refusing to claim; a clean refusal beats a batch spent on 429s.',
+      );
+    }
     return;
   }
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
@@ -157,7 +176,6 @@ async function callGroq(text: string): Promise<SpaceResponse> {
         temperature: 0,
         top_p: 1,
         max_tokens: 2048,
-        response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
           { role: 'user', content: `Numbered posting lines:\n${numbered}` },
@@ -253,8 +271,13 @@ async function main(): Promise<void> {
   counts.claimed = batch.length;
   console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID}`);
 
+  let rateLimited = false;
+  const processed = new Set<string>();
+
   for (const row of batch) {
+    if (rateLimited) break;
     const { text, source } = await resolveText(row);
+    processed.add(row.job_id);
     if (text.length < MIN_BODY_CHARS) {
       counts.skipped_no_text++;
       await markState(row.job_id, 'skipped', 'no text: queue body, stored body and page all short');
@@ -266,9 +289,19 @@ async function main(): Promise<void> {
     try {
       response = await callModel(text);
     } catch (err) {
+      const message = (err as Error).message;
+      // A rate limit is not this row's fault: stop the run and put everything unprocessed back, rather than spending
+      // the rest of the batch on 429s. Measured 22 Dec: the free tier is 100 requests per DAY, so a batch that keeps
+      // going after the first 429 burns attempts for nothing.
+      if (/\b429\b/.test(message)) {
+        rateLimited = true;
+        counts.rate_limited = (counts.rate_limited ?? 0) + 1;
+        await markState(row.job_id, 'pending', `rate limited: ${message}`.slice(0, 400));
+        break;
+      }
       counts.failed_model++;
       const retryable = row.attempts < MAX_ATTEMPTS;
-      await markState(row.job_id, retryable ? 'pending' : 'failed', `model: ${(err as Error).message}`.slice(0, 400));
+      await markState(row.job_id, retryable ? 'pending' : 'failed', `model: ${message}`.slice(0, 400));
       continue;
     }
 
@@ -298,6 +331,14 @@ async function main(): Promise<void> {
     counts.written++;
   }
 
+  // Anything claimed but never reached goes back to pending, so the next run picks it up instead of it ageing out.
+  for (const row of batch) {
+    if (processed.has(row.job_id)) continue;
+    await markState(row.job_id, 'pending', 'released: run stopped early');
+    counts.released = (counts.released ?? 0) + 1;
+  }
+
+  if (rateLimited) console.error('[worker] stopped early on a provider rate limit; remaining rows released.');
   console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, ...counts }, null, 1));
 }
 
