@@ -26,7 +26,6 @@ const BASELINE_HEADER_HREFS: Record<string, number> = {
   "/": 2, // brand logo (desktop header + mobile drawer): always lands on / (owner call Dec 8)
   "/jobs": 4,
   "/applications": 2,
-  "/remote": 4,
   "/pricing": 4,
   // /radar is a protected route: the public header keeps only the signed-in entries, so 4 -> 2 (audit group 5).
   "/radar": 2,
@@ -54,7 +53,6 @@ const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "/jobs": 2,
   // The public footer no longer offers /radar (a guest bounces off it to login), so 1 -> 0 (audit group 5).
   "/radar": 0,
-  "/remote": 1,
   // /tracker is a protected route too, so it left the public footer with /radar: 1 -> 0 (audit group 5).
   "/tracker": 0,
   "/signup": 1,

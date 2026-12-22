@@ -4,6 +4,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -86,6 +87,7 @@ export class GreenhouseAdapter implements SourceAdapter {
         const remote = detectRemote(title, location);
         const jobType = sourceEmploymentType(title, statedEmploymentType(j.metadata));
         const description = cleanAndTruncateDescription(j.content, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.content);
 
         // Structured pay transparency extraction
         let salaryText: string | null = null;
@@ -179,6 +181,7 @@ export class GreenhouseAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+        descriptionFull: descriptionFull,
           apply_url: j.absolute_url,
           source_url: `https://boards.greenhouse.io/${slug}`,
           salary_text: salaryText,

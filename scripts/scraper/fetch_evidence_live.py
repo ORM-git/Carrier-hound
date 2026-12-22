@@ -60,8 +60,12 @@ def _evaluate_board_completeness(pages: list[dict[str, Any]], reported_total: in
     return {"complete": True, "reason": "all_pages_ok_total_matches"}
 
 
-def build_evidence_from_report(rep: dict[str, Any], started_at: datetime, finished_at: datetime) -> dict[str, Any]:
-    """One fetch-evidence-v1 payload (the exact camelCase RPC body) from a run_isolated_source report."""
+def board_completeness(rep: dict[str, Any]) -> dict[str, Any]:
+    """The completeness verdict for one board report, from exactly the inputs the evidence payload uses.
+
+    One definition, so the verdict the expiry guard reads and the verdict the evidence row records cannot drift
+    apart (22 Dec).
+    """
     ok = bool(rep.get("completed")) and rep.get("status") == "ok"
     fetched = int(rep.get("fetched") or 0)
     # mapped = what the fetcher itself returned (ingest-level validation is not a fetch gap), same
@@ -72,6 +76,16 @@ def build_evidence_from_report(rep: dict[str, Any], started_at: datetime, finish
     # never produce a complete verdict.
     capped = not bool(rep.get("is_full_coverage", True))
     single_response = rep.get("source_type") in SINGLE_RESPONSE_PROVIDERS
+    return _evaluate_board_completeness(pages, None, fetched if ok else 0, capped=capped,
+                                        single_response_source=single_response)
+
+
+def build_evidence_from_report(rep: dict[str, Any], started_at: datetime, finished_at: datetime) -> dict[str, Any]:
+    """One fetch-evidence-v1 payload (the exact camelCase RPC body) from a run_isolated_source report."""
+    ok = bool(rep.get("completed")) and rep.get("status") == "ok"
+    fetched = int(rep.get("fetched") or 0)
+    pages = [{"index": 0, "status": "ok" if ok else "error", "httpStatus": None,
+              "jobsReturned": fetched if ok else 0}]
     return {
         "version": FETCH_EVIDENCE_VERSION,
         "source": rep.get("source_type") or "",
@@ -83,8 +97,7 @@ def build_evidence_from_report(rep: dict[str, Any], started_at: datetime, finish
         "pages": pages,
         "reportedTotal": None,
         "mappedJobs": fetched if ok else 0,
-        "completeness": _evaluate_board_completeness(
-            pages, None, fetched if ok else 0, capped=capped, single_response_source=single_response),
+        "completeness": board_completeness(rep),
     }
 
 

@@ -154,7 +154,7 @@ const sub = (user_id: string) => ({
   grace_period_end: null, created_at: iso(24),
 });
 
-function seed(paid: Partial<Record<string, unknown>> = {}) {
+function seed(paid: Partial<Record<string, unknown>> = {}, opts: { scoredPro?: boolean } = {}) {
   // Two roles and one duplicate of the first (main, 19 Dec). Both rows used to share one title and one company_id,
   // which is one role: under the distinct-role rule that page correctly carries ONE open card, so the old pin of two
   // no longer described the rule. Two roles keep min(5, roles) meaningful, and the duplicate keeps the fold pinned.
@@ -171,6 +171,17 @@ function seed(paid: Partial<Record<string, unknown>> = {}) {
     subscriptions: [sub("pro-1")],
     user_preferences: [{ user_id: "free-1", roles: ["Backend Engineer"], experience_level: "mid", remote_preference: "any", locations: [], employment_types: [], categories: ["engineering"] }],
     job_descriptions: [],
+    // 21 Dec 2026 (#3068): the number is the parsed resume against the job, so a reader with no parsed profile has no
+    // number and, under the rule this PR enforces, no revision either. The default fixture has no resume for anyone,
+    // which is right for the masking cells and fatal for a control whose whole job is to watch a revision move: it
+    // needs a reader who can be scored. Opt-in, so the cells that assert the unscored shape keep the unscored fixture.
+    ...(opts.scoredPro ? {
+      onboarding_resume_profiles: [{
+        user_id: "pro-1", parse_status: "parsed", source_storage_path: "resumes/pro-1.pdf",
+        profile: { jobTitles: ["Backend Engineer"], skills: ["Node.js"], preferredRoles: ["Backend Engineer"], education: [], yearsOfExperience: 4, location: null },
+      }],
+      onboarding_resume_uploads: [{ user_id: "pro-1", storage_path: "resumes/pro-1.pdf" }],
+    } : {}),
   };
 }
 
@@ -617,11 +628,11 @@ describe("S15 the revision hashes what the score reads, on both lanes (owner, 15
   };
   const scores = (body: any) => body.jobs.map((j: any) => ({ id: j.id, scoreRevision: j.scoreRevision, matchScore: j.matchScore }));
 
-  async function both(path: string, token: string | undefined, route: "search" | "recommended") {
+  async function both(path: string, token: string | undefined, route: "search" | "recommended", opts: { scoredPro?: boolean } = {}) {
     const mod = route === "search" ? await import("@/app/api/jobs/search/route") : await import("@/app/api/jobs/recommended/route");
-    seed();
+    seed({}, opts);
     const a = scores(await (await mod.GET(req(path, token))).json());
-    seed(variantB);
+    seed(variantB, opts);
     const b = scores(await (await mod.GET(req(path, token))).json());
     return { a, b };
   }
@@ -635,18 +646,67 @@ describe("S15 the revision hashes what the score reads, on both lanes (owner, 15
     // revision has to hash them too. It used to skip them on the unpaid lane, which meant a salary-only or skills-only
     // change kept the same Free revision and a cached Free score was served under a revision that no longer described its
     // inputs. Guests get no number, but their revision is stamped by the same function and moves the same way.
+    // 21 Dec 2026 (#3068): the revision hashes the inputs a score was computed from, so a row with no computed score
+    // carries no revision. This cell asserted "every row carries a revision", which was the unconditional stamp stated
+    // as a rule - and a stamp on an unscored row is what made "revision present" unreadable as evidence.
+    // Both directions are asserted, on purpose: a cell that only checked the null side would pass if the stamp
+    // disappeared everywhere, which is the failure that put 25 "Not scored yet" cards on a Free page on 20 Dec.
     for (const tier of ["guest", "free"] as Tier[]) {
       const { a, b } = await both(path, TOKENS[tier], route);
       expect(a.length).toBeGreaterThan(0);
-      expect(a.every((x: any) => typeof x.scoreRevision === "string" && x.scoreRevision.length > 0)).toBe(true);
-      expect(b.map((x: any) => x.scoreRevision), `${route} ${tier}`).not.toEqual(a.map((x: any) => x.scoreRevision));
+      const assertPair = (rows: any[], which: string) => {
+        for (const x of rows) {
+          if (x.matchScore === null) {
+            expect(x.scoreRevision, `${route} ${tier} ${which} ${x.id}: no score, no revision`).toBeNull();
+          } else {
+            expect(typeof x.scoreRevision, `${route} ${tier} ${which} ${x.id}: a score carries a revision`).toBe("string");
+            expect(x.scoreRevision.length, `${route} ${tier} ${which} ${x.id}`).toBeGreaterThan(0);
+          }
+        }
+      };
+      assertPair(a, "a");
+      assertPair(b, "b");
+      if (tier === "guest") {
+        // A guest gets no number, so there is no score to hash and nothing for a revision to describe. Before #3068 the
+        // stamp was unconditional and moved with the paid inputs; that movement is what this cell used to assert for a
+        // guest, and it described a revision for a score that does not exist.
+        expect(a.every((x: any) => x.matchScore === null && x.scoreRevision === null), `${route} guest`).toBe(true);
+        expect(b.every((x: any) => x.matchScore === null && x.scoreRevision === null), `${route} guest`).toBe(true);
+      } else if (a.every((x: any) => x.scoreRevision === null)) {
+        // This lane serves no scores at all in this fixture - the recommended route to a Free reader with no parsed
+        // resume - so there is no revision and nothing to move. Said out loud rather than skipped: the old cell passed
+        // here by observing movement on rows that carried no score, which is the bug from the assertion side.
+        expect(a.every((x: any) => x.matchScore === null), `${route} ${tier}: no score on any row`).toBe(true);
+        expect(b.every((x: any) => x.scoreRevision === null), `${route} ${tier}: and none on the second read`).toBe(true);
+      } else {
+        // The movement this cell exists for, on the rows that carry a revision at all. A non-empty scored set is
+        // required so the comparison cannot pass vacuously - that guard is the only reason the Free case above was
+        // visible at all, so keep it on any movement assertion written here.
+        const scored = (rows: any[]) => rows.filter((x) => x.scoreRevision !== null).map((x) => x.scoreRevision);
+        expect(scored(a).length, `${route} ${tier}: at least one scored row, or the movement below is vacuous`).toBeGreaterThan(0);
+        expect(scored(b), `${route} ${tier}`).not.toEqual(scored(a));
+      }
     }
   });
 
   it("Pro positive control: scoreRevision changes when paid inputs change", async () => {
-    const { a, b } = await both("/api/jobs/search?limit=10", TOKENS.pro, "search");
-    expect(a.length).toBeGreaterThan(0);
-    expect(b.map((x: any) => x.scoreRevision)).not.toEqual(a.map((x: any) => x.scoreRevision));
+    // 21 Dec 2026 (#3068): this cell compared two arrays of unconditional stamps and called the difference movement. In
+    // this fixture no reader had a parsed resume, so the search lane served no score to anyone: the Pro stamp moved
+    // only because the stamp ignored the score, which is the defect the cells above were rewritten for. The control now
+    // runs a Pro reader who can actually be scored - a parsed profile plus the step-2 flag the answers loader gates the
+    // resume read on - and it demands a scored row before comparing anything. Without that guard the cell passes on a
+    // page of nulls, which is how the defect survived a green suite.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    try {
+      const { a, b } = await both("/api/jobs/search?limit=10", TOKENS.pro, "search", { scoredPro: true });
+      const scored = (rows: any[]) => rows.filter((x: any) => x.scoreRevision !== null);
+      expect(a.length).toBeGreaterThan(0);
+      expect(scored(a).length, "Pro control: at least one scored row, or the movement below is vacuous").toBeGreaterThan(0);
+      expect(scored(a).every((x: any) => x.matchScore !== null && typeof x.scoreRevision === "string"), "a Pro row with a score carries a revision").toBe(true);
+      expect(scored(b).map((x: any) => x.scoreRevision), "Pro positive control").not.toEqual(scored(a).map((x: any) => x.scoreRevision));
+    } finally {
+      delete process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED;
+    }
   });
 
   it("scoreInputRevision unit contract: the digest covers every PAID_SCORE_INPUT_COLUMNS value on both lanes", async () => {

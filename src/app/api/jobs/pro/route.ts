@@ -327,13 +327,17 @@ export async function GET(req: Request) {
             ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
             : originalSalary;
           const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+          const unlockScoreFields = proScoreFields(j, displayAnswers, scoredAt);
           return {
             ...j,
             applyDestination: classifyApplyDestination(j.apply_url),
             companyProfile: j.company_id ? profileMap.get(j.company_id) || null : null,
             description: resolvedDesc,
-            scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
-            ...proScoreFields(j, displayAnswers, scoredAt),
+            // 21 Dec 2026 (#3068): the third call site. A Pro row served without a computed score carries no revision -
+            // the same rule as the search list, the search detail and the recommended route. This path stamped
+            // unconditionally, so an unscored unlock row advertised a revision for a score that did not exist.
+            scoreRevision: unlockScoreFields.matchScore === null ? null : scoreInputRevision(j, true, scoredAt, displayAnswers),
+            ...unlockScoreFields,
             role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
             top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
               ? j.top_keywords.slice(0, 8)
@@ -388,7 +392,7 @@ export async function GET(req: Request) {
       ...job,
       companyProfile: job.company_id ? profileMap.get(job.company_id) || null : null,
       description: resolvedSingleDesc,
-      scoreRevision: scoreInputRevision(row, true, scoredAt, displayAnswers),
+      scoreRevision: scoreFields.matchScore === null ? null : scoreInputRevision(row, true, scoredAt, displayAnswers),
       ...scoreFields,
       matchBreakdown: scoreFields.matchScore === null ? null : sharedDisplayBreakdown(row, displayAnswers, true, scoredAt),
       role_category: job.role_category || detectRoleCategory(job.title, job.category, job.skills),
@@ -506,6 +510,7 @@ export async function POST(req: Request) {
         ? (formatSalaryUnlessUnknown(j.salary_min, j.salary_max, j.currency, j.salary_period, { displayCurrency: preferredCurrency }) || j.salary_text || null)
         : originalSalary;
       const resolvedDesc = resolveDescription(j.description, descMap.get(j.id));
+      const listScoreFields = proScoreFields(j, displayAnswers, scoredAt);
       return {
         ...j,
         applyDestination: classifyApplyDestination(j.apply_url),
@@ -513,8 +518,8 @@ export async function POST(req: Request) {
         ...(leanBatch
           ? leanProListFields({ title: j.title, description: resolvedDesc, skills: j.skills, category: j.category })
           : { description: resolvedDesc }),
-        scoreRevision: scoreInputRevision(j, true, scoredAt, displayAnswers),
-        ...proScoreFields(j, displayAnswers, scoredAt),
+        scoreRevision: listScoreFields.matchScore === null ? null : scoreInputRevision(j, true, scoredAt, displayAnswers),
+        ...listScoreFields,
         role_category: j.role_category || detectRoleCategory(j.title, j.category, j.skills),
         top_keywords: Array.isArray(j.top_keywords) && j.top_keywords.length > 0
           ? j.top_keywords.slice(0, 8)

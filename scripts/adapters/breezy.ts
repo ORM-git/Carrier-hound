@@ -5,6 +5,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -126,6 +127,7 @@ export class BreezyAdapter implements SourceAdapter {
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
         // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
         // updated_at is the board's last-modified time and is deliberately not used here: borrowing it made an
         // edited old job look newly posted. When neither published field is present the date stays unknown.
@@ -154,6 +156,7 @@ export class BreezyAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: applyUrl,
           ...breezySalaryColumns(j.salary, title, location),

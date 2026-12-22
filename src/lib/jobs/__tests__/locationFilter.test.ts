@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LOCATION_OPTIONS } from "@/data/onboardingCategories";
-import { applyLocationPoolFilter, locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
+import { applyLocationPoolFilter, locationAdmitsRow, locationOrClause, normaliseLocationInput, resolveLocationFilter } from "@/lib/jobs/locationFilter";
 import { applySearchFilters, type SearchFilterCtx } from "@/lib/jobs/searchFilters";
 
 /**
@@ -201,5 +201,43 @@ describe("applyLocationPoolFilter (the route pool query, not the filter)", () =>
     applyLocationPoolFilter(q, "Atlantis");
     expect(q.calls.some((c) => c.method === "ilike" && String(c.args[1]).includes("atlantis"))).toBe(true);
     expect(q.calls.some((c) => c.method === "or")).toBe(false);
+  });
+});
+
+/**
+ * The client's place filter on a masked row (21 Dec 2026, found live).
+ *
+ * The paywall blanks `location` for guests and Free and marks the row `comp_masked: true`, while the server has already
+ * answered the reader's place filter for it. Testing the blank field dropped every masked row, so a city-filtered feed
+ * stopped at the unmasked remainder - five cards on /jobs?location=Mumbai - while the tail kept asking for pages it then
+ * threw away. The rule lives here, in the one function the client and the pool clause share, rather than in a second
+ * predicate beside it.
+ */
+describe("locationAdmitsRow: a masked row is taken on the server's word, and only when its place is blank", () => {
+  it("keeps a row whose city matches", () => {
+    expect(locationAdmitsRow({ location: "Mumbai, Maharashtra", comp_masked: false }, "Mumbai")).toBe(true);
+  });
+
+  it("drops a row whose city does not match - the filter still works wherever the client can see the place", () => {
+    expect(locationAdmitsRow({ location: "Pune, Maharashtra", comp_masked: false }, "Mumbai")).toBe(false);
+  });
+
+  it("drops an unmasked row with no location: nothing was blanked, so there is nothing to take on trust", () => {
+    expect(locationAdmitsRow({ location: "", comp_masked: false }, "Mumbai")).toBe(false);
+    expect(locationAdmitsRow({ location: null }, "Mumbai")).toBe(false);
+  });
+
+  it("keeps a masked row with no location - the server already answered the place filter", () => {
+    expect(locationAdmitsRow({ location: "", comp_masked: true }, "Mumbai")).toBe(true);
+    expect(locationAdmitsRow({ location: null, comp_masked: true }, "Mumbai")).toBe(true);
+  });
+
+  it("still checks a masked row that carries a real city", () => {
+    expect(locationAdmitsRow({ location: "Mumbai", comp_masked: true }, "Mumbai")).toBe(true);
+    expect(locationAdmitsRow({ location: "Pune", comp_masked: true }, "Mumbai")).toBe(false);
+  });
+
+  it("no place selected means nothing is filtered", () => {
+    expect(locationAdmitsRow({ location: "Pune", comp_masked: false }, "")).toBe(true);
   });
 });

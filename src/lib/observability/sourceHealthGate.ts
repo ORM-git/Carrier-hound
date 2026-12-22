@@ -14,7 +14,13 @@
  *   2  missing or unavailable evidence - no data, invalid input, or freshness that cannot be judged;
  *   0  healthy, or an amber "incomplete" verdict whose freshness was judged and is fine.
  */
-import type { SourceFreshnessResult, SourceHealthResult, SuccessGapResult } from "@/lib/observability/sourceHealth";
+import type {
+  BlockedBoardsReading,
+  CronRunReading,
+  SourceFreshnessResult,
+  SourceHealthResult,
+  SuccessGapResult,
+} from "@/lib/observability/sourceHealth";
 import type { RadarFreshnessResult } from "@/lib/observability/radarFreshness";
 import type { SourceHealthAlertKind } from "@/lib/observability/sourceHealthEmail";
 
@@ -27,6 +33,16 @@ export interface SourceHealthGateInput {
   successGaps?: SuccessGapResult;
   /** What the live radar payload is serving against the newest completed ingest. Absent keeps the previous behaviour. */
   radarFreshness?: RadarFreshnessResult;
+  /**
+   * What the newest completed cycle lost to bot challenges (21 Dec). Absent keeps the previous behaviour exactly, so
+   * a caller that has not been taught to read it cannot change the gate by omission.
+   */
+  blockedBoards?: BlockedBoardsReading;
+  /**
+   * What the cron jobs recorded about themselves (21 Dec). Absent keeps the previous behaviour exactly, so a caller that
+   * has not been taught to read it cannot change the gate by omission.
+   */
+  cronRuns?: CronRunReading;
 }
 
 export interface SourceHealthGateDecision {
@@ -39,6 +55,16 @@ export interface SourceHealthGateDecision {
   alert?: { kind: SourceHealthAlertKind; summary: string };
   /** The line the log shows when the gate passes. */
   message?: string;
+}
+
+/** Names the cycle actually read when the newest completed one could not answer. Empty when it could. */
+function fallbackNote(b: BlockedBoardsReading): string {
+  const fb = b.fellBackFrom;
+  if (!fb) return "";
+  return (
+    `; the ${fb.skippedCycles} newer completed cycle(s) carry no blocked count (newest: cycle ` +
+    `${fb.cycleId ?? "standalone"}, finished ${fb.asOf}), so this count is that older cycle's, not the last fire's`
+  );
 }
 
 function freshnessParts(freshness: SourceFreshnessResult): string {
@@ -97,6 +123,44 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
     return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
   }
 
+  // Boards the newest completed cycle could not fetch (21 Dec). Rippling sat at zero for three days with this gate
+  // green, because nothing read the count the run had already written. It ranks with the other red signals: a run
+  // that lost 32 boards and a run that lost none are not the same evidence, and the row said so all along.
+  // Two independent red signals, assembled rather than ranked: a cron job that failed and an ingest cycle that lost
+  // boards are different problems, and the person reading the alert should not have to guess which one fired. Each
+  // part is labelled with its source only when both are present, so a single signal reads exactly as it did before.
+  const blockedSummary = (b: BlockedBoardsReading): string => {
+    const named = b.boards.slice(0, 8).map((board) => `${board.name} (${board.type}${board.reason ? `: ${board.reason}` : ""})`);
+    const more = b.boards.length > named.length ? ` and ${b.boards.length - named.length} more` : "";
+    // "the newest completed cycle" is only true when it is the one that answered. When the newest could not, the line
+    // names the cycle it did read and how old that is, so the count is never read as a fact about the last fire.
+    return (
+      `${b.count} board(s) were turned away by a bot challenge in the newest completed cycle` +
+      (named.length ? `: ${named.join(", ")}${more}` : "") +
+      ` - they fetched nothing, and their rows age out while it lasts (cycle ${b.cycleId ?? "standalone"}, as of ${b.asOf})` +
+      fallbackNote(b)
+    );
+  };
+  const cronSummary = (c: CronRunReading): string =>
+    `cron job(s) failed: ` +
+    c.failures
+      .map((f) => `${f.jobType} (started ${f.startedAt}${f.error ? `: ${f.error}` : ""})`)
+      .join(", ") +
+    (c.olderFailures.length
+      ? `; superseded earlier failure(s): ${c.olderFailures.map((f) => `${f.jobType} at ${f.startedAt}`).join(", ")}`
+      : "");
+
+  const degradedParts: string[] = [];
+  if (input.blockedBoards?.status === "blocked") degradedParts.push(blockedSummary(input.blockedBoards));
+  if (input.cronRuns?.status === "failed") degradedParts.push(cronSummary(input.cronRuns));
+  if (degradedParts.length > 0) {
+    const summary =
+      degradedParts.length === 1
+        ? degradedParts[0]
+        : degradedParts.map((part, i) => `${i === 0 ? "ingest: " : "cron: "}${part}`).join("; ");
+    return { exitCode: 1, error: `[SOURCE-HEALTH-ALERT] ${summary}`, alert: { kind: "degraded", summary } };
+  }
+
   // A window that holds only runs still in flight (status "running", finished_at null) is not "no data" and it is
   // certainly not healthy: the run is happening and the freshness question has not been judged yet. It goes ahead of the
   // freshness verdict because with no completed run there is nothing for freshness to be measured from, and a stale
@@ -132,6 +196,38 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
   }
 
   if (freshness.status !== "healthy") return { exitCode: 2, error: freshnessUnavailableError(freshness) };
+
+  // Everything else is green, but the newest cycle cannot say whether it lost boards. That is not a pass and it is not
+  // a failure: it is stated, so nobody reads a green line as proof that every board contributed.
+  // A cron table that cannot be read, or a window with no rows, is not a pass: it is stated, the way the blocked
+  // branch states it. Silence would read as "the cron jobs are fine", which nothing here has established.
+  if (input.cronRuns?.status === "unknown") {
+    const c = input.cronRuns;
+    return {
+      exitCode: 0,
+      notice:
+        `cron run logs: unknown - ${c.reason ?? "no cron_run_logs row in the window"}` +
+        `; this line is not evidence that the cron jobs ran.`,
+      message: `Source health is healthy; cron run logs are unknown (${c.reason ?? "no row in the window"}).`,
+    };
+  }
+
+  if (input.blockedBoards?.status === "unknown") {
+    const b = input.blockedBoards;
+    return {
+      exitCode: 0,
+      notice:
+        `blocked boards: unknown - ${b.reason ?? "the newest completed cycle carries no blocked count"}` +
+        ` (as of ${b.asOf}); this line is not evidence that every board contributed.` +
+        (b.fellBackFrom
+          ? ` No completed cycle in the window carried a blocked count (${b.fellBackFrom.skippedCycles} skipped, newest finished ${b.fellBackFrom.asOf}).`
+          : ""),
+      message:
+        expected === 1
+          ? "Source health is healthy; the configured source was visited inside the freshness window. Blocked boards are unknown for the newest cycle."
+          : `Source health is healthy; all ${expected} configured sources were visited inside the freshness window. Blocked boards are unknown for the newest cycle.`,
+    };
+  }
 
   return {
     exitCode: 0,

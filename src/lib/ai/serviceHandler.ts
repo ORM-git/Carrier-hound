@@ -238,6 +238,30 @@ export function getRuntimeEnv(key: string, envOverrides?: Record<string, any>): 
   return undefined;
 }
 
+/**
+ * One admin client per (url, key) per isolate (22 Dec 2026).
+ *
+ * The client was rebuilt on every call - and the search route calls this twice per request, with ~20 call sites across
+ * the app. Measured on 22 Dec: the page-1 statement executes in 0.406ms in Postgres and the route's `db` mark reads
+ * 742-766ms, and the gap is the hop, not the client - a supabase-js client is a stateless wrapper over the runtime's
+ * global fetch, so rebuilding it does not open a socket. This cache therefore buys microseconds, not the milliseconds
+ * the hop costs, and it is here because the setup work belongs once per isolate rather than once per request, not
+ * because it is the latency fix.
+ *
+ * Copy of the pattern `flagOverrides.sharedClient` already uses. Two rules:
+ * - A client built with an `onNet` callback is NEVER cached: that callback belongs to the caller that passed it, and
+ *   handing one caller's instrument to the next request would attribute its network time to the wrong reader.
+ * - The key is the resolved url and key, so a different env (a test's cfEnv, an anon fallback) gets its own client
+ *   rather than silently borrowing another deployment's.
+ */
+import {
+  readCachedAdminClient,
+  writeCachedAdminClient,
+  _resetSupabaseAdminClientCache,
+} from "@/lib/ai/adminClientCache";
+
+export { _resetSupabaseAdminClientCache };
+
 export function getSupabaseAdminClient(
   envOverrides?: Record<string, any>,
   allowAnonFallback: boolean = false,
@@ -273,6 +297,12 @@ export function getSupabaseAdminClient(
   }
 
   const onNet = opts?.onNet;
+  // Only an untimed client is shared. The key is the resolved credentials, not the caller's env object.
+  const cacheKey = onNet ? null : `${supabaseUrl}\u0000${serviceKey ?? ""}`;
+  if (cacheKey) {
+    const cached = readCachedAdminClient(cacheKey);
+    if (cached) return cached as ReturnType<typeof createClient>;
+  }
   const timedFetch: typeof fetch | undefined = onNet
     ? async (input, init) => {
         const started = Date.now();
@@ -283,10 +313,12 @@ export function getSupabaseAdminClient(
         }
       }
     : undefined;
-  return createClient(supabaseUrl, serviceKey!, {
+  const client = createClient(supabaseUrl, serviceKey!, {
     auth: { persistSession: false },
     ...(timedFetch ? { global: { fetch: timedFetch } } : {}),
   });
+  if (cacheKey) writeCachedAdminClient(cacheKey, client);
+  return client;
 }
 
 export const DEFAULT_AI_GLOBAL_DAILY_TOKEN_CAP = 2000000;

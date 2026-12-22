@@ -700,10 +700,15 @@ describe("a bio-data CV is a resume, not 'not a resume' (measured 19 Dec 2026)",
     expect(p.preferredRoles).toEqual([]);
   });
 
-  it("repairs a stray space inside a skill word", () => {
-    // "P roducing" is one word the extractor split; "a lot" is two words, which is why only a single leading capital
-    // is joined. A one-letter lowercase prefix is left alone on purpose.
-    expect(cleanSkillItem("P roducing")).toBe("Producing");
+  it("repairs a stray space inside a skill word, and only when the join is a skill", () => {
+    // The join is anchored to the taxonomy since 21 Dec: "P ython" is repaired because "Python" is a term, and the
+    // taxonomy's own spelling is written back. "P roducing", "R studio", "C sharp" and "I think" are left split -
+    // joining them invented "Producing", "Rstudio", "Csharp" and "Ithink", strings that match nothing, and the damage
+    // was stored rather than repaired. "a lot" and "Hard working" are two words and stay that way.
+    expect(cleanSkillItem("P ython")).toBe("Python");
+    expect(cleanSkillItem("P roducing")).toBe("P roducing");
+    expect(cleanSkillItem("R studio")).toBe("R studio");
+    expect(cleanSkillItem("C sharp")).toBe("C sharp");
     expect(cleanSkillItem("Hard working")).toBe("Hard working");
     expect(cleanSkillItem("a lot")).toBe("a lot");
   });

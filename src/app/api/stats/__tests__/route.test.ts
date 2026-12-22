@@ -314,7 +314,10 @@ describe("GET /api/stats query bounds and metric truth", () => {
 
   it("authenticated callers receive full corpus metrics with no-store cache headers", async () => {
     const now = new Date();
-    mockDb.jobs = [{ id: "job-1", created_at: new Date(now.getTime() - 1000).toISOString() }];
+    // The count reads `jobs` now, not the view, so the row has to carry the two columns the view's own filter and this
+    // query both state. Before this the fixture put those columns only on the jobs_public copy, which is the one store
+    // the query no longer touches - a fixture that agreed with the old table rather than with the row.
+    mockDb.jobs = [{ id: "job-1", created_at: new Date(now.getTime() - 1000).toISOString(), is_active: true, status: "active", source: "greenhouse" }];
     mockDb.jobsPublic = [{ id: "job-1", created_at: now.toISOString(), is_active: true, status: "active", source: "greenhouse" }];
     mockDb.companies = [{ id: "c1", name: "Acme" }];
 

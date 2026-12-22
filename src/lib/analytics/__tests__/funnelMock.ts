@@ -17,6 +17,7 @@ export function funnelMock() {
       "signup_completed",
       "onboarding_started",
       "onboarding_completed",
+      "onboarding_resume_upload",
       "apply_started",
       "apply_completed",
     ],
