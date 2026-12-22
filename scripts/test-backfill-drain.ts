@@ -457,9 +457,13 @@ async function run() {
     'rippling expo: the 403 this board raised is spent once the board answers with a bodyless listing, so the next of its 494 boards is visited'
   );
   check(
-    blockAfterBoard('HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs', 'refused') ===
-      'HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs',
-    'a rate limit survives a refusal - the board answering does not overrule the host telling us to stop'
+    blockAfterBoard('HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs', 'refused') === null,
+    'a refusal clears any status: the adapter only refuses after reading the board, so a 429 on the first attempt did not stop the list answering'
+  );
+  check(
+    blockAfterBoard(ripplingBlock, 'refused') === null &&
+      blockAfterBoard('HTTP 503 from https://ats.rippling.com/', 'refused') === null,
+    'a board that answers with empty bodies produces zero blocks - Riveter Defense, Canada Rocket Company and Expo, 22 Dec'
   );
   check(
     blockAfterBoard(ripplingBlock, 'failed') === ripplingBlock,

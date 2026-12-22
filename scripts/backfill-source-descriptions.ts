@@ -265,7 +265,13 @@ export type BoardOutcome = 'refused' | 'failed' | 'written';
  */
 export function blockAfterBoard(blocked: string | null, outcome: BoardOutcome): string | null {
   if (outcome !== 'refused') return blocked;
-  return blocked && /^HTTP 403\b/.test(blocked) ? null : blocked;
+  // Any status, not just 403. The adapter only says `noBodyAtSource` after it has read the board and found that no
+  // posting it still needs carries a usable body - the list answered, so whatever status accompanied the attempt
+  // (a 403 on the v2 API, a 429 on the first try before the fallback) was not the end of the story. A refusal fires
+  // when the source refused or the fetch failed; a successful fetch that returned no body is "nothing to fetch".
+  // Measured 22 Dec on the 55-board pass: three boards (Riveter Defense 5 postings, Canada Rocket Company 13, Expo
+  // 15) still landed as blocked because the flag survived, and none of them had refused anything.
+  return null;
 }
 
 /**
