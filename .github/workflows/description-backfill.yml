@@ -161,5 +161,17 @@ jobs:
           npx tsx scripts/backfill-source-descriptions.ts ${ARGS} | tee /tmp/backfill.log
           rc=${PIPESTATUS[0]}
           set -e
+          # Exit 6 is the fire that stopped itself between boards, out of time: it did its job and said where it
+          # stopped, so it is a completed fire and not a failure. That is only true when the log holds BOTH halves of
+          # the record - the per-source lines and the JSON on the last line - so the condition is checked, not
+          # trusted: a silent 6 that printed nothing stays a failure.
+          if [ "$rc" = "6" ]; then
+            if bash scripts/backfill-exit-gate.sh /tmp/backfill.log; then
+              echo "exit 6 with the summary and JSON in the log: the fire stopped on its own terms and reported"
+              rc=0
+            else
+              echo "::error::exit 6 without a summary and JSON - the fire stopped and left no record"
+            fi
+          fi
           tail -n 1 /tmp/backfill.log >> "$GITHUB_STEP_SUMMARY"
           exit $rc

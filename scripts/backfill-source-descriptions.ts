@@ -577,7 +577,11 @@ async function main() {
   const blockedSources: string[] = [];
   const summary: Record<string, SourceSummary> = {};
 
-  const budgetMinutes = Number(valueOf('minutes') || 105);
+  // 145, not 105. The job's own wall is 150 minutes, and a 105-minute budget left the last 45 unused while the
+  // fire stopped itself early and went red for stopping correctly: on 22 Dec oracle wrote 2,234 rows, stopped at
+  // 105 minutes and exited 6 with 45 minutes of wall still on the clock. Five minutes of margin is for the write
+  // of the last board and the summary itself.
+  const budgetMinutes = Number(valueOf('minutes') || 145);
   const startedAt = Date.now();
   const deadlineAt = startedAt + budgetMinutes * 60_000;
   let deadlineHit = false;

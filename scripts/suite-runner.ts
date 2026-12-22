@@ -67,6 +67,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-description-sections-wiring.ts", command: "npx tsx scripts/test-description-sections-wiring.ts", classification: "offline" },
   { name: "scripts/test-stale-copy-gate.ts", command: "npx tsx scripts/test-stale-copy-gate.ts", classification: "offline" },
   { name: "scripts/test-disappearance-skip-reason.ts", command: "npx tsx scripts/test-disappearance-skip-reason.ts", classification: "offline" },
+  { name: "scripts/test-backfill-exit-gate.ts", command: "npx tsx scripts/test-backfill-exit-gate.ts", classification: "offline" },
   { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
   { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
   { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
