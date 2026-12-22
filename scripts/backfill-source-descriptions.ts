@@ -766,7 +766,10 @@ async function main() {
       );
     } else if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0) {
       nothingToFetch.push(
-        `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 fetched, 0 written - nothing ` +
+        // The fetched count is the run's, not a hardcoded 0: this branch is reached when postings came back and none
+        // carried a body (31 fetched on the workable board, 0 with a body), and a line that said "0 fetched" beside a
+        // summary line saying 31 is the kind of disagreement that makes a reader stop trusting both.
+        `${type} (${stats.candidates - stats.refused_no_body} rows needed a body, ${stats.fetched} fetched, 0 written - nothing ` +
           'on the board to fill them with)'
       );
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
