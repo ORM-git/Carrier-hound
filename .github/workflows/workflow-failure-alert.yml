@@ -4,6 +4,7 @@ on:
   workflow_run:
     workflows:
       - "Weekly Retention Purge Cron"
+      - "Nightly Resume Backup"
       - "Daily Early-Access Signup Digest Cron"
       - "Daily Candidate Matching & Digest Cron"
       - "Dunning Outbox Dispatch Cron"

@@ -12,6 +12,7 @@ decisions, not something this document can invent.
 | --- | --- | --- |
 | Application code | GitHub repo (`main`) | Redeploy from git (Netlify auto-deploy or manual `netlify deploy --prod`) |
 | Postgres data (resumes, jobs, profiles, events) | Supabase project | Supabase platform backups / point-in-time recovery (owner action in the Supabase dashboard) |
+| Uploaded resume files (Storage bucket `resumes`) | Supabase Storage | Nightly copy in Cloudflare R2, see section 4. The database backup does not contain these files |
 | Database schema (tables, RLS, functions) | `supabase/migrations/*.sql` in git + migration ledger (`record-migration.cjs`) | Replay migrations into a fresh project, then verify with `npx tsx scripts/suite-runner.ts` |
 | Upstash Redis (rate limits, locks) | None - intentionally ephemeral | Nothing to restore; limits rebuild on traffic |
 | Config / secrets | Netlify + GitHub env vars | Re-enter from the owner's password manager (owner action) |
@@ -44,6 +45,33 @@ decisions, not something this document can invent.
 
 No action. Rate limits and locks are ephemeral; they rebuild on traffic.
 Expect a brief window with no rate limiting after a full loss.
+
+### 4. Resume files deleted or lost
+
+The `Nightly Resume Backup` workflow copies new and changed files to a private R2 bucket. A file deleted from Supabase
+stays in the backup for 7 days, then it is removed.
+
+One-time setup (owner):
+
+1. Cloudflare dashboard, R2: create a bucket with public access left off.
+2. R2, Manage API tokens: create a token with Object Read & Write, limited to that one bucket.
+3. GitHub, Settings, Secrets and variables, Actions: add `R2_ENDPOINT` (`https://<account-id>.r2.cloudflarestorage.com`),
+   `R2_BACKUP_BUCKET`, `R2_BACKUP_ACCESS_KEY_ID` and `R2_BACKUP_SECRET_ACCESS_KEY`.
+4. Run the workflow once with `dry_run` on, then once with it off.
+
+Until the four secrets exist the workflow finishes with a warning and copies nothing.
+
+To restore, run this on your own machine with the four values, `NEXT_PUBLIC_SUPABASE_URL` and
+`SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, and the AWS CLI installed:
+
+```
+npx tsx scripts/backup-resumes-to-r2.ts --restore --dry               # count only
+npx tsx scripts/backup-resumes-to-r2.ts --restore --prefix=<userId>/  # one user
+npx tsx scripts/backup-resumes-to-r2.ts --restore                     # everything missing
+```
+
+A restore only adds missing files and never overwrites a live one. It also brings back files that users deleted
+themselves in the last 7 days, so prefer `--prefix`.
 
 ## Targets (owner to confirm)
 
