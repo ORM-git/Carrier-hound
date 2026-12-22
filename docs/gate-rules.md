@@ -144,6 +144,8 @@ Two questions to ask of every guard before you trust it:
 
 A guard whose failure message names a cause the guard cannot observe is the same defect in prose: the degraded-banner copy asserted "could not be ranked in time" for a reader whose state the code had not checked.
 
+**The example that belongs here**, because it is cleaner than the one above: a source guard asserted that the recommended route contained the literal call `applyLocationRows(applySkillExclusion(rows))`. The relaxation work moved that read onto `admitRows`, which applies `applyLocationRows(applySkillExclusion(rows), placeAlreadyRelaxed)` - the same decider to the same rows, one call deeper. The guard went red on a refactor, not on a bypass, and the tempting fix was to relax it until it passed. Instead the assertion follows the call, and it was proven both ways: deleting `applyLocationRows` from `admitRows` turns the cell red (1 failed, 15 passed); restoring it is green (16/16). A guard that fails on a refactor is still worth keeping, if you follow it rather than delete it.
+
 ---
 
 ## Before you push: the local gate
