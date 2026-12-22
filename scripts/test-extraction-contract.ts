@@ -280,6 +280,45 @@ const codes = (payload: unknown) => {
   const cut = validateExtraction(wrappedPayload, capped);
   assert.ok(!cut.ok && cut.issues.some((i) => i.code === 'not_in_source'), 'a quote cut by the cap must fail');
 }
-console.log('extraction contract: 19 cells passed');
+// Cells 20-21 - a claim with no quote gets its evidence located in the text, or it stays rejected.
+{
+  const { locateMissingEvidence } = require('../src/lib/jobs/extraction/contract') as typeof import('../src/lib/jobs/extraction/contract');
+  const body = [
+    'We build tools for teams.',
+    'Requirements',
+    '- Strong Kubernetes and Terraform experience',
+    '- We do not use Excel for anything',
+  ].join('\n');
+  const facts = Object.fromEntries(['location', 'employment_type', 'work_model', 'seniority_band', 'salary', 'years_experience', 'travel_percent'].map((k) => [k, { value: null, confidence: 'unknown' }]));
+
+  // 20 - no quote on the claims, but the names are in the body: evidence is the line each was found on.
+  const payload: any = {
+    contract_version: EXTRACTION_CONTRACT_VERSION,
+    sections: { responsibilities: [], required: [{ text: 'Kubernetes', evidence: [] }], preferred: [], benefits: [] },
+    keywords: ['Kubernetes', 'Terraform', 'Excel', 'Requirements', 'Teams', 'Tools'].map((term) => ({ term, evidence: [] })),
+    summary: 'A'.repeat(240),
+    facts,
+  };
+  const result = locateMissingEvidence(payload, body);
+  assert.strictEqual(result.located, 7, `expected 7 located, got ${result.located}`);
+  assert.deepStrictEqual(result.notFound, []);
+  const req = result.payload.sections.required[0];
+  assert.strictEqual(req.evidence[0].line, 3, 'evidence must be the line the name was found on');
+  assert.ok(req.evidence[0].quote.includes('Kubernetes and Terraform'), 'evidence must be the actual line, not a rebuilt sentence');
+  assert.ok(validateExtraction(result.payload, body).ok, 'after locating, the payload validates');
+
+  // 21 - a name that is NOT in the body stays rejected, and the negation case is the documented limitation.
+  const absent: any = JSON.parse(JSON.stringify(payload));
+  absent.keywords.push({ term: 'Blockchain', evidence: [] });
+  const second = locateMissingEvidence(absent, body);
+  assert.deepStrictEqual(second.notFound, ['Blockchain']);
+  const rejected = validateExtraction(second.payload, body);
+  assert.ok(!rejected.ok && rejected.issues.some((i) => i.path === 'keywords[6].evidence'), 'an unlocatable claim must still be rejected');
+
+  const negative = result.payload.keywords.find((k: any) => k.term === 'Excel');
+  assert.ok(negative.evidence[0].quote.includes('do not use Excel'), 'the gate accepts a negation - this is the documented limitation');
+}
+
+console.log('extraction contract: 21 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 

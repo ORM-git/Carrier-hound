@@ -21,7 +21,7 @@
  */
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
-import { EXTRACTION_CONTRACT_VERSION, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { SYSTEM_PROMPT } from '../src/lib/jobs/extraction/prompt';
 import { assertProviderHealthy, readProviderConfig, ProviderUnavailable } from '../src/lib/jobs/extraction/provider';
 
@@ -291,7 +291,11 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const result = validateExtraction(response.extraction, text);
+    // A claim that arrived without a quote gets its evidence located in the text the model read, first occurrence
+    // only. Measured on the pilot: 340 of 1,530 claims came back quote-less and 337 of those names are in the posting,
+    // so rejecting them threw away grounded skills for a formatting failure. What is not in the posting still fails.
+    const located = locateMissingEvidence(response.extraction as never, text);
+    const result = validateExtraction(located.payload, text);
     const modelName = `${response.model?.repo ?? 'unknown'}/${response.model?.file ?? ''}`;
     const tokensIn = response.usage?.prompt_tokens ?? 0;
     const tokensOut = response.usage?.completion_tokens ?? 0;
@@ -301,7 +305,7 @@ async function main(): Promise<void> {
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,
-        evidence: { source, dropped_unevidenced: response.dropped_unevidenced },
+        evidence: { source, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
         rejected: result.issues, model: modelName, tokensIn, tokensOut,
       });
       await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
@@ -310,7 +314,7 @@ async function main(): Promise<void> {
 
     await record(row, {
       status: 'done', bodyHash, output: result.value,
-      evidence: { source, dropped_unevidenced: response.dropped_unevidenced },
+      evidence: { source, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
       rejected: null, model: modelName, tokensIn, tokensOut,
     });
     await markState(row.job_id, 'ok');

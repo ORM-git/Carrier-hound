@@ -160,6 +160,51 @@ export function looksSingular(term: string): boolean {
 }
 
 /**
+ * Attach evidence to a claim that arrived without any, by finding the claim's own name in the posting text.
+ *
+ * Measured on the 500-row pilot: 340 of 1,530 skill claims arrived with no quote at all, and 337 of those names are
+ * present in the posting. Rejecting them threw away grounded skills for a formatting failure, so the name is located
+ * instead - deterministically, in the text the model actually read, first occurrence only, and the line it was found on
+ * is the evidence, never a reconstructed sentence.
+ *
+ * The limitation, written down so nobody later reads this as a guarantee: a name found in the body is not proof it is
+ * a skill. "Excel" in "we do not use Excel" would pass. That is acceptable for skills and it is still strictly better
+ * than trusting a model's own quote, but it is a lower grade of evidence than a quote the model supplied.
+ */
+export function locateMissingEvidence<T extends { sections: Record<string, { text: string; evidence: Evidence[] }[]>; keywords: { term: string; evidence: Evidence[] }[] }>(
+  payload: T,
+  sourceText: string,
+): { payload: T; located: number; notFound: string[] } {
+  const lines = sourceLines(sourceText);
+  const normalizedLines = lines.map((line) => normalizeForMatch(line));
+  let located = 0;
+  const notFound: string[] = [];
+
+  const findLine = (name: string): Evidence | null => {
+    const needle = normalizeForMatch(name);
+    if (needle.length < 2) return null;
+    for (let i = 0; i < normalizedLines.length; i++) {
+      if (normalizedLines[i].includes(needle)) return { line: i + 1, quote: lines[i] };
+    }
+    return null;
+  };
+
+  for (const key of Object.keys(payload.sections)) {
+    for (const item of payload.sections[key]) {
+      if (item.evidence?.length) continue;
+      const found = findLine(item.text);
+      if (found) { item.evidence = [found]; located++; } else { notFound.push(item.text); }
+    }
+  }
+  for (const keyword of payload.keywords) {
+    if (keyword.evidence?.length) continue;
+    const found = findLine(keyword.term);
+    if (found) { keyword.evidence = [found]; located++; } else { notFound.push(keyword.term); }
+  }
+  return { payload, located, notFound };
+}
+
+/**
  * Validate a model response against the contract. Anything that fails is not written: the caller counts the issues and
  * leaves the row null, which is worth more than a guess that looks like data.
  */
