@@ -35,6 +35,15 @@ export interface FetchContext {
   knownJobs?: Map<string, KnownJob>;
   /** Injectable clock, so a deadline can be tested without waiting for it. */
   now?: () => number;
+  /**
+   * Set by an adapter that knows the rows it returns are only part of this board's listing (22 Dec 2026).
+   *
+   * Disappearance detection expires a stored row when the board did not return it, so a subset returned as if it were
+   * the whole listing is a licence to expire live jobs - which is how a Rippling re-read expired 124 rows that were
+   * still on their boards. An adapter that cannot read the whole listing this run says so here, and the pipeline
+   * skips expiry for that board instead of reading the subset as an absence.
+   */
+  partialListing?: boolean;
 }
 
 export interface SourceAdapter {

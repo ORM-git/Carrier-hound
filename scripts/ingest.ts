@@ -1260,11 +1260,40 @@ export function disappearanceSkipReason(
   return null;
 }
 
+/**
+ * Whether this board's fetch is known to have returned less than its listing (22 Dec 2026).
+ *
+ * The expiry rule reads `returned` as the board's listing and expires every stored row it does not contain, so a
+ * subset is a licence to expire live jobs. Two signals say the rows in hand are a subset, and neither depends on an
+ * adapter remembering a new rule for the next adapter:
+ *   - the adapter declared it (`ctx.partialListing`) - the Rippling v1 fallback, whose detail pass only fills a
+ *     subset of the board by construction; and
+ *   - the adapter reported a page that failed, which is how every paginated adapter publishes a truncated listing
+ *     (the page ceiling path).
+ * The cost of being wrong here is one run of skipped expiry on a board; the cost of missing it is expired live jobs.
+ */
+export function listingIsPartial(
+  ctx?: { partialListing?: boolean; report?: { pages?: Array<{ status?: string }> } | null } | null
+): boolean {
+  if (!ctx) return false;
+  if (ctx.partialListing) return true;
+  return (ctx.report?.pages ?? []).some((page) => page?.status === "error");
+}
+
 export async function expireDisappeared(
   supabase: SupabaseClient,
   checks: DisappearanceCheck[]
 ): Promise<{ expired: number; boards: number }> {
   const live = checks.filter((check) => !check.skipReason && check.sourceId);
+  // The boards expiry declined to judge, named by count rather than by name: a run that skips expiry on a hundred
+  // boards looks exactly like a run that found nothing to expire, and only one of those is a feed that is being kept.
+  const incomplete = checks.filter((check) => check.skipReason === 'incomplete');
+  if (incomplete.length > 0) {
+    console.log(
+      `   [Disappearance Detection] ${incomplete.length} board(s) skipped: the listing was partial, capped or failed, ` +
+        'so no stored row was expired against it this run.'
+    );
+  }
   if (live.length === 0) return { expired: 0, boards: 0 };
 
   const bySource = new Map<string, DisappearanceCheck>();
@@ -4111,7 +4140,13 @@ async function main() {
               companyName: stripBoardTypeSuffix(source.name),
               companyId,
               returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
-              skipReason: disappearanceSkipReason(validJobs.length, listingCut, stats.failed),
+              // A partial listing is an incomplete one for this decision: the board answered with less than its
+              // listing, so a stored row missing from it is not evidence that the posting was removed.
+              skipReason: disappearanceSkipReason(
+                validJobs.length,
+                listingCut || listingIsPartial(fetchCtx),
+                stats.failed
+              ),
             });
           }
         }

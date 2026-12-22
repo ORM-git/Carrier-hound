@@ -14,6 +14,7 @@
  */
 import assert from "assert";
 import { RipplingAdapter, ripplingItemsFromV1, resetRipplingListState } from "./adapters/rippling";
+import { disappearanceSkipReason, listingIsPartial } from "./ingest";
 import { DESCRIPTION_STUB_FLOOR, isStubDescription } from "./adapters/descriptionFetch";
 import { setPoliteTiming } from "./utils/polite-fetch";
 
@@ -252,20 +253,121 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   }) as any;
 
   const bounded = await new RipplingAdapter().fetchJobs({ ...src, id: "k", name: "Boundary (Rippling)", target: "boundary" });
+  // 22 Dec: every listed posting is returned, because the subset itself was the expiry hazard. What the floor decides
+  // is now only whether a row carries a body - a posting under it is returned unchanged, not dropped.
   assert.deepStrictEqual(
     bounded.map((j) => j.source_job_id).sort(),
-    ["boundary-k1", "boundary-k2"],
-    "the posting at the floor is kept and the one a character under it is dropped"
+    ["boundary-k1", "boundary-k2", "boundary-k3", "boundary-k4"],
+    "all four postings are returned, whatever their body turned out to be"
   );
+  const bodyById = new Map(bounded.map((j) => [j.source_job_id, j.description]));
+  assert.ok((bodyById.get("boundary-k1") || "").length >= 600, "the long body is kept");
+  assert.ok((bodyById.get("boundary-k2") || "").length === 400, "the body exactly at the floor is kept");
+  assert.strictEqual(bodyById.get("boundary-k3"), null, "one character under the floor carries no body");
+  assert.strictEqual(bodyById.get("boundary-k4"), null, "and neither does a posting with no body at all");
   assert.deepStrictEqual(
     askedBoundary.sort(),
     ["k1", "k2", "k3", "k4"],
     "all four postings were asked for a body - the drop happens after the detail pass, not instead of it"
   );
 
+  // --- a board whose postings are all already known is a success, not a block ---------------------------------------
+  // 22 Dec: the v1 fallback skips the detail pass for every posting the pipeline already holds (the 24h reuse
+  // window). Those rows then carry no body in this fetch, which the old code read as "no body at source" and threw a
+  // challenge for - so a board we had just finished reading became a blocked board on the next pass, with zero rows
+  // written. The refusal is about requests: none were made here, so there is nothing to refuse.
+  const KNOWN_V1 = JSON.stringify([
+    { uuid: "n1", name: "Staff Engineer" },
+    { uuid: "n2", name: "Data Analyst" },
+  ]);
+  const askedKnown: string[] = [];
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+      return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    }
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+      askedKnown.push(url.split("/").pop() as string);
+      return new Response(JSON.stringify({ uuid: url.split("/").pop(), description: { role: "<p>" + bodyOfLength(600) + "</p>" } }), { status: 200 });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(KNOWN_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+
+  const knownCtx: any = {
+    partialListing: false,
+    knownJobs: new Map([
+      ["known-n1", { description: "stored body for n1", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+      ["known-n2", { description: "stored body for n2", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+    ]),
+  };
+  let knownThrew: any = null;
+  let knownRows: any[] = [];
+  try {
+    knownRows = await new RipplingAdapter().fetchJobs({ ...src, id: "n", name: "Known (Rippling)", target: "known" }, knownCtx);
+  } catch (err) {
+    knownThrew = err;
+  }
+  assert.strictEqual(knownThrew, null, `a board whose postings are all known is not refused: ${knownThrew?.message ?? ""}`);
+  assert.deepStrictEqual(knownRows.map((j) => j.source_job_id).sort(), ["known-n1", "known-n2"], "both postings come back");
+  assert.deepStrictEqual(askedKnown, [], "and none of them cost a detail request");
+  assert.strictEqual(knownCtx.partialListing, true, "the v1 fallback declares the listing partial, so expiry skips the board");
+
+  // --- a mixed board returns every posting, not only the ones this run filled --------------------------------------
+  // The subset was the expiry hazard: the stored rows outside it were expired as "verified removed from the source".
+  // Known rows must also be returned so they keep their heartbeat - a dropped row goes unseen and the 7-day cleanup
+  // expires it, which is the same loss by a slower route.
+  const MIXED_V1 = JSON.stringify([
+    { uuid: "m1", name: "Known posting" },
+    { uuid: "m2", name: "New posting" },
+  ]);
+  const askedMixed: string[] = [];
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+      return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    }
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+      const uuid = url.split("/").pop() as string;
+      askedMixed.push(uuid);
+      return new Response(JSON.stringify({ uuid, description: { role: "<p>" + bodyOfLength(600) + "</p>" } }), { status: 200 });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(MIXED_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+  const mixedCtx: any = {
+    knownJobs: new Map([
+      ["mixed-m1", { description: "stored body for m1", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+    ]),
+  };
+  const mixed = await new RipplingAdapter().fetchJobs({ ...src, id: "m", name: "Mixed (Rippling)", target: "mixed" }, mixedCtx);
+  assert.deepStrictEqual(mixed.map((j) => j.source_job_id).sort(), ["mixed-m1", "mixed-m2"], "the known posting is returned with the new one");
+  assert.deepStrictEqual(askedMixed, ["m2"], "and only the unknown posting cost a detail request");
+  assert.strictEqual(mixed.find((j) => j.source_job_id === "mixed-m1")?.description, null, "the known row carries no body, which is what the update path already guards against");
+  assert.strictEqual(mixedCtx.partialListing, true, "a mixed v1 board is partial too");
+
+  // --- the pipeline's own reading of a partial listing -------------------------------------------------------------
+  // The rule cannot depend on the next adapter remembering it: an adapter-declared partial listing and a page the
+  // adapter reported as failed both count, and both feed disappearanceSkipReason.
+  assert.strictEqual(listingIsPartial(undefined), false, "no context is not partial");
+  assert.strictEqual(listingIsPartial({}), false, "a context with no signals is not partial");
+  assert.strictEqual(listingIsPartial({ partialListing: true }), true, "a declared partial listing is partial");
+  assert.strictEqual(listingIsPartial({ report: { pages: [{ status: "ok" }] } }), false, "all pages ok is not partial");
+  assert.strictEqual(listingIsPartial({ report: { pages: [{ status: "ok" }, { status: "error" }] } }), true, "a failed page is a truncated listing, whatever the adapter calls it");
+  assert.strictEqual(disappearanceSkipReason(10, listingIsPartial({ partialListing: true }), 0), "incomplete", "and a partial listing skips expiry");
+  assert.strictEqual(disappearanceSkipReason(10, listingIsPartial({}), 0), null, "while a complete one still expires");
+
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
-  console.log("rippling list fallback test: 13 + 5 + 6 + 1 + 3 passed");
+  console.log("rippling list fallback test: 13 + 5 + 6 + 1 + 3 + 16 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
