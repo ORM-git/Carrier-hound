@@ -4668,6 +4668,42 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(timing).toContain("hydrate;dur=");
   }, 20000);
 
+  // 23 Dec: the duration alone cannot say what the slice was asked to do. A page of 25 hydrated in one call and a
+  // page of 25 that lost a row and then asked for the rest of the pool in a second call produce the same shape of
+  // number and different costs, so the count and the call count are reported beside it.
+  it("reports how many ids hydration was asked for, and in how many calls", async () => {
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    // The page's own 25 rows, in one call. Asserted as the whole segment so a count that drifts from the page is red.
+    expect(timing).toContain('hydrateids;dur=0;desc="n=25,calls=1"');
+  }, 20000);
+
+  it("counts the refill call when a ranked row goes inactive between ranking and hydration", async () => {
+    const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
+    const victim = before.jobs[0].id;
+    state.queries = [];
+    const origPush = state.queries.push.bind(state.queries);
+    let changed = false;
+    state.queries.push = ((q: any) => {
+      if (!changed && !isHydrate(q)) {
+        // The candidate query already returned this row as active; flip it before hydration re-checks it.
+        state.tables.jobs.find((j: any) => j.id === victim).is_active = false;
+        changed = true;
+      }
+      return origPush(q);
+    }) as any;
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") || "";
+    expect(changed).toBe(true);
+    // Two calls: the page, then the refill. The refill asks for every row after the page, not just the missing one,
+    // which is the fact this mark exists to make visible.
+    const m = timing.match(/hydrateids;dur=0;desc="n=(\d+),calls=2"/);
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBeGreaterThan(25);
+  }, 20000);
+
   it("the request ceiling bounds the page even when the stalled stage's own budget is longer", async () => {
     process.env.RECOMMENDED_RESPONSE_DEADLINE_MS = "2500";
     // Hydration's own budget is lifted well past the ceiling, so the ceiling is the only thing that can cut it.
