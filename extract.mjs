@@ -3,8 +3,8 @@
 import fs from 'node:fs';
 
 const MODEL = process.env.PILOT_MODEL || 'llama-3.1-8b-instant';
-const SAMPLE = 'pilot/sample.json';
-const OUT = 'pilot/pilot_results.json';
+const SAMPLE = 'sample.json';
+const OUT = 'pilot_results.json';
 const TPM_BUDGET = 5200; // stay under the free-tier tokens-per-minute ceiling
 const MAX_ATTEMPTS = 6;
 
@@ -17,7 +17,7 @@ function loadKeys() {
   return raw.split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
 }
 
-const SYS = fs.readFileSync('pilot/sys_prompt.txt', 'utf8');
+const SYS = fs.readFileSync('sys_prompt.txt', 'utf8');
 
 const norm = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
 
