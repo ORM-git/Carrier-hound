@@ -378,6 +378,35 @@ export function yearsForLevel(level: number): number {
 const LEVEL_WORD = ["entry-level", "mid-level", "senior-level", "staff/lead-level", "director-level"];
 
 /**
+ * How much of the seniority part a level gap earns (owner, 22 Dec 2026, option 2 of the two put to him on 15 Dec).
+ *
+ * The part is a 0-100 scale of its own: the reader's own level is 100 and two levels above it is 50 - "Seniority 0-100
+ * pe - match 100, do level upar 50". The banded shape he rejected (10-20% of the part whatever the gap) made a level
+ * mismatch worth about half a point of the printed number, so a Director posting and a Senior match scored the same.
+ *
+ * A stretch is 100 at the same level, 60 one above, 50 two above, 40 three, 30 four - the shape is in
+ * seniorityFraction. Being ABOVE the posting decays more slowly (0.35), because a job below your level still wants you:
+ * the reason to rank it lower is that you would not take it, not that you could not do it.
+ *
+ * He chose this knowing it moves adjacent-level rows UP relative to the curve it replaces (which put a two-level
+ * stretch at 29): the relax is the change, not a side effect.
+ */
+export const SENIORITY_FIRST_STEP_COST = 0.4;
+export const SENIORITY_PER_LEVEL_COST = 0.1;
+export const SENIORITY_OVERQUALIFIED_COST = 0.35;
+export function seniorityFraction(gap: number): number {
+  if (gap === 0) return 1;
+  // A stretch: the first level above the reader costs 40 points and each further level 10, so one up is 60, two up is
+  // the 50 he named, three 40, four 30. The first step is the expensive one on purpose - it is the step that changes
+  // what the job is - and it is also what keeps a stated one-level stretch from out-earning a row whose level nobody
+  // stated: silence is credited at half of the measured mix, so 0.6 stays above it where 0.667 was close enough to
+  // flip a 68-point row by half a point (recommendationSeniority.test.ts, 22 Dec).
+  if (gap > 0) return Math.max(0.1, 0.7 - SENIORITY_PER_LEVEL_COST * gap);
+  // Above the posting: a job below your level still wants you, so it decays more slowly than a stretch.
+  return 1 / (1 + SENIORITY_OVERQUALIFIED_COST * Math.abs(gap));
+}
+
+/**
  * The skills a row evidences, in the order the score trusts them (row 2, 20 Dec 2026).
  *
  * 1. A lean row's `evidencedSkills` - derived once at ingest from the full body by deriveScoringInputs, which calls
@@ -538,9 +567,9 @@ function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | 
   }
   const gap = theirs - mine;
   // Continuous decay, not the hand-picked buckets (20/12/5/8/3/0) this used to return: five levels crossed with five gave
-  // nine possible values, so every reader with the same title got the same one. A stretch costs more than being above the
-  // level, which is why the two sides decay at different rates.
-  const points = SCORE_PART_MAX.seniority * (gap === 0 ? 1 : gap > 0 ? 1 / (1 + 1.2 * gap) : 1 / (1 + 0.8 * -gap));
+  // nine possible values, so every reader with the same title got the same one. The curve itself is seniorityFraction's
+  // (owner, 22 Dec): one function, so the tile and the sentence under it cannot disagree about a level gap.
+  const points = SCORE_PART_MAX.seniority * seniorityFraction(gap);
   const reason = gap === 0
     ? `Your titles are ${LEVEL_WORD[mine]}, the same level as this job`
     : gap > 0
