@@ -646,7 +646,6 @@ export async function runJobCleanup(
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
-  let backlogFromFunction: number | null = null;
   if (plan.source === 'function') {
     const rpc = await supabase.rpc('job_expiry_candidates', {
       p_now: nowIso,
@@ -666,8 +665,6 @@ export async function runJobCleanup(
         reachedEnd: rows.length < plan.limit,
         truncated: rows.length >= plan.limit,
       };
-      // count(*) over () inside the function: the whole filtered set, not the page.
-      backlogFromFunction = rows.length > 0 ? Number(rows[0]?.total_count ?? rows.length) : 0;
       console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
     } else if (isFunctionMissingError(rpc.error)) {
       // Not applied: the query this file has always used, unchanged.
@@ -705,11 +702,33 @@ export async function runJobCleanup(
   // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
   // returns no rows, so this costs one statement instead of 189 pages of them.
   let backlogCandidates: number | null = null;
-  if (dryRun && backlogFromFunction !== null) {
-    // The same call the live run makes, counted by the database over the whole set: the backlog cannot describe a
-    // candidate set the read did not use.
-    backlogCandidates = backlogFromFunction;
-    console.log(`   - [Cleanup] Expiry backlog: ${backlogCandidates.toLocaleString()} candidate row(s) (counted by job_expiry_candidates).`);
+  if (dryRun && expiryReadSource === 'function') {
+    // Its own function, and its own call (23 Dec 2026): the backlog is the whole filtered set, the read is one run's
+    // worth of it, and counting the set inside the read made every page pay for a count over everything. Same window,
+    // same predicate, no rows - so the number still cannot describe a candidate set the read did not use.
+    const counted = await supabase.rpc('job_expiry_candidate_count', {
+      p_now: nowIso,
+      p_unseen_cutoff: unseenCutoff,
+      p_posted_cutoff: postedCutoff,
+      p_usable_floor: usablePostedFloor,
+      p_skip_unseen: skipUnseenCheck,
+    });
+    // NaN rather than null when the call failed: the failure branch below runs first, and a number type is what lets
+    // the isFinite check narrow instead of a null the compiler cannot rule out.
+    const value = counted.error ? Number.NaN : Number(counted.data);
+    if (counted.error) {
+      console.error(`\u274c [Cleanup] Failed to count the expiry backlog:`, counted.error.message);
+      failures.push({ stage: "count-backlog", message: counted.error.message });
+    } else if (!Number.isFinite(value)) {
+      // Not a number is not a zero. Before this, an absent count read as 0 rows of backlog and the dry run printed a
+      // confident nothing; a blank in a comparison the owner is reading is worse than a failure.
+      const why = `job_expiry_candidate_count returned ${JSON.stringify(counted.data)}, which is not a count`;
+      console.error(`\u274c [Cleanup] ${why}`);
+      failures.push({ stage: "count-backlog", message: why });
+    } else {
+      backlogCandidates = value;
+      console.log(`   - [Cleanup] Expiry backlog: ${value.toLocaleString()} candidate row(s) (counted by job_expiry_candidate_count).`);
+    }
   } else if (dryRun) {
     const counted = await countExpiryCandidates(supabase, window);
     if (counted.error) {
