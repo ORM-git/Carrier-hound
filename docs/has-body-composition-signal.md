@@ -34,6 +34,15 @@ genuinely carry short descriptions, a seasonal board that posts one-liners. The 
   with a new source's first batch or a config change, and every other source holds its share.
 - **Quality regression (worth an alarm):** the drop is spread across sources that were previously healthy, or it
   follows a deploy that touched description handling, or it persists across windows without a new source.
+- **Quality regression, and the case that would otherwise hide (worth an alarm):** the drop is concentrated in a
+  single source **that used to write bodies and has stopped**, whatever the other sources are doing. This is the
+  quadrant a "is it concentrated?" test misses, because an adapter that breaks looks exactly like an adapter that
+  never had a detail fetch: one source at 0%, everything else healthy. Six months from now that is the shape a
+  softgarden whose detail page changed would have, and it must not read as composition.
+
+The distinguishing fact is not "is it concentrated" but **"did this source used to write bodies and stop"**. That is
+also the cheap version to implement when this becomes a threshold, because it needs only the source's own prior
+share - not a global model of what the corpus should look like.
 
 Until that rubric is agreed, the reading stays a person's job. The rule that keeps it honest is the phrasing: report
 `has_body` **as a composition share** - "968 of 3,054, 65% of the window from one new source with no bodies" - not as
