@@ -41,7 +41,11 @@ export async function GET(request: Request) {
   const p_category = parseJobFunctionNames(url.searchParams.get("jobFunctionCategory"));
   const p_section = parseJobFunctionNames(url.searchParams.get("jobFunctionSection"));
 
-  const supabase = getSupabaseAdminClient();
+  // The credentials come from THIS request's context, not from process.env: a Pages secret is not in process.env in
+  // the edge runtime, so a bare getSupabaseAdminClient() throws its missing-env error and the route answers 500 before
+  // it ever reaches Postgres. Every other route that needs the admin client passes its env in the same way. Found on
+  // live, 22 Dec: the flag went on, the endpoint 500'd in 80ms, and the picker fell back to categories-only.
+  const supabase = getSupabaseAdminClient(env);
   if (!supabase) {
     return NextResponse.json({ ok: false, error: "unavailable" }, { status: 503 });
   }
