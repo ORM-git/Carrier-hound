@@ -17,7 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, descriptionUpdatesFor } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -412,6 +412,47 @@ async function run() {
   check(
     drainOutcome(false, 250, 0, 0) === 'ok',
     'nothing was fetched to write - the breezy case, 22 Dec: 1,129 rows needed a body, 0 had one to fetch. Dead rows, not a failed drain'
+  );
+
+  // The exit code, which is what a reader of the run actually sees. Four states used to leave as one red: a source
+  // whose postings aged out of its listing, a source whose bodies failed to write, a refused domain and a fire that
+  // never reached its boards all exited 4, so the one that is a defect was indistinguishable from the two that are
+  // not. Each case below is a fire that happened on 21-22 Dec 2026.
+  const base = { isDry: false, candidates: 0, fetched: 0, attempted: 0, written: 0, blocked: 0 };
+  check(
+    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 13 }) === EXIT.ok,
+    'a fire that wrote what it found is ok'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 1129, fetched: 2493, attempted: 0, written: 0 }) === EXIT.ok,
+    'breezy 22 Dec: 1,129 rows needed a body, 2,493 postings fetched, none carried one - an end state, exit 0, not a red run'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 0 }) === EXIT.writeFailed,
+    'workable 22 Dec: bodies in hand and none written - the write defect, and it must stay loud'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 6, fetched: 0, attempted: 0, written: 0, blocked: 1 }) === EXIT.blocked,
+    'a refused domain is exit 3'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 0, blocked: 1 }) === EXIT.blocked,
+    'a refusal outranks a write failure, so rippling stops hiding behind a run that is already red'
+  );
+  check(
+    drainExitCode({ ...base, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.nothingReached,
+    'candidates, nothing fetched, no refusal - coverage, exit 5, not a failure'
+  );
+  check(
+    drainExitCode({ ...base, isDry: true, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.ok,
+    'a dry run never reached anything on purpose, so it is not coverage'
+  );
+  check(
+    EXIT.ok !== EXIT.blocked &&
+      EXIT.blocked !== EXIT.writeFailed &&
+      EXIT.writeFailed !== EXIT.nothingReached &&
+      EXIT.nothingReached !== EXIT.outOfTime,
+    'the four verdicts are four different codes - one shared code is the defect this replaced'
   );
 
   // The late-body fill, at the write path a real run uses. Keeper-measured on the first cut: the updates array was

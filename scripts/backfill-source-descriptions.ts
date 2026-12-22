@@ -65,9 +65,45 @@ const sourcesToRun = requested.includes('all') ? ALL_SOURCES : requested;
 for (const s of sourcesToRun) {
   if (!ALL_SOURCES.includes(s)) {
     console.error(`Unknown source "${s}". Known: ${ALL_SOURCES.join(', ')}`);
-    process.exit(2);
+    process.exit(EXIT.unknownSource);
   }
 }
+
+/**
+ * Exit codes, named where the next reader looks first.
+ *
+ * The run has to be loud about the one state that is a defect and quiet about the two that are normal, so
+ * each code answers a different question. Before this, one code carried all of them: a source whose postings
+ * had aged out of its listing and a source whose fetched bodies failed to write both exited 4, so a real
+ * write defect looked exactly like a backlog reaching its natural end and the seven sources that did work
+ * were invisible behind it.
+ *
+ *   0  OK. Wrote something; or nothing on the board to write it from, which is what a backlog older than
+ *      the listings looks like when it finishes; or a dry run. Breezy on 22 Dec is this case: 2,493 postings
+ *      fetched, 0 carried a body, 1,129 rows needed one. Nothing failed, the postings are gone.
+ *   1  The run itself failed - credentials, an unhandled error. No decision was reached about any row.
+ *   2  A source name the script does not know. Nothing ran.
+ *   3  A domain refused (robots.txt, 403, 429). Retryable, and it is checked before 4 on purpose: a block is a
+ *      property of the host, and a source behind it can only report zero because it never got the chance.
+ *      Rippling's 403 is this case, and it used to exit 4.
+ *   4  Bodies were in hand this fire and none landed. The one that must stay loud: the source answered with
+ *      text and the write did not take it. Workable on 22 Dec is this case - 13 bodies, 0 written, one body the
+ *      request could not carry failing the whole batch.
+ *   5  Nothing was reached. Candidates existed, no posting came back, and no domain refused: the fire ran out
+ *      of boards before it ran out of rows, or every fetch failed. Coverage, not a defect - at 54 of 1,090
+ *      boards a fire this is the normal state of a breezy fire and it must not read as a failure.
+ *   6  Out of time. Everything written is committed and the next fire resumes from here; the message names how
+ *      many boards were never visited.
+ */
+export const EXIT = {
+  ok: 0,
+  fatal: 1,
+  unknownSource: 2,
+  blocked: 3,
+  writeFailed: 4,
+  nothingReached: 5,
+  outOfTime: 6,
+} as const;
 
 /** Detail requests per board per run. The hourly path caps at 50; a backfill run can afford more. */
 const PER_BOARD = Number(valueOf('per-board') || (DETAIL_MODE.has(sourcesToRun[0]) ? 400 : 50));
@@ -84,7 +120,7 @@ function client(): SupabaseClient {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
   if (!url || !key) {
     console.error('Missing NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
-    process.exit(1);
+    process.exit(EXIT.fatal);
   }
   return createClient(url, key, { auth: { persistSession: false } });
 }
@@ -167,6 +203,43 @@ export function drainOutcome(
   // failed drain, and calling it one is how an alert becomes noise (breezy, 22 Dec: 1,129 rows needed a body,
   // 2,493 postings fetched, 0 had a body to write).
   return fetched === 0 ? 'ok' : 'failed';
+}
+
+/** Everything the exit code is allowed to look at, so the rule can be tested without a database. */
+export interface DrainState {
+  isDry: boolean;
+  /** Rows needing a body across the boards this fire visited, minus the ones a board refused. */
+  candidates: number;
+  /** Postings that came back from the source at all. Zero means no board carrying the candidates was read. */
+  fetched: number;
+  /** Rows with a body in hand, ready to write. */
+  attempted: number;
+  written: number;
+  /** Sources a domain refused this fire. */
+  blocked: number;
+}
+
+/**
+ * The fire's verdict as an exit code. One place decides it, in this order:
+ *
+ *   1. A refusal outranks everything. It is the only state where the source never got to answer, and hiding it
+ *      behind a write failure is how rippling's 403 stayed invisible on a run that was already red.
+ *   2. Bodies in hand and none landed is the write defect and stays loud (`drainOutcome`'s 'failed').
+ *   3. Candidates, nothing fetched, no refusal: the fire never reached them. Coverage, and it has its own code
+ *      because at 54 of 1,090 boards a fire it is the normal state of a breezy fire, not a fault.
+ *   4. Otherwise OK, including the backlog that has aged out of its listing - fetched postings with no body is
+ *      an end state, not a failure.
+ *
+ * Out of time (6) is decided by the deadline path before this is reached, because that fire still has work it
+ * chose to stop on rather than work it could not reach.
+ */
+export function drainExitCode(state: DrainState): number {
+  if (state.blocked > 0) return EXIT.blocked;
+  if (drainOutcome(state.isDry, state.candidates, state.attempted, state.written) === 'failed') {
+    return EXIT.writeFailed;
+  }
+  if (!state.isDry && state.candidates > 0 && state.fetched === 0) return EXIT.nothingReached;
+  return EXIT.ok;
 }
 
 /**
@@ -403,7 +476,13 @@ export async function writeDescriptions(
  * able to print it: a run that is killed must still say what it did.
  */
 type SourceSummary = {
+  /** Boards read this fire. */
   boards: number;
+  /** Boards the source has at all, so the line can say how much of it the fire reached. */
+  boards_total: number;
+  /** Board reads that threw. A fire where every fetch failed has candidates and no postings, which is why
+   *  this is counted separately from a board that came back with nothing. */
+  fetch_failed: number;
   fetched: number;
   candidates: number;
   attempted: number;
@@ -425,10 +504,11 @@ type SourceSummary = {
 /** The line a source prints when it finishes - and the line it prints when the run runs out of time instead. */
 function summaryLine(type: string, stats: SourceSummary): string {
   return (
-    `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
+    `--- ${type}: ${stats.boards} of ${stats.boards_total} boards visited, ${stats.fetched} postings fetched, ` +
     `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
+    (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
       ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
@@ -473,7 +553,7 @@ async function main() {
       `\nSTOPPED by ${signal} before the run finished. Everything written so far is committed; the summary above ` +
         `is what this fire did, not what was left. Re-run to continue.`
     );
-    process.exit(6);
+    process.exit(EXIT.outOfTime);
   };
   process.once('SIGINT', () => onSignal('SIGINT'));
   process.once('SIGTERM', () => onSignal('SIGTERM'));
@@ -495,6 +575,8 @@ async function main() {
     const boards = loadSources(type).filter((s) => !onlySet || onlySet.has(buildSourceId(type, s.target)));
     const stats = (summary[type] = {
       boards: 0,
+      boards_total: 0,
+      fetch_failed: 0,
       fetched: 0,
       candidates: 0,
       attempted: 0,
@@ -507,6 +589,7 @@ async function main() {
       refused_no_body: 0,
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
+    stats.boards_total = boards.length;
 
     for (const source of boards) {
       if (blocked) break;
@@ -582,6 +665,7 @@ async function main() {
           continue;
         }
         console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
+        stats.fetch_failed++;
         continue;
       }
       stats.fetched += jobs.length;
@@ -664,23 +748,28 @@ async function main() {
     // only - one line per source in the log, not two.
     //
     // One out-of-time path, one exit code. This used to be two: exit 6 when the budget ran out between boards
-    // and exit 5 when it ran out between sources. Nothing read the difference, and it made the case the
+    // and a second code when it ran out between sources. Nothing read the difference, and it made the case the
     // workflow most needs to see - a fire that stopped early - depend on which side of a source boundary the
-    // clock landed. Both are "stopped, out of time" and both are 6.
+    // clock landed. Both are "stopped, out of time" and both are EXIT.outOfTime.
     const attempted = Object.keys(summary).length;
     const where = attempted > 0 ? 'between boards inside a source' : 'before the first source';
     const left = attempted > 0 ? '' : ` Nothing was attempted: ${sourcesToRun.join(', ')} wait for the next fire.`;
+    // How much of each source the fire never reached. A fire that stops at 23 of 138 oracle boards has written
+    // what it could; the number the next fire resumes from is the boards it did not open.
+    const neverVisited = Object.values(summary).reduce((n, s) => n + Math.max(0, s.boards_total - s.boards), 0);
+    const coverage = neverVisited > 0 ? ` ${neverVisited} board(s) were never visited.` : '';
     emitSummary(
       `\nOUT OF TIME after ${budgetMinutes} minutes: stopped ${where}, not killed.` +
-        ` Everything written is committed and the numbers above are this fire's; re-run to continue from here.${left}`,
+        ` Everything written is committed and the numbers above are this fire's; re-run to continue from here.${coverage}${left}`,
       false
     );
-    process.exit(6);
+    process.exit(EXIT.outOfTime);
   }
 
   const totals = Object.values(summary).reduce(
     (acc, s) => ({
       candidates: acc.candidates + s.candidates,
+      fetched: acc.fetched + s.fetched,
       attempted: acc.attempted + s.attempted,
       written: acc.written + s.written,
       // Rows a board refused are not work this run failed to do: the source has nothing for them. They stay out of
@@ -688,32 +777,58 @@ async function main() {
       // refusals would read as a failed drain.
       refused: acc.refused + s.refused_no_body,
     }),
-    { candidates: 0, attempted: 0, written: 0, refused: 0 }
+    { candidates: 0, fetched: 0, attempted: 0, written: 0, refused: 0 }
   );
-  const outcome = drainOutcome(isDryRun, totals.candidates - totals.refused, totals.attempted, totals.written);
+  const code = drainExitCode({
+    isDry: isDryRun,
+    candidates: totals.candidates - totals.refused,
+    fetched: totals.fetched,
+    attempted: totals.attempted,
+    written: totals.written,
+    blocked: blockedSources.length,
+  });
   if (nothingToFetch.length > 0) {
     // Visible, and not a failure: the number a reader needs, without the alarm that would teach them to ignore it.
     console.error(`\nNothing to fetch for ${nothingToFetch.length} source(s): ${nothingToFetch.join(', ')}. Not a failure.`);
   }
 
-  if (outcome === 'failed' || emptyRuns.length > 0) {
-    // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
-    // an ingest run that expires rows and prints success: silence must not read as done.
-    // The number has to exist on the fire where things went wrong, which is exactly the fire where it used to go
-    // missing: emit the summary before leaving, the same way the deadline and signal paths do.
-    emitSummary(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`, false);
-    process.exit(4);
-  }
-
-  if (blockedSources.length > 0) {
-    // Loud, but after the run has done everything it can. An unreachable or refusing robots.txt is read as
-    // "do not fetch this domain", never as permission: the domain is skipped, not worked around.
+  if (code === EXIT.blocked) {
+    // Checked before the write failure on purpose: a refused domain is the one state where the source never got to
+    // answer, and a run that is already red for another reason is exactly where a 403 hides.
     emitSummary(
       `\nBLOCKED on ${blockedSources.length} source(s): ${blockedSources.join('; ')}. ` +
         `Those domains were not fetched further; everything else ran. Re-run to retry them.`,
       false
     );
-    process.exit(3);
+    process.exit(code);
+  }
+
+  if (code === EXIT.writeFailed) {
+    // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
+    // an ingest run that expires rows and prints success: silence must not read as done.
+    // The number has to exist on the fire where things went wrong, which is exactly the fire where it used to go
+    // missing: emit the summary before leaving, the same way the deadline and signal paths do.
+    emitSummary(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`, false);
+    process.exit(code);
+  }
+
+  if (code === EXIT.nothingReached) {
+    // Coverage, not a defect. At 54 of 1,090 boards a fire this is the normal state of a breezy fire, and a code
+    // that called it a failure would teach the next reader to ignore the one that is.
+    const unreached = Object.entries(summary)
+      .filter(([, s]) => s.candidates - s.refused_no_body > 0 && s.fetched === 0)
+      .map(
+        ([type, s]) =>
+          `${type} (${s.candidates - s.refused_no_body} rows needed a body, 0 postings fetched, ` +
+          `${s.boards} of ${s.boards_total} boards visited${s.fetch_failed ? `, ${s.fetch_failed} fetches failed` : ''})`
+      );
+    emitSummary(
+      `\nNOTHING REACHED on ${unreached.length} source(s): ${unreached.join('; ')}. ` +
+        'No posting came back and no domain refused: the fire ran out of boards before it ran out of rows, or the ' +
+        'fetches failed. Coverage, not a failure.',
+      false
+    );
+    process.exit(code);
   }
   emitSummary(null, false);
   if (isDryRun) {
@@ -729,6 +844,6 @@ const isDirectRun = Boolean(process.argv[1]) && path.resolve(process.argv[1] as 
 if (isDirectRun) {
   main().catch((err) => {
     console.error('backfill failed:', err);
-    process.exit(1);
+    process.exit(EXIT.fatal);
   });
 }
