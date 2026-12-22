@@ -159710,5 +159710,383 @@
     "type": "softgarden",
     "target": "zmvz-nord",
     "enabled": true
+  },
+  {
+    "id": "htmllist-strideahead-io",
+    "name": "Stride Ahead",
+    "type": "htmllist",
+    "target": "strideahead.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-produktiv-ai",
+    "name": "produktiv.ai",
+    "type": "htmllist",
+    "target": "produktiv.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-edureka-co",
+    "name": "Edureka",
+    "type": "htmllist",
+    "target": "edureka.co/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-metafashion-in",
+    "name": "Meta Fashion",
+    "type": "htmllist",
+    "target": "metafashion.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kredent-com",
+    "name": "Kredent",
+    "type": "htmllist",
+    "target": "kredent.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-kimbal-io",
+    "name": "Kimbal Technologies",
+    "type": "htmllist",
+    "target": "kimbal.io/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-tsallaaerospace-com",
+    "name": "Tsalla Aerospace",
+    "type": "htmllist",
+    "target": "tsallaaerospace.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zango-ai",
+    "name": "Zango AI",
+    "type": "htmllist",
+    "target": "zango.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-scobserver-in",
+    "name": "Supreme Court Observer",
+    "type": "htmllist",
+    "target": "scobserver.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bulbul-tv",
+    "name": "Bulbulshop",
+    "type": "htmllist",
+    "target": "bulbul.tv/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-twyn-org",
+    "name": "Twyn",
+    "type": "htmllist",
+    "target": "twyn.org/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-massivemobility-in",
+    "name": "Massive Mobility",
+    "type": "htmllist",
+    "target": "massivemobility.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-jasper-ai",
+    "name": "Jasper",
+    "type": "htmllist",
+    "target": "jasper.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-matrix-geo-com",
+    "name": "Matrix Geo Solutions",
+    "type": "htmllist",
+    "target": "matrix-geo.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-strawcture-com",
+    "name": "Strawcture ECO",
+    "type": "htmllist",
+    "target": "strawcture.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-helloparent-com",
+    "name": "Hello Parent",
+    "type": "htmllist",
+    "target": "helloparent.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-yangpoo-com",
+    "name": "Yangpoo Executive Education",
+    "type": "htmllist",
+    "target": "yangpoo.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-twidpay-com",
+    "name": "TWID",
+    "type": "htmllist",
+    "target": "twidpay.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-neogeoinfo-com",
+    "name": "NeoGeo",
+    "type": "htmllist",
+    "target": "neogeoinfo.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-easyrewardz-com",
+    "name": "Easyrewardz",
+    "type": "htmllist",
+    "target": "easyrewardz.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-serigenmed-com",
+    "name": "Serigen Mediproducts",
+    "type": "htmllist",
+    "target": "serigenmed.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-m1xchange-com",
+    "name": "M1xchange",
+    "type": "htmllist",
+    "target": "m1xchange.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-onebanc-ai",
+    "name": "OneBanc",
+    "type": "htmllist",
+    "target": "onebanc.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-eyemantra-in",
+    "name": "Eye Mantra",
+    "type": "htmllist",
+    "target": "eyemantra.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-intellicar-in",
+    "name": "Intellicar Telematics",
+    "type": "htmllist",
+    "target": "intellicar.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-trueartis-com",
+    "name": "TRUE ARTIS",
+    "type": "htmllist",
+    "target": "trueartis.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-vetnet-social",
+    "name": "VetNet.Social",
+    "type": "htmllist",
+    "target": "vetnet.social/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-krsnaadiagnostics-com",
+    "name": "Krsnaa Diagnostics",
+    "type": "htmllist",
+    "target": "krsnaadiagnostics.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-bricknbolt-com",
+    "name": "Brick&Bolt",
+    "type": "htmllist",
+    "target": "bricknbolt.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-zipgrid-com",
+    "name": "Zipgrid",
+    "type": "htmllist",
+    "target": "zipgrid.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-valetez-com",
+    "name": "Valet EZ",
+    "type": "htmllist",
+    "target": "valetez.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-without-live",
+    "name": "Without",
+    "type": "htmllist",
+    "target": "without.live/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-simplotel-com",
+    "name": "Simplotel",
+    "type": "htmllist",
+    "target": "simplotel.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-worldsolar-in",
+    "name": "SolarWorld Energy Solutions",
+    "type": "htmllist",
+    "target": "worldsolar.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-market-pulse-in",
+    "name": "Market Pulse",
+    "type": "htmllist",
+    "target": "market-pulse.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-telioev-com",
+    "name": "TelioEV",
+    "type": "htmllist",
+    "target": "telioev.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-modussecure-com",
+    "name": "Modus AI",
+    "type": "htmllist",
+    "target": "modussecure.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-lsdigital-com",
+    "name": "Logicserve Digital",
+    "type": "htmllist",
+    "target": "lsdigital.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-speedioo-com",
+    "name": "Speedioo",
+    "type": "htmllist",
+    "target": "speedioo.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-toppersnotes-com",
+    "name": "ToppersNotes",
+    "type": "htmllist",
+    "target": "toppersnotes.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-hoopr-ai",
+    "name": "Hoopr",
+    "type": "htmllist",
+    "target": "hoopr.ai/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-seezo-io",
+    "name": "Seezo",
+    "type": "htmllist",
+    "target": "seezo.io/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-sporthood-in",
+    "name": "Sporthood",
+    "type": "htmllist",
+    "target": "sporthood.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-taoautomation-com",
+    "name": "TAO Automation",
+    "type": "htmllist",
+    "target": "taoautomation.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-cogniphi-com",
+    "name": "Cogniphi Technologies",
+    "type": "htmllist",
+    "target": "cogniphi.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-enliteresearch-com",
+    "name": "Enlite Research",
+    "type": "htmllist",
+    "target": "enliteresearch.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-starair-in",
+    "name": "Star Air",
+    "type": "htmllist",
+    "target": "starair.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-nugen-in",
+    "name": "Nugen",
+    "type": "htmllist",
+    "target": "nugen.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-aeronsystems-com",
+    "name": "Aeron Systems",
+    "type": "htmllist",
+    "target": "aeronsystems.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-rentok-com",
+    "name": "RentOk",
+    "type": "htmllist",
+    "target": "rentok.com/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-greenaero-in",
+    "name": "Green Aero",
+    "type": "htmllist",
+    "target": "greenaero.in/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xbattery-energy",
+    "name": "Xbattery Energy",
+    "type": "htmllist",
+    "target": "xbattery.energy/careers",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-t9l-com",
+    "name": "Technology 9 Labs",
+    "type": "htmllist",
+    "target": "t9l.com/jobs",
+    "enabled": true
+  },
+  {
+    "id": "htmllist-xiotz-com",
+    "name": "xIoTz Private Limited",
+    "type": "htmllist",
+    "target": "xiotz.com/careers",
+    "enabled": true
   }
 ]
