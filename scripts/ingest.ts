@@ -1227,6 +1227,24 @@ export async function flushBoardHealth(
   }
 }
 
+/**
+ * Why a board's disappearance detection has to be skipped, or null when it can run.
+ *
+ * It must be a fact about THIS board. The first version also skipped whenever the run had accumulated its job cap,
+ * which is a fact about the run: in the 01:16Z run on 22 Dec that marked 248 of 1,830 boards as incomplete, every one
+ * of them in the run's last third, so their dead postings were never expired and stayed active for ever. A board that
+ * answered in full can be expired safely no matter how much of the run's budget was already spent.
+ */
+export function disappearanceSkipReason(
+  validJobs: number,
+  listingCut: boolean,
+  failed: number
+): "empty" | "incomplete" | null {
+  if (validJobs === 0) return "empty";
+  if (listingCut || failed > 0) return "incomplete";
+  return null;
+}
+
 export async function expireDisappeared(
   supabase: SupabaseClient,
   checks: DisappearanceCheck[]
@@ -3430,10 +3448,12 @@ async function main() {
       recordDegradation('board tracking', err);
     }
     for (const c of checks) {
+      // Named, because an unnamed skip line cannot be acted on: the 22 Dec runs printed 248 of them and there was no
+      // way to tell which boards they were.
       if (c.skipReason === 'empty') {
-        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] Source returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
+        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] ${c.atsType}/${c.target} returned 0 jobs. Skipping disappearance detection to preserve active jobs.`);
       } else if (c.skipReason === 'incomplete') {
-        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] Incomplete or capped fetch detected. Skipping disappearance detection.`);
+        console.log(`   \ud83d\udee1\ufe0f [Destructive Safety] ${c.atsType}/${c.target} had an incomplete or capped fetch. Skipping disappearance detection.`);
       }
     }
     try {
@@ -3664,6 +3684,9 @@ async function main() {
 
       // Filter and deduplicate within current run
       const validJobs: NormalizedJob[] = [];
+      // Whether THIS board's listing was cut short by a run-level ceiling. The completeness guard reads this instead
+      // of the run's own progress: a run that has spent its cap says nothing about whether this board answered in full.
+      let listingCut = false;
       for (const job of rawJobs) {
         if (!isValidJob(job)) {
           stats.skipped++;
@@ -3688,8 +3711,14 @@ async function main() {
         seenRequisitions.add(job);
         validJobs.push(job);
         totalAccumulatedJobs++;
-        if (MAX_PER_SOURCE && validJobs.length >= MAX_PER_SOURCE) break;
-        if (totalAccumulatedJobs >= runJobCap) break;
+        if (MAX_PER_SOURCE && validJobs.length >= MAX_PER_SOURCE) {
+          listingCut = true;
+          break;
+        }
+        if (totalAccumulatedJobs >= runJobCap) {
+          listingCut = true;
+          break;
+        }
       }
 
       // Cross-run dedupe (Backend rank 98): drop feed jobs whose role is already active in the DB
@@ -4052,11 +4081,7 @@ async function main() {
               companyName: stripBoardTypeSuffix(source.name),
               companyId,
               returned: new Set(validJobs.map((j) => j.source_job_id).filter(Boolean) as string[]),
-              skipReason: validJobs.length === 0
-                ? 'empty'
-                : (MAX_PER_SOURCE || totalAccumulatedJobs >= MAX_RUN_JOBS || stats.failed > 0)
-                  ? 'incomplete'
-                  : null,
+              skipReason: disappearanceSkipReason(validJobs.length, listingCut, stats.failed),
             });
           }
         }
