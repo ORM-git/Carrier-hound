@@ -17781,10 +17781,104 @@ GRANT EXECUTE ON FUNCTION public.job_function_facet_counts(text[], text[]) TO se
 
 
 -- ------------------------------------------------------------------------------
--- Migration: 20261221a_drop_merge_job_by_dedupe_priority.sql
+-- Migration: 20261221a_ingest_runs_run_summary.sql
+-- ------------------------------------------------------------------------------
+-- Run explainability (21 Dec 2026): the counts behind ingest_runs.status, and the boards a run lost.
+--
+-- Why: a run that lost 32 boards and a run that lost none both read `success` in this table until 21 Dec, and the
+-- counts that told them apart lived only inside per_source_counts JSONB, where nothing read them. Three nullable
+-- columns put them where a reader - a person, the source-health gate, a query - can find them without knowing the
+-- JSONB shape. The JSONB is kept and still written, so every existing reader is unaffected.
+--
+-- Expand-only: three nullable columns, no defaults that would rewrite existing rows, no destructive DDL.
+-- Rollback (quoted, never executed by this migration):
+--   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS blocked_boards;
+--   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS total_warnings;
+--   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS total_failed;
+
+ALTER TABLE public.ingest_runs
+  ADD COLUMN IF NOT EXISTS total_failed   INTEGER,
+  ADD COLUMN IF NOT EXISTS total_warnings INTEGER,
+  ADD COLUMN IF NOT EXISTS blocked_boards JSONB;
+
+COMMENT ON COLUMN public.ingest_runs.total_failed IS
+  'Source-level failures this run recorded (summary.totalFailed). Null on rows written before 21 Dec 2026.';
+COMMENT ON COLUMN public.ingest_runs.total_warnings IS
+  'Source-level warnings this run recorded (summary.totalWarnings). Null on rows written before 21 Dec 2026.';
+COMMENT ON COLUMN public.ingest_runs.blocked_boards IS
+  'Boards turned away by a bot challenge this run, as [{name,type,kind,reason,firstSeen}]. Empty array means the run answered and lost none; null means the row cannot say (written before 21 Dec 2026).';
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261221b_funnel_events_resume_upload.sql
+-- ------------------------------------------------------------------------------
+-- ==============================================================================
+-- Renamed from 20261216a_funnel_events_resume_upload.sql on 21 Dec 2026, content identical apart from the rollback
+-- section and this note. Applied under that name on 2026-12-16T11:45:47Z by instinct-agent, and recorded in
+-- public.schema_migrations as {filename: 20261216a_funnel_events_resume_upload.sql, checksum:
+-- f2919a496a01ced4d4c810e59fce5a2be25928bc7fa20af96af1a25f4604fc66}. That checksum is this file's content before the
+-- two additions above. The prefix 20261216a was already taken by 20261216a_jobs_scoring_inputs.sql, so the repo's
+-- version-uniqueness check rejects a second file under it and a repo built from scratch could not reach the constraint
+-- production has.
+--
+-- APPLIED. Written 16 Dec 2026, held for the owner's one-line approval, and run on production the same day.
+--
+-- Main's rule for this lane: describe a schema change and wait, never migrate production.
+--
+-- Why: the resume step had no result event, so a reading of the onboarding funnel could not tell a reader who was
+-- blocked from one who gave up - 50 clicked "Upload resume", 21 reached "Continue to Jobs", and nothing in between
+-- was recorded. The event itself is one name; funnel_events has a CHECK constraint that pins the whole set, so the
+-- name cannot be stored until this widens it. The frontend allowlist (src/lib/analytics/funnel.ts) and the route
+-- allowlist (src/app/api/track/route.ts) are updated in the same change, so the three stay identical, which is what
+-- scripts/test-funnel-frontend.ts and scripts/test-funnel-events.ts assert.
+--
+-- Until this runs, the event is emitted and rejected by the constraint. That is the same position we are in today,
+-- with nothing recorded, so nothing is made worse by waiting.
+-- ==============================================================================
+
+alter table public.funnel_events
+  drop constraint if exists funnel_events_event_check;
+
+alter table public.funnel_events
+  add constraint funnel_events_event_check check (
+    event in (
+      'signup_started',
+      'signup_completed',
+      'onboarding_started',
+      'onboarding_completed',
+      'onboarding_resume_upload',
+      'apply_started',
+      'apply_completed'
+    )
+  );
+
+-- ==============================================================================
+-- ROLLBACK (run manually as one autocommit statement, only if this has to be undone):
+--   alter table public.funnel_events
+--     drop constraint if exists funnel_events_event_check;
+--   alter table public.funnel_events
+--     add constraint funnel_events_event_check check (
+--       event in (
+--         'signup_started',
+--         'signup_completed',
+--         'onboarding_started',
+--         'onboarding_completed',
+--         'apply_started',
+--         'apply_completed'
+--       )
+--     );
+--
+-- That is the six-value list 20261106e_funnel_events.sql defines, restored exactly: the rollback removes the value
+-- this migration adds and nothing else. Any row already stored with 'onboarding_resume_upload' must be deleted first
+-- or the constraint will refuse to re-add.
+-- ==============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261221c_drop_merge_job_by_dedupe_priority.sql
 -- ------------------------------------------------------------------------------
 -- ============================================================================
--- Migration: 20261221a_drop_merge_job_by_dedupe_priority.sql
+-- Migration: 20261221c_drop_merge_job_by_dedupe_priority.sql
 -- Purpose:   Remove public.merge_job_by_dedupe_priority(), the dormant trigger function that
 --            deactivates the lower-priority row whenever two active jobs share a dedupe_hash.
 --            This is the one object in the database that would turn dedupe_hash from a grouping
@@ -17829,7 +17923,7 @@ GRANT EXECUTE ON FUNCTION public.job_function_facet_counts(text[], text[]) TO se
 
 -- Application order (owner-run):
 --   1. Run this file as one SQL-editor statement.
---   2. node scripts/record-migration.cjs 20261221a_drop_merge_job_by_dedupe_priority
+--   2. node scripts/record-migration.cjs 20261221c_drop_merge_job_by_dedupe_priority
 --   3. Verify (below).
 
 -- Refuse to drop while anything still depends on the function. A dependent trigger would make
@@ -17927,98 +18021,4 @@ drop function if exists public.merge_job_by_dedupe_priority();
 --   RETURN NEW;
 -- END;
 -- $function$;
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261221a_ingest_runs_run_summary.sql
--- ------------------------------------------------------------------------------
--- Run explainability (21 Dec 2026): the counts behind ingest_runs.status, and the boards a run lost.
---
--- Why: a run that lost 32 boards and a run that lost none both read `success` in this table until 21 Dec, and the
--- counts that told them apart lived only inside per_source_counts JSONB, where nothing read them. Three nullable
--- columns put them where a reader - a person, the source-health gate, a query - can find them without knowing the
--- JSONB shape. The JSONB is kept and still written, so every existing reader is unaffected.
---
--- Expand-only: three nullable columns, no defaults that would rewrite existing rows, no destructive DDL.
--- Rollback (quoted, never executed by this migration):
---   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS blocked_boards;
---   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS total_warnings;
---   ALTER TABLE public.ingest_runs DROP COLUMN IF EXISTS total_failed;
-
-ALTER TABLE public.ingest_runs
-  ADD COLUMN IF NOT EXISTS total_failed   INTEGER,
-  ADD COLUMN IF NOT EXISTS total_warnings INTEGER,
-  ADD COLUMN IF NOT EXISTS blocked_boards JSONB;
-
-COMMENT ON COLUMN public.ingest_runs.total_failed IS
-  'Source-level failures this run recorded (summary.totalFailed). Null on rows written before 21 Dec 2026.';
-COMMENT ON COLUMN public.ingest_runs.total_warnings IS
-  'Source-level warnings this run recorded (summary.totalWarnings). Null on rows written before 21 Dec 2026.';
-COMMENT ON COLUMN public.ingest_runs.blocked_boards IS
-  'Boards turned away by a bot challenge this run, as [{name,type,kind,reason,firstSeen}]. Empty array means the run answered and lost none; null means the row cannot say (written before 21 Dec 2026).';
-
-
--- ------------------------------------------------------------------------------
--- Migration: 20261221b_funnel_events_resume_upload.sql
--- ------------------------------------------------------------------------------
--- ==============================================================================
--- Renamed from 20261216a_funnel_events_resume_upload.sql on 21 Dec 2026, content identical apart from the rollback
--- section and this note. Applied under that name on 2026-12-16T11:45:47Z by instinct-agent, and recorded in
--- public.schema_migrations as {filename: 20261216a_funnel_events_resume_upload.sql, checksum:
--- f2919a496a01ced4d4c810e59fce5a2be25928bc7fa20af96af1a25f4604fc66}. That checksum is this file's content before the
--- two additions above. The prefix 20261216a was already taken by 20261216a_jobs_scoring_inputs.sql, so the repo's
--- version-uniqueness check rejects a second file under it and a repo built from scratch could not reach the constraint
--- production has.
---
--- APPLIED. Written 16 Dec 2026, held for the owner's one-line approval, and run on production the same day.
---
--- Main's rule for this lane: describe a schema change and wait, never migrate production.
---
--- Why: the resume step had no result event, so a reading of the onboarding funnel could not tell a reader who was
--- blocked from one who gave up - 50 clicked "Upload resume", 21 reached "Continue to Jobs", and nothing in between
--- was recorded. The event itself is one name; funnel_events has a CHECK constraint that pins the whole set, so the
--- name cannot be stored until this widens it. The frontend allowlist (src/lib/analytics/funnel.ts) and the route
--- allowlist (src/app/api/track/route.ts) are updated in the same change, so the three stay identical, which is what
--- scripts/test-funnel-frontend.ts and scripts/test-funnel-events.ts assert.
---
--- Until this runs, the event is emitted and rejected by the constraint. That is the same position we are in today,
--- with nothing recorded, so nothing is made worse by waiting.
--- ==============================================================================
-
-alter table public.funnel_events
-  drop constraint if exists funnel_events_event_check;
-
-alter table public.funnel_events
-  add constraint funnel_events_event_check check (
-    event in (
-      'signup_started',
-      'signup_completed',
-      'onboarding_started',
-      'onboarding_completed',
-      'onboarding_resume_upload',
-      'apply_started',
-      'apply_completed'
-    )
-  );
-
--- ==============================================================================
--- ROLLBACK (run manually as one autocommit statement, only if this has to be undone):
---   alter table public.funnel_events
---     drop constraint if exists funnel_events_event_check;
---   alter table public.funnel_events
---     add constraint funnel_events_event_check check (
---       event in (
---         'signup_started',
---         'signup_completed',
---         'onboarding_started',
---         'onboarding_completed',
---         'apply_started',
---         'apply_completed'
---       )
---     );
---
--- That is the six-value list 20261106e_funnel_events.sql defines, restored exactly: the rollback removes the value
--- this migration adds and nothing else. Any row already stored with 'onboarding_resume_upload' must be deleted first
--- or the constraint will refuse to re-add.
--- ==============================================================================
 

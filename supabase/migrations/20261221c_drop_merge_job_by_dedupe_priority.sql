@@ -1,5 +1,5 @@
 -- ============================================================================
--- Migration: 20261221a_drop_merge_job_by_dedupe_priority.sql
+-- Migration: 20261221c_drop_merge_job_by_dedupe_priority.sql
 -- Purpose:   Remove public.merge_job_by_dedupe_priority(), the dormant trigger function that
 --            deactivates the lower-priority row whenever two active jobs share a dedupe_hash.
 --            This is the one object in the database that would turn dedupe_hash from a grouping
@@ -44,7 +44,7 @@
 
 -- Application order (owner-run):
 --   1. Run this file as one SQL-editor statement.
---   2. node scripts/record-migration.cjs 20261221a_drop_merge_job_by_dedupe_priority
+--   2. node scripts/record-migration.cjs 20261221c_drop_merge_job_by_dedupe_priority
 --   3. Verify (below).
 
 -- Refuse to drop while anything still depends on the function. A dependent trigger would make
