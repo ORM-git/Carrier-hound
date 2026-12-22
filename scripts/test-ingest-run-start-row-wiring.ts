@@ -26,7 +26,6 @@ const read = (rel: string) => fs.readFileSync(path.join(here, rel), "utf8");
 
 const ingest = read("ingest.ts");
 const workflow = read("../.github/workflows/ingest.yml");
-const health = read("../src/lib/observability/sourceHealth.ts");
 const sourceHealthGate = read("check-source-health.ts");
 const runsWindow = read("../src/lib/observability/sourceHealthRuns.ts");
 const radar = read("../src/lib/jobs/radarAggregate.ts");
@@ -75,10 +74,36 @@ check(
   "the admin page shows the newest completed row",
   /runs\.find\(\(r\) => r && r\.finished_at\)/.test(adminOps)
 );
+// Rewritten 21 Dec, because the grep it used to be went quiet the moment the behaviour changed: the evaluators now pass
+// their own sampled clock (`isInFlightRun(run, sampledNow)`), so a literal `isInFlightRun(run)` count stopped matching and
+// the guard failed on a correct change. What matters is not that a call exists but that the two directions are right -
+// a live running row is skipped, a stale one is counted - so this asserts behaviour.
+const liveRunning = {
+  started_at: "2026-12-13T05:20:00Z",
+  finished_at: null,
+  status: "running",
+  per_source_counts: { coverage: { cycle_id: "cycle-live", shard_id: 0, expected_shards: 2, in_flight: true } },
+};
+const staleRunning = {
+  started_at: "2026-12-12T23:00:00Z",
+  finished_at: null,
+  status: "running",
+  per_source_counts: { coverage: { cycle_id: "cycle-stale", shard_id: 0, expected_shards: 2, in_flight: true } },
+};
+const wiringNow = new Date("2026-12-13T05:31:00Z");
+check("a live running row is in flight", isInFlightRun(liveRunning as any, wiringNow));
 check(
-  "the health evaluators skip in-flight rows",
-  (health.match(/isInFlightRun\(run\)/g) || []).length >= 2
+  "the health evaluators skip a live in-flight row",
+  evaluateSourceHealth([liveRunning] as any, { maxFailuresInWindow: 1, staleAfterHours: 24 }, "2026-12-13T05:31:00Z").status ===
+    "in_progress"
 );
+check("a row past the job timeout is not in flight", !isInFlightRun(staleRunning as any, wiringNow));
+check(
+  "and the health evaluators count it rather than skipping it",
+  evaluateSourceHealth([staleRunning] as any, { maxFailuresInWindow: 1, staleAfterHours: 24 }, "2026-12-13T05:31:00Z").status !==
+    "in_progress"
+);
+check("the gate names the rows it did not count as in flight", /\[STALE-RUNNING\]/.test(sourceHealthGate));
 
 // The fire guard never reads this table: it asks the Actions API whether an "Ingest Jobs" job is running or succeeded.
 check(
@@ -104,7 +129,7 @@ const finished = {
   status: "success",
   per_source_counts: { coverage: { cycle_id: "cycle-1", shard_id: 0, expected_shards: 2 } },
 };
-check("isInFlightRun recognises the start row", isInFlightRun(running as any));
+check("isInFlightRun recognises the start row", isInFlightRun(running as any, new Date("2026-12-13T04:30:00Z")));
 check("isInFlightRun leaves a finished row alone", !isInFlightRun(finished as any));
 
 const inProgress = evaluateSourceHealth(
@@ -126,9 +151,26 @@ const stuck = evaluateSourceHealth(
   { maxFailuresInWindow: 1, staleAfterHours: 24, cycleDeadlineMinutes: 10 },
   "2026-12-13T09:00:00Z"
 );
+// Rewritten 21 Dec with the stale-row rule: a run that never finishes is no longer "in flight for ever", so it
+// surfaces as a cycle with a failed shard rather than as an overdue in-flight cycle. The property is the same - a run
+// that never finishes must not read healthy - and the wording of the reason is what changed.
 check(
   "a run that never finishes still surfaces once the cycle is overdue",
-  stuck.status === "degraded" && /incomplete/i.test(String(stuck.reason || ""))
+  stuck.status === "degraded" && !/in progress/i.test(String(stuck.reason || ""))
+);
+// And it says what happened rather than listing a shard id under "failing shard(s)", which read as "0 failures" (21 Dec).
+check(
+  "and its reason names the run that never finished, not a failing shard",
+  /never finished/i.test(String(stuck.reason || "")) && /past the \d+-minute bound/i.test(String(stuck.reason || ""))
+);
+check(
+  "a cycle with a real reported failure keeps the failing-shard wording",
+  (() => {
+    const broken = { started_at: "2026-12-13T04:17:00Z", finished_at: "2026-12-13T05:30:00Z", status: "failed", per_source_counts: { coverage: { cycle_id: "cycle-2", shard_id: 0, expected_shards: 2 } } };
+    const stuckShard = { started_at: "2026-12-13T04:17:00Z", finished_at: null, status: "running", per_source_counts: { coverage: { cycle_id: "cycle-2", shard_id: 1, expected_shards: 2 } } };
+    const result = evaluateSourceHealth([broken, stuckShard] as any, { maxFailuresInWindow: 1, staleAfterHours: 24 }, "2026-12-13T09:00:00Z");
+    return result.status === "degraded" && /failing shard/i.test(String(result.reason || "")) && !/never finished/i.test(String(result.reason || ""));
+  })()
 );
 
 // ---------------------------------------------------------------------------------------------
@@ -167,6 +209,20 @@ check("degraded features survive as a map on the row", degraded.degraded_feature
 
 const blockedRun = runRecordSummary({ sources: [sourceRow({ blocked: 1 }), sourceRow({ blocked: 1 })], totalFailed: 0, totalWarnings: 0, writeErrorBudgetExceeded: false } as any);
 check("blocked boards are counted on the row", blockedRun.blocked === 2);
+check(
+  "and a run that lost boards names them as its reason",
+  blockedRun.warning_reasons.some((r) => r.includes("2 board(s) blocked"))
+);
+// The status itself: a run whose only trouble was blocked boards is a warning, not a success. Read off the record
+// path, because that expression is what the row stores.
+check(
+  "a run that lost boards is not written as a clean success",
+  /\|\| \(summary\.totalBlocked \|\| 0\) > 0\s*\n\s*\? 'warning'/.test(ingest)
+);
+check(
+  "the run prints the blocked boards by name, in its own output",
+  /Total Blocked:/.test(ingest) && /\[Blocked\] \$\{s\.sourceName\}/.test(ingest) && /Blocked: s\.blocked \|\| 0/.test(ingest)
+);
 
 // The blocked array is written whether or not the self-heal and board-record paths were on: runCoverageRecord takes
 // no such flag, and the record path is the only thing that builds coverage.
@@ -197,7 +253,11 @@ check(
 );
 check(
   "and the row carries the summary block beside the counts",
-  /summary: runRecordSummary\(summary, \{ schemaDetectionError, degradedFeatures \}\)/.test(ingest)
+  /summary: composedSummary,/.test(ingest)
+);
+check(
+  "the composed summary is one value, passed in by the caller so the row and the console cannot disagree",
+  /const composedSummary = opts\.runSummary \?\? runRecordSummary\(summary, \{ schemaDetectionError, degradedFeatures \}\);/.test(ingest)
 );
 check(
   "runCoverageRecord takes no self-heal or board-record flag",

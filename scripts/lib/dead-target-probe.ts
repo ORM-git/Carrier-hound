@@ -19,7 +19,13 @@
 
 import { politeFetch } from "../utils/polite-fetch";
 
-export type ProbeOutcome = "dead" | "alive" | "unknown";
+/**
+ * `blocked` is its own answer, not a shade of `alive` (21 Dec). A 403 is what a Rippling board behind the bot challenge
+ * returns, and 52 of them were being counted as "new failures" by a gate that could not tell them from a dead board: they
+ * are neither dead nor working, and the honest word is "we were not allowed to look". 429 is the same shape - throttled,
+ * ask again later - and neither says anything about whether the board exists.
+ */
+export type ProbeOutcome = "dead" | "alive" | "blocked" | "unknown";
 
 /** Long enough for a healthy API, short enough that a hanging host cannot stall the gate. */
 export const PROBE_TIMEOUT_MS = 8000;
@@ -61,6 +67,11 @@ export function probeUrlFor(type: string, target: string): string | null {
       return `https://www.comeet.com/jobs/${enc}`;
     case "careerplug":
       return `https://${enc}.careerplug.com/jobs`;
+    // 52 of the 60 targets the gate could not look at on 21 Dec were Rippling boards behind the bot challenge. This
+    // endpoint answers 200 for a live board and 404 for one that is gone, so those boards stop being re-reported as
+    // "new" every run - and a challenge still reads as `blocked`, never as dead.
+    case "rippling":
+      return `https://api.rippling.com/platform/api/ats/v1/board/${enc}/jobs`;
     default:
       return null;
   }
@@ -71,6 +82,8 @@ export function probeUrlFor(type: string, target: string): string | null {
  */
 export function classifyProbeStatus(status: number | null | undefined): ProbeOutcome {
   if (status === 404 || status === 410) return "dead";
+  // A challenge or a throttle: the board was not read, so nothing here is evidence about it. Not dead, and not alive.
+  if (status === 403 || status === 429) return "blocked";
   if (status === null || status === undefined) return "unknown";
   if (!Number.isInteger(status) || status <= 0) return "unknown";
   return "alive";

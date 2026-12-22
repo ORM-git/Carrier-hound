@@ -36,8 +36,17 @@ describe("shouldReplaceStoredBody", () => {
     expect(shouldReplaceStoredBody(longBody, "   \n ")).toBe(false);
   });
 
-  it("compares trimmed lengths, because padding is not content", () => {
-    expect(shouldReplaceStoredBody(`  ${longBody}  `, longBody)).toBe(true);
+  it("does not rewrite a body that is already stored", () => {
+    // The churn this stops: 48 GB of WAL in thirteen days, re-storing bytes that were already there. An identical
+    // body is not a change, so it is not a write.
+    expect(shouldReplaceStoredBody(longBody, longBody)).toBe(false);
+  });
+
+  it("treats a padding-only difference as no change, because padding is not content", () => {
+    // Was `true` while the rule was length-only: the incoming body was "at least as long" and so replaced the
+    // stored one, writing the same text plus whitespace. Trimming both sides first makes it the no-change case.
+    expect(shouldReplaceStoredBody(`  ${longBody}  `, longBody)).toBe(false);
+    expect(shouldReplaceStoredBody(longBody, `  ${longBody}  `)).toBe(false);
   });
 });
 
@@ -89,6 +98,17 @@ describe("the ingest update pass", () => {
       true
     );
     expect(error).toBeNull();
+    expect(upserts).toEqual([]);
+  });
+
+  it("does not write a body the row already stores", async () => {
+    const { client, upserts } = fakeClient([{ job_id: "job-6", description_text: longBody }]);
+    await updateExistingJobs(
+      client,
+      [{ id: "job-6", item: { title: "Backend Engineer" }, original: { source_job_id: "s6", title: "Backend Engineer", description: longBody } as any }],
+      stats(),
+      true
+    );
     expect(upserts).toEqual([]);
   });
 

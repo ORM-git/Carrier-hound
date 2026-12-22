@@ -12,6 +12,7 @@ import {
   internalTrafficProperties,
   phCapture,
   phIdentify,
+  phStopSessionRecording,
   phRegister,
   phReset,
 } from "@/lib/analytics/posthog";
@@ -243,11 +244,16 @@ function PostHogProviderInner() {
               .then(async (props) => {
                 if (Object.keys(props).length > 0) {
                   phIdentify(userId, props);
+                  // One of ours: stop the recording that started before we knew who this was.
+                  phStopSessionRecording();
                   return;
                 }
                 // Not an address the browser can settle on its own: the rest of the list is server-side only, so
                 // ask it. Fail-open - a false or failed answer just means no marker.
-                if (await internalSessionIsInternal()) phIdentify(userId, { $internal_or_test_user: true });
+                if (await internalSessionIsInternal()) {
+                  phIdentify(userId, { $internal_or_test_user: true });
+                  phStopSessionRecording();
+                }
               })
               .catch(() => {
                 // fail-open: no marker, everything above already happened

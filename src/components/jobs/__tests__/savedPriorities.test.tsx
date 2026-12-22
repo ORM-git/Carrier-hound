@@ -44,3 +44,14 @@ describe("saved priorities context", () => {
     expect(screen.queryByTestId("saved-priorities-note-drawer")).toBeNull();
   });
 });
+
+// Same finding: the saved note named country, job type and work model and stayed silent about a saved date-posted
+// window that the request still applies. The cell reds if that line goes.
+describe("the saved note names a saved date-posted window", () => {
+  it("appends the window in words", () => {
+    expect(savedPrioritiesSummary({ countryCode: "IN", datePosted: "3d" })).toBe("Country IN, Date posted Past 3 days");
+  });
+  it("says nothing when there is no saved window", () => {
+    expect(savedPrioritiesSummary({ countryCode: "IN" })).toBe("Country IN");
+  });
+});

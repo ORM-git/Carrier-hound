@@ -18,7 +18,7 @@ describe("SEO serialized output snapshots", () => {
   it("breadcrumb JSON-LD shape is stable", () => {
     const trail = [
       { name: "Home", path: "/" },
-      { name: "Remote Jobs", path: "/remote" },
+      { name: "Worldwide", path: "/worldwide" },
       { name: "Pricing", path: "/pricing" },
     ];
     expect(getBreadcrumbJsonLd(trail, SITE)).toMatchSnapshot();

@@ -49,7 +49,9 @@ export async function fetchIngestRunsInWindow(
   for (let page = 0; page < maxPages; page++) {
     let query = client
       .from("ingest_runs")
-      .select("id,started_at,finished_at,status,per_source_counts")
+      // `blocked_boards` is read beside the JSONB so the gate can use the column migration 20261221a added. The
+      // JSONB stays in the select: rows written before the migration have no column, and the fallback needs it.
+      .select("id,started_at,finished_at,status,per_source_counts,blocked_boards")
       .gte("finished_at", sinceIso)
       .order("finished_at", { ascending: false })
       .order("id", { ascending: false })

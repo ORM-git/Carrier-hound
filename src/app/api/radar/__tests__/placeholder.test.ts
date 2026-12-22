@@ -9,6 +9,8 @@ const rows=[...['Bangalore','Remote worldwide'].flatMap((location,n)=>['Verified
 it('actualAPI excludesmasked/blank/nonstrings fromcity+worldwide, preservingcounts',async()=>{
 vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://fixture.invalid');vi.stubEnv('SUPABASE_SERVICE_ROLE_KEY','fixture-only');
 const {GET}=await import('../route');const r=await GET(new Request('https://fixture.invalid/api/radar'));expect(r.status).toBe(200);const j=await r.json();
-expect(j.cities.find((c:any)=>c.name==='Bangalore').topCompanies).toEqual(['Real Co']);
+// The row's location is the source's spelling ('Bangalore'); the bucket is named by the registry,
+// which is 'Bengaluru' since the owner set the canonical spelling on 20 Dec 2026.
+expect(j.cities.find((c:any)=>c.name==='Bengaluru').topCompanies).toEqual(['Real Co']);
 expect(j.worldwideRemote.topCompanies).toEqual(['Real Co']);expect(j.header.totalActive).toBe(10);
 });

@@ -6,6 +6,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -110,6 +111,8 @@ export class EightfoldAdapter implements SourceAdapter {
       // Body: reuse what is stored, otherwise one detail request for the postings inside this run's window.
       const storedBody = ctx?.knownJobs?.get(`${slug}-${id}`)?.description ?? null;
       let description: string | null = null;
+      // Extraction-length body, declared beside `description` so the pushed row can carry it.
+      let descriptionFull: string | null = null;
       if (!isStubDescription(storedBody)) {
         description = storedBody;
       } else {
@@ -125,6 +128,7 @@ export class EightfoldAdapter implements SourceAdapter {
             );
             const body = detail?.data?.jobDescription;
             if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+            descriptionFull = cleanDescriptionForExtraction(body);
           } catch {
             description = null;
           }
@@ -145,6 +149,7 @@ export class EightfoldAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
         description,
+        descriptionFull,
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

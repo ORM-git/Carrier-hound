@@ -683,7 +683,12 @@ export default function PricingPage() {
           className="md:-mt-6 text-center text-sm text-slate-600 dark:text-slate-400"
         >
           {isJobReturnPath(returnTo)
-            ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
+            ? user
+              ? "You came here from a job. Once the payment is confirmed you go straight back to it, unlocked."
+              /* Live, 20 Dec 2026: a signed-out reader who tapped a job in the demo got the line above, which
+                 promises a return to a job on an account they do not have yet. Say the true route instead: the
+                 account comes first, then the payment, then the job. */
+              : "You came here from a job. Sign in or create an account first, then the payment unlocks it and takes you back to it."
             : "Once the payment is confirmed you pick up where you left off."}
         </p>
       )}

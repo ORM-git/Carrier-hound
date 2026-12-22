@@ -129,6 +129,61 @@ describe("the debug timing trace", () => {
   }, 20000);
 });
 
+describe("the plain page read carries its own marks (22 Dec)", () => {
+  // The unfiltered deep page goes through withQueryBudget, not the ladder, and it emitted no marks at all: a live
+  // page=2500 answered 503 at 4300ms with a trace of exactly `t_client_created=0; trace_total=4300`, and a SUCCESSFUL
+  // page=100 emitted exactly as little. That control is the reason this block exists - an empty trace proved nothing
+  // about where the time went, because the branch never wrote to it. One cell per mark, so each mark is pinned by a
+  // cell that fails without it rather than by the block as a whole.
+  const SIGNED = { "x-cm-debug-timing": "1", Authorization: "Bearer tok-debug" };
+  const DEEP = "http://localhost/api/jobs/search?page=2&pageSize=25";
+
+  it("names the window it is about to spend, before it spends it", async () => {
+    state.rows = Array.from({ length: 60 }, (_, i) => row(`r${i}`, "Nashik, Maharashtra, India"));
+    state.delayMs = 20;
+    const res = await GET(new Request(DEEP, { headers: SIGNED }));
+    const trace = res.headers.get("x-cm-timing") || "";
+    expect(res.status).toBe(200);
+    // The width of the window, not the time it took: 4300 on live is this number, and reading it as a duration is what
+    // turned "the window closed" into "the query took 4.3s".
+    expect(trace).toContain("querybudget_window=");
+  }, 20000);
+
+  it("says the page read was issued", async () => {
+    state.rows = Array.from({ length: 60 }, (_, i) => row(`r${i}`, "Nashik, Maharashtra, India"));
+    state.delayMs = 20;
+    const res = await GET(new Request(DEEP, { headers: SIGNED }));
+    const trace = res.headers.get("x-cm-timing") || "";
+    expect(trace).toContain("page_issued_at=");
+  }, 20000);
+
+  it("records the page read's own duration when it settles, which is the arm that answered", async () => {
+    state.rows = Array.from({ length: 60 }, (_, i) => row(`r${i}`, "Nashik, Maharashtra, India"));
+    state.delayMs = 20;
+    const res = await GET(new Request(DEEP, { headers: SIGNED }));
+    const trace = res.headers.get("x-cm-timing") || "";
+    expect(res.status).toBe(200);
+    expect(trace).toContain("page_resolved=");
+    expect(trace).not.toContain("page_unresolved");
+  }, 20000);
+
+  it("says the page read never came back, and names the window as the bound that closed it", async () => {
+    // A read slower than the window: the response is the query-timeout 503, and the trace has to say that the read was
+    // issued and did not return, plus which bound fired. Without both, a cancelled statement and a statement that
+    // finished at the deadline are the same three marks.
+    state.rows = Array.from({ length: 60 }, (_, i) => row(`r${i}`, "Nashik, Maharashtra, India"));
+    state.delayMs = 1500;
+    const res = await GET(new Request(DEEP, { headers: SIGNED }));
+    const trace = res.headers.get("x-cm-timing") || "";
+    expect(res.status).toBe(503);
+    expect(res.headers.get("x-cm-degraded")).toBe("query-timeout");
+    expect(trace).toContain("page_issued_at=");
+    expect(trace).toContain("page_unresolved");
+    expect(trace).toContain("querybudget_expired=");
+    expect(trace).not.toContain("page_resolved=");
+  }, 20000);
+});
+
 afterAll(() => {
   if (prevBudget === undefined) delete process.env.SEARCH_QUERY_BUDGET_MS;
   else process.env.SEARCH_QUERY_BUDGET_MS = prevBudget;

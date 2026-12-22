@@ -14,6 +14,15 @@
  * paths, so "every file with `comp_masked:`" is noisy enough that the next person turns it off. Instead every entry
  * states why it is what it is, and an exemption carries the source fact that makes it true - a claim nobody checks is
  * the thing that rots.
+ *
+ * What an empty audit does not mean. Every check in `auditFeedMasking` judges the entries that are in the list. A new
+ * file is caught because it is absent from it, and a producer relabelled `exempt` is caught because the rule calls are
+ * read from this canonical list rather than from the one a caller passes in. Deleting an entry is a third move, and no
+ * check catches it. Remove the `deadlineFallback.ts` entry, or both `src/app/jobs/page.tsx` entries, and the audit comes
+ * back empty while those files still serve rows and still call the rule: neither is a `route.ts`, so `unclassifiedRoute`
+ * never looks at them, and neither writes `comp_masked`, so `unclassifiedMaskWriter` never does either. An empty result
+ * therefore says "every entry still in this list is still true", not "every path is classified". Catching a deletion
+ * needs the set of files enumerated from something other than this list, which is a change nobody has made yet.
  */
 export type FeedPathKind = "producer" | "exempt" | "no-rows";
 

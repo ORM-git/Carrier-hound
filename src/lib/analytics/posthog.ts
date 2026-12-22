@@ -209,7 +209,10 @@ async function loadAndInit(): Promise<PostHog | null> {
       // personal surfaces carry data-ph-mask, so resume/profile/contact text is masked while labels,
       // filters and buttons stay readable (owner, 17 Dec). See REPLAY_MASK_TEXT_SELECTOR for the
       // policy and the exact surfaces. Elements can opt into blocking with ph-block/data-ph-block.
-      disable_session_recording: !SESSION_RECORDING_ENABLED,
+      // A browser carrying the internal marker never starts recording at all (owner, 21 Dec): the cookie is
+      // readable before init, so this is decided before the recorder is constructed rather than stopped after
+      // its first frames. Ordinary visitors are unaffected.
+      disable_session_recording: !SESSION_RECORDING_ENABLED || isInternalSessionMarked(),
       enable_recording_console_log: false,
       session_recording: {
         maskAllInputs: true,
@@ -335,6 +338,20 @@ export function phIdentify(userId: string, properties?: Record<string, unknown>)
     }
     if (properties && Object.keys(properties).length > 0) client!.identify(userId, properties);
     else client!.identify(userId);
+  } catch {
+    // fail-open
+  }
+}
+
+/**
+ * Stop recording this page's session, and keep it stopped for the rest of the page's life. The cookie path is
+ * decided at init, but an address can only be judged after the session identifies, by which point the recorder
+ * is already running: this is the lever for that case. Safe to call when nothing is recording, and fail-open -
+ * a recording that keeps running must never break the page.
+ */
+export function phStopSessionRecording(): void {
+  try {
+    client?.stopSessionRecording?.();
   } catch {
     // fail-open
   }

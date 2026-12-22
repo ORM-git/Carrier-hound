@@ -33,6 +33,7 @@ function makeAdmin(opts: { profileUpsertError?: any } = {}) {
   const tables: Record<string, Map<string, any>> = {
     onboarding_resume_uploads: new Map(),
     onboarding_resume_profiles: new Map(),
+    candidate_profiles: new Map(),
   };
   const admin = {
     tables,
@@ -203,5 +204,51 @@ describe("POST /api/onboarding/resume parses the upload for ranking", () => {
     const res = await POST(uploadRequest(fixture("resume.docx"), "cv.docx", RESUME_MIME.docx, "bad"));
     expect(res.status).toBe(401);
     expect(state.admin.tables.onboarding_resume_profiles.size).toBe(0);
+  });
+});
+
+// End to end: a document that carries contact details must land them in candidate_profiles, through the
+// route, with the ranking row still contact-free. The bundled fixtures carry no email or phone, so this one
+// builds a DOCX in memory - the only way to assert the route-to-writer link rather than the writer alone.
+describe("the onboarding door stores the reader's contact in candidate_profiles", () => {
+  const docxWith = async (text: string) => {
+    const { zipSync, strToU8 } = await import("fflate");
+    const body = text.split("\n").map((line) => `<w:p><w:r><w:t>${line}</w:t></w:r></w:p>`).join("");
+    const files: Record<string, Uint8Array> = {
+      "[Content_Types].xml": strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+      "_rels/.rels": strToU8('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+      "word/document.xml": strToU8(`<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`),
+    };
+    return new Uint8Array(zipSync(files));
+  };
+
+  it("a parsed phone and email land in candidate_profiles, and the ranking row stays contact-free", async () => {
+    const bytes = await docxWith([
+      "Ravi Kumar",
+      "ravi.kumar@example.com | +91 98765 43210 | Pune, India",
+      "Senior Backend Engineer",
+      "Skills: Python, SQL, AWS",
+      "Experience: Senior Backend Engineer at Acme 2020 - 2024",
+    ].join("\n"));
+    const res = await POST(uploadRequest(bytes, "Ravi.docx", RESUME_MIME.docx));
+    expect(res.status).toBe(200);
+    const contact = state.admin.tables.candidate_profiles.get(USER_ID);
+    expect(contact).toBeTruthy();
+    expect(contact.email).toBe("ravi.kumar@example.com");
+    expect(String(contact.phone).replace(/\D/g, "")).toContain("9876543210");
+    expect(Object.keys(contact).sort()).toEqual(["email", "phone", "updated_at", "user_id"]);
+    const row = state.admin.tables.onboarding_resume_profiles.get(USER_ID);
+    expect(JSON.stringify(row.profile)).not.toMatch(/@|98765/i);
+  });
+
+  it("never overwrites contact the reader already has", async () => {
+    state.admin.tables.candidate_profiles.set(USER_ID, {
+      user_id: USER_ID, email: "kept@example.com", phone: "+91 90000 00000", confirmed_at: null,
+    });
+    const bytes = await docxWith("Ravi Kumar\nravi.kumar@example.com | +91 98765 43210\nSenior Backend Engineer\nSkills: Python");
+    await POST(uploadRequest(bytes, "Ravi.docx", RESUME_MIME.docx));
+    const contact = state.admin.tables.candidate_profiles.get(USER_ID);
+    expect(contact.email).toBe("kept@example.com");
+    expect(contact.phone).toBe("+91 90000 00000");
   });
 });

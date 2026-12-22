@@ -194,6 +194,20 @@ export function computeSimilarityHashV2(
  *    `v2|c:{byte_len}:{company}|t:{byte_len}:{title}|co:{byte_len}:{country}|loc:{byte_len}:{location}`
  * 6. Algorithm:
  *    FIPS 180-4 SHA-256 digest formatted as a 64-character lowercase hexadecimal string.
+ *
+ * ADVISORY CONTRACT - the hash groups candidates; it is never a key.
+ * `dedupe_hash` is not unique, is not an upsert / ON CONFLICT target, and nothing
+ * deletes, merges or expires a row because of it. Write identity is
+ * (source, source_job_id) / (source_id, source_job_id). Two genuine requisitions can
+ * share one hash: Honeywell `oracle` requisitions 163887 / 164224 / 164225 / 164227
+ * ("Intern (Bachelor's) Strat Plan", Bengaluru) all hash to
+ * 259cc790cb29aa879367fa5a077b9ac5a2b4b954be90be1d66233087a707c65d. Folding
+ * source_job_id into the hash was rejected (it would rewrite every stored hash).
+ * Measured 2026-12-21: 754,769 active jobs, 696,651 distinct hashes, and 38,409
+ * active groups holding more than one distinct source_job_id (96,527 rows - a
+ * hash-keyed dedupe would hide 58,118 live rows; 2,992 of those groups span two
+ * sources). Grouping is safe only behind the apply-URL and same-source guards in
+ * planDuplicateExpiry(); expiring rows on the hash alone is not.
  */
 export function computeDedupeHash(
   company?: string | null,
