@@ -2126,10 +2126,10 @@ async function getHandler(
             return res;
           });
       }
-      const readArm = (arm: "country" | "remote") => {
+      const readArm = (arm: "country" | "remote", postedAfter?: string) => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
+        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
           .then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
             serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);
@@ -2137,11 +2137,36 @@ async function getHandler(
           });
       };
       const armHedgeMs = Number.isFinite(STRICT_SLOW_MS) ? Math.max(400, Math.min(ARM_HEDGE_MS, STRICT_SLOW_MS - 600)) : ARM_HEDGE_MS;
-      const bothArms = Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
-        const error = countryRes?.error || remoteRes?.error;
-        if (error) return { data: null, error };
-        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowCount), error: null };
+      // The two arms still start together, so a thin market pays exactly what it paid before. What changed (23 Dec) is what
+      // the page WAITS for: the pool is cut in list order (posted_at DESC, id DESC), so once the country arm has returned a
+      // full pool the remote arm can only contribute rows NEWER than the country arm's oldest row. Reading that bounded arm
+      // returns every row that can still enter the pool, and the reader stops paying 1.5s for an unbounded arm whose rows
+      // would be cut anyway. Measured cost of the wait: the hedge fires at 1,500ms and the page still spends 2.6-3.3s.
+      const countryPromise = readArm("country");
+      // The eager remote read is not awaited on the bounded path, so its rejection has to be observed HERE. Before this
+      // change `Promise.all` observed both rejections; without the catch an unhandled rejection throws in Node 22 by
+      // default, on the route that 503'd tonight (23 Dec, keeper). The catch turns it into the error object the thin path
+      // already handles, so whichever path wins, the failure is reported rather than thrown into nothing.
+      const remotePromise = readArm("remote").catch((err: any) => ({ data: null, error: err }));
+      const bothArms = countryPromise.then(async (countryRes: any) => {
+        const countryRows: any[] = countryRes?.data || [];
+        if (countryRes?.error) return { data: null, error: countryRes.error };
+        if (countryRows.length >= poolRowCount) {
+          const oldest = countryRows[countryRows.length - 1];
+          const boundedStart = Date.now();
+          const boundedRes: any = await readArm("remote", oldest?.posted_at ?? undefined);
+          serverTiming.push(`remoteArmBounded;dur=${Date.now() - strictStart};desc="after=${oldest?.posted_at ?? "null"}"`);
+          if (boundedRes?.error) return { data: null, error: boundedRes.error };
+          void boundedStart;
+          return { data: mergePoolArms([countryRows, boundedRes?.data || []], poolRowCount), error: null };
+        }
+        // A country arm that does not fill the pool is a thin market: the unbounded remote read is the only way to know
+        // whether it has rows at all, and bounding it would silently truncate exactly where a reader notices missing rows.
+        const remoteRes: any = await remotePromise;
+        if (remoteRes?.error) return { data: null, error: remoteRes.error };
+        return { data: mergePoolArms([countryRows, remoteRes?.data || []], poolRowCount), error: null };
       });
+
       // 22 Dec, live: the response waited for the SLOWER arm, so a paying reader got a 503 with zero rows on New York and San
       // Francisco (Pro 3,962ms and 4,134ms, exactly on the strict cap) while a guest got 25 rows on the same cities in the same
       // minute (936ms and 1,099ms). The hedge is its own read of the faster arm, issued only if the primary is still
