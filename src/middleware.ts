@@ -6,6 +6,7 @@ import { isCrossSiteMutation } from "@/lib/security/sameOrigin";
 import { exceedsGlobalBodyCap } from "@/lib/security/bodySize";
 import { checkAccountOnboardingCompleted, evaluateAccountOnboarding, onboardingRedirectFor } from "@/lib/auth/onboarding";
 import { evaluatePaidGate, type PaidGateState } from "@/lib/auth/paidOnboardingGate";
+import { evaluateResumeGate, resumeStepRedirectFor } from "@/lib/auth/resumeGate";
 import { reportOnboardingGateOpen } from "@/lib/auth/onboardingGateConfig";
 import {
   DEMO_CATEGORY_PHASE,
@@ -947,13 +948,30 @@ async function middlewareImpl(request: NextRequest) {
           return redirect;
         }
         if (state === "completed") {
-          response.cookies.set(ONBOARDING_DONE_COOKIE, "1", {
-            path: "/",
-            maxAge: 60 * 60 * 24,
-            sameSite: "lax",
-            httpOnly: true,
-            secure: true,
-          });
+          // The resume half of the same gate (owner, 12 Dec: "Resume ko mandatory kardo"). A finished profile with no
+          // readable resume is a feed with nothing to score, and the Finish dialog that used to be the only thing
+          // asking is client-side - typing /jobs walked straight past it. "unknown" and "unconfigured" fail open,
+          // like every other read in this block.
+          const resumeState = await evaluateResumeGate(adminClient, userId);
+          if (resumeState === "missing") {
+            const toResumeStep = NextResponse.redirect(
+              new URL(resumeStepRedirectFor(`${pathname}${search}`), request.url)
+            );
+            for (const cookie of response.cookies.getAll()) toResumeStep.cookies.set(cookie);
+            return toResumeStep;
+          }
+          // Only a verified answer is cached. The cookie skips this whole gate for a day, so caching one whose resume
+          // read failed would let that failure stand for 24 hours; a reader is never blocked by the miss, they just
+          // get the gate asked again on the next load.
+          if (resumeState === "present") {
+            response.cookies.set(ONBOARDING_DONE_COOKIE, "1", {
+              path: "/",
+              maxAge: 60 * 60 * 24,
+              sameSite: "lax",
+              httpOnly: true,
+              secure: true,
+            });
+          }
         }
         return response;
       }
@@ -1010,6 +1028,13 @@ async function middlewareImpl(request: NextRequest) {
         if (adminClient) {
           const completed = await checkAccountOnboardingCompleted(adminClient, userId);
           if (completed) {
+            // ...unless the account has no readable resume. The feed gate sends that reader here, so redirecting
+            // them straight back to /jobs would be a circle with no screen in it - the same defect the unpaid
+            // /jobs arrival had on 19 Dec. A resume the read could not confirm ("unknown") keeps the old answer.
+            const resumeState = await evaluateResumeGate(adminClient, userId);
+            if (resumeState === "missing") {
+              return response;
+            }
             const destination = getValidReturnUrl(request.nextUrl.searchParams.get("next"), "/jobs");
             const redirect = NextResponse.redirect(new URL(destination, request.url));
             for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
