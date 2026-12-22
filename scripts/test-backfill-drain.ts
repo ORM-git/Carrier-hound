@@ -417,7 +417,8 @@ async function run() {
   // The exit code, which is what a reader of the run actually sees. Four states used to leave as one red: a source
   // whose postings aged out of its listing, a source whose bodies failed to write, a refused domain and a fire that
   // never reached its boards all exited 4, so the one that is a defect was indistinguishable from the two that are
-  // not. Each case below is a fire that happened on 21-22 Dec 2026.
+  // not. Each case below is the shape of a fire that happened on 21-22 Dec 2026, except the coverage case, which is
+  // the shape a fire produces when it reaches none of its boards.
   const base = { isDry: false, candidates: 0, fetched: 0, attempted: 0, written: 0, blocked: 0 };
   check(
     drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 13 }) === EXIT.ok,
@@ -428,8 +429,8 @@ async function run() {
     'breezy 22 Dec: 1,129 rows needed a body, 2,493 postings fetched, none carried one - an end state, exit 0, not a red run'
   );
   check(
-    drainExitCode({ ...base, candidates: 13, fetched: 13, attempted: 13, written: 0 }) === EXIT.writeFailed,
-    'workable 22 Dec: bodies in hand and none written - the write defect, and it must stay loud'
+    drainExitCode({ ...base, candidates: 1705, fetched: 38417, attempted: 13, written: 0 }) === EXIT.writeFailed,
+    'workable 22 Dec: 1,705 rows needed a body, 38,417 postings fetched, 13 had one, 0 written - the write defect, and it must stay loud'
   );
   check(
     drainExitCode({ ...base, candidates: 6, fetched: 0, attempted: 0, written: 0, blocked: 1 }) === EXIT.blocked,
@@ -447,12 +448,13 @@ async function run() {
     drainExitCode({ ...base, isDry: true, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.ok,
     'a dry run never reached anything on purpose, so it is not coverage'
   );
+  // Every verdict needs its own code, and that is a property of the set rather than of any pair: comparing the
+  // literals to each other is a comparison the compiler can prove apart and rejects (TS2367). Ask the object for its
+  // values as numbers and count them.
+  const codes: number[] = Object.values(EXIT);
   check(
-    EXIT.ok !== EXIT.blocked &&
-      EXIT.blocked !== EXIT.writeFailed &&
-      EXIT.writeFailed !== EXIT.nothingReached &&
-      EXIT.nothingReached !== EXIT.outOfTime,
-    'the four verdicts are four different codes - one shared code is the defect this replaced'
+    new Set(codes).size === codes.length,
+    `every verdict has its own code - one shared code is the defect this replaced (codes: ${codes.join(', ')})`
   );
 
   // The late-body fill, at the write path a real run uses. Keeper-measured on the first cut: the updates array was

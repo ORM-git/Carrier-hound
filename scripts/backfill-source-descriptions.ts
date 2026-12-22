@@ -47,28 +47,6 @@ const valueOf = (name: string): string | null => {
   return idx !== -1 && args[idx + 1] ? args[idx + 1] : null;
 };
 
-const LIST_MODE = new Set(['workable', 'breezy']);
-/**
- * Sources whose posting date only exists on the detail endpoint, so the same pass that reads the body can also
- * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
- * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
- */
-const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
-const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors', 'smartrecruiters']);
-const ALL_SOURCES = BACKFILL_SOURCE_ORDER;
-
-const requested = (valueOf('source') || 'all')
-  .split(',')
-  .map((s) => s.trim().toLowerCase())
-  .filter(Boolean);
-const sourcesToRun = requested.includes('all') ? ALL_SOURCES : requested;
-for (const s of sourcesToRun) {
-  if (!ALL_SOURCES.includes(s)) {
-    console.error(`Unknown source "${s}". Known: ${ALL_SOURCES.join(', ')}`);
-    process.exit(EXIT.unknownSource);
-  }
-}
-
 /**
  * Exit codes, named where the next reader looks first.
  *
@@ -104,6 +82,29 @@ export const EXIT = {
   nothingReached: 5,
   outOfTime: 6,
 } as const;
+
+const LIST_MODE = new Set(['workable', 'breezy']);
+/**
+ * Sources whose posting date only exists on the detail endpoint, so the same pass that reads the body can also
+ * fill it. Rippling's v2 list has no date field at all, which leaves every row sorting to the tail of a
+ * `posted_at DESC NULLS LAST` feed. Fill-only: a row that already has a date is never touched.
+ */
+const POSTED_AT_FILL = new Set(['rippling', 'bamboohr', 'careerplug', 'workable', 'breezy']);
+const DETAIL_MODE = new Set(['bamboohr', 'oracle', 'paylocity', 'careerplug', 'rippling', 'successfactors', 'smartrecruiters']);
+const ALL_SOURCES = BACKFILL_SOURCE_ORDER;
+
+const requested = (valueOf('source') || 'all')
+  .split(',')
+  .map((s) => s.trim().toLowerCase())
+  .filter(Boolean);
+const sourcesToRun = requested.includes('all') ? ALL_SOURCES : requested;
+for (const s of sourcesToRun) {
+  if (!ALL_SOURCES.includes(s)) {
+    console.error(`Unknown source "${s}". Known: ${ALL_SOURCES.join(', ')}`);
+    process.exit(EXIT.unknownSource);
+  }
+}
+
 
 /** Detail requests per board per run. The hourly path caps at 50; a backfill run can afford more. */
 const PER_BOARD = Number(valueOf('per-board') || (DETAIL_MODE.has(sourcesToRun[0]) ? 400 : 50));
