@@ -243,6 +243,26 @@ export function drainExitCode(state: DrainState): number {
   return EXIT.ok;
 }
 
+/** What one board's outcome may do to the run's block flag. */
+export type BoardOutcome = 'refused' | 'failed' | 'written';
+
+/**
+ * The block flag a board leaves behind for the next board.
+ *
+ * A per-board outcome may end the board, never the source. Rippling's expo answers 403 on the v2 board API, the
+ * adapter falls back to v1, v1 carries no body for any posting, and the adapter refuses the board with
+ * `noBodyAtSource`. That 403 was still set when the loop reached the next board, so the source stopped after one of
+ * its 495 boards: 494 never visited, 0 written, and rippling's 1,815 body-less rows could not drain at any cadence.
+ * The board answered us - it gave a listing, it just carried no body - so the 403 it raised is spent.
+ *
+ * A 429 or a 503 is the host telling us to stop, and it survives a refusal: that is the one case where the board's
+ * own answer does not overrule the transport.
+ */
+export function blockAfterBoard(blocked: string | null, outcome: BoardOutcome): string | null {
+  if (outcome !== 'refused') return blocked;
+  return blocked && /^HTTP 403\b/.test(blocked) ? null : blocked;
+}
+
 /**
  * Stored rows for one board, with the body read from BOTH places it can live.
  *
@@ -500,6 +520,8 @@ type SourceSummary = {
    * exists to stop. Counted separately so a source that only ever refuses does not read as a failed run.
    */
   refused_no_body: number;
+  /** Boards that answered with a listing and no body, so a reader can tell a quiet source from an unreachable one. */
+  boards_refused: number;
 };
 
 /** The line a source prints when it finishes - and the line it prints when the run runs out of time instead. */
@@ -510,6 +532,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
     (stats.fetch_failed ? `, ${stats.fetch_failed} board fetches failed` : '') +
+    (stats.boards_refused ? `, ${stats.boards_refused} boards answered with no body` : '') +
     (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
       ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
@@ -588,6 +611,7 @@ async function main() {
       posted_at_written: 0,
       empty_at_source: 0,
       refused_no_body: 0,
+      boards_refused: 0,
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
     stats.boards_total = boards.length;
@@ -658,8 +682,16 @@ async function main() {
           // its own number, and the empty-run rule below subtracts it. The adapter's message says which shape the
           // refusal is - nothing at all, or text under the 400-character floor - so the log repeats it rather than
           // guessing.
+          //
+          // The block flag this board may have set is the board's, and the board answered: rippling's expo answers
+          // 403 on the v2 API, the adapter falls back to v1, v1 carries no body, and the refusal is the conclusion.
+          // Leaving the 403 set stopped the whole source after one board - 494 rippling boards never visited, and
+          // rippling's 1,815 body-less rows could not drain at any cadence. A per-board outcome may end the board,
+          // never the source.
           stats.refused_no_body += missing;
           stats.still_missing += missing;
+          stats.boards_refused++;
+          blocked = blockAfterBoard(blocked, 'refused');
           console.log(
             `   ${source.id}: refused, ${refusal.message}; ${missing} rows needed a body, nothing written, not a failure`
           );

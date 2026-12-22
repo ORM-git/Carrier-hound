@@ -17,7 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -448,6 +448,25 @@ async function run() {
     drainExitCode({ ...base, isDry: true, candidates: 1705, fetched: 0, attempted: 0, written: 0 }) === EXIT.ok,
     'a dry run never reached anything on purpose, so it is not coverage'
   );
+  // A per-board outcome may end the board, never the source. Rippling's expo is the case: the v2 API answers 403,
+  // the adapter falls back to v1, v1 carries no body, and the adapter refuses the board. The 403 stayed set, so the
+  // source stopped after 1 of its 495 boards and its 1,815 body-less rows could not drain at any cadence.
+  const ripplingBlock = 'HTTP 403 from https://ats.rippling.com/api/v2/board/expo/jobs?page=0';
+  check(
+    blockAfterBoard(ripplingBlock, 'refused') === null,
+    'rippling expo: the 403 this board raised is spent once the board answers with a bodyless listing, so the next of its 494 boards is visited'
+  );
+  check(
+    blockAfterBoard('HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs', 'refused') ===
+      'HTTP 429 from https://ats.rippling.com/api/v2/board/expo/jobs',
+    'a rate limit survives a refusal - the board answering does not overrule the host telling us to stop'
+  );
+  check(
+    blockAfterBoard(ripplingBlock, 'failed') === ripplingBlock,
+    'a failed board does not clear a block: only an answer does'
+  );
+  check(blockAfterBoard(null, 'refused') === null, 'a refusal with no block behind it leaves nothing behind');
+
   // Every verdict needs its own code, and that is a property of the set rather than of any pair: comparing the
   // literals to each other is a comparison the compiler can prove apart and rejects (TS2367). Ask the object for its
   // values as numbers and count them.
