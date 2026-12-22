@@ -50,7 +50,11 @@ describe("a chip refuses the occupations its terms cannot help matching", () => 
     const clause = categoryFilterOrClause(spec);
     // The refusal is nested in each title branch and nowhere else: a top-level `.not()` ANDs to the whole OR, which
     // removed rows stored as logistics whose title happened to carry a refused word while the twin kept them.
-    expect(clause).toContain("and(title.imatch.\\ywarehouse\\y,title.not.imatch.\\y(");
+    // 22 Dec 2026: one alternation with the refusal hoisted out of it - (t1∧¬R)∨(t2∧¬R) = (t1∨t2)∧¬R. The property
+    // this cell exists for is unchanged and still asserted below: the refusal lives inside the title branch and nowhere
+    // else, so it cannot remove a row whose stored category is the chip's own.
+    expect(clause).toContain("and(title.imatch.\\y(");
+    expect(clause).toContain(",title.not.imatch.\\y(");
     expect(clause).not.toContain("category.not");
     for (const value of spec.categories) expect(clause).toContain(`category.eq.${value}`);
     // and the twin agrees with that shape: the stored row survives whatever its title says

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildDeps, parseArgs, reviewedWriteCommand, rollbackSql } from "../../../../scripts/repair-company-logos";
+import { execFileSync } from "node:child_process";
+import { buildDeps, coverageDecision, parseArgs, probeCoverage, reviewedWriteCommand, rollbackSql } from "../../../../scripts/repair-company-logos";
 import { repairCompanyLogo } from "../logoRepair";
 import { makePng } from "./pngFixture";
 
@@ -17,7 +18,31 @@ describe("company-logo-repair workflow (scheduled safety sweep)", () => {
     expect(wf).not.toMatch(/--limit\s*$/m);
     // manual runs default to dry-run; only the gated schedule (or an explicit choice) writes
     expect(wf).toMatch(/default: dry-run/);
-    expect(wf).toMatch(/if \[\[ "\$EVENT" == "schedule" \]\]; then mode=write; verify=25; else mode="\$\{INPUT_MODE:-dry-run\}"; verify="\$\{INPUT_VERIFY:-0\}"; fi/);
+    expect(wf).toMatch(/VERIFY_ON_WRITE=25/);
+    expect(wf).toMatch(/if \[\[ "\$mode" == "write" && "\$verify" == "0" \]\]; then verify=\$VERIFY_ON_WRITE; fi/);
+  });
+
+  it("a dispatched write run verifies logos, so a dispatch cannot report hosted_broken:0 without looking", () => {
+    // The workflow's own shell block, run for real: the defect this replaces is a write run that verifies nothing,
+    // so the assertion is on the number the block produces, not on the text of the line that produces it.
+    const lines = wf.split("\n");
+    const start = lines.findIndex((l) => /^\s*VERIFY_ON_WRITE=25\s*$/.test(l));
+    expect(start).toBeGreaterThan(-1);
+    let end = -1;
+    for (let i = start + 1; i < lines.length; i += 1) {
+      if (/^ {10}fi\s*$/.test(lines[i])) { end = i; break; }
+    }
+    expect(end).toBeGreaterThan(start);
+    const block = lines.slice(start, end + 1).join("\n");
+    const run = (event: string, mode: string, verify: string) =>
+      execFileSync("bash", ["-c", `${block}\necho "$mode|$verify"`], {
+        env: { ...process.env, EVENT: event, INPUT_MODE: mode, INPUT_VERIFY: verify },
+        encoding: "utf8",
+      }).trim();
+    expect(run("workflow_dispatch", "write", "0")).toBe("write|25");
+    expect(run("workflow_dispatch", "write", "40")).toBe("write|40");
+    expect(run("workflow_dispatch", "dry-run", "0")).toBe("dry-run|0");
+    expect(run("schedule", "", "")).toBe("write|25");
   });
 
   it("manual runs default to no verification pass; the schedule cap falls back to LOGO_REPAIR_LIMIT or 20", () => {
@@ -26,6 +51,36 @@ describe("company-logo-repair workflow (scheduled safety sweep)", () => {
     expect(wf).toMatch(/\(\( verify > 100 \)\)/);
     expect(wf).toMatch(/--verify "\$VERIFY"/);
     expect(wf).not.toMatch(/--verify 25/);
+  });
+});
+
+describe("coverage probe", () => {
+  const failingRpc = (code: string, message: string) =>
+    ({ rpc: async () => ({ data: null, error: { code, message } }) }) as any;
+
+  it("a probe that cannot answer is unavailable: not a missing migration, and not a lost run", async () => {
+    const probe = await probeCoverage(failingRpc("57014", "canceling statement due to statement timeout"), "https://p.supabase.co");
+    expect(probe).toBe("unavailable");
+    const decision = coverageDecision(probe);
+    expect(decision.migrated).toBe(true);
+    expect(decision.coverageViaProbe).toBe(false);
+  });
+
+  it("only a positive does-not-exist refuses the write, and only an ok probe reads coverage through the view", () => {
+    expect(coverageDecision("missing")).toEqual({ migrated: false, coverageViaProbe: false });
+    expect(coverageDecision("ok")).toEqual({ migrated: true, coverageViaProbe: true });
+  });
+
+  it("retries once before giving up", async () => {
+    let calls = 0;
+    const sb = {
+      rpc: async () => {
+        calls += 1;
+        return calls === 1 ? { data: null, error: { code: "57014", message: "timeout" } } : { data: {}, error: null };
+      },
+    } as any;
+    expect(await probeCoverage(sb, "https://p.supabase.co")).toBe("ok");
+    expect(calls).toBe(2);
   });
 });
 

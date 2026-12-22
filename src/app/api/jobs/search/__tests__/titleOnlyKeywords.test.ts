@@ -67,6 +67,10 @@ beforeAll(async () => {
     SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
     COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
     __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+    // 21 Dec 2026 (#3068): the Pro row below asserts a revision, and a revision now exists only where a score does.
+    // Without a parsed resume this fixture produced no score for anyone, so that assertion was describing a stamp
+    // rather than a scored row.
+    NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED: "true",
   });
   search = (await import("@/app/api/jobs/search/route")).GET;
 }, 60000);
@@ -86,6 +90,12 @@ beforeEach(() => {
       current_period_end: new Date(Date.now() + 10 * 864e5).toISOString(), grace_period_end: null,
       created_at: new Date().toISOString(),
     }],
+    // The Pro reader's parsed resume: the number is the resume against the job, so this is what makes the row scored.
+    onboarding_resume_profiles: [{
+      user_id: "u_pro", parse_status: "parsed", source_storage_path: "resumes/u_pro.pdf",
+      profile: { jobTitles: ["Senior Engineer"], skills: ["TypeScript"], preferredRoles: ["Senior Engineer"], education: [], yearsOfExperience: 6, location: null },
+    }],
+    onboarding_resume_uploads: [{ user_id: "u_pro", storage_path: "resumes/u_pro.pdf" }],
   };
 });
 
@@ -119,6 +129,9 @@ describe("row 72: Pro search list is lean, the single-job detail stays complete"
     expect(row.skills).toEqual([]);   // raw skills stay server-side on lean rows
     expect(row.evidencedSkills).toEqual(expect.arrayContaining(["TypeScript"]));
     expect(row.applyUrl).toBe(JOB.apply_url);
+    // Paired, not bare: the revision exists because the row carries a score, and the row must actually carry one for
+    // this cell to mean anything (21 Dec 2026, #3068).
+    expect(typeof row.matchScore).toBe("number");
     expect(typeof row.scoreRevision).toBe("string");
     const detail = await (await search(req(`http://localhost/api/jobs/search?id=${ID}`, "tok-pro"))).json();
     const d = detail.jobs?.[0] ?? detail.job ?? detail;

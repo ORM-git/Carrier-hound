@@ -964,7 +964,7 @@ function JobsPageInner() {
   /**
    * The one-open state is the state after pricing, whichever way the reader comes back (owner, 19 Dec 2026, via main).
    *
-   * The marker is written by the funnel's completion path (exitDemoToPricing) before it hands the reader to payment, so
+   * The marker is written by the funnel's completion path (finishDemoTour) before it closes the tour, so
    * a browser that has finished the tour carries it. The entry effect above cannot apply the rule - it runs before the
    * session is known - so this one does, and it is the only place that moves a "tour" arrival to "post_pricing".
    *
@@ -988,7 +988,7 @@ function JobsPageInner() {
    * The same rule, re-applied when the document is shown again rather than mounted.
    *
    * Owner walk, 19 Dec 2026 on cac71e89: Browser Back from the payment screen came back to the demo with five cards
-   * open. The marker IS written before that exit (exitDemoToPricing writes it, then pushes /pricing) and the effect
+   * open. The marker IS written before that exit (finishDemoTour writes it, then leaves the reader on the feed) and the effect
    * above is keyed on the session, so the only way it can miss is that nothing re-ran: Back restored the document from
    * the back/forward cache or from Next's client cache, and a restored document does not mount, so no effect fires.
    * A restored page is announced by `pageshow`; `popstate` is the same moment by the other route, and one of the two
@@ -1155,18 +1155,26 @@ function JobsPageInner() {
     setDemoTourClosed(true);
   }, []);
 
-  const exitDemoToPricing = useCallback(() => {
+  // Owner, 21 Dec 2026 (via main): "after step 5, it is skipping directly to payment page. we need to let people
+  // scroll and play around instead of jumping to payment." A signed-in reader now ends the tour where they are - the
+  // feed, the tour gone, the same locked cards and filters it had - and payment happens when they reach for something
+  // locked, which is the 17 Dec rule every other paywall follows. A guest has no account to browse a feed with, so
+  // their exit is unchanged: the sign-up that hands them back to the marked chooser.
+  const finishDemoTour = useCallback(() => {
+    if (user) {
+      endDemoTour();
+      return;
+    }
     markDemoTourSeenThisSession();
-    // The demo has run: mark it before the reader leaves for pricing, so coming back opens the one-open state even
-    // if the pricing page never returns them here.
+    // The demo has run: mark it before the reader leaves for sign-up, so coming back opens the one-open state even if
+    // the sign-up never returns them here.
     if (typeof window !== "undefined") {
       try {
         window.localStorage.setItem(GUEST_DEMO_DONE_KEY, "1");
       } catch {}
     }
-    // No category any more, so nothing to guard on: the funnel's exit is the same URL with or without one.
-    router.push(demoExitHref({ category: demoCategory, signedIn: Boolean(user) }));
-  }, [demoCategory, router, user]);
+    router.push(demoGuestSignupHref());
+  }, [endDemoTour, router, user]);
 
   // Owner, 16 Dec 2026: the demo comes before payment, so a signed-in reader who has not paid is exactly who the tour is
   // for - /start offers them View demo, and /demo has to serve it. Only a paying reader is sent to the real feed: a guest
@@ -1905,8 +1913,9 @@ function JobsPageInner() {
       }
     })();
   }, [user?.id, isPro, liveJobs, postDemo, postDemoGate, resolvePostDemoDecision]);
-  // Completion hands off to pricing and spends the one showing; coming back is the one-open feed.
-  const finishPostDemoToPricing = useCallback(() => {
+  // Completion ends the tour on the feed (owner, 21 Dec, via main): no navigation, so the reader scrolls and opens what
+  // they can and meets payment only at something locked.
+  const endPostDemoTour = useCallback(() => {
     // Two records, on purpose. The local one keeps this browser from offering the tour again; the SERVER one is what
     // the feed's one-open-card state is keyed to, so a browser cannot ask for an unmasked row by adding a parameter.
     if (user?.id) markPostOnboardingDemoSeen(user.id);
@@ -1921,8 +1930,7 @@ function JobsPageInner() {
         });
       } catch {}
     })();
-    router.push("/pricing");
-  }, [user?.id, router]);
+  }, [user?.id]);
   const endPostDemo = useCallback(() => {
     if (user?.id) markPostOnboardingDemoSeen(user.id);
     setPostDemo(null);
@@ -4124,6 +4132,9 @@ function JobsPageInner() {
       ["Country", savedDisplay?.countryCode, selectedCountryCode],
       ["Job type", savedDisplay?.jobType ? filterValuesLabel(JOB_TYPE_FILTER_LABELS, savedDisplay.jobType) : undefined, selectedJobType],
       ["Work model", savedDisplay?.workModel ? filterValueLabel(WORK_MODEL_FILTER_LABELS, savedDisplay.workModel) : undefined, selectedWorkModel || (remoteOnly ? "remote" : "")],
+      // The saved window is applied to the request even when the bar says "Any time" (service.ts:753 takes the
+      // stricter of the two), so the panel names it: a filter the reader cannot see is the row-120 shape.
+      ["Date posted", savedDisplay?.datePosted ? filterValueLabel(DATE_POSTED_FILTER_LABELS, savedDisplay.datePosted) : undefined, selectedDatePosted],
     ] as Array<[string, string | undefined, string]>
   )
     .filter(([, saved, explicit]) => Boolean(saved) && !explicit)
@@ -5260,7 +5271,11 @@ function JobsPageInner() {
                   {/* Current filter summary, derived from the live filter state */}
                   <section className="space-y-2" data-testid="current-filter-summary" aria-labelledby="current-filters-title">
                     <div className="flex items-center justify-between">
-                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">Current filters</h3>
+                      <h3 id="current-filters-title" className="font-bold text-sm text-[#0F172A]">
+                        {currentFilterRows.length > 0 || appliedCompanyTypes.length > 0 || appliedIndustries.length > 0
+                          ? "Current filters"
+                          : "Ranked by your saved preferences"}
+                      </h3>
                       {currentFilterRows.length > 0 && (
                         <button
                           type="button"
@@ -5406,10 +5421,17 @@ function JobsPageInner() {
                 ? postDemoFeed.status === "ready"
                 : tourActive && !welcomeOpen
           }
-          onComplete={demo ? exitDemoToPricing : postDemo === "tour" ? finishPostDemoToPricing : endTour}
+          onComplete={demo ? finishDemoTour : postDemo === "tour" ? endPostDemoTour : endTour}
           onExit={demo ? exitDemoTour : postDemo === "tour" ? endPostDemo : endTour}
           // A guest on the demo is never Pro, so the filters step must not promise filters the paywall owns.
           filtersLocked={demo ? true : !isPro}
+          // Live, 20 Dec 2026: steps 3 and 4 promised that every card names the company and carries location, salary
+          // and level, while 30 of the 33 cards on the guest's own screen read "Verified Employer" with dots. Any
+          // reader whose feed is masked hears the masked copy, so the tour describes the screen under it.
+          cardsMasked={!isPro}
+          // Live, 21 Dec 2026: step 1 promised a score "against your profile" to a reader who has none yet - every
+          // card in the demo reads "PREVIEW SCORE", and a reader with no scorable resume has no score at all.
+          scoreIsPreview={demo || resumeNotScorable}
           // The demo's last step is the end of the taste, not the end of the tour (owner, 19 Dec): a guest closes it
           // with "OK" and the way on to a full feed is the sign-in line above the button. A reader who already has an
           // account exits to the feed, where "Done" is still the honest word.

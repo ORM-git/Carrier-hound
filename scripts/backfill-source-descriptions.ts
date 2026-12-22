@@ -367,35 +367,95 @@ export async function writeDescriptions(
   return written;
 }
 
+/**
+ * One source's numbers. Named rather than inline because the deadline path and the signal path both have to be
+ * able to print it: a run that is killed must still say what it did.
+ */
+type SourceSummary = {
+  boards: number;
+  fetched: number;
+  candidates: number;
+  attempted: number;
+  written: number;
+  still_missing: number;
+  posted_at_fillable: number;
+  posted_at_differs: number;
+  posted_at_written: number;
+  /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
+  empty_at_source: number;
+  /**
+   * Rows a board refused to give a body for, because the fallback path carried none at all. Neither progress nor a
+   * failure: the source has nothing for those rows this run, and writing empty rows instead is what the refusal
+   * exists to stop. Counted separately so a source that only ever refuses does not read as a failed run.
+   */
+  refused_no_body: number;
+};
+
+/** The line a source prints when it finishes - and the line it prints when the run runs out of time instead. */
+function summaryLine(type: string, stats: SourceSummary): string {
+  return (
+    `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
+    `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
+    `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
+    `${stats.empty_at_source} came back with no body at the source` +
+    (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
+    (POSTED_AT_FILL.has(type)
+      ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
+        `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
+      : '')
+  );
+}
+
 async function main() {
   const supabase = client();
   const emptyRuns: string[] = [];
   const blockedSources: string[] = [];
-  const summary: Record<
-    string,
-    {
-      boards: number;
-      fetched: number;
-      candidates: number;
-      attempted: number;
-      written: number;
-      still_missing: number;
-      posted_at_fillable: number;
-      posted_at_differs: number;
-      posted_at_written: number;
-      /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
-      empty_at_source: number;
-    }
-  > = {};
+  const summary: Record<string, SourceSummary> = {};
 
   const budgetMinutes = Number(valueOf('minutes') || 105);
   const startedAt = Date.now();
-  const pendingSources: string[] = [];
+  const deadlineAt = startedAt + budgetMinutes * 60_000;
+  let deadlineHit = false;
+
+  /**
+   * Print the numbers, whatever happened. A fire that is killed prints nothing and looks like a crash, so the
+   * summary is emitted on the way out as well as at the end: the per-source lines, then the JSON on the last
+   * stdout line, which is the line the workflow copies into the job summary. Human-readable reasons go to
+   * stderr so they cannot displace it.
+   */
+  const emitSummary = (reason: string | null, printLines = true) => {
+    if (printLines) for (const [type, stats] of Object.entries(summary)) console.log(summaryLine(type, stats));
+    console.log('\nDone.', JSON.stringify(summary));
+    if (reason) console.error(reason);
+  };
+
+  // GitHub cancels a job with SIGINT then SIGTERM, and a run that is killed used to lose its summary entirely:
+  // four of nine sources printed nothing on 21 Dec and the run's total covered five sources. The numbers are
+  // what the next fire resumes from, so they are printed before the process goes.
+  let stopping = false;
+  const onSignal = (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    emitSummary(
+      `\nSTOPPED by ${signal} before the run finished. Everything written so far is committed; the summary above ` +
+        `is what this fire did, not what was left. Re-run to continue.`
+    );
+    process.exit(6);
+  };
+  process.once('SIGINT', () => onSignal('SIGINT'));
+  process.once('SIGTERM', () => onSignal('SIGTERM'));
+  // Said out loud so a caller can know the handlers are installed instead of guessing from elapsed time. A test
+  // that signals at a fixed delay is testing the runner's speed: the signal lands during tsx startup on a slow box
+  // and the process dies by default action, which reads as a broken handler. On stderr, because stdout's last line
+  // is a contract - the JSON summary - and a diagnostic belongs on the stream that has no contract.
+  console.error('HANDLERS_READY');
 
   for (const type of sourcesToRun) {
     if (Date.now() - startedAt >= budgetMinutes * 60_000) {
-      pendingSources.push(type);
-      continue;
+      // Out of time before this source started. Same state as the check between boards: one out-of-time path,
+      // one exit code, and the reason on stderr says which of the two it was.
+      deadlineHit = true;
+      break;
     }
     const only = valueOf('only');
     const onlySet = only ? new Set(only.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)) : null;
@@ -411,6 +471,7 @@ async function main() {
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
+      refused_no_body: 0,
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
@@ -418,6 +479,13 @@ async function main() {
       if (blocked) break;
       if (MAX_BOARDS && stats.boards >= MAX_BOARDS) break;
       if (LIMIT && stats.written >= LIMIT) break;
+      // The budget used to be checked only between sources, so a single source (oracle: 11 boards in 120
+      // minutes) ran until the runner killed it and printed nothing. Checked between boards, it stops on its
+      // own terms and still has time to say what it did.
+      if (Date.now() >= deadlineAt) {
+        deadlineHit = true;
+        break;
+      }
 
       const adapter = getAdapter(type as any);
       if (!adapter) {
@@ -466,6 +534,20 @@ async function main() {
       try {
         jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
       } catch (err) {
+        const refusal = err as Error & { noBodyAtSource?: boolean };
+        if (refusal.noBodyAtSource) {
+          // The board was read and carries no body for any posting it still needs. That is the source having nothing
+          // for these rows, not a failed fetch, and it must not be counted as rows this run failed to fill: it gets
+          // its own number, and the empty-run rule below subtracts it. The adapter's message says which shape the
+          // refusal is - nothing at all, or text under the 400-character floor - so the log repeats it rather than
+          // guessing.
+          stats.refused_no_body += missing;
+          stats.still_missing += missing;
+          console.log(
+            `   ${source.id}: refused, ${refusal.message}; ${missing} rows needed a body, nothing written, not a failure`
+          );
+          continue;
+        }
         console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
         continue;
       }
@@ -514,18 +596,12 @@ async function main() {
       if (blocked) break;
     }
 
-    console.log(
-      `--- ${type}: ${stats.boards} boards visited, ${stats.fetched} postings fetched, ` +
-        `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
-        `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
-        `${stats.empty_at_source} came back with no body at the source` +
-        (POSTED_AT_FILL.has(type)
-          ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
-            `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
-          : '')
-    );
-    if (stats.candidates > 0 && stats.written === 0) {
-      emptyRuns.push(`${type} (${stats.candidates} rows needed a body, 0 written)`);
+    console.log(summaryLine(type, stats));
+    if (deadlineHit) break;
+    // Rows a board refused are removed from the failure rule: the source has nothing for them, and failing the run
+    // for that would make every fire red by construction on a source whose fallback carries no bodies.
+    if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0) {
+      emptyRuns.push(`${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 written)`);
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
       // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
       emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
@@ -538,14 +614,23 @@ async function main() {
     }
   }
 
-  if (pendingSources.length > 0) {
-    // A job that runs into the 120-minute hard kill loses its summary and looks like a crash. Stop between
-    // sources instead, say what is left, and let the next fire resume: every batch is already committed.
-    console.error(
-      `\nOUT OF TIME after ${sourcesToRun.length - pendingSources.length} of ${sourcesToRun.length} sources: ` +
-        `${pendingSources.join(', ')} not attempted. Nothing was rolled back; re-run to continue.`
+  if (deadlineHit) {
+    // Every source that has stats has already printed its line above, so this emits the JSON and the reason
+    // only - one line per source in the log, not two.
+    //
+    // One out-of-time path, one exit code. This used to be two: exit 6 when the budget ran out between boards
+    // and exit 5 when it ran out between sources. Nothing read the difference, and it made the case the
+    // workflow most needs to see - a fire that stopped early - depend on which side of a source boundary the
+    // clock landed. Both are "stopped, out of time" and both are 6.
+    const attempted = Object.keys(summary).length;
+    const where = attempted > 0 ? 'between boards inside a source' : 'before the first source';
+    const left = attempted > 0 ? '' : ` Nothing was attempted: ${sourcesToRun.join(', ')} wait for the next fire.`;
+    emitSummary(
+      `\nOUT OF TIME after ${budgetMinutes} minutes: stopped ${where}, not killed.` +
+        ` Everything written is committed and the numbers above are this fire's; re-run to continue from here.${left}`,
+      false
     );
-    process.exit(5);
+    process.exit(6);
   }
 
   const totals = Object.values(summary).reduce(
@@ -553,27 +638,34 @@ async function main() {
       candidates: acc.candidates + s.candidates,
       attempted: acc.attempted + s.attempted,
       written: acc.written + s.written,
+      // Rows a board refused are not work this run failed to do: the source has nothing for them. They stay out of
+      // the outcome rule for the same reason they stay out of emptyRuns, or a fire whose only candidates were
+      // refusals would read as a failed drain.
+      refused: acc.refused + s.refused_no_body,
     }),
-    { candidates: 0, attempted: 0, written: 0 }
+    { candidates: 0, attempted: 0, written: 0, refused: 0 }
   );
-  const outcome = drainOutcome(isDryRun, totals.candidates, totals.written);
+  const outcome = drainOutcome(isDryRun, totals.candidates - totals.refused, totals.written);
   if (outcome === 'failed' || emptyRuns.length > 0) {
     // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
     // an ingest run that expires rows and prints success: silence must not read as done.
-    console.error(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`);
+    // The number has to exist on the fire where things went wrong, which is exactly the fire where it used to go
+    // missing: emit the summary before leaving, the same way the deadline and signal paths do.
+    emitSummary(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`, false);
     process.exit(4);
   }
 
   if (blockedSources.length > 0) {
     // Loud, but after the run has done everything it can. An unreachable or refusing robots.txt is read as
     // "do not fetch this domain", never as permission: the domain is skipped, not worked around.
-    console.error(
+    emitSummary(
       `\nBLOCKED on ${blockedSources.length} source(s): ${blockedSources.join('; ')}. ` +
-        `Those domains were not fetched further; everything else ran. Re-run to retry them.`
+        `Those domains were not fetched further; everything else ran. Re-run to retry them.`,
+      false
     );
     process.exit(3);
   }
-  console.log('\nDone.', JSON.stringify(summary));
+  emitSummary(null, false);
   if (isDryRun) {
     // A dry run fetches nothing, so it cannot know how many postings come back empty at the source.
     console.log('Dry run: nothing was fetched. "No body at the source" is measured on the apply run.');

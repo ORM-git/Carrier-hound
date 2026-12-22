@@ -1,0 +1,13 @@
+{
+  "dns": { "alive.example": "93.184.216.34", "gone.example": "93.184.216.34", "blocked.example": "93.184.216.34" },
+  "responses": {
+    "HEAD https://alive.example/jobs/1": { "status": 200 },
+    "HEAD https://gone.example/jobs/2": { "status": 404 },
+    "HEAD https://blocked.example/jobs/3": { "status": 403 }
+  },
+  "jobs": [
+    { "id": "j1", "title": "Engineer", "company": "Alive Co", "apply_url": "https://alive.example/jobs/1", "source": "htmllist", "last_seen_at": "2026-12-20T04:00:00Z", "posted_at": "2026-12-18T00:00:00Z", "first_seen_at": "2026-12-18T00:00:00Z" },
+    { "id": "j2", "title": "Designer", "company": "Gone Co", "apply_url": "https://gone.example/jobs/2", "source": "htmllist", "last_seen_at": "2026-12-20T04:00:00Z", "posted_at": "2026-11-01T00:00:00Z", "first_seen_at": "2026-11-01T00:00:00Z" },
+    { "id": "j3", "title": "Analyst", "company": "Blocked Co", "apply_url": "https://blocked.example/jobs/3", "source": "careerspage", "last_seen_at": "2026-12-20T04:00:00Z", "posted_at": "2026-12-10T00:00:00Z", "first_seen_at": "2026-12-10T00:00:00Z" }
+  ]
+}

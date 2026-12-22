@@ -5,6 +5,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -73,6 +74,7 @@ export class TeamtailorAdapter implements SourceAdapter {
         const remote = status.toLowerCase() === 'remote' || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, undefined);
         const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const postedAt = normalizeDate(pubDate);
         const category = source.category || detectCategory(title, [department]);
         const seniority = detectSeniority(title);
@@ -98,6 +100,7 @@ export class TeamtailorAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: link,
           source_url: link,
           salary_text: null,

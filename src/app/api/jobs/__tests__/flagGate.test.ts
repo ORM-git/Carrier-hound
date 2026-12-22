@@ -129,7 +129,12 @@ describe("PLATFORM_JOBS_API_PAUSED on a cold isolate", () => {
     runtimeFlagOn.mockResolvedValue(false);
     const res = await searchGET(req("/api/jobs/search?q=engineer"));
     const timing = res.headers.get("server-timing") || "";
-    expect(timing).toMatch(/flags;dur=\d+/);
+    const flagsMark = timing.split(",").map((part) => part.trim()).find((part) => part.startsWith("flags;")) || "";
+    expect(flagsMark).toMatch(/^flags;dur=\d+$/);
+    expect(flagsMark).not.toContain("desc=");
+    // And the page-wide claim holds again: on a path that made no read the `db` mark carries a duration and no count.
+    // This assertion was narrowed on 21 Dec to accommodate a `q=0` the mark should never have emitted; the counter now
+    // stays silent when it counted nothing, so the stronger claim is back and this cell guards it.
     expect(timing).not.toContain("desc=");
   });
 

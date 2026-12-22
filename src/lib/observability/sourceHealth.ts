@@ -1,3 +1,5 @@
+import { isStaleRunningRow, STALE_RUN_MINUTES } from "./staleRun";
+
 /** Source-health classification. Pure and deterministic: caller supplies
  * measured run rows and a sampled time. */
 export interface IngestRunCoverage {
@@ -26,9 +28,13 @@ export interface IngestRunCoverage {
 }
 
 /** A row a run wrote when it started and has not finished: not a completed shard, not a failed one. */
-export function isInFlightRun(run: IngestRunSnapshot): boolean {
+export function isInFlightRun(run: IngestRunSnapshot, now: Date = new Date()): boolean {
   if (!run) return false;
-  if (run.status === "running") return true;
+  // A `running` row older than the job timeout is a row a dead process left open, not work in progress (21 Dec). It
+  // stopped being evidence the moment the job that would have closed it was killed, and reading it as live is what let
+  // one hung fire make the gate say "a run is in progress" for hours. staleRun.ts holds the bound and says why it is
+  // the job timeout rather than the in-code deadline.
+  if (run.status === "running") return !isStaleRunningRow(run as any, now);
   return Boolean(extractRunCoverage(run)?.in_flight);
 }
 
@@ -265,6 +271,11 @@ export interface IngestRunSnapshot {
   status?: string | null;
   coverage?: IngestRunCoverage | null;
   per_source_counts?: unknown;
+  /**
+   * The boards a run lost, on their own column since migration 20261221a. `[]` means the run answered and lost none;
+   * null or absent means the row cannot say (written before the migration), and the JSONB is read instead.
+   */
+  blocked_boards?: unknown;
 }
 
 /**
@@ -358,9 +369,15 @@ export function evaluateCycleHealth(
   // "warning" is a finished shard, not a failing one. "failed", "running", null and any unknown value still fail.
   const failedShards: number[] = [];
   const warningShards: number[] = [];
+  // A shard that never finished is its own case (21 Dec). It used to be skipped as in flight; now that a row past the
+  // job timeout stops counting as live, it reaches this loop with status "running" and was listed under "failing
+  // shard(s)" by id - and a shard id of 0 read as "0 failures" in the one string a person actually reads.
+  const unfinishedShards: Array<{ shardId: number; startedAt: string | null }> = [];
   c.shards.forEach((r, sId) => {
     if (r.status === "warning") {
       warningShards.push(sId);
+    } else if (r.status === "running" && !r.finished_at) {
+      unfinishedShards.push({ shardId: sId, startedAt: (r.started_at as string | null) ?? null });
     } else if (r.status !== "success") {
       failedShards.push(sId);
     }
@@ -380,8 +397,29 @@ export function evaluateCycleHealth(
       isOverdue,
       isHealthy: false,
       missingShards,
-      failedShards,
+      failedShards: [...failedShards, ...unfinishedShards.map((u) => u.shardId)],
       reason: `Cycle ${c.cycleId} had failing shard(s): ${failedShards.join(", ")}.`,
+      latestFinishedAt: c.latestFinishedAt,
+      earliestStartedAt: c.earliestStartedAt,
+    };
+  }
+
+  // No shard reported a failure, but one never finished and is past its bound: that is a dead run, not a quiet cycle,
+  // and the reason has to say so in words a reader cannot mistake for a count.
+  if (unfinishedShards.length > 0) {
+    const named = unfinishedShards
+      .map((u) => `shard ${u.shardId}${u.startedAt ? ` started ${u.startedAt}` : ""}`)
+      .join(", ");
+    return {
+      cycleId: c.cycleId,
+      expectedShards: c.expectedShards,
+      isComplete,
+      isInProgress: false,
+      isOverdue,
+      isHealthy: false,
+      missingShards,
+      failedShards: unfinishedShards.map((u) => u.shardId),
+      reason: `Cycle ${c.cycleId} has a run that never finished: ${named}, past the ${STALE_RUN_MINUTES}-minute bound.`,
       latestFinishedAt: c.latestFinishedAt,
       earliestStartedAt: c.earliestStartedAt,
     };
@@ -451,6 +489,10 @@ export function evaluateSourceHealth(
   policy: SourceHealthPolicy,
   nowIso: string
 ): SourceHealthResult {
+  // The caller's sampled clock, so a fixture written months ago is judged against the time it was written for and a
+  // live row is judged against now. Using the wall clock inside a pure evaluator is what made the age rule invisible
+  // to every test that supplies its own `now`.
+  const sampledNow = Number.isFinite(Date.parse(nowIso)) ? new Date(nowIso) : new Date();
   if (!Array.isArray(runs)) return { status: "invalid", reason: "runs must be an array." };
   if (
     !Number.isSafeInteger(policy.maxFailuresInWindow) ||
@@ -485,7 +527,7 @@ export function evaluateSourceHealth(
   runs.forEach((run, idx) => {
     // A start row (status "running", finished_at null) is the run in progress, not a shard that reported. Counting it
     // as a failed shard would alert on every run; counting it as a completed one would claim work that has not happened.
-    if (isInFlightRun(run)) return;
+    if (isInFlightRun(run, sampledNow)) return;
     const finishStamp = Date.parse(String(run?.finished_at || run?.started_at || ""));
     const startStamp = Date.parse(String(run?.started_at || run?.finished_at || ""));
     const stamp = Number.isFinite(finishStamp) ? finishStamp : startStamp;
@@ -721,6 +763,352 @@ export function evaluateSourceHealth(
 }
 
 // =============================================================================
+// BLOCKED BOARDS (21 Dec 2026): the gate reads what a run lost, not just what it finished.
+//
+// Rippling sat at zero for three days with every gate green. The counts were on the row the whole time
+// (`per_source_counts.summary.blocked`, `per_source_counts.coverage.blocked`) and nothing read them, so a run that
+// fetched nothing from 494 boards and a run that fetched everything looked the same from here. This is the reader.
+//
+// Three states, kept apart because they mean different things:
+//   blocked  - the newest completed cycle lost boards; name them.
+//   none     - the newest completed cycle answered, and lost nothing.
+//   unknown  - some rows of that cycle carry no blocked count at all (rows written before 1db4a143, or by a writer
+//              that never composed a summary). Unknown is never reported as "none": a row that cannot answer the
+//              question is not evidence that nothing was lost, and saying so is the whole point of this reading.
+// =============================================================================
+
+export interface BlockedBoard {
+  name: string;
+  type: string;
+  reason: string;
+}
+
+export interface BlockedBoardsReading {
+  status: "blocked" | "none" | "unknown" | "no_data";
+  /** Boards the newest completed cycle recorded as turned away. Zero when the reading is `unknown`. */
+  count: number;
+  boards: BlockedBoard[];
+  /** Rows in that cycle that carry no blocked count: they cannot say whether they lost anything. */
+  rowsWithoutAnswer: number;
+  /** Rows in that cycle that did answer (counted as zero when they had nothing). */
+  rowsWithAnswer: number;
+  cycleId: string | null;
+  /** finished_at of the newest completed row this reading came from. */
+  asOf: string | null;
+  reason?: string;
+  /**
+   * Set when the newest completed cycle could not answer - a python shard cycle writes rows with no blocked count - and
+   * an older cycle was read instead. Names that cycle, when it finished and how many newer cycles were skipped, so a
+   * count can never be mistaken for a fact about the last fire.
+   */
+  fellBackFrom?: { cycleId: string | null; asOf: string; skippedCycles: number };
+}
+
+/**
+ * One run's blocked boards, or null when the row carries no blocked count at all.
+ *
+ * The column first, the JSONB second (21 Dec 2026). `blocked_boards` was added by migration 20261221a and written by
+ * scripts/ingest.ts, and nothing read it - the gate still parsed `per_source_counts.summary.blocked` for the count and
+ * `per_source_counts.coverage.blocked` for the names. That is why a run with blocked boards but an empty
+ * `coverage.blocked` read as "cannot say": the answer was on the row, in a column this function was not looking at.
+ *
+ * The order matters in both directions. A non-null array wins, including `[]` - an empty array is the run saying it
+ * lost none, which is not the same as a row that cannot answer. Null or absent falls through to the JSONB, which is
+ * the only source rows written before the migration have, and which stays correct for them.
+ */
+export function blockedBoardsOfRun(run: IngestRunSnapshot): { count: number; boards: BlockedBoard[] } | null {
+  const column = run?.blocked_boards;
+  if (Array.isArray(column)) {
+    const boards: BlockedBoard[] = column
+      .filter((b: any) => b && typeof b === "object")
+      .map((b: any) => ({
+        name: String(b.name ?? ""),
+        type: String(b.type ?? ""),
+        reason: String(b.reason ?? b.message ?? ""),
+      }));
+    return { count: boards.length, boards };
+  }
+
+  const psc = run?.per_source_counts;
+  if (!psc || typeof psc !== "object") return null;
+  const bag = psc as Record<string, any>;
+  const summaryBlocked = bag.summary && typeof bag.summary === "object" ? bag.summary.blocked : undefined;
+  const coverageBlocked = bag.coverage && typeof bag.coverage === "object" ? bag.coverage.blocked : undefined;
+  const named: BlockedBoard[] = Array.isArray(coverageBlocked)
+    ? coverageBlocked
+        .filter((b: any) => b && typeof b === "object")
+        .map((b: any) => ({
+          name: String(b.name ?? ""),
+          type: String(b.type ?? ""),
+          reason: String(b.message ?? b.reason ?? ""),
+        }))
+    : [];
+  if (typeof summaryBlocked !== "number" && !Array.isArray(coverageBlocked)) return null;
+  const count = typeof summaryBlocked === "number" ? summaryBlocked : named.length;
+  return { count, boards: named };
+}
+
+/**
+ * What the newest completed cycle lost, read from the run rows the gate already fetched.
+ *
+ * In-flight rows are skipped: a run still writing has not finished losing anything yet, and counting its partial
+ * state would alert on every fire.
+ */
+export function evaluateBlockedBoards(runs: readonly IngestRunSnapshot[]): BlockedBoardsReading {
+  const empty: BlockedBoardsReading = {
+    status: "no_data",
+    count: 0,
+    boards: [],
+    rowsWithoutAnswer: 0,
+    rowsWithAnswer: 0,
+    cycleId: null,
+    asOf: null,
+  };
+  if (!Array.isArray(runs) || runs.length === 0) return empty;
+
+  const finalized = runs.filter((run) => {
+    if (isInFlightRun(run)) return false;
+    const stamp = Date.parse(String(run?.finished_at || run?.started_at || ""));
+    return Number.isFinite(stamp);
+  });
+  if (finalized.length === 0) return empty;
+
+  const stampOf = (run: IngestRunSnapshot) =>
+    Date.parse(String(run?.finished_at || run?.started_at || ""));
+  const newest = finalized.reduce((a, b) => (stampOf(b) > stampOf(a) ? b : a));
+
+  // The cycle is a completed row plus its siblings, bounded in time as well as by id.
+  //
+  // The time bound is not belt-and-braces: `cycle_id` is reused across fires in this table - observed 21 Dec, eleven
+  // runs spread over 21 hours all carried `50583093315-1` - so grouping by id alone would sum a day of fires into one
+  // reading and report 137 lost boards for a run that lost 32. A fire's shards start within minutes of each other and
+  // fires are at least two hours apart, so 90 minutes separates one fire from the next without ever splitting one.
+  const CYCLE_WINDOW_MS = 90 * 60 * 1000;
+  const cycleRowsFor = (anchor: IngestRunSnapshot): IngestRunSnapshot[] => {
+    const anchorCoverage = extractRunCoverage(anchor);
+    const anchorCycleId = anchorCoverage?.cycle_id ? String(anchorCoverage.cycle_id) : null;
+    const anchorStart = Date.parse(String(anchor?.started_at || anchor?.finished_at || ''));
+    return finalized.filter((run) => {
+      const runStart = Date.parse(String(run?.started_at || run?.finished_at || ''));
+      if (Number.isFinite(anchorStart) && Number.isFinite(runStart) && Math.abs(runStart - anchorStart) > CYCLE_WINDOW_MS) {
+        return false;
+      }
+      if (!anchorCycleId) return run === anchor;
+      const cov = extractRunCoverage(run);
+      return cov?.cycle_id ? String(cov.cycle_id) === anchorCycleId : false;
+    });
+  };
+
+  // THE NEWEST CYCLE THAT CAN ANSWER, not simply the newest (21 Dec). A python shard cycle finishes last and writes
+  // rows that carry no blocked count, so taking the newest completed row reported "unknown" while a full run twenty
+  // minutes earlier held the answer - 27 blocked boards, all rippling. A gate that says "I cannot tell" when the
+  // answer exists is worse than one that says nothing, because it looks like it checked.
+  const orderedNewestFirst = [...finalized].sort((a, b) => stampOf(b) - stampOf(a));
+  let anchor: IngestRunSnapshot = newest;
+  let skippedCycles = 0;
+  for (const candidate of orderedNewestFirst) {
+    const rows = cycleRowsFor(candidate);
+    if (rows.some((run) => blockedBoardsOfRun(run))) {
+      anchor = candidate;
+      break;
+    }
+    skippedCycles++;
+  }
+  const chosenCoverage = extractRunCoverage(anchor);
+  const cycleId = chosenCoverage?.cycle_id ? String(chosenCoverage.cycle_id) : null;
+  const cycleRows = cycleRowsFor(anchor);
+
+  const boards: BlockedBoard[] = [];
+  const seen = new Set<string>();
+  let count = 0;
+  let rowsWithoutAnswer = 0;
+  let rowsWithAnswer = 0;
+  for (const row of cycleRows) {
+    const reading = blockedBoardsOfRun(row);
+    if (!reading) {
+      rowsWithoutAnswer++;
+      continue;
+    }
+    rowsWithAnswer++;
+    count += reading.count;
+    for (const board of reading.boards) {
+      const key = `${board.type}:${board.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      boards.push(board);
+    }
+  }
+
+  const asOf = new Date(stampOf(anchor)).toISOString();
+  // When the newest completed cycle could not answer, the reading names the one it used instead and how old that is,
+  // so "blocked: 27" can never be mistaken for a fact about the last fire.
+  const fellBackFrom =
+    skippedCycles > 0
+      ? {
+          cycleId: extractRunCoverage(newest)?.cycle_id ? String(extractRunCoverage(newest)!.cycle_id) : null,
+          asOf: new Date(stampOf(newest)).toISOString(),
+          skippedCycles,
+        }
+      : undefined;
+  if (count > 0) {
+    return { status: "blocked", count, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf, ...(fellBackFrom ? { fellBackFrom } : {}) };
+  }
+  if (rowsWithoutAnswer > 0) {
+    return {
+      status: "unknown",
+      count: 0,
+      boards,
+      rowsWithoutAnswer,
+      rowsWithAnswer,
+      cycleId,
+      asOf,
+      reason: `${rowsWithoutAnswer} of ${cycleRows.length} row(s) in the newest completed cycle carry no blocked count`,
+      ...(fellBackFrom ? { fellBackFrom } : {}),
+    };
+  }
+  return { status: "none", count: 0, boards, rowsWithoutAnswer, rowsWithAnswer, cycleId, asOf, ...(fellBackFrom ? { fellBackFrom } : {}) };
+}
+
+// =============================================================================
+// CRON RUN LOGS (21 Dec). Written by every retention job, read by nobody: neither the gate nor the script mentioned
+// `cron_run_logs` at all, so a failed cron row did nothing - it did not exit non-zero, it did not name the job, it
+// moved nothing. `job_archival` reported `success` with 0 archived on every retention run from 8 Nov to 20 Dec, six
+// weeks, while the insert could never have worked; a gate reading failed rows would not have caught that one (it said
+// success), but it catches the next failure of that shape, and nothing does today.
+//
+// Judged per job type, newest row first: a failure that a later run of the same job superseded is reported, not
+// re-degraded on every read. Degrading on any failed row in a seven-day window would leave the gate red until the row
+// ages out, which is the always-on warning this gate keeps having to unlearn.
+// =============================================================================
+export interface CronRunRow {
+  job_type?: string | null;
+  status?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  error_message?: string | null;
+}
+
+export interface CronRunReading {
+  status: "failed" | "ok" | "unknown";
+  /** The newest row of a job type that is `failed`: the job's current state, not a stale row. */
+  failures: { jobType: string; startedAt: string; error?: string }[];
+  /** Failed rows a later run of the same job superseded. Reported, never degrading on their own. */
+  olderFailures: { jobType: string; startedAt: string }[];
+  jobTypesRead: number;
+  /** Newest row seen at all, inside the window or not, so "predates the window" can be said with a date. */
+  newestAt: string | null;
+  /**
+   * Job types known to exist whose newest row is older than the window. A job that has not run in the window is not a
+   * success: it is a question the window cannot answer, and it says so instead of reading green.
+   */
+  missingJobTypes: { jobType: string; newestAt: string }[];
+  reason?: string;
+}
+
+/**
+ * Reads cron rows into a verdict. `readError` is the client's error, passed in rather than thrown: an unreadable table
+ * must come back as `unknown` with its reason, never as a pass.
+ */
+export function evaluateCronRuns(
+  rows: readonly CronRunRow[] | null | undefined,
+  opts: {
+    now: string;
+    windowStart: string;
+    readError?: string | null;
+    newestAnywhere?: string | null;
+    /** Job types seen anywhere, with the newest row of each: the set the window is expected to cover. */
+    knownJobTypes?: readonly { jobType: string; newestAt: string }[];
+  }
+): CronRunReading {
+  const nowMs = Date.parse(opts.now);
+  const startMs = Date.parse(opts.windowStart);
+  if (opts.readError) {
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: [],
+      jobTypesRead: 0,
+      newestAt: opts.newestAnywhere ?? null,
+      missingJobTypes: [],
+      reason: `cron_run_logs could not be read: ${opts.readError}`,
+    };
+  }
+  const inWindow = (Array.isArray(rows) ? rows : []).filter((row) => {
+    const t = Date.parse(String(row?.started_at || ""));
+    return Number.isFinite(t) && (!Number.isFinite(startMs) || t >= startMs) && (!Number.isFinite(nowMs) || t <= nowMs);
+  });
+  if (inWindow.length === 0) {
+    const newest = opts.newestAnywhere ?? null;
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: [],
+      jobTypesRead: 0,
+      newestAt: newest,
+      missingJobTypes: [],
+      reason: newest
+        ? `no cron_run_logs row started inside the window; the newest row anywhere started ${newest}`
+        : "no cron_run_logs row in the window and none anywhere: nothing has recorded a cron run",
+    };
+  }
+
+  const byJob = new Map<string, CronRunRow[]>();
+  for (const row of inWindow) {
+    const job = String(row?.job_type ?? "").trim();
+    if (!job) continue;
+    const list = byJob.get(job) ?? [];
+    list.push(row);
+    byJob.set(job, list);
+  }
+  const stamp = (row: CronRunRow) => Date.parse(String(row?.started_at || ""));
+  const failures: CronRunReading["failures"] = [];
+  const olderFailures: CronRunReading["olderFailures"] = [];
+  for (const [jobType, list] of byJob) {
+    const ordered = [...list].sort((a, b) => stamp(b) - stamp(a));
+    const newest = ordered[0];
+    if (String(newest?.status ?? "") === "failed") {
+      const error = typeof newest?.error_message === "string" && newest.error_message.trim() ? newest.error_message.trim().slice(0, 200) : undefined;
+      failures.push({ jobType, startedAt: new Date(stamp(newest)).toISOString(), ...(error ? { error } : {}) });
+    }
+    for (const row of ordered.slice(1)) {
+      if (String(row?.status ?? "") === "failed") {
+        olderFailures.push({ jobType, startedAt: new Date(stamp(row)).toISOString() });
+      }
+    }
+  }
+  const newestInWindow = inWindow.reduce((a, b) => (stamp(b) > stamp(a) ? b : a));
+  // A job that has not run in the window cannot be judged by it. The set comes from the caller's read of the newest row
+  // per job type anywhere in the table, not from a hand-maintained list of job names: a list would be a gate that stops
+  // covering the job nobody remembered to add to it.
+  const missingJobTypes = (opts.knownJobTypes ?? [])
+    .filter((known) => !byJob.has(known.jobType))
+    .map((known) => ({ jobType: known.jobType, newestAt: known.newestAt }))
+    .sort((a, b) => a.jobType.localeCompare(b.jobType));
+  const sortedFailures = failures.sort((a, b) => a.jobType.localeCompare(b.jobType));
+  if (sortedFailures.length === 0 && missingJobTypes.length > 0) {
+    return {
+      status: "unknown",
+      failures: [],
+      olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+      jobTypesRead: byJob.size,
+      newestAt: new Date(stamp(newestInWindow)).toISOString(),
+      missingJobTypes,
+      reason:
+        `no row in the window for ${missingJobTypes.map((m) => `${m.jobType} (newest ${m.newestAt})`).join(", ")}` +
+        `; ${byJob.size} job type(s) did run`,
+    };
+  }
+  return {
+    status: sortedFailures.length > 0 ? "failed" : "ok",
+    failures: sortedFailures,
+    olderFailures: olderFailures.sort((a, b) => a.jobType.localeCompare(b.jobType)),
+    jobTypesRead: byJob.size,
+    newestAt: new Date(stamp(newestInWindow)).toISOString(),
+    missingJobTypes,
+  };
+}
+
+// =============================================================================
 // PER-SOURCE FRESHNESS (checklist #46). Separate from evaluateSourceHealth, opt-in via expectedSources.
 //
 // Evidence shape (scripts/ingest.ts, ingest_runs insert): per_source_counts = { [sourceId]: inserted+updated,
@@ -796,8 +1184,9 @@ export function evaluateSourceFreshness(
   let blindRowAt = -Infinity; // newest row with no per-source detail (could hide any source)
   const noteAmbiguous = (s: string, at: number) => newestAmbiguous.set(s, Math.max(newestAmbiguous.get(s) ?? -Infinity, at));
 
+  const referenceNow = Number.isFinite(Date.parse(referenceTime)) ? new Date(referenceTime) : new Date();
   for (const run of Array.isArray(runs) ? runs : []) {
-    if (isInFlightRun(run)) continue;
+    if (isInFlightRun(run, referenceNow)) continue;
     const parsed = Date.parse(run?.finished_at || run?.started_at || "");
     const at = Number.isFinite(parsed) ? parsed : Infinity;
     const entries = perSourceEntries(run);

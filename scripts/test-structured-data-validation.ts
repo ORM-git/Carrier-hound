@@ -68,7 +68,7 @@ ok("SearchAction has EntryPoint urlTemplate + query-input");
 // 2. BreadcrumbList
 const trail = [
   { name: "Home", path: "/" },
-  { name: "Remote Jobs", path: "/remote" },
+  { name: "Worldwide", path: "/worldwide" },
   { name: "Pricing", path: "/pricing" },
 ];
 const crumbs = getBreadcrumbJsonLd(trail, SITE) as unknown as {

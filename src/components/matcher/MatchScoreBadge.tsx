@@ -152,7 +152,7 @@ export default function MatchScoreBadge({
           candidate={candidate}
           job={{
             ...job,
-            company: job.company || "Verified Employer",
+            company: job.company || "",
           }}
         />
       )}
