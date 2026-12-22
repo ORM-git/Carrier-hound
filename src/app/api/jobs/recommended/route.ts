@@ -20,6 +20,7 @@ import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
 import { scoreBasisOf } from "@/lib/jobs/scoreBasis";
 import { readSessionCookieToken } from "@/lib/auth/cookieSession";
+import { unverifiedSubject } from "@/lib/auth/unverifiedSubject";
 import { ladderConfigVersion } from "@/lib/jobs/rankingShape";
 import { scoreDebugEnabled } from "@/lib/jobs/scoreDebugGate";
 import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnrichment";
@@ -544,8 +545,55 @@ async function getHandler(
       // different events: the reads above already answer a miss with their fallback, so anything that reaches the
       // catch is a bug, and the log line has to say where it happened (20 Dec).
       let signedInStage = "auth";
+      // The reader's own reads, as one group that can be started before the token's verification has answered (22 Dec).
+      // They used to start after it, so every signed-in request paid the auth round trip (about 220ms measured) and
+      // then the slowest of these, one after the other, with the pool still waiting behind both.
+      const startReaderReads = (userId: string) => {
+        const readsStart = Date.now();
+        // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
+        // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
+        const settleMarks: { ent?: number; prefs?: number; resume?: number } = {};
+        const marked = <T>(work: Promise<T> | PromiseLike<T>, key: "ent" | "prefs" | "resume"): Promise<T> =>
+          Promise.resolve(work).then(
+            (value) => { settleMarks[key] = Date.now() - readsStart; return value; },
+            (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
+          );
+        const results = Promise.all([
+          // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
+          // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
+          // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
+          marked(resolveFeedEntitlement(() => getServerEntitlementOrNull(userId), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
+          marked(settleWithin(
+            supabaseAdmin
+              .from("user_preferences")
+              // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
+              .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
+              .eq("user_id", userId)
+              .maybeSingle(),
+            PREPOOL_READ_BUDGET_MS,
+            { data: null, error: null } as { data: any; error: any }
+          ), "prefs"),
+          isOnboardingStep2EnabledServer(cfEnv)
+            ? marked(settleWithin(
+                loadResumeProfileForRanking(supabaseAdmin, userId, (door, ms) => {
+                  if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
+                }),
+                PREPOOL_READ_BUDGET_MS,
+                RESUME_UNREAD as any
+              ), "resume")
+            : Promise.resolve(null),
+        ]);
+        // A group started on a guess may be thrown away; its rejection must not surface as unhandled when it is.
+        results.catch(() => undefined);
+        return { settleMarks, results };
+      };
       try {
         const authStart = Date.now();
+        // The token names its user before anyone has checked that the token is real. That name is only good enough to
+        // start the reads early: their results are used if, and only if, getUser answers with the same id. A forged,
+        // expired or foreign token gets nothing from them, exactly as before.
+        const claimedUserId = unverifiedSubject(readerToken);
+        const earlyReads = claimedUserId ? startReaderReads(claimedUserId) : null;
         // A cookie-identified request resolves the same user the bearer would, through the same call: only the place
         // the token came from differs.
         const { data: { user } } = await supabaseAdmin.auth.getUser(readerToken);
@@ -579,47 +627,18 @@ async function getHandler(
           // 1619-1806ms, i.e. the budget expiring on every request before the pool could start. Same answers, one
           // source: nothing about what they mean changes, only where they come from.
           signedInStage = "prepool";
-          const readsStart = Date.now();
-          // Each read's own settle time, measured from the group's start. The three run together, so the group's wall
-          // time is the slowest of them - this says which one that is. Recorded in memory, published as durations.
-          const settleMarks: { ent?: number; prefs?: number; resume?: number } = {};
-          const marked = <T>(work: Promise<T> | PromiseLike<T>, key: "ent" | "prefs" | "resume"): Promise<T> =>
-            Promise.resolve(work).then(
-              (value) => { settleMarks[key] = Date.now() - readsStart; return value; },
-              (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
-            );
+          const readsWaitStart = Date.now();
+          const readerReads = earlyReads && claimedUserId === user.id ? earlyReads : startReaderReads(user.id);
           // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
-          let [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
-            // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
-            // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
-            marked(resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
-            marked(settleWithin(
-              supabaseAdmin
-                .from("user_preferences")
-                // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
-                .select("roles, experience_level, remote_preference, locations, employment_types, categories, min_salary, salary_currency, eligibility_filter, preferred_skills")
-                .eq("user_id", user.id)
-                .maybeSingle(),
-              PREPOOL_READ_BUDGET_MS,
-              { data: null, error: null } as { data: any; error: any }
-            ), "prefs"),
-            isOnboardingStep2EnabledServer(cfEnv)
-              ? marked(settleWithin(
-                  loadResumeProfileForRanking(supabaseAdmin, user.id, (door, ms) => {
-                    if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
-                  }),
-                  PREPOOL_READ_BUDGET_MS,
-                  RESUME_UNREAD as any
-                ), "resume")
-              : Promise.resolve(null),
-          ]);
+          let [entitlement, prefsResult, resumeProfile] = await readerReads.results;
           resumeUnread = resumeProfile === (RESUME_UNREAD as any);
           if (resumeUnread) resumeProfile = null;
-          prepoolReadsMs = Date.now() - readsStart;
-          prepoolEntitlementMs = settleMarks.ent ?? null;
-          prepoolPrefsMs = settleMarks.prefs ?? null;
-          prepoolResumeMs = settleMarks.resume ?? null;
+          // What the request WAITED for the group after auth, so `prepoolauth` + `prepoolreads` still never exceeds
+          // `prepool`. The three marks below are each read's own duration and can be longer than this wait.
+          prepoolReadsMs = Date.now() - readsWaitStart;
+          prepoolEntitlementMs = readerReads.settleMarks.ent ?? null;
+          prepoolPrefsMs = readerReads.settleMarks.prefs ?? null;
+          prepoolResumeMs = readerReads.settleMarks.resume ?? null;
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
           // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
           // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
@@ -2003,8 +2022,8 @@ async function getHandler(
     // The split of the span above (owner, 16 Dec). Every value is null for a request that resolved no reader, and the
     // header is already narrowed to one coarse total for an anonymous request (timingHeaderValue), so these ride the
     // same resolved-reader gate as every other phase name rather than a second one of their own.
-    // `prepoolauth` is the token verification; `prepoolreads` is the group's wall time, and the three entries under it
-    // are each read's own round trip inside that group. Whatever is left over - the unbudgeted retries and the display
+    // `prepoolauth` is the token verification; `prepoolreads` is how long the request waited for the group after it, and
+    // the three entries under it are each read's own round trip inside that group, which starts beside auth. Whatever is left over - the unbudgeted retries and the display
     // answers - is `prepool` minus these, which is the point of publishing them.
     if (prepoolAuthMs !== null) serverTiming.push(`prepoolauth;dur=${prepoolAuthMs}`);
     if (prepoolReadsMs !== null) serverTiming.push(`prepoolreads;dur=${prepoolReadsMs}`);
