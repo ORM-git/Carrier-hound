@@ -383,6 +383,12 @@ type SourceSummary = {
   posted_at_written: number;
   /** Postings whose fetch succeeded and carried no body: empty at the source, not a failure. */
   empty_at_source: number;
+  /**
+   * Rows a board refused to give a body for, because the fallback path carried none at all. Neither progress nor a
+   * failure: the source has nothing for those rows this run, and writing empty rows instead is what the refusal
+   * exists to stop. Counted separately so a source that only ever refuses does not read as a failed run.
+   */
+  refused_no_body: number;
 };
 
 /** The line a source prints when it finishes - and the line it prints when the run runs out of time instead. */
@@ -392,6 +398,7 @@ function summaryLine(type: string, stats: SourceSummary): string {
     `${stats.candidates} rows with no body found, ${stats.attempted} had a body to write, ` +
     `${stats.written} ${isDryRun ? 'would be written' : 'written'}, ${stats.still_missing} still with no body anywhere, ` +
     `${stats.empty_at_source} came back with no body at the source` +
+    (stats.refused_no_body ? `, ${stats.refused_no_body} refused by a board with no body at all` : '') +
     (POSTED_AT_FILL.has(type)
       ? `, ${stats.posted_at_fillable} rows had no posting date, ${stats.posted_at_written} ` +
         `${isDryRun ? 'would be filled' : 'filled'}, ${stats.posted_at_differs} differ and were left alone`
@@ -464,6 +471,7 @@ async function main() {
       posted_at_differs: 0,
       posted_at_written: 0,
       empty_at_source: 0,
+      refused_no_body: 0,
     });
     console.log(`\n=== ${type}: ${boards.length} boards${LIST_MODE.has(type) ? ' (list mode: 1 request per board)' : ' (detail mode: 1 request per posting)'}`);
 
@@ -526,6 +534,20 @@ async function main() {
       try {
         jobs = await adapter.fetchJobs(source, { timeoutMs: BOARD_BUDGET_MS, knownJobs: knownForAdapter });
       } catch (err) {
+        const refusal = err as Error & { noBodyAtSource?: boolean };
+        if (refusal.noBodyAtSource) {
+          // The board was read and carries no body for any posting it still needs. That is the source having nothing
+          // for these rows, not a failed fetch, and it must not be counted as rows this run failed to fill: it gets
+          // its own number, and the empty-run rule below subtracts it. The adapter's message says which shape the
+          // refusal is - nothing at all, or text under the 400-character floor - so the log repeats it rather than
+          // guessing.
+          stats.refused_no_body += missing;
+          stats.still_missing += missing;
+          console.log(
+            `   ${source.id}: refused, ${refusal.message}; ${missing} rows needed a body, nothing written, not a failure`
+          );
+          continue;
+        }
         console.error(`   ${source.id}: fetch failed: ${(err as Error).message}`);
         continue;
       }
@@ -576,8 +598,10 @@ async function main() {
 
     console.log(summaryLine(type, stats));
     if (deadlineHit) break;
-    if (stats.candidates > 0 && stats.written === 0) {
-      emptyRuns.push(`${type} (${stats.candidates} rows needed a body, 0 written)`);
+    // Rows a board refused are removed from the failure rule: the source has nothing for them, and failing the run
+    // for that would make every fire red by construction on a source whose fallback carries no bodies.
+    if (stats.candidates - stats.refused_no_body > 0 && stats.written === 0) {
+      emptyRuns.push(`${type} (${stats.candidates - stats.refused_no_body} rows needed a body, 0 written)`);
     } else if (stats.posted_at_fillable > 0 && stats.posted_at_written === 0) {
       // Same rule as the body: a pass that found rows needing a date and filled none is a failure, not a clean run.
       emptyRuns.push(`${type} (${stats.posted_at_fillable} rows needed a posting date, 0 filled)`);
@@ -614,23 +638,30 @@ async function main() {
       candidates: acc.candidates + s.candidates,
       attempted: acc.attempted + s.attempted,
       written: acc.written + s.written,
+      // Rows a board refused are not work this run failed to do: the source has nothing for them. They stay out of
+      // the outcome rule for the same reason they stay out of emptyRuns, or a fire whose only candidates were
+      // refusals would read as a failed drain.
+      refused: acc.refused + s.refused_no_body,
     }),
-    { candidates: 0, attempted: 0, written: 0 }
+    { candidates: 0, attempted: 0, written: 0, refused: 0 }
   );
-  const outcome = drainOutcome(isDryRun, totals.candidates, totals.written);
+  const outcome = drainOutcome(isDryRun, totals.candidates - totals.refused, totals.written);
   if (outcome === 'failed' || emptyRuns.length > 0) {
     // A run that found rows to fill and wrote none is a failure, not a clean summary. This is the shape of
     // an ingest run that expires rows and prints success: silence must not read as done.
-    console.error(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`);
+    // The number has to exist on the fire where things went wrong, which is exactly the fire where it used to go
+    // missing: emit the summary before leaving, the same way the deadline and signal paths do.
+    emitSummary(`\nNOT OK: these sources had rows with no body and wrote none: ${emptyRuns.join(', ')}`, false);
     process.exit(4);
   }
 
   if (blockedSources.length > 0) {
     // Loud, but after the run has done everything it can. An unreachable or refusing robots.txt is read as
     // "do not fetch this domain", never as permission: the domain is skipped, not worked around.
-    console.error(
+    emitSummary(
       `\nBLOCKED on ${blockedSources.length} source(s): ${blockedSources.join('; ')}. ` +
-        `Those domains were not fetched further; everything else ran. Re-run to retry them.`
+        `Those domains were not fetched further; everything else ran. Re-run to retry them.`,
+      false
     );
     process.exit(3);
   }

@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
@@ -320,10 +320,23 @@ export class RipplingAdapter implements SourceAdapter {
     if (listSource === 'v1') {
       const withBody = out.filter((j) => !isStubDescription(j.description));
       if (withBody.length === 0 && out.length > 0) {
+        // "No body" has two shapes and the difference decides what to do about it: a posting that answered with
+        // nothing at all, and one whose body is real but shorter than the 400-character floor. Measured on expo
+        // (22 Dec): 8 of 16 postings carry 2,486-4,972 characters and the other 8 carry a 177-185 character styled
+        // placeholder with no text. A board of the first kind is a source with nothing for those rows; a board of
+        // the second is the floor discarding genuine short descriptions, which is a different question.
+        const underFloor = out.filter((j) => String(j.description ?? '').trim().length > 0).length;
         const err: Error & { challenge?: boolean } = new Error(
-          `rippling: the v1 list fallback produced no body for any of ${out.length} postings on ${slug}`
+          `rippling: the v1 list fallback produced no body for any of ${out.length} postings on ${slug}` +
+            (underFloor ? ` (${underFloor} of them carried text under the ${DESCRIPTION_STUB_FLOOR}-character floor)` : '')
         );
-        err.challenge = true;
+        // Both flags on purpose. `challenge` is what ingest reads to keep the board in rotation without counting a
+        // failed board. `noBodyAtSource` is the finer state the drain needs: the board answered and carries no body
+        // at all, which is neither progress nor a failure, so it gets its own number instead of failing the fire.
+        const refusal = err as Error & { challenge?: boolean; noBodyAtSource?: boolean; underFloor?: number };
+        refusal.challenge = true;
+        refusal.noBodyAtSource = true;
+        refusal.underFloor = underFloor;
         throw err;
       }
       if (withBody.length < out.length) {
