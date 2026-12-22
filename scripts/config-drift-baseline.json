@@ -8,7 +8,7 @@
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/claude.yml": "6f230b96abc58e52493db66228469a4daede2056e41c38210047aeedb383a4ec",
-    ".github/workflows/ci.yml": "b0038a5db57854ec9958fa6f64f750daafdc95583220d2dac8f8060725a8d30c",
+    ".github/workflows/ci.yml": "276f3bdc7b6b1c0ca5ee2719ad9c4a0851d7ad5beef2c5e0fea78095c02ea4b1",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
     ".github/workflows/demo-warmup.yml": "e599bcf67b907314bf28fc4452eb15d407007dd7e85664332766fd6fe941d17b",
     ".github/workflows/ingest.yml": "c0a1186d3ae723479c8c4e3462136fa814d05919e8e53b5534d9d1063f97377c",
@@ -40,6 +40,7 @@
     ".github/workflows/workflow-failure-alert.yml": "7b65c64e959ca1a7f4886d4826ee8ac31422c8884de74d72fb79681ba0109342",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
-    ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38"
+    ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38",
+    ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0"
   }
 }

@@ -25,9 +25,15 @@ permissions:
 # This does not create capacity. A queued production run still waits behind
 # whatever is already running; cancellation only stops superseded pull-request
 # work from holding a place in the queue.
+# 22 Dec 2026: a merge run now cancels the merge run before it. Until today every push to main got a group of its
+# own, so nothing ever cancelled one - and 26 of them stacked up in one afternoon, the oldest queued three hours and
+# thirteen minutes, behind a production worker that could not start. The reasoning that a merge run must never cancel
+# another merge run was right about correctness and wrong about cost: the merge commit's tree was already read back
+# equal to the composed tree, and its cells were green on the identical head, so the superseded run re-tests code that
+# is already merged. A pull request still cancels only itself, and a manual dispatch still gets a group of its own.
 concurrency:
-  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || format('run-{0}', github.run_id) }}"
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: "ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.ref) || (github.ref == 'refs/heads/main' && 'main') || format('run-{0}', github.run_id) }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 # One job used to run every check one after another, so the whole gate waited
 # on the sum of them (20+ minutes, almost all of it the script suites). The work

@@ -18,7 +18,19 @@
  */
 export const EXTRACTION_CONTRACT_VERSION = "job-extraction-v1";
 
-export const SUMMARY_MIN_CHARS = 217;
+/**
+ * A floor exists to reject a stub, not to enforce a length.
+ *
+ * It was 217, taken from the JobRight sample's own summary range, and it was defensible while the prompt asked for
+ * 217-315 characters. The prompt no longer does: every model tested ignored the count (in range on 2-25% of rows,
+ * medians 153 to 524), so the instruction was removed and the ceiling moved into code. A floor at 217 against that
+ * behaviour rejects honest summaries, and a rejected row costs an attempt and leaves a job unextracted, which is
+ * worse than a short summary on a row that is otherwise fine.
+ *
+ * 80 keeps a real sentence and still rejects empty or placeholder output, which is what the guard is for. Owner's
+ * decision, 22 Dec 2026.
+ */
+export const SUMMARY_MIN_CHARS = 80;
 export const SUMMARY_MAX_CHARS = 315;
 export const KEYWORDS_MIN = 6;
 export const KEYWORDS_MAX = 11;

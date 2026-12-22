@@ -1,0 +1,130 @@
+{
+  "Test payments do not grant paid access.": {
+    "backedBy": {
+      "kind": "route",
+      "path": "src/app/api/billing/razorpay/verify/route.ts",
+      "phrase": "Test payment successful (no Pro granted)"
+    },
+    "why": "A test-mode capture returns success without granting Pro, which is the same fact the row states."
+  },
+  "Paid orders can show a payment receipt confirmed with Razorpay; it is not a tax invoice. For receipt help, contact": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "contact our support team"
+    },
+    "why": "Refund and dispute handling is a support route, not something this list does; the policy names that route."
+  },
+  "with your order reference. Refund and dispute details are not shown in this list.": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "contact our support team"
+    },
+    "why": "Refund and dispute handling is a support route, not something this list does; the policy names that route."
+  },
+  "If you were debited, keep your payment reference. You can check the same payment again without making another charge.": {
+    "backedBy": {
+      "kind": "absence",
+      "path": "src/components/billing/PaymentProcessingNotice.tsx",
+      "phrase": "/api/billing/razorpay/order"
+    },
+    "why": "Re-checking re-reads the recorded order. The component never calls the order-creation route, which is the only thing that would create a charge."
+  },
+  "with these references. This page does not retry the charge.": {
+    "backedBy": {
+      "kind": "absence",
+      "path": "src/components/billing/PaymentProcessingNotice.tsx",
+      "phrase": "/api/billing/razorpay/order"
+    },
+    "why": "Same route and same reason: the page has no path to create an order or retry a charge."
+  },
+  "A checkout you started ${...} has not been confirmed yet. Access is added only once a payment is confirmed. Paying again would start a second checkout - if both went through, contact support and we will sort it out.": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "contact our support team"
+    },
+    "why": "The sentence promises no refund; it offers the support route, and the support route is what the policy names for a payment that needs review."
+  },
+  "Cancellation & Refund Policy": {
+    "backedBy": {
+      "kind": "control",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "Cancellation"
+    },
+    "why": "Link label to the refund policy page, which exists at this path."
+  },
+  "/month until cancelled. You can cancel anytime from Settings &gt; Billing. Weekly and Quarterly plans are prepaid for a fixed duration and do not auto-renew.": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/terms-and-conditions/page.tsx",
+      "phrase": "prepaid"
+    },
+    "why": "The terms page states the plans are prepaid for a fixed duration, which is the fact this line restates."
+  },
+  "No. Plans are prepaid for a fixed duration and do not auto-renew. You pay once (": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/terms-and-conditions/page.tsx",
+      "phrase": "prepaid"
+    },
+    "why": "Same terms statement, answering the FAQ question directly."
+  },
+  ") and access ends when the period is over unless you choose to buy again.": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/terms-and-conditions/page.tsx",
+      "phrase": "prepaid"
+    },
+    "why": "Same terms statement, answering the FAQ question directly."
+  },
+  "All sales are final. Only a duplicate or failed-but-debited payment is reviewed and refunded. See the": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "Only a duplicate or failed-but-debited payment is reviewed and refunded"
+    },
+    "why": "This is the policy's own sentence, restated; the register pins it to the policy so the two cannot drift."
+  },
+  "Cancellation &amp; Refund Policy": {
+    "backedBy": {
+      "kind": "control",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "Cancellation"
+    },
+    "why": "Link label to the refund policy page."
+  },
+  "Flat ${...}/mo monthly auto-renew, cancel anytime.": {
+    "backedBy": {
+      "kind": "route",
+      "path": "src/app/api/billing/razorpay/subscription/route.ts",
+      "phrase": "AUTORENEW_DISABLED"
+    },
+    "why": "Renders only when the auto-renew flag is on. While it is off the route answers 503 AUTORENEW_DISABLED, and the terms page would have to change before the flag could be turned on."
+  },
+  "All sales final \u00b7 no refunds. See the": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/refund-policy/page.tsx",
+      "phrase": "all sales are final"
+    },
+    "why": "The policy's opening rule, restated in one line."
+  },
+  "Monthly plan auto-renews at flat ${...}/month until cancelled. Weekly and Quarterly plans are prepaid for a fixed duration.": {
+    "backedBy": {
+      "kind": "route",
+      "path": "src/app/api/billing/razorpay/subscription/route.ts",
+      "phrase": "AUTORENEW_DISABLED"
+    },
+    "why": "The flag-on branch of a paragraph that is hidden in the DOM; the same AUTORENEW_DISABLED guard applies."
+  },
+  "Plans are prepaid for a fixed duration and do not auto-renew. (${...}). Access ends automatically when the plan period expires.": {
+    "backedBy": {
+      "kind": "policy",
+      "path": "src/app/terms-and-conditions/page.tsx",
+      "phrase": "prepaid"
+    },
+    "why": "The flag-off branch, which is the one that ships: prepaid, no auto-renew, which the terms page states."
+  }
+}
