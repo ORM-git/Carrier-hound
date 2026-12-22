@@ -29,10 +29,17 @@ describe("seniorityFraction: the 0-100 scale", () => {
     expect(seniorityFraction(10)).toBeGreaterThan(0);
   });
 
-  it("costs less to be above the posting than to be short of it", () => {
-    // A job below your level still wants you; the reason to rank it lower is that you would not take it.
-    expect(seniorityFraction(-1)).toBeGreaterThan(seniorityFraction(1));
-    expect(seniorityFraction(-2)).toBeGreaterThan(seniorityFraction(2));
+  it("at an equal distance a stretch now costs a little more than an overqualification", () => {
+    // Reviewer's adaptation, 22 Dec 2026. The owner asked for the stretch side only - a match at 100 and two levels up
+    // at 50 - and the side below the reader keeps the decay it already had, 1/(1+0.8*|gap|). At one level that makes a
+    // stretch score 60 against 55.6 for the same distance downward, so the ordering this cell used to assert is
+    // deliberately inverted. It is a consequence of his numbers, not a rule he stated.
+    expect(seniorityFraction(1)).toBeGreaterThan(seniorityFraction(-1));
+    expect(seniorityFraction(2)).toBeGreaterThan(seniorityFraction(-2));
+    // His two anchors are untouched by that, and they are what this cell exists to keep: a match is 100 and two levels
+    // up is 50.
+    expect(seniorityFraction(0)).toBe(1);
+    expect(seniorityFraction(2)).toBeCloseTo(0.5, 10);
   });
 });
 
@@ -71,10 +78,12 @@ describe("the scale as it reaches the card", () => {
     expect(shown("Senior Frontend Engineer") - shown("Director of Engineering")).toBeGreaterThanOrEqual(5);
   });
 
-  it("being above the posting costs less than being short of it", () => {
-    // A Senior reader on a junior posting: overqualified, which is a weaker reason to rank it lower than a stretch of
-    // the same size. Two levels below scores 59% of the part against the 50% a two-level stretch scores.
-    expect(shown("Junior Frontend Developer")).toBeGreaterThan(shown("Director of Engineering"));
+  it("a two-level stretch and a two-level overqualification, in the order the owner's numbers give", () => {
+    // Reviewer's adaptation, 22 Dec 2026, same reason as the cell above: with the above-posting side left as it was
+    // and 50 at two levels up, the stretch now scores higher than the equal distance downward. The rule that a
+    // Director or VP stays out of a mid reader's feed is a different rule, and it is asserted in
+    // recommendationSeniority.test.ts.
+    expect(shown("Director of Engineering")).toBeGreaterThan(shown("Junior Frontend Developer"));
     // A title that states no level at all is unstated, not a match and not a mismatch - it keeps the half credit the
     // mix gives every part nobody could measure, which is why it sits between the two.
     expect(part("Frontend Engineer")).toBe(0);

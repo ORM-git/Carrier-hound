@@ -385,15 +385,15 @@ const LEVEL_WORD = ["entry-level", "mid-level", "senior-level", "staff/lead-leve
  * mismatch worth about half a point of the printed number, so a Director posting and a Senior match scored the same.
  *
  * A stretch is 100 at the same level, 60 one above, 50 two above, 40 three, 30 four - the shape is in
- * seniorityFraction. Being ABOVE the posting decays more slowly (0.35), because a job below your level still wants you:
- * the reason to rank it lower is that you would not take it, not that you could not do it.
+ * seniorityFraction. A job BELOW the reader's level keeps the decay it already had, 1/(1+0.8*|gap|): the owner asked
+ * for the stretch side only, so the side below the reader is left exactly as it was.
  *
  * He chose this knowing it moves adjacent-level rows UP relative to the curve it replaces (which put a two-level
  * stretch at 29): the relax is the change, not a side effect.
  */
 export const SENIORITY_FIRST_STEP_COST = 0.4;
 export const SENIORITY_PER_LEVEL_COST = 0.1;
-export const SENIORITY_OVERQUALIFIED_COST = 0.35;
+export const SENIORITY_OVERQUALIFIED_COST = 0.8;
 export function seniorityFraction(gap: number): number {
   if (gap === 0) return 1;
   // A stretch: the first level above the reader costs 40 points and each further level 10, so one up is 60, two up is
@@ -402,7 +402,7 @@ export function seniorityFraction(gap: number): number {
   // stated: silence is credited at half of the measured mix, so 0.6 stays above it where 0.667 was close enough to
   // flip a 68-point row by half a point (recommendationSeniority.test.ts, 22 Dec).
   if (gap > 0) return Math.max(0.1, 0.7 - SENIORITY_PER_LEVEL_COST * gap);
-  // Above the posting: a job below your level still wants you, so it decays more slowly than a stretch.
+  // Above the posting: unchanged by this change, which is about the stretch side only.
   return 1 / (1 + SENIORITY_OVERQUALIFIED_COST * Math.abs(gap));
 }
 
