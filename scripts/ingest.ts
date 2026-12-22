@@ -1280,10 +1280,32 @@ export function listingIsPartial(
   return (ctx.report?.pages ?? []).some((page) => page?.status === "error");
 }
 
+/**
+ * A board this run declined to judge for disappearance (22 Dec 2026), kept so the decision survives the run.
+ *
+ * Only the boards whose listing could not be trusted are carried: a board that answered with nothing is a quiet board
+ * and would fill the list with hundreds of names every run. `incomplete` means the listing was capped, partial or
+ * failed, which is exactly the case where expiring against it would have expired live jobs.
+ */
+export interface ExpirySkippedBoard {
+  source_key: string;
+  type: string;
+  target: string;
+  reason: 'incomplete';
+}
+
 export async function expireDisappeared(
   supabase: SupabaseClient,
   checks: DisappearanceCheck[]
-): Promise<{ expired: number; boards: number }> {
+): Promise<{ expired: number; boards: number; skipped: ExpirySkippedBoard[] }> {
+  const skipped: ExpirySkippedBoard[] = checks
+    .filter((check) => check.skipReason === 'incomplete')
+    .map((check) => ({
+      source_key: `${check.atsType}:${check.target}`,
+      type: check.atsType,
+      target: check.target,
+      reason: 'incomplete' as const,
+    }));
   const live = checks.filter((check) => !check.skipReason && check.sourceId);
   // The boards expiry declined to judge, named by count rather than by name: a run that skips expiry on a hundred
   // boards looks exactly like a run that found nothing to expire, and only one of those is a feed that is being kept.
@@ -1294,7 +1316,8 @@ export async function expireDisappeared(
         'so no stored row was expired against it this run.'
     );
   }
-  if (live.length === 0) return { expired: 0, boards: 0 };
+  if (live.length === 0) return { expired: 0, boards: 0, skipped };
+
 
   const bySource = new Map<string, DisappearanceCheck>();
   for (const check of live) bySource.set(check.sourceId as string, check);
@@ -1335,7 +1358,7 @@ export async function expireDisappeared(
       boards += 1;
     }
   }
-  if (toExpire.length === 0) return { expired: 0, boards: 0 };
+  if (toExpire.length === 0) return { expired: 0, boards: 0, skipped };
 
   const now = new Date().toISOString();
   let expired = 0;
@@ -1350,7 +1373,7 @@ export async function expireDisappeared(
   if (expired > 0) {
     console.log(`   \ud83d\udc89 Disappearance Detection: Expired ${expired} obsolete jobs across ${boards} ATS board(s) verified removed from the source.`);
   }
-  return { expired, boards };
+  return { expired, boards, skipped };
 }
 
 /**
@@ -2910,6 +2933,7 @@ export function runCoverageRecord(input: {
   coverage: Record<string, any>;
   shardProgress?: ShardProgress | null;
   sources: readonly SourceStats[];
+  expirySkipped?: readonly ExpirySkippedBoard[];
 }): Record<string, any> {
   const fromShard = input.shardProgress?.blocked ?? [];
   const blockedEntries = fromShard.length > 0
@@ -2919,6 +2943,10 @@ export function runCoverageRecord(input: {
     ...input.coverage,
     ...(input.shardProgress ? { shard_progress: input.shardProgress } : {}),
     ...(blockedEntries.length > 0 ? { blocked: blockedEntries } : {}),
+    // The same shape as `blocked`, for the same reason: a per-run decision a reader can query a week later without a
+    // log line. Absent means the run had nothing to decline; an empty array would be indistinguishable from a run
+    // that could not say, which is the trap `blocked_boards` already documents.
+    ...(input.expirySkipped && input.expirySkipped.length > 0 ? { expiry_skipped: input.expirySkipped } : {}),
   };
 }
 
@@ -2942,15 +2970,22 @@ export interface RunRecordSummary {
   schema_detection_error: string | null;
   degraded_features: Record<string, string>;
   write_error_budget_exceeded: boolean;
+  /**
+   * Boards this run declined to judge for disappearance (22 Dec 2026) because the listing was capped, partial or
+   * failed. Declining is correct behaviour and changes no verdict; the number is here so a run that skipped four
+   * hundred boards cannot read as a clean success.
+   */
+  expiry_skipped: number;
 }
 
 export function runRecordSummary(
-  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded'>,
+  summary: Pick<IngestionRunSummary, 'sources' | 'totalFailed' | 'totalWarnings' | 'writeErrorBudgetExceeded' | 'expirySkipped'>,
   degraded: { schemaDetectionError?: string | null; degradedFeatures?: Map<string, string> | null } = {}
 ): RunRecordSummary {
   const failed = Number(summary.totalFailed) || 0;
   const warnings = Number(summary.totalWarnings) || 0;
   const blocked = summary.sources.reduce((acc, row) => acc + (row.blocked || 0), 0);
+  const expirySkipped = summary.expirySkipped?.length ?? 0;
   const schemaError = degraded.schemaDetectionError ?? null;
   const features: Record<string, string> = {};
   for (const [feature, reason] of degraded.degradedFeatures ?? []) features[feature] = reason;
@@ -2964,6 +2999,10 @@ export function runRecordSummary(
     failed,
     warnings,
     blocked,
+    // Visible, never a verdict: declining to judge a board is the correct answer when its listing could not be
+    // trusted, so this stays out of `warning_reasons` and out of `warnings`. A reader who wants to act on it has the
+    // count and the board list on the coverage.
+    expiry_skipped: expirySkipped,
     warning_reasons: warningReasons,
     schema_detection_error: schemaError,
     degraded_features: features,
@@ -3001,7 +3040,12 @@ export async function recordIngestRun(
         cycleShardCount(TOTAL_SHARDS, opts.isScheduledRun)
       ),
     });
-    const coverageWithProgress = runCoverageRecord({ coverage: coverageData, shardProgress: opts.shardProgress, sources: summary.sources });
+    const coverageWithProgress = runCoverageRecord({
+      coverage: coverageData,
+      shardProgress: opts.shardProgress,
+      sources: summary.sources,
+      expirySkipped: summary.expirySkipped,
+    });
     // One composed summary, used for the printed line and for the row. The blocked payload is the same array the
     // coverage carries, so a reader of either cannot be told a different story from the other.
     const composedSummary = opts.runSummary ?? runRecordSummary(summary, { schemaDetectionError, degradedFeatures });
@@ -3148,6 +3192,9 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
   try {
     const reportsDir = path.join(dir, 'reports');
     fs.mkdirSync(reportsDir, { recursive: true });
+    // The boards expiry declined to judge (22 Dec): declining is correct, and a run that declined four hundred of
+    // them must not read as a clean one in the artifact either.
+    const expirySkipped = summary.expirySkipped ?? [];
     const report = {
       cycle_id: CYCLE_ID,
       shard_id: SHARD_INDEX,
@@ -3166,6 +3213,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         duplicate_skipped: summary.totalDuplicateSkipped || 0,
         warnings: summary.totalWarnings || 0,
         errors: summary.totalFailed,
+        expiry_skipped: expirySkipped.length,
       },
       coverage: shardProgress,
       sources: summary.sources.map(reportSourceRow),
@@ -3188,6 +3236,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       '',
       `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
       `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
+      `- expiry declined: ${expirySkipped.length} board(s) not judged for disappearance (listing capped, partial or failed) - no stored row was expired against them`,
       '',
       '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
       '| --- | --- | --- | --- | --- | --- | --- | --- | --- |',
@@ -3211,6 +3260,12 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       ...(failedRows.length
         ? ['', '## Failed (an error, not a block)', '', '| source | type | message |', '| --- | --- | --- |',
            ...failedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(expirySkipped.length
+        ? ['', '## Expiry declined (the listing could not be trusted, so no row was expired against it)', '',
+           '| source | type | reason |', '| --- | --- | --- |',
+           ...expirySkipped.slice(0, 200).map((row) => `| ${row.source_key} | ${row.type} | ${row.reason} |`),
+           ...(expirySkipped.length > 200 ? [`| ... ${expirySkipped.length - 200} more | | |`] : [])]
         : []),
       ...(zeroRows.length
         ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
@@ -3516,10 +3571,13 @@ async function main() {
       }
     }
     try {
-      const expired = hasSourceIdColumn
-        ? (await expireDisappeared(supabase, checks)).expired
-        : await expireDisappearedLegacy(supabase, checks);
-      summary.cleanup.markedExpired += expired;
+      const expiry = hasSourceIdColumn
+        ? await expireDisappeared(supabase, checks)
+        : { expired: await expireDisappearedLegacy(supabase, checks), skipped: [] as ExpirySkippedBoard[] };
+      summary.cleanup.markedExpired += expiry.expired;
+      // The boards expiry declined to judge ride on the run, not only in the log (22 Dec): a run that skipped four
+      // hundred boards and a run that found nothing to expire must not read the same.
+      if (expiry.skipped.length > 0) summary.expirySkipped = [...(summary.expirySkipped ?? []), ...expiry.skipped];
     } catch (err: any) {
       recordDegradation('expiry', err);
     }
