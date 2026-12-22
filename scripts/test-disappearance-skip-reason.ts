@@ -60,7 +60,7 @@ async function reportCells() {
     sources: [], expirySkipped: result.skipped,
   };
   const progress: any = {
-    shard_id: 3, slice_size: 0, next_index: 0, order: 'config', sources_attempted: 0, sources_with_rows: 0,
+    shard_id: 3, slice_size: 0, next_index: 0, order: 'config', sources_attempted: 0, sources_with_rows: 0, sources_with_write: 0,
     sources_left: 0, jobs_fetched: 0, jobs_written: 0, stopped_by: null, complete: true,
   };
   const jsonPath = writeIngestReport(reportSummary, progress, dir);
