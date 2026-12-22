@@ -17,6 +17,7 @@ import {
 } from '../src/lib/jobs/extraction/contract';
 import { describeInput } from '../src/lib/jobs/extraction/input';
 import { classifyModelError, numberedLines } from '../src/lib/jobs/extraction/transport';
+import { trimSummaryInPayload, SUMMARY_MAX_CHARS } from '../src/lib/jobs/extraction/summary';
 
 const POSTING = [
   'Senior Backend Engineer',
@@ -389,11 +390,28 @@ const codes = (payload: unknown) => {
     assert.strictEqual(classifyModelError(message), 'row', `${message} is this row's own failure`);
   }
 
+  // 31 - the summary ceiling is held in code and applied BEFORE the gate. The first cut trimmed at write time, after
+  // validateExtraction had already rejected the row: a repair that runs after the gate is decoration.
+  const longSummary: any = base();
+  longSummary.summary = 'This role owns the pipeline. ' + 'It also reviews adapters and keeps the queue healthy. '.repeat(8);
+  assert.ok(longSummary.summary.length > SUMMARY_MAX_CHARS);
+  assert.ok(!validateExtraction(longSummary, POSTING).ok, 'over the ceiling the row is rejected as it stands');
+  const fixed = trimSummaryInPayload(longSummary);
+  assert.strictEqual(fixed.trimmed, true);
+  assert.ok((fixed.payload as any).summary.length <= SUMMARY_MAX_CHARS);
+  assert.ok(validateExtraction(fixed.payload, POSTING).ok, 'trimmed before the gate, the same row now passes');
+  assert.ok((fixed.payload as any).summary.trimEnd().endsWith('.'), 'the trim lands on a sentence end when one is close enough');
+
+  // 32 - a summary already inside the ceiling is left alone, character for character.
+  const inside: any = base();
+  assert.strictEqual(trimSummaryInPayload(inside).trimmed, false);
+  assert.strictEqual((trimSummaryInPayload(inside).payload as any).summary, inside.summary);
+
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
 }
 
-console.log('extraction contract: 30 cells passed');
+console.log('extraction contract: 32 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 

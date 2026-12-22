@@ -22,6 +22,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
+import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
@@ -283,7 +284,11 @@ async function main(): Promise<void> {
     const located = locateMissingEvidence(response.extraction as never, text);
     // A cut body's last line ends mid-word and the model copies it faithfully; trim the partial word, keep the item.
     const trimmed = trimTruncatedItems(located.payload, provenance.truncated);
-    const result = validateExtraction(trimmed.payload, text);
+    // The ceiling is held in code, not in the prompt: every model tested ignored a character count written into the
+    // prompt. Trimmed here, before the gate, because a repair that runs after validation can never fire on the rows
+    // that need it.
+    const summarised = trimSummaryInPayload(trimmed.payload);
+    const result = validateExtraction(summarised.payload, text);
     const modelName = `${response.model?.repo ?? 'unknown'}/${response.model?.file ?? ''}`;
     const tokensIn = response.usage?.prompt_tokens ?? 0;
     const tokensOut = response.usage?.completion_tokens ?? 0;
@@ -293,7 +298,7 @@ async function main(): Promise<void> {
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,
-        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
         rejected: result.issues, model: modelName, tokensIn, tokensOut,
       });
       await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
@@ -302,7 +307,7 @@ async function main(): Promise<void> {
 
     await record(row, {
       status: 'done', bodyHash, output: result.value,
-      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, unlocatable: located.notFound.slice(0, 20) },
+      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
       rejected: null, model: modelName, tokensIn, tokensOut,
     });
     await markState(row.job_id, 'ok');
