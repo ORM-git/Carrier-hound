@@ -153,6 +153,9 @@ as $$
   limit greatest(p_limit, 0);
 $$;
 
+revoke execute on function public.candidate_extraction_rows(text, int) from public, anon, authenticated;
+grant  execute on function public.candidate_extraction_rows(text, int) to service_role;
+
 comment on function public.candidate_extraction_rows(text, int) is
   'Eligible rows for one enrichment pass, identified by its field group. Replaces reading job_enrichment_queue, whose eligibility join is hardcoded to job_core.';
 
