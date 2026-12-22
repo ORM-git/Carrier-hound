@@ -39,31 +39,31 @@ async function main() {
   const supabase = createClient(url, key, { auth: { persistSession: false } });
   const { data, error } = await supabase
     .from('onboarding_resume_profiles')
-    .select('id, user_id, skills')
-    .not('skills', 'is', null);
+    .select('user_id, profile');
   if (error) {
     console.error(`read failed: ${error.message}`);
     process.exit(2);
   }
 
-  const rows = (data ?? []).filter((r: any) => Array.isArray(r.skills) && r.skills.length > 0);
+  // The profile is one JSONB column (`profile`), keyed by user_id: skills live at profile.skills.
+  const rows = (data ?? []).filter((r: any) => Array.isArray(r?.profile?.skills) && r.profile.skills.length > 0);
   let changedRows = 0;
   let changedItems = 0;
   const illegal: string[] = [];
   const collisions: string[] = [];
-  const updates: Array<{ id: string; skills: string[] }> = [];
+  const updates: Array<{ user_id: string; profile: any }> = [];
 
   for (const row of rows as any[]) {
-    const before: string[] = row.skills.filter((s: unknown) => typeof s === 'string');
+    const before: string[] = row.profile.skills.filter((s: unknown) => typeof s === 'string');
     const after: string[] = [];
     for (const item of before) {
       const cleaned = cleanSkillItem(item);
       const next = cleaned ?? item;
       if (next !== item) {
-        if (!isSplitRepair(item, next)) illegal.push(`${row.id}: "${item}" -> "${next}"`);
+        if (!isSplitRepair(item, next)) illegal.push(`${row.user_id}: "${item}" -> "${next}"`);
         else {
           changedItems += 1;
-          console.log(`  ${row.id}  "${item}"  ->  "${next}"`);
+          console.log(`  ${row.user_id}  "${item}"  ->  "${next}"`);
         }
       }
       after.push(next);
@@ -75,11 +75,12 @@ async function main() {
       const cleaned = cleanSkillItem(item);
       if (!cleaned || cleaned === item) continue;
       const already = before.some((other) => other !== item && other.toLowerCase() === cleaned.toLowerCase());
-      if (already) collisions.push(`${row.id}: "${item}" -> "${cleaned}" collides with an item already stored`);
+      if (already) collisions.push(`${row.user_id}: "${item}" -> "${cleaned}" collides with an item already stored`);
     }
     if (after.some((s, i) => s !== before[i])) {
       changedRows += 1;
-      updates.push({ id: row.id, skills: after });
+      // Everything else in the profile is written back untouched: this pass owns `skills` and nothing else.
+      updates.push({ user_id: row.user_id, profile: { ...row.profile, skills: after } });
     }
   }
 
@@ -101,9 +102,12 @@ async function main() {
     return;
   }
   for (const u of updates) {
-    const { error: writeError } = await supabase.from('onboarding_resume_profiles').update({ skills: u.skills }).eq('id', u.id);
+    const { error: writeError } = await supabase
+      .from('onboarding_resume_profiles')
+      .update({ profile: u.profile })
+      .eq('user_id', u.user_id);
     if (writeError) {
-      console.error(`write failed for ${u.id}: ${writeError.message}`);
+      console.error(`write failed for ${u.user_id}: ${writeError.message}`);
       process.exit(2);
     }
   }
