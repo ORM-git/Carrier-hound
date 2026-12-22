@@ -33,6 +33,17 @@ export function installEarlyErrorSink(): void {
     // now. The drain calls this same function, so both paths are gated here rather than in the loop.
     if (e.consent !== true) return;
     phCapture("$exception", {
+      // PostHog's ingestion rejects a client `$exception` that has no `$exception_list` ("serde error: missing
+      // field `$exception_list`"), so every early error this sink sent was dropped at the door and the event we
+      // stored was the rejection, not the error. Same shape errorCapture.ts sends: one entry, type and value,
+      // marked handled because it came from our handler rather than the SDK's own instrumentation.
+      $exception_list: [
+        {
+          type: text(e.error_name, MAX_NAME),
+          value: text(e.error_message, MAX_MESSAGE),
+          mechanism: { handled: true, synthetic: false },
+        },
+      ],
       error_name: text(e.error_name, MAX_NAME),
       error_message: text(e.error_message, MAX_MESSAGE),
       // No stack from a script that had no bundle to walk: the count is honestly zero rather than invented.
