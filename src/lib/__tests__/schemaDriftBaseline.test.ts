@@ -16,11 +16,21 @@ const DOC = "docs/schema-drift-baseline.md";
 
 const CREATE_TABLE = /create\s+table\s+(?:if\s+not\s+exists\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)/gi;
 
+/**
+ * Comments are stripped before scanning. Without this the scanner matches prose: a header line that lists
+ * "CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS, ..." is read as a statement, and the captured name
+ * comes back as `IF` - a table no migration creates, named in a failure message as if the code had observed it.
+ * That is the same class of defect as a check that cannot fail: it reports on something that is not there.
+ */
+function stripComments(sql: string): string {
+  return sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
+}
+
 function migrationTables(): { table: string; file: string }[] {
   const out: { table: string; file: string }[] = [];
   const seen = new Set<string>();
   for (const file of fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
-    const sql = fs.readFileSync(path.join(MIGRATIONS, file), "utf8");
+    const sql = stripComments(fs.readFileSync(path.join(MIGRATIONS, file), "utf8"));
     CREATE_TABLE.lastIndex = 0;
     let m: RegExpExecArray | null;
     while ((m = CREATE_TABLE.exec(sql)) !== null) {
@@ -34,7 +44,7 @@ function migrationTables(): { table: string; file: string }[] {
 }
 
 function schemaTables(): Set<string> {
-  const sql = fs.readFileSync(SCHEMA, "utf8").toLowerCase();
+  const sql = stripComments(fs.readFileSync(SCHEMA, "utf8")).toLowerCase();
   const out = new Set<string>();
   CREATE_TABLE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -58,7 +68,22 @@ function docEntries() {
   return { baseline, entries };
 }
 
+function tablesIn(sql: string): string[] {
+  const out: string[] = [];
+  CREATE_TABLE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  const body = stripComments(sql);
+  while ((m = CREATE_TABLE.exec(body)) !== null) out.push(m[1]);
+  return out;
+}
+
 describe("schema drift baseline", () => {
+  it("the scanner ignores prose in comments and still reads a real statement", () => {
+    const prose = "-- Idempotent: CREATE TABLE IF NOT EXISTS, CREATE INDEX IF NOT EXISTS.\n";
+    expect(tablesIn(prose)).toEqual([]);
+    expect(tablesIn(prose + "CREATE TABLE IF NOT EXISTS public.example_table (id int);")).toEqual(["example_table"]);
+  });
+
   it("every migration-created table is in schema.sql or in the baseline doc", () => {
     const covered = schemaTables();
     const { entries } = docEntries();
