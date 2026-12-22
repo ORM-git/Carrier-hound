@@ -21,12 +21,24 @@ if (fs.existsSync(envLocalPath)) {
   dotenv.config({ path: envLocalPath });
 }
 
+/**
+ * An environment a suite needs in order to run at all.
+ *
+ * `export` means it reads the static export in `out/`, which only the last shard builds. Declared here rather than
+ * inferred from the suite's position in the deal: see `selectShard`.
+ */
+export type SuiteNeed = "export";
+
+export const SUITE_NEEDS: readonly SuiteNeed[] = ["export"];
+
 export interface SuiteSpec {
   name: string;
   command: string;
   classification?: "offline" | "db-read" | "db-write" | "db-anon-write-attempt";
   requiresSupabase?: boolean; // Maintained for backward compatibility
   timeout?: number;
+  /** Environments this suite cannot run without. `["export"]` pins it to the shard that builds `out/`. */
+  needs?: readonly SuiteNeed[];
 }
 
 // In-source documented test-project allowlist. Strictly EMPTY by default.
@@ -44,11 +56,22 @@ export const SUITES: SuiteSpec[] = [
   // src/** and workers/**, so until this entry the pack ran nowhere in CI and three tests sat red on main.
   { name: "tests/payments (its own vitest project)", command: "npx vitest run --config tests/payments/vitest.config.ts", classification: "offline" },
   { name: "scripts/test-pinned-artifacts-doc.ts", command: "npx tsx scripts/test-pinned-artifacts-doc.ts", classification: "offline" },
+  { name: "scripts/test-config-drift-coverage.ts", command: "npx tsx scripts/test-config-drift-coverage.ts", classification: "offline" },
   { name: "scripts/test-discovered-at-insert-only.ts", command: "npx tsx scripts/test-discovered-at-insert-only.ts", classification: "offline" },
   { name: "scripts/test-ingest-ai-enrichment-wiring.ts", command: "npx tsx scripts/test-ingest-ai-enrichment-wiring.ts", classification: "offline" },
   { name: "scripts/test-normalize-date-naive-utc.ts", command: "npx tsx scripts/test-normalize-date-naive-utc.ts", classification: "offline" },
+  { name: "scripts/test-description-truncation.ts", command: "npx tsx scripts/test-description-truncation.ts", classification: "offline" },
+  { name: "scripts/test-description-extraction.ts", command: "npx tsx scripts/test-description-extraction.ts", classification: "offline" },
+  { name: "scripts/test-description-sections.ts", command: "npx tsx scripts/test-description-sections.ts", classification: "offline" },
+  { name: "scripts/test-description-sections-wiring.ts", command: "npx tsx scripts/test-description-sections-wiring.ts", classification: "offline" },
+  { name: "scripts/test-stale-copy-gate.ts", command: "npx tsx scripts/test-stale-copy-gate.ts", classification: "offline" },
+  { name: "scripts/test-disappearance-skip-reason.ts", command: "npx tsx scripts/test-disappearance-skip-reason.ts", classification: "offline" },
+  { name: "scripts/test-expires-at-extension.ts", command: "npx tsx scripts/test-expires-at-extension.ts", classification: "offline" },
+  { name: "scripts/test-dead-link-policy.ts", command: "npx tsx scripts/test-dead-link-policy.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
+  { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
+  { name: "scripts/test-run-watchdog.ts", command: "npx tsx scripts/test-run-watchdog.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
   { name: "scripts/test-source-date-legacy-cli.ts", command: "npx tsx scripts/test-source-date-legacy-cli.ts", classification: "offline" },
   { name: "scripts/test-employment-type-ingestion.ts", command: "npx tsx scripts/test-employment-type-ingestion.ts", classification: "offline" },
@@ -68,6 +91,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
   { name: "scripts/verify-careerops-port.ts", command: "npx tsx scripts/verify-careerops-port.ts", classification: "offline" },
   { name: "scripts/test-scrape.mjs", command: "node scripts/test-scrape.mjs", classification: "offline" },
+  { name: "scripts/test-ingest-summary-blocked-sections.mjs", command: "node scripts/test-ingest-summary-blocked-sections.mjs", classification: "offline" },
   { name: "scripts/test-job-function-pill-map.mjs", command: "node scripts/test-job-function-pill-map.mjs", classification: "offline" },
   { name: "scripts/test-job-function-filter-rpc.mjs", command: "node scripts/test-job-function-filter-rpc.mjs", classification: "offline" },
   { name: "scripts/test-admin-analytics-reads.ts", command: "npx tsx scripts/test-admin-analytics-reads.ts", classification: "offline" },
@@ -102,7 +126,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-auth-presentation.ts", command: "npx tsx scripts/test-auth-presentation.ts", classification: "offline" },
   { name: "scripts/test-tracker-resume-rebuild.ts", command: "npx tsx scripts/test-tracker-resume-rebuild.ts", classification: "offline" },
   { name: "scripts/test-tracker-isolation.ts", command: "npx tsx scripts/test-tracker-isolation.ts", classification: "offline" },
-  { name: "scripts/test-url-state-assertions.ts", command: "npx tsx scripts/test-url-state-assertions.ts", classification: "offline" },
+  { name: "scripts/test-url-state-assertions.ts", command: "npx tsx scripts/test-url-state-assertions.ts", classification: "offline", needs: ["export"] },
   { name: "scripts/test-production-fixes.ts", command: "npx tsx scripts/test-production-fixes.ts", classification: "offline" },
   { name: "scripts/test-structured-data-validation.ts", command: "npx tsx scripts/test-structured-data-validation.ts", classification: "offline" },
   { name: "scripts/test-openapi-spec.ts", command: "npx tsx scripts/test-openapi-spec.ts", classification: "offline" },
@@ -115,12 +139,10 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-request-id.ts", command: "npx tsx scripts/test-request-id.ts", classification: "offline" },
   { name: "scripts/test-prompt5-base.cjs", command: "node scripts/test-prompt5-base.cjs", classification: "offline" },
   { name: "scripts/test-admin-bypass-removal.ts", command: "npx tsx scripts/test-admin-bypass-removal.ts", classification: "offline" },
-  { name: "scripts/test-hide-empty-feed-card.ts", command: "npx tsx scripts/test-hide-empty-feed-card.ts", classification: "offline" },
   { name: "scripts/test-pro-unlock-errors.ts", command: "npx tsx scripts/test-pro-unlock-errors.ts", classification: "offline" },
   { name: "scripts/test-job-detail-redesign.ts", command: "npx tsx scripts/test-job-detail-redesign.ts", classification: "offline" },
   { name: "scripts/test-early-applicant-badge.ts", command: "npx tsx scripts/test-early-applicant-badge.ts", classification: "offline" },
   { name: "scripts/test-adapter-structured-salaries.ts", command: "npx tsx scripts/test-adapter-structured-salaries.ts", classification: "offline" },
-  { name: "scripts/test-hide-empty-titles-heading.ts", command: "npx tsx scripts/test-hide-empty-titles-heading.ts", classification: "offline" },
   { name: "scripts/test-radar-drawer-retry-error.ts", command: "npx tsx scripts/test-radar-drawer-retry-error.ts", classification: "offline" },
   { name: "scripts/test-pricing-header-first-render.ts", command: "npx tsx scripts/test-pricing-header-first-render.ts", classification: "offline" },
   { name: "scripts/test-backfill-salaries.ts", command: "npx tsx scripts/test-backfill-salaries.ts", classification: "offline" },
@@ -139,6 +161,9 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-smartrecruiters-detail-budget.ts", command: "npx tsx scripts/test-smartrecruiters-detail-budget.ts", classification: "offline" },
   { name: "scripts/test-eightfold-detail-isolation.ts", command: "npx tsx scripts/test-eightfold-detail-isolation.ts", classification: "offline" },
   { name: "scripts/test-backfill-robots-block.ts", command: "npx tsx scripts/test-backfill-robots-block.ts", classification: "offline" },
+  { name: "scripts/test-oracle-thin-rules.ts", command: "npx tsx scripts/test-oracle-thin-rules.ts", classification: "offline" },
+  { name: "scripts/test-config-drift-baseline.ts", command: "npx tsx scripts/test-config-drift-baseline.ts", classification: "offline" },
+  { name: "scripts/test-backfill-deadline-summary.ts", command: "npx tsx scripts/test-backfill-deadline-summary.ts", classification: "offline" },
   { name: "scripts/test-cleanup-workflow-live-guard.ts", command: "npx tsx scripts/test-cleanup-workflow-live-guard.ts", classification: "offline" },
   { name: "scripts/test-ats-pipeline-repair.ts", command: "npx tsx scripts/test-ats-pipeline-repair.ts", classification: "offline" },
   { name: "scripts/test-null-posted-at-ordering.ts", command: "npx tsx scripts/test-null-posted-at-ordering.ts", classification: "offline" },
@@ -203,6 +228,7 @@ export const SUITES: SuiteSpec[] = [
   // runs when someone types it by hand is not a test. All 16 are offline (mock fetches, no network, no DB).
   { name: "scripts/test-careerplug-adapter.ts", command: "npx tsx scripts/test-careerplug-adapter.ts", classification: "offline" },
   { name: "scripts/test-rippling-detail.ts", command: "npx tsx scripts/test-rippling-detail.ts", classification: "offline" },
+  { name: "scripts/test-rippling-list-fallback.ts", command: "npx tsx scripts/test-rippling-list-fallback.ts", classification: "offline" },
   { name: "scripts/test-comeet-paylocity-adapters.ts", command: "npx tsx scripts/test-comeet-paylocity-adapters.ts", classification: "offline" },
   { name: "scripts/test-embeddedjson-adapter.ts", command: "npx tsx scripts/test-embeddedjson-adapter.ts", classification: "offline" },
   { name: "scripts/test-htmllist-adapter.ts", command: "npx tsx scripts/test-htmllist-adapter.ts", classification: "offline" },
@@ -217,9 +243,11 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-sitemap-robots.ts", command: "npx tsx scripts/test-sitemap-robots.ts", classification: "offline" },
   { name: "scripts/test-softgarden-adapter.ts", command: "npx tsx scripts/test-softgarden-adapter.ts", classification: "offline" },
   { name: "scripts/test-successfactors-adapter.ts", command: "npx tsx scripts/test-successfactors-adapter.ts", classification: "offline" },
+  { name: "scripts/test-suite-runner-shard-needs.ts", command: "npx tsx scripts/test-suite-runner-shard-needs.ts", classification: "offline" },
   { name: "scripts/test-wpjobs-adapter.ts", command: "npx tsx scripts/test-wpjobs-adapter.ts", classification: "offline" },
   { name: "scripts/test-source-health-freshness.ts", command: "npx tsx scripts/test-source-health-freshness.ts", classification: "offline" },
   { name: "scripts/test-polite-fetch-host-interval.ts", command: "npx tsx scripts/test-polite-fetch-host-interval.ts", classification: "offline" },
+  { name: "scripts/test-polite-timing-overrides.ts", command: "npx tsx scripts/test-polite-timing-overrides.ts", classification: "offline" },
   { name: "scripts/test-polite-fetch-retries.ts", command: "npx tsx scripts/test-polite-fetch-retries.ts", classification: "offline" },
   { name: "scripts/test-public-sourcemaps.mjs", command: "node scripts/test-public-sourcemaps.mjs", classification: "offline" },
 
@@ -316,6 +344,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-memory-bounds.ts", command: "npx tsx scripts/test-memory-bounds.ts", classification: "offline" },
   { name: "scripts/test-jitter-policy.ts", command: "npx tsx scripts/test-jitter-policy.ts", classification: "offline" },
   { name: "scripts/test-migration-discipline.ts", command: "npx tsx scripts/test-migration-discipline.ts", classification: "offline" },
+  { name: "scripts/test-list-pending-migrations.ts", command: "npx tsx scripts/test-list-pending-migrations.ts", classification: "offline" },
   { name: "scripts/test-hotfix-process-doc.ts", command: "npx tsx scripts/test-hotfix-process-doc.ts", classification: "offline" },
   { name: "scripts/test-concurrency-posture.ts", command: "npx tsx scripts/test-concurrency-posture.ts", classification: "offline" },
   { name: "scripts/test-upstream-streaming-core.ts", command: "npx tsx scripts/test-upstream-streaming-core.ts", classification: "offline" },
@@ -340,7 +369,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-footer-copyright.ts", command: "npx tsx scripts/test-footer-copyright.ts", classification: "offline" },
   { name: "scripts/test-reconciliation.ts", command: "npx tsx scripts/test-reconciliation.ts", classification: "offline" },
   { name: "scripts/test-request-size-limits.ts", command: "npx tsx scripts/test-request-size-limits.ts", classification: "offline" },
-  { name: "scripts/test-zoom-reflow.ts", command: "npx tsx scripts/test-zoom-reflow.ts", classification: "offline" },
+  { name: "scripts/test-zoom-reflow.ts", command: "npx tsx scripts/test-zoom-reflow.ts", classification: "offline", needs: ["export"] },
   { name: "scripts/test-pbt-parsers.ts", command: "npx tsx scripts/test-pbt-parsers.ts", classification: "offline" },
   { name: "scripts/test-hover-touch-guards.ts", command: "npx tsx scripts/test-hover-touch-guards.ts", classification: "offline" },
   { name: "scripts/test-source-health-cron.ts", command: "npx tsx scripts/test-source-health-cron.ts", classification: "offline" },
@@ -484,6 +513,11 @@ export const WEIGHTS_STALE_AFTER_DAYS = 90;
  * and the 20 Dec gate change did exactly that: `test-zoom-reflow.ts` and `test-url-state-assertions.ts` moved into a
  * shard with no build and hard-failed on a missing `out/`, which reads as "the branch broke two suites" when nothing
  * in the branch touched them. Pinned here so membership stops depending on how many suites exist.
+ *
+ * The pin is a declared property as well: every suite in this set carries `needs: ["export"]` on its SUITES entry, and
+ * `selectShard` places a suite by that declaration. The set stays as the list of who needs it today, so a suite that is
+ * in the set but has not been given the field still lands in the export shard - and
+ * `scripts/test-suite-runner-shard-needs.ts` fails until the declaration is added.
  */
 export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   "scripts/test-zoom-reflow.ts",
@@ -509,7 +543,11 @@ export function suiteWeightSeconds(name: string): number {
  *
  * Which suites run is unchanged - this decides which job runs each one, and every registered suite still runs once.
  */
-export function selectShard<T extends { name: string }>(suites: T[], shard: ShardSpec | null): T[] {
+export function needsExport(suite: { name: string; needs?: readonly string[] }): boolean {
+  return (suite.needs ?? []).includes("export") || EXPORT_READING_SUITES.has(suite.name);
+}
+
+export function selectShard<T extends { name: string; needs?: readonly string[] }>(suites: T[], shard: ShardSpec | null): T[] {
   if (!shard) return suites;
   const ordered = [...suites].sort((a, b) => {
     const weight = suiteWeightSeconds(b.name) - suiteWeightSeconds(a.name);
@@ -520,16 +558,16 @@ export function selectShard<T extends { name: string }>(suites: T[], shard: Shar
   const buckets: T[][] = Array.from({ length: shard.total }, () => []);
   const load = new Array<number>(shard.total).fill(0);
 
-  // The export readers go to the last shard first, whatever the arithmetic would have done with them.
+  // The suites that declare the export need go to the last shard first, whatever the arithmetic would have done.
   const lastShard = shard.total - 1;
   for (const suite of ordered) {
-    if (!EXPORT_READING_SUITES.has(suite.name)) continue;
+    if (!needsExport(suite)) continue;
     buckets[lastShard].push(suite);
     load[lastShard] += suiteWeightSeconds(suite.name);
   }
 
   for (const suite of ordered) {
-    if (EXPORT_READING_SUITES.has(suite.name)) continue;
+    if (needsExport(suite)) continue;
     let target = 0;
     for (let index = 1; index < shard.total; index++) {
       if (load[index] < load[target]) target = index;

@@ -15,7 +15,7 @@ const SAMPLE = {
   location: null,
 };
 
-const row = { id: "51dbea38-a70d-4de8-a940-f18f0eca6ed7", title: "Frontend Engineer", remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", category: "engineering", description: "React TypeScript applications", skills: ["React", "TypeScript"], posted_at: "2026-11-01" };
+const row = { id: "51dbea38-a70d-4de8-a940-f18f0eca6ed7", title: "Frontend Engineer", remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", category: "engineering", description: "React TypeScript applications", skills: ["React", "TypeScript", "Next.js"], posted_at: "2026-11-01" };
 const prefs = { roles: ["Frontend Engineer"], experience_level: "mid", remote_preference: "remote", locations: ["United States"], employment_types: ["full-time"] };
 function db(data: any, error: any = null) { const eq = vi.fn(() => ({ maybeSingle: async () => ({ data, error }) })); return { from: vi.fn(() => ({ select: () => ({ eq }) })), eq }; }
 
@@ -229,8 +229,11 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     expect(sharedDisplayScore(rich as any, a, false, now)).toBe(sharedDisplayScore(rich as any, a, true, now));
     // And the skills comparison still reaches the number, which is what stops a Free feed printing one value: two postings
     // that differ only in which skills they list must not score the same.
-    const matched = { ...rich, skills: ["React", "TypeScript"] };
-    const foreign = { ...rich, skills: ["Welding", "Forklift"] };
+    // Three skills on each side, deliberately: below three the skills part is unstated (a one- or two-skill posting
+    // cannot be scored on skills evidence), so a two-skill pair would prove nothing about whether skills reach the
+    // number - both sides would be unstated and equal by construction, which is a different fact.
+    const matched = { ...rich, skills: ["React", "TypeScript", "Next.js"] };
+    const foreign = { ...rich, skills: ["Welding", "Forklift", "Crane"] };
     expect(sharedDisplayScore(matched as any, a, false, now)).not.toBe(sharedDisplayScore(foreign as any, a, false, now));
   });
 
@@ -244,7 +247,9 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
   it("computes a Free reader's parts over the same row as the number (owner, 21 Dec: one input)", async () => {
     const a = await loadDisplayScoreAnswers(db(prefs), "user");
     const now = Date.now();
-    const rich = { ...row, description: "senior graphql kubernetes dashboards", skills: ["GraphQL", "Kubernetes"], salary_min: 100000, salary_max: 200000, salary_text: "$100k - $200k", currency: "USD" };
+    const rich = { ...row, description: "senior graphql kubernetes dashboards", skills: ["GraphQL", "Kubernetes", "Docker"], salary_min: 100000, salary_max: 200000, salary_text: "$100k - $200k", currency: "USD" };
+    // Three skills because the skills part is stated only from three up (21 Dec); below that it is unstated, and this
+    // cell is about the parts behind the number, not about the threshold.
     // The number is the same for a Free and a Pro reader (owner, 15 Dec), so the parts behind it must be too. This is
     // the shape the owner reported on 21 Dec: a card whose number counted skills and whose explanation was computed
     // over a row the skills had been stripped from.
@@ -259,7 +264,7 @@ describe("sharedDisplayBreakdown: the four resume parts (owner, 14 Dec)", () => 
     // sharpest case: the number is made of the skills comparison, so the sentence has to name skills for a Free reader.
     const a = await loadDisplayScoreAnswers(db(prefs), "user");
     const now = Date.now();
-    const skillsOnly = { ...row, title: "Frontend Engineer", description: "", experience: null, seniority: null, skills: ["React", "TypeScript"] };
+    const skillsOnly = { ...row, title: "Frontend Engineer", description: "", experience: null, seniority: null, skills: ["React", "TypeScript", "Next.js"] };
     const b = scoreJobRecommendation(skillsOnly as any, a!, now).breakdown;
     const free = sharedDisplayBreakdown(skillsOnly as any, a, false, now)!;
     expect(b.stated.skills).toBe(true);

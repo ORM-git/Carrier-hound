@@ -1,7 +1,5 @@
 import { MetadataRoute } from "next";
 import { execFileSync } from "child_process";
-import { GUIDE_ARTICLES } from "@/data/guides/articles";
-import { ROLE_GUIDES } from "@/data/guides/roles";
 
 /**
  * lastmod is the date of the last git commit that touched the route's page
@@ -57,12 +55,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 1.0,
     },
     {
-      url: `${baseUrl}/remote`,
-      lastModified: lastContentChange(["src/app/remote"]),
-      changeFrequency: "daily",
-      priority: 0.8,
-    },
-    {
       url: `${baseUrl}/worldwide`,
       lastModified: lastContentChange(["src/app/worldwide"]),
       changeFrequency: "daily",
@@ -107,19 +99,5 @@ export default function sitemap(): MetadataRoute.Sitemap {
     // The feed itself and its faceted category variants stay out of the sitemap: the guard in
     // src/lib/__tests__/seoSnapshots.test.ts forbids any /jobs URL, and a filterable list that answers
     // every combination is exactly what that rule keeps out of the index.
-    // Every guide the app actually serves, taken from the same data the routes build their static params
-    // from, so the sitemap cannot drift from the routes.
-    ...Object.keys(GUIDE_ARTICLES).map((slug) => ({
-      url: `${baseUrl}/remote/${slug}`,
-      lastModified: lastContentChange(["src/app/remote/[slug]", "src/data/guides/articles.ts"]),
-      changeFrequency: "weekly" as const,
-      priority: 0.6,
-    })),
-    ...Object.keys(ROLE_GUIDES).map((role) => ({
-      url: `${baseUrl}/remote/${role}/titles`,
-      lastModified: lastContentChange(["src/app/remote/[slug]/titles", "src/data/guides/roles.ts"]),
-      changeFrequency: "weekly" as const,
-      priority: 0.5,
-    })),
   ];
 }

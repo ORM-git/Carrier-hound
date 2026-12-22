@@ -90,8 +90,23 @@ describe("row 2: a stated match never scores below silence", () => {
   });
 
   it("a row that lists its own skills: same order, and it always held here", () => {
-    const row = { ...corpus.jobs[0], skills: ["React", "TypeScript"], description: "" } as any;
+    // Three skills, not two: SKILLS_EVIDENCE_MIN is 3, so a two-skill posting with no body is no longer evidence of fit
+    // and both candidates now tie on it (the cell below pins that). This cell is the order itself, and it needs a row
+    // that states enough to be measured at all.
+    const row = { ...corpus.jobs[0], skills: ["React", "TypeScript", "Next.js"], description: "" } as any;
     expect(shown(row, react)).toBeGreaterThan(shown(row, vue));
+  });
+
+  it("a row below the evidence minimum is silence, and every candidate gets the same credit for it", () => {
+    // The threshold's own consequence, pinned rather than left to the cell above: two skills and no body used to make
+    // this a stated match, and now it is not a match at all - the candidate who shares both skills and the candidate who
+    // shares neither read the same number, because the posting never said enough to tell them apart.
+    const row = { ...corpus.jobs[0], skills: ["React", "TypeScript"], description: "" } as any;
+    const reactPart = scoreJobRecommendation(row, react, now).breakdown;
+    const vuePart = scoreJobRecommendation(row, vue, now).breakdown;
+    expect(reactPart.stated.skills).toBe(false);
+    expect(vuePart.stated.skills).toBe(false);
+    expect(shown(row, react)).toBe(shown(row, vue));
   });
 
   it("a job that evidences nothing gives every candidate the same credit", () => {

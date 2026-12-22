@@ -368,12 +368,17 @@ describe("Provider Abstraction Layer (AiTextCompletionProviderAdapter)", () => {
     const calls = { count: 0 };
     const adapter = meteredAdapter(calls);
     const harness = createHarness({
+      // The override is `completeText`, the one method executeAiCore calls. It used to be `complete`, and the object
+      // was built by spreading the fake: a spread copies own fields, and a class method lives on the prototype, so the
+      // spread dropped `completeText` entirely. The call then threw `TypeError: adapter.completeText is not a
+      // function`, which the generic catch answered with 502 and a refund - so the cell was green while never reaching
+      // the error kind it was written to test. Built as a literal with both members so the shape cannot go missing.
       providerAdapter: {
-        ...adapter,
-        complete: async () => {
+        provider: adapter.provider,
+        completeText: async () => {
           throw new AiProviderUpstreamError("http_status", "upstream down", { status: 500 });
         },
-      } as unknown as AiTextCompletionProviderAdapter,
+      },
     });
 
     const response = await executeAiCore(
@@ -384,6 +389,10 @@ describe("Provider Abstraction Layer (AiTextCompletionProviderAdapter)", () => {
     );
 
     expect(response.statusCode).toBe(502);
+    // The message is the http_status branch's, not the generic network one. This is the assertion that makes the cell
+    // discriminate: a plain Error thrown here lands on the generic branch and answers the network message instead, so
+    // the cell reds if the adapter's error kind stops reaching the catch.
+    expect(response.body).toEqual({ error: "AI service generation failed. Please try again." });
     expect(harness.getRefundedSets()).toBe(1);
   });
 

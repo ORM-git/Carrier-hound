@@ -1,15 +1,13 @@
 /**
- * Offline test: the per-host request floor, and the cool-off that follows a bot challenge.
+ * Offline test: the per-host request floor, and what a bot challenge does to the boards behind it.
  *
  * Two things are pinned here.
  *
- * 1. The slow hosts keep their 2s per-process floor, and rippling joins them at 2.5s. On 20 Dec 494 rippling boards
- *    and 6,401 active rows had not been refreshed since 17 Dec, and the two runs that recorded blocks blocked
- *    different boards with no overlap - a fixed blocklist names the same boards every time, a rotating set is
- *    throttling, and a slower floor is the cheapest half of the answer.
- * 2. Once a host challenges us, this process stops asking it. Retrying the next board after a 403 is what turns a
- *    soft rate limit into a hard one, so the remaining boards are recorded as blocked without a request. The cool-off
- *    is per process and expires, so it can never quietly become a permanent exclusion list.
+ * 1. The slow hosts keep their 2s per-process floor, and rippling joins them at 2.5s.
+ * 2. A challenge slows the host down; it does not silence it. Until 21 Dec the first 403 on a host stopped every
+ *    later board on that host from being asked at all - the run report said so in words ("not asking rippling.com
+ *    again for another 900s") - so one refusal cost the host. The cool-off now raises the request floor and the
+ *    next board is still asked, which is the difference between backing off and giving up.
  *
  * Run: npx tsx scripts/test-polite-fetch-host-interval.ts
  */
@@ -21,6 +19,8 @@ import {
   clearHostBlocks,
   politeFetch,
   HOST_BLOCK_COOLDOWN_MS,
+  CHALLENGED_HOST_INTERVAL_MS,
+  hostPacingFloorMs,
 } from "./utils/polite-fetch";
 
 assert.strictEqual(minIntervalForHost("recruiting.paylocity.com"), 2000);
@@ -53,19 +53,11 @@ async function main() {
     fetches += 1;
     return new Response("{}", { status: 200 });
   }) as any;
-  let skipError: any = null;
-  try {
-    await politeFetch("https://ats.rippling.com/api/v2/board/expo/jobs?page=0&pageSize=100", { skipRobotsCheck: true, retries: 0 });
-  } catch (err: any) {
-    skipError = err;
-  } finally {
-    globalThis.fetch = realFetch;
-  }
-  assert.strictEqual(fetches, 0, "no request is sent to a host inside its cool-off");
-  assert.ok(skipError, "the call throws instead of returning a body");
-  assert.strictEqual(skipError.challenge, true, "the skip reads as a block, not as a failure");
-  assert.strictEqual(skipError.blockKind, "inferred", "the kind the host showed us is carried, not invented");
-  assert.strictEqual(skipError.nonRetryable, true, "and it is not retried");
+  const body = await politeFetch("https://ats.rippling.com/api/v2/board/expo/jobs?page=0&pageSize=100", { skipRobotsCheck: true, retries: 0 });
+  globalThis.fetch = realFetch;
+  assert.strictEqual(fetches, 1, "a board on a cooled-off host is still requested - the cool-off is not a skip");
+  assert.strictEqual(body.status, 200, "and its answer is the caller's, not a synthetic block");
+  assert.strictEqual(hostPacingFloorMs("ats.rippling.com"), CHALLENGED_HOST_INTERVAL_MS, "the floor it was held to is the challenged-host floor");
 
   // A 403 challenge from a live host sets the cool-off for the next caller.
   clearHostBlocks();
@@ -87,9 +79,33 @@ async function main() {
   assert.ok(hostBlockRemainingMs("rippling.com") > 0, "and it set the cool-off for the boards that follow");
   assert.ok(hostBlockRemainingMs("api.rippling.com") > 0, "the cool-off covers the registrable domain, so detail calls stop too");
   assert.strictEqual(hostBlockRemainingMs("boards-api.greenhouse.io"), 0, "and no other source is cooled off");
+  assert.strictEqual(hostPacingFloorMs("api.rippling.com"), CHALLENGED_HOST_INTERVAL_MS, "the detail host shares the registrable domain's floor");
+  assert.strictEqual(hostPacingFloorMs("boards-api.greenhouse.io"), 0, "a host that did not challenge us keeps its own floor");
+
+  // The retry ladder: a challenge is retried, with a longer wait than a dropped connection, and then reported as a
+  // block. This is the "retry rather than abandon" half, pinned so a later change cannot quietly restore the skip.
+  clearHostBlocks();
+  let attempts = 0;
+  globalThis.fetch = (async () => {
+    attempts += 1;
+    return new Response("Just a moment...", { status: 403, headers: { "cf-mitigated": "challenge" } });
+  }) as any;
+  let retriedError: any = null;
+  const startedAt = Date.now();
+  try {
+    await politeFetch("https://ats.rippling.com/api/v2/board/expo/jobs", { skipRobotsCheck: true, retries: 1 });
+  } catch (err: any) {
+    retriedError = err;
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.strictEqual(attempts, 2, "a challenged board is asked again before it is reported as blocked");
+  assert.ok(retriedError?.challenge, "and what surfaces is a block, not a failure");
+  assert.strictEqual(retriedError.blockKind, "declared", "declared by the site, not guessed");
+  assert.ok(Date.now() - startedAt >= 5000, "the wait between attempts is backoff, not an immediate re-ask");
 
   clearHostBlocks();
-  console.log("polite-fetch host interval test: 22 passed");
+  console.log("polite-fetch host interval test: 25 passed");
 
 }
 

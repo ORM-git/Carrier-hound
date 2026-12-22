@@ -87,8 +87,16 @@ describe("job function v2", () => {
       top.push(cur);
       for (const c of top) {
         if (c.startsWith("category.in.(")) { expect(c).toMatch(/^category\.in\.\([a-z0-9,-]+\)$/); continue; }
-        expect(c).toMatch(/^(category\.eq\.[a-z0-9-]+|title\.ilike\.%[a-z0-9 -]+%|title\.imatch\.\\y[a-z0-9 ]+\\y)$/);
-        expect(c).not.toMatch(/[()"]/);
+        // 22 Dec 2026: the title hints are folded into at most two predicates (`title.imatch.(a|b)` and
+        // `title.imatch.\y(a|b)\y`), so a value may now carry an alternation's parentheses. What this guard is for is
+        // unchanged and still enforced below: no user text, no quote, no comma inside a value.
+        expect(c).toMatch(/^(category\.eq\.[a-z0-9-]+|title\.ilike\.%[a-z0-9 -]+%|title\.imatch\.\\y[a-z0-9 ]+\\y|title\.imatch\.\([a-z0-9 |]+\)|title\.imatch\.\\y\([a-z0-9 |]+\)\\y)$/);
+        expect(c).not.toMatch(/"/);
+        // Reviewer's addition (22 Dec): the comma is what separates one predicate from the next in `or=(...)`, and after
+        // the alternation was admitted it is excluded only by the character classes above admitting none. That is an
+        // accident waiting for a widened class, so the guarantee gets its own assertion rather than riding on the
+        // allowlist. Not the lane's change: added by review, as the test the fold had to keep.
+        expect(c).not.toMatch(/,/);
       }
     }
   });
@@ -103,7 +111,8 @@ describe("job function v2", () => {
       expect(expr, v).not.toContain(`category.eq.${v}`);
     }
     const phraseOnly = jobFunctionOrExpression("cyber-security")!;
-    expect(phraseOnly).toContain("title.ilike.%security%");
+    // Folded into one alternation on 22 Dec 2026; the same two hints, one predicate.
+    expect(phraseOnly).toContain("title.imatch.(security|cyber)");
     expect(phraseOnly).not.toContain("category.eq.cyber-security");
     expect(m("Backend Engineer", "engineering", "software")).toBe(true);
     expect(m("Machine Learning Engineer", "ai", "ai")).toBe(true);
@@ -133,7 +142,7 @@ describe("job function v2", () => {
     expect(jobFunctionFilterEnabled("false")).toBe(false);
     // The two branches the flag chooses between produce different clauses for the same slug, which is what the
     // route-level test above observes end to end.
-    expect(jobFunctionOrExpression("cyber-security")).toContain("title.ilike.%security%");
+    expect(jobFunctionOrExpression("cyber-security")).toContain("title.imatch.(security|cyber)");
   });
 });
 

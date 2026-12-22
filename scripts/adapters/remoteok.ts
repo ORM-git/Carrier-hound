@@ -4,6 +4,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -51,6 +52,7 @@ export class RemoteOKAdapter implements SourceAdapter {
         const remote = true; // RemoteOK is 100% remote
         const jobType = sourceEmploymentType(title, undefined);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
 
         const salaryMin = typeof j.salary_min === 'number' && j.salary_min > 0 ? j.salary_min : null;
         const salaryMax = typeof j.salary_max === 'number' && j.salary_max > 0 ? j.salary_max : null;
@@ -82,6 +84,7 @@ export class RemoteOKAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: j.url || applyUrl,
           salary_text: salaryText,

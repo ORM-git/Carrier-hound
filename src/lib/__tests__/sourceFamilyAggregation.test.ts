@@ -41,6 +41,17 @@ describe("which key belongs to which family", () => {
     expect(familyOfKey("coverage", ["coverage"])).toBeNull();
   });
 
+  // 21 Dec: every run wrote `per_source_counts.summary`, so the drift check reported ["summary"] as an unknown
+  // source family on every read. A warning that is always there is the same as no warning.
+  it("never treats the run's own summary as a source family", () => {
+    expect(familyOfKey("summary", ["summary"])).toBeNull();
+    const { unknownKeys } = aggregateRunsByFamily(
+      [row("success", 1, { "greenhouse-a": 1, summary: { failed: 0, warnings: 0, blocked: 27 } })],
+      families
+    );
+    expect(unknownKeys).toEqual([]);
+  });
+
   it("returns null for a key that names no configured family", () => {
     expect(familyOfKey("newvendor-acme", families)).toBeNull();
   });

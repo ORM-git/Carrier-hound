@@ -179,7 +179,7 @@ export async function GET(req: Request) {
         title: row.title || "Engineering Role",
         // The same masking the jobs_public view applies to a non-paying reader. Location falls back
         // to the pin the reader clicked, which tells them nothing they did not just ask for.
-        company: isPaid ? row.company || "Verified Employer" : "Verified Employer",
+        company: isPaid ? row.company || "" : "Verified Employer",
         // Gated with the company name: a logo would identify the employer the mask is hiding.
         domain: isPaid ? row.canonical_domain || row.companies?.domain || null : null,
         logoUrl: isPaid ? row.logo_url ?? null : null,
