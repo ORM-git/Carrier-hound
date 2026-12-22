@@ -272,8 +272,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       return NextResponse.json(
         {
           error: `page is limited to ${MAX_OFFSET_PAGE}; continue with nextCursor instead of a page number`,
+          code: "OFFSET_PAGE_OUT_OF_RANGE",
           reason: "offset-page-out-of-range",
-          page,
+          page: page,
           maxPage: MAX_OFFSET_PAGE,
           howToContinue: "request page 1 and follow nextCursor for deeper pages",
           jobs: [],
