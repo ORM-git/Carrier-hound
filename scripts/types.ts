@@ -228,6 +228,12 @@ export interface IngestionRunSummary {
     markedExpired: number;
     permanentlyDeleted: number;
   };
+  /**
+   * Boards this run declined to judge for disappearance (22 Dec 2026): the listing was capped, partial or failed, so
+   * no stored row was expired against it. Carried on the run and in the artifact because declining is the correct
+   * behaviour and must still be visible - a run that skips four hundred boards otherwise reads as a clean success.
+   */
+  expirySkipped?: Array<{ source_key: string; type: string; target: string; reason: 'incomplete' }>;
   /** Ingest-side AI enrichment (category only): rows the model covered, rows left on rules, and why it stopped. */
   aiEnrichment?: AiEnrichmentSummary;
   /** Company-logo contract: companies handed to the repair loop this run and current coverage counts. */
