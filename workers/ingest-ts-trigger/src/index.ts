@@ -178,11 +178,12 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // hours against a six-hour cadence: a fallback that far behind is a second schedule, not a backstop.
   { key: "python-ingest", workflow: "python-ingest.yml", cadenceMinutes: 360, slackMinutes: 60, safety: "writes", realRun: "any-completed" },
   { key: "daily-digest", workflow: "daily-digest-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
-  // Six-hourly since 25ac66d0b (21 Dec 2026), and it writes: a missed slot leaves that source's posted_at backfill
-  // behind, which is exactly the kind of quiet drift the fallback exists for. Its own run now fails when it had dates
-  // to fill and filled none. This said 1440 until 22 Dec, so the backstop waited 26 hours behind a six-hour schedule
-  // and called that normal.
-  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 360, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
+  // Three-hourly since 23 Dec 2026 (was six-hourly since 25ac66d0b, 21 Dec), and it writes: a missed slot leaves that
+  // source's posted_at backfill behind, which is exactly the kind of quiet drift the fallback exists for. Its own run
+  // now fails when it had dates to fill and filled none. This said 1440 until 22 Dec, so the backstop waited 26 hours
+  // behind a six-hour schedule and called that normal. The cadence here is read against the workflow's own cron by
+  // cadence-from-cron.test.ts, so it has to move with the cron or that cell goes red - which is what caught it.
+  { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 180, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
   // Twelve-hourly since 20 Dec 2026, when a second daily slot (04:30 and 12:30) was added because GitHub drops
   // scheduled events. The gap between the two slots is 8h one way and 16h the other, and this fallback fires when
   // the newest run is older than cadence + slack, so the slack has to clear that 16h gap: at 120 minutes it would
