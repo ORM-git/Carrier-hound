@@ -22,20 +22,25 @@ jobs:
           node-version-file: .node-version
           cache: 'npm'
       - run: npm ci
-      - name: Probe 2 - each test root, then the failing file
+      - name: Probe 3 - each test root, then the failing file, by exit code
         continue-on-error: true
         run: |
           FAIL=src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts
           for d in src/lib/__tests__ src/lib/jobs/__tests__ src/app/api/jobs src/app/api src/components src/hooks src/lib tests; do
             [ -d "$d" ] || continue
-            OUT=$(npx vitest run --reporter=basic "$d" "$FAIL" 2>&1 | grep -E "^ +(Tests|Test Files) " | tr '\n' ' ')
-            echo "=== ROOT $d :: $OUT"
+            npx vitest run --reporter=dot "$d" "$FAIL" > /tmp/out.txt 2>&1
+            CODE=$?
+            SUMMARY=$(grep -E "Tests +[0-9]|Test Files +[0-9]" /tmp/out.txt | tr '\n' ' ')
+            ROT=$(grep -c "job-[0-9].*to deeply equal" /tmp/out.txt || true)
+            echo "=== ROOT $d :: exit=$CODE :: $SUMMARY :: rotation-lines=$ROT"
           done
-      - name: Probe 2b - env leftovers
+      - name: Probe 3b - env leftovers, by exit code
         continue-on-error: true
         run: |
           FAIL=src/app/api/jobs/recommended/__tests__/deadlineFallbackOpenRows.test.ts
           for v in RANKING_POOL_VERSION LOCK_LOCATION_SALARY_ENABLED SEARCH_ID_FIRST_PAGE_ENABLED SHARED_RANKING_CACHE_ENABLED TIER_CONTINUATION_ENABLED; do
-            OUT=$(env "$v=true" npx vitest run --reporter=basic "$FAIL" 2>&1 | grep -E "^ +(Tests|Test Files) " | tr '\n' ' ')
-            echo "=== ENV $v=true :: $OUT"
+            env "$v=true" npx vitest run --reporter=dot "$FAIL" > /tmp/out.txt 2>&1
+            CODE=$?
+            SUMMARY=$(grep -E "Tests +[0-9]" /tmp/out.txt | tr '\n' ' ')
+            echo "=== ENV $v=true :: exit=$CODE :: $SUMMARY"
           done
