@@ -20,7 +20,7 @@
  *   `unknown` (nothing stated, including a missing/blank description). Unknown never means "none".
  *   shortcut: line-based, same as the display parser; fixture tests do not prove coverage of real postings.
  */
-import { bullet, headings, structuredDescriptionList, type Section } from "./descriptionSections";
+import { headings, structuredDescriptionList, type Section } from "./descriptionSections";
 import { jobDescriptionText } from "./descriptionText";
 
 export const contractVersion = "description-section-persistence-v2";
