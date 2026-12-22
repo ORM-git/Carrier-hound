@@ -3687,6 +3687,9 @@ async function main() {
       // Whether THIS board's listing was cut short by a run-level ceiling. The completeness guard reads this instead
       // of the run's own progress: a run that has spent its cap says nothing about whether this board answered in full.
       let listingCut = false;
+      // An adapter that returns less than the board listed says so on itself: a partial listing is not evidence that
+      // the rows it left out are gone, so disappearance detection must skip this board (22 Dec).
+      if ((adapter as { lastFetchPartial?: boolean }).lastFetchPartial === true) listingCut = true;
       for (const job of rawJobs) {
         if (!isValidJob(job)) {
           stats.skipped++;

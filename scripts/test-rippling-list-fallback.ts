@@ -263,9 +263,53 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
     "all four postings were asked for a body - the drop happens after the detail pass, not instead of it"
   );
 
+  // --- a board whose postings are all inside the reuse window is not a block ---------------------------------------
+  // Measured on 22 Dec: pass 2 of a targeted re-read reported 17 blocked boards that pass 1 had read an hour earlier,
+  // every one of them with "the v1 list fallback produced no body for any of N postings". Nothing had gone wrong at
+  // the source: the detail pass had nothing to fetch because every posting was already known and fresh. A block is the
+  // source refusing us or returning nothing at all, never our own decision not to re-fetch.
+  const KNOWN_V1 = JSON.stringify([
+    { uuid: "a1", name: "Known One", workLocation: { label: "Remote (United States)" } },
+    { uuid: "a2", name: "Known Two", workLocation: { label: "Austin, TX" } },
+  ]);
+  let askedForBody = 0;
+  globalThis.fetch = (async (input: any) => {
+    const url = String(input);
+    if (url.endsWith("/robots.txt")) {
+      if (new URL(url).hostname === "api.rippling.com") return new Response("Not Found!", { status: 404 });
+      return new Response("User-agent: *\nDisallow: /internal/\n", { status: 200 });
+    }
+    if (url.includes("ats.rippling.com/api/v2/board/")) {
+      return new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "cf-mitigated": "challenge", server: "cloudflare" } });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs\/[^/]+$/.test(url)) {
+      askedForBody++;
+      return new Response("should not be asked", { status: 500 });
+    }
+    if (/\/platform\/api\/ats\/v1\/board\/[^/]+\/jobs$/.test(url)) return new Response(KNOWN_V1, { status: 200 });
+    return new Response("not mocked", { status: 404 });
+  }) as any;
+
+  const knownAdapter = new RipplingAdapter();
+  const knownJobs = new Map([
+    ["known-a1", { description: bodyOfLength(600), salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+    ["known-a2", { description: bodyOfLength(600), salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+  ]);
+  const knownRows = await knownAdapter.fetchJobs(
+    { ...src, id: "known", name: "Known (Rippling)", target: "known" },
+    { knownJobs } as any
+  );
+  assert.strictEqual(knownRows.length, 2, "a board whose postings are all known still returns its rows");
+  assert.strictEqual(askedForBody, 0, "no detail was fetched for postings already known and fresh");
+  assert.strictEqual(
+    knownAdapter.lastFetchPartial,
+    false,
+    "every posting the board listed is in the returned set, so the listing is complete and not partial"
+  );
+
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);
-  console.log("rippling list fallback test: 13 + 5 + 6 + 1 + 3 passed");
+  console.log("rippling list fallback test: 13 + 5 + 6 + 1 + 3 + 3 passed");
 })().catch((err) => {
   globalThis.fetch = realFetch;
   setPoliteTiming(previousTiming);

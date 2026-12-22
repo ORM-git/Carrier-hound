@@ -144,6 +144,16 @@ export class RipplingAdapter implements SourceAdapter {
   maxDetailFetchesPerBoard = 50;
 
   /**
+   * True when the last fetch returned fewer postings than the board listed, because bodies were not fetched for some
+   * of them (already known and fresh, or deferred by the detail budget) - 22 Dec.
+   *
+   * The ingest reads this to skip disappearance detection for the board. Without it, a partial listing is compared
+   * against every stored row, and the rows this run did not body up are expired as "verified removed from the source"
+   * while they are still on the board: 124 rows went that way on 22 Dec across 42 boards.
+   */
+  lastFetchPartial = false;
+
+  /**
    * Absolute page ceiling for one board: a safety net, not a paging budget (pages come from the board's own
    * totalPages). Hitting it is reported as an error page, so a truncated board never looks complete.
    * A test injects a small value to drive the truncation path.
@@ -166,6 +176,7 @@ export class RipplingAdapter implements SourceAdapter {
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const startedAt = (ctx?.now ?? Date.now)();
+    this.lastFetchPartial = false;
     const slug = source.target.trim().toLowerCase();
     if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) throw new Error('rippling: bad slug');
     const rows: RipplingItem[] = [];
@@ -319,6 +330,17 @@ export class RipplingAdapter implements SourceAdapter {
     // run - record it as challenged and skip it, so the v2 list is what the next fire tries.
     if (listSource === 'v1') {
       const withBody = out.filter((j) => !isStubDescription(j.description));
+      // Nothing was asked for: every posting was already known and fresh (or the budget was spent before the first
+      // one). That is our choice, not the board's answer, so the board answered - it is not a block, and its rows
+      // stand as they are. Calling this blocked is how 17 boards pass 1 had read an hour earlier came back "blocked"
+      // in pass 2 on 22 Dec, and the blocked count is what the source-health gate reads.
+      if (withBody.length === 0 && out.length > 0 && stats.fetched === 0) {
+        console.warn(
+          `   [Rippling] ${slug}: nothing new to fetch (${stats.reused} already known, ${stats.deferred} deferred); ` +
+            `the board answered and its ${out.length} rows stand.`
+        );
+        return out;
+      }
       if (withBody.length === 0 && out.length > 0) {
         // "No body" has two shapes and the difference decides what to do about it: a posting that answered with
         // nothing at all, and one whose body is real but shorter than the 400-character floor. Measured on expo
@@ -340,9 +362,13 @@ export class RipplingAdapter implements SourceAdapter {
         throw err;
       }
       if (withBody.length < out.length) {
+        // The board listed more postings than this run body-up, so what it returns is a subset of the listing. Say so,
+        // because a subset compared against the stored rows is what expires live jobs.
+        this.lastFetchPartial = true;
         console.warn(
           `   [Rippling] ${slug}: the v1 list fallback carried no body for ${out.length - withBody.length} of ` +
-            `${out.length} postings; those rows were not written rather than added to the description hole.`
+            `${out.length} postings (${stats.reused} already known, ${stats.deferred} deferred); those rows were not ` +
+            'written rather than added to the description hole, and this listing is reported as partial.'
         );
         return withBody;
       }
