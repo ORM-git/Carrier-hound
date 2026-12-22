@@ -223,3 +223,62 @@ describe("the deadline read applies the reader's job type and level", () => {
     expect(res.headers.get("x-cm-relaxed") || "").not.toContain("seniority");
   });
 });
+
+// 22 Dec: the degraded path decided identity from the Authorization header alone, so a browser request - which carries
+// the session cookie and no header - was answered as a guest on this path while the same session answered free or pro
+// on the ordinary one. Measured live on 9bae39be3: `x-cm-viewer: guest`, personalized false, every card masked, then two
+// free/personalized answers seconds later on the same session. The routes had been fixed for this (readSessionCookieToken);
+// this module had not, and its own comment says the opposite of what it did - "for a signed-in reader this answer must
+// know the plan before it serves rows".
+describe("the degraded path reads the session cookie, not only the bearer (22 Dec)", () => {
+  const cookieFor = (token: string) =>
+    "sb-testproject-auth-token=" + encodeURIComponent(JSON.stringify({ access_token: token }));
+
+  // A client that records which token the identity read was given, so the cell asserts the mechanism and not just the
+  // header word: a viewer word that happens to be right while the token was never read would be the same bug wearing a
+  // better label.
+  function recordingClient(seen: string[]) {
+    const base = fakeClient(jobRows());
+    return {
+      ...base,
+      auth: {
+        getUser: async (token: string) => {
+          seen.push(token);
+          return { data: { user: { id: "u-1" } }, error: null };
+        },
+      },
+    };
+  }
+
+  async function answerWith(headers: Record<string, string>) {
+    const seen: string[] = [];
+    (globalThis as any).__mockSupabaseClient = recordingClient(seen);
+    const { cheapDegradedResponse } = await import("@/lib/jobs/deadlineFallback");
+    const { recommendationTiming } = await import("@/lib/jobs/recommendationTiming");
+    const req = new Request("http://localhost/api/jobs/recommended?page=1&pageSize=25", { headers });
+    // isPro null is the real degraded state: the handler died before it resolved the plan, which is exactly when this
+    // path has to resolve it itself.
+    const res = await cheapDegradedResponse(
+      req, recommendationTiming(null), 900, 800, undefined,
+      { isPro: null, userId: null }, { server: [], stage: [], on: false }, Date.now() + 3000,
+    );
+    return { res, seen };
+  }
+
+  it("a cookie-only signed-in request is never answered as a guest, and its token is the one read", async () => {
+    const { res, seen } = await answerWith({ cookie: cookieFor("tok-cookie") });
+    expect(res.headers.get("x-cm-degraded")).toBe("deadline-fallback");
+    // Not guest. It may be pro, free or unknown - unknown is the honest state when the plan read does not answer, and
+    // the module documents that a signed-in reader must never be given a Free verdict this path cannot support.
+    expect(res.headers.get("x-cm-viewer")).not.toBe("guest");
+    expect(seen).toContain("tok-cookie");
+  });
+
+  it("a genuinely anonymous request still answers guest, and reads no token at all", async () => {
+    // The direction a careless fix breaks: a cookie fallback that treats "no header" as "signed in" would hand a guest
+    // a signed-in answer, which is worse than the bug above.
+    const { res, seen } = await answerWith({});
+    expect(res.headers.get("x-cm-viewer")).toBe("guest");
+    expect(seen).toEqual([]);
+  });
+});
