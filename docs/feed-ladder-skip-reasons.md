@@ -29,3 +29,19 @@ Order and labels: `src/lib/jobs/relaxationLadder.ts`.
   them.
 - `src/app/api/jobs/recommended/__tests__/tierContinuation.test.ts` covers the ladder's own behaviour; the short
   cursor page case (owner 14 Dec, "Wo niche nhi jaa rha he") is the one that showed a page could end with rungs left.
+
+## The `page` parameter differs between the two feed routes (22 Dec 2026)
+
+`/api/jobs/search` refuses a bare `page` above `MAX_OFFSET_PAGE` (100) with a 400, `code: OFFSET_PAGE_OUT_OF_RANGE`,
+`reason: offset-page-out-of-range` and a `howToContinue` that points at `nextCursor`. The refusal only fires when no
+cursor is sent: a request carrying both a number and a cursor is served from the cursor.
+
+`/api/jobs/recommended` has no such bound. Its pool is capped (`RECOMMENDED_POOL_SIZE = 500` rows per arm read) and it
+relaxes rungs beyond that, so a page number cannot run the offset away the way it could on the search route - the
+ladder simply exhausts (a recorded live walk served 1,590 rows before `hasNextPage: false`).
+
+The two contracts therefore differ for the same parameter. Nothing carries a page number from one route to the other
+today, so nothing breaks; the reason to write it down is that the difference is silent, and a client that starts
+passing a `page` across would change behaviour without changing a line of its own code. If the recommended route ever
+gains a bound, it should use the same code, reason and `howToContinue` as the search route rather than a second
+vocabulary for the same refusal.
