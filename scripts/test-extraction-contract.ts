@@ -193,4 +193,54 @@ const codes = (payload: unknown) => {
   const spacePrompt = py.slice(from, end);
   assert.strictEqual(spacePrompt.trim(), SYSTEM_PROMPT.trim(), 'space/app.py and src/lib/jobs/extraction/prompt.ts have drifted');
 }
-console.log('extraction contract: 13 cells passed');
+(async () => {
+// Cells 14-17 - the provider guard: a dead or exhausted endpoint must refuse a batch, not spend it.
+{
+  const { assertProviderHealthy, readProviderConfig, ProviderUnavailable } = require('../src/lib/jobs/extraction/provider') as typeof import('../src/lib/jobs/extraction/provider');
+
+  const refuses = async (label: string, run: () => Promise<unknown>, expected: RegExp) => {
+    let error: unknown = null;
+    try { await run(); } catch (e) { error = e; }
+    assert.ok(error instanceof ProviderUnavailable, `${label}: expected ProviderUnavailable, got ${String(error)}`);
+    assert.ok(expected.test((error as Error).message), `${label}: message was "${(error as Error).message}"`);
+  };
+
+  // 14 - a space provider with no URL at all.
+  await refuses('space, no URL', () => assertProviderHealthy(readProviderConfig({ EXTRACT_PROVIDER: 'space' }), 25), /EXTRACT_URL is not set/);
+
+  // 15 - a space provider whose endpoint is not there. This is the Space-stopped case: nothing listening.
+  await refuses(
+    'space, dead endpoint',
+    () => assertProviderHealthy(readProviderConfig({ EXTRACT_PROVIDER: 'space', EXTRACT_URL: 'http://127.0.0.1:9' }), 25),
+    /space health probe failed/,
+  );
+
+  // 16 - a groq provider with no key at all.
+  await refuses('groq, no keys', () => assertProviderHealthy(readProviderConfig({ EXTRACT_PROVIDER: 'groq' }), 25), /GROQ_API_KEYS is not set/);
+
+  // 17 - a model the catalogue does not serve, and a quota below the batch size. Both must refuse before any claim.
+  const stub = (body: unknown, headers: Record<string, string> = {}) =>
+    (async (url: string) => {
+      if (String(url).endsWith('/models')) {
+        return { ok: true, status: 200, json: async () => body } as unknown as Response;
+      }
+      return { ok: true, status: 200, headers: { get: (k: string) => headers[k] ?? null }, json: async () => ({}) } as unknown as Response;
+    }) as unknown as typeof fetch;
+
+  const cfg = readProviderConfig({ EXTRACT_PROVIDER: 'groq', GROQ_API_KEYS: 'k1', GROQ_MODEL: 'openai/gpt-oss-20b' });
+  await refuses('groq, model absent', () => assertProviderHealthy(cfg, 25, stub({ data: [{ id: 'other-model' }] })), /does not serve/);
+  await refuses(
+    'groq, quota below batch',
+    () => assertProviderHealthy(cfg, 25, stub({ data: [{ id: 'openai/gpt-oss-20b' }] }, { 'x-ratelimit-remaining-requests': '3' })),
+    /quota: 3 requests left today/,
+  );
+
+  // And the positive case, so the guard is not simply refusing everything.
+  const healthy = await assertProviderHealthy(
+    cfg, 25, stub({ data: [{ id: 'openai/gpt-oss-20b' }] }, { 'x-ratelimit-remaining-requests': '99' }),
+  );
+  assert.strictEqual(healthy.remainingQuota, 99);
+}
+console.log('extraction contract: 17 cells passed');
+})().catch((err) => { console.error(err); process.exit(1); });
+

@@ -23,6 +23,7 @@ import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { SYSTEM_PROMPT } from '../src/lib/jobs/extraction/prompt';
+import { assertProviderHealthy, readProviderConfig, ProviderUnavailable } from '../src/lib/jobs/extraction/provider';
 
 const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
@@ -67,45 +68,8 @@ async function sha256(text: string): Promise<string> {
 }
 
 async function assertModelHealthy(): Promise<void> {
-  if (PROVIDER === 'groq') {
-    const key = groqKeys()[0];
-    if (!key) throw new Error('GROQ_API_KEYS is not set');
-    const res = await fetch('https://api.groq.com/openai/v1/models', {
-      headers: { authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(15_000),
-    }).catch(() => null);
-    if (!res?.ok) throw new Error(`groq models probe failed (${res ? res.status : 'no response'})`);
-    const body = (await res.json()) as { data?: { id: string }[] };
-    const ids = (body.data ?? []).map((m) => m.id);
-    if (!ids.includes(GROQ_MODEL)) throw new Error(`groq does not serve ${GROQ_MODEL}; it serves ${ids.slice(0, 6).join(', ')}`);
-
-    // Quota, before a single row is claimed. Groq's free tier is per model and, on this account, 100 requests a DAY
-    // for every chat model - measured 22 Dec from these headers. A probe that is refused costs nothing, so this is
-    // cheap insurance against a run that claims a batch and then spends it on 429s.
-    const probe = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: GROQ_MODEL, messages: [{ role: 'user', content: 'ok' }], max_tokens: 1 }),
-      signal: AbortSignal.timeout(20_000),
-    }).catch(() => null);
-    const remaining = Number(probe?.headers.get('x-ratelimit-remaining-requests') ?? Number.NaN);
-    const limit = Number(probe?.headers.get('x-ratelimit-limit-requests') ?? Number.NaN);
-    if (Number.isFinite(remaining) && remaining < LIMIT) {
-      throw new Error(
-        `quota: ${remaining} of ${Number.isFinite(limit) ? limit : '?'} requests left today for ${GROQ_MODEL}, batch is ${LIMIT}. ` +
-        'Refusing to claim; a clean refusal beats a batch spent on 429s.',
-      );
-    }
-    return;
-  }
-  const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
-  if (!base) throw new Error('EXTRACT_URL is not set');
-  const res = await fetch(`${base}/health`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-  if (!res?.ok) throw new Error(`model service unhealthy (${res ? res.status : 'no response'})`);
-  const body = (await res.json().catch(() => ({}))) as { model_loaded?: boolean; contract_version?: string };
-  if (body.contract_version && body.contract_version !== EXTRACTION_CONTRACT_VERSION) {
-    throw new Error(`model service serves ${body.contract_version}, worker expects ${EXTRACTION_CONTRACT_VERSION}`);
-  }
+  // The guard lives in a dependency-free module so a cell can hold it: see scripts/test-extraction-contract.ts.
+  await assertProviderHealthy(readProviderConfig(), LIMIT);
 }
 
 /**
