@@ -40,7 +40,7 @@ function argValue(flag: string): string | null {
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
 }
 const windowHours = Number(argValue("--window-hours"));
-const mode = argValue("--mode");
+const modeArg = argValue("--mode");
 const apply = process.argv.includes("--apply");
 const capRaw = argValue("--cap");
 const cap = capRaw === null ? 50 : Number(capRaw);
@@ -53,10 +53,15 @@ if (!isFinite(windowHours) || windowHours <= 0) {
   console.error("--window-hours <positive number> is required (no default; the window is a written decision).");
   process.exit(2);
 }
-if (mode !== "live" && mode !== "test") {
+// The check is the same one it always was, expressed so the compiler can see the result: `process.exit` is not
+// typed `never` under tsconfig.scripts.json, so a guard that only exits narrows nothing and `mode` stayed
+// `string | null` all the way into isSweepCandidate's `mode: string`.
+const mode = ((): "live" | "test" => {
+  if (modeArg === "live" || modeArg === "test") return modeArg;
   console.error("--mode live|test is required; the key pair and the rows must be the same mode.");
   process.exit(2);
-}
+  throw new Error("unreachable");
+})();
 if (!isFinite(cap) || cap <= 0) {
   console.error("--cap must be a positive number of rows.");
   process.exit(2);
