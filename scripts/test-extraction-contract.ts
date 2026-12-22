@@ -15,6 +15,8 @@ import {
   looksSingular,
   type Extraction,
 } from '../src/lib/jobs/extraction/contract';
+import { describeInput } from '../src/lib/jobs/extraction/input';
+import { numberedLines } from '../src/lib/jobs/extraction/transport';
 
 const POSTING = [
   'Senior Backend Engineer',
@@ -317,8 +319,34 @@ const codes = (payload: unknown) => {
 
   const negative = result.payload.keywords.find((k: any) => k.term === 'Excel');
   assert.ok(negative.evidence[0].quote.includes('do not use Excel'), 'the gate accepts a negation - this is the documented limitation');
+
+  // 22 - a stored body cut at the cap is labelled truncated, so a fill number can separate cut inputs from whole ones.
+  const cut = 'Requirements\n- Strong Kubernetes and Terraform experience\n' + 'x'.repeat(3_960) + '...';
+  const cutProvenance = describeInput(cut, 'stored_text');
+  assert.strictEqual(cutProvenance.truncated, true, 'a stored body ending in the cap marker is truncated');
+  assert.strictEqual(cutProvenance.truncation, 'ellipsis_at_cap');
+  assert.strictEqual(cutProvenance.input_source, 'stored_text');
+
+  // 23 - the same text read at ingest is whole: the adapter's copy never carried the cap.
+  assert.strictEqual(describeInput(cut, 'ingest_full').truncated, false, 'ingest_full is never labelled truncated');
+  assert.strictEqual(describeInput(cut, 'refetched_page').truncated, false, 'a re-fetched page is never labelled truncated');
+
+  // 24 - a posting that ends in its own ellipsis, well under the cap, is not called truncated.
+  assert.strictEqual(describeInput('Apply now...', 'stored_text').truncated, false, 'a short body ending in ... is not a cut');
+
+  // 25 - the line numbers the prompt asks for and the validator checks are 1-based and produced in one place.
+  assert.strictEqual(numberedLines('a\nb'), '1\ta\n2\tb');
+
+  // 26 - a heavy-markup row is cut at 4,000 raw and strips to 1,733 characters. Judging the cut by the stripped length
+  // called it whole; the test belongs on the stored string. Real row: job 4b5c2b51.
+  const rawStored = '<p>' + '<span style="font-weight: 400;">Java</span> '.repeat(90) + 'enthusias...';
+  const stripped = 'Java '.repeat(90) + 'enthusias...';
+  assert.ok(rawStored.length >= 3_900 && stripped.length < 1_000);
+  assert.strictEqual(describeInput(stripped, 'stored_text').truncated, false, 'stripped length alone cannot see the cut');
+  assert.strictEqual(describeInput(stripped, 'stored_text', rawStored).truncated, true, 'the stored string shows the cut');
+  assert.strictEqual(describeInput(stripped, 'ingest_full', rawStored).truncated, false, 'the adapter copy is whole');
 }
 
-console.log('extraction contract: 21 cells passed');
+console.log('extraction contract: 26 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 

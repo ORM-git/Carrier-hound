@@ -22,8 +22,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, locateMissingEvidence, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
-import { SYSTEM_PROMPT } from '../src/lib/jobs/extraction/prompt';
-import { assertProviderHealthy, readProviderConfig, ProviderUnavailable } from '../src/lib/jobs/extraction/provider';
+import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
+import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
+import { extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
 const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = process.env.WORKER_ID || `local-${Date.now()}`;
@@ -36,7 +37,8 @@ const MAX_ATTEMPTS = 3;
 
 /**
  * The model is a slot with two transports behind one interface:
- *   space - EXTRACT_URL points at the Docker Space (space/), which serves the contract directly.
+ *   space - EXTRACT_URL points at the server in space/, on a Lightning Studio (space/studio-start.sh) or a Docker
+ *           Space, which runs the model and serves the contract directly.
  *   groq  - GROQ_API_KEYS and GROQ_MODEL, for when no Space is available. Same prompt, same contract, same validator.
  * Both are health-checked before a batch is claimed, so a dead provider never costs rows.
  */
@@ -60,13 +62,9 @@ function db() {
 }
 
 interface QueueRow { job_id: string; body_text: string | null; attempts: number }
-interface SpaceResponse {
-  extraction: unknown;
-  dropped_unevidenced: number;
-  seconds: number;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
-  model?: { repo?: string; file?: string };
-}
+/** Where the text came from, before it is labelled with what that means for truncation. */
+type TextOrigin = 'queue' | 'stored' | 'page';
+interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProvenance }
 
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
@@ -123,24 +121,36 @@ function normalizeBody(raw: string): string {
   return jobDescriptionText(raw, true);
 }
 
-async function resolveText(row: QueueRow): Promise<{ text: string; source: 'queue' | 'stored' | 'page' }> {
-  if (row.body_text && row.body_text.length >= MIN_BODY_CHARS) return { text: normalizeBody(row.body_text), source: 'queue' };
+/**
+ * The stored body is the only text the database can offer, and cleanAndTruncateDescription cut it at 4,000 characters.
+ * So the origin of the text decides whether the row is labelled truncated, and the label travels with the row: a fill
+ * number that mixes cut and uncut inputs is not a number anybody can act on.
+ */
+async function resolveText(row: QueueRow): Promise<ResolvedText> {
+  const label = (text: string, origin: TextOrigin, rawStored?: string | null): ResolvedText => ({
+    text,
+    origin,
+    provenance: describeInput(text, origin === 'page' ? 'refetched_page' : 'stored_text', rawStored),
+  });
+
+  if (row.body_text && row.body_text.length >= MIN_BODY_CHARS) return label(normalizeBody(row.body_text), 'queue', row.body_text);
   const { data } = await db().from('job_descriptions').select('description_text').eq('job_id', row.job_id).maybeSingle();
-  const stored = normalizeBody((data?.description_text as string | null) ?? '');
-  if (stored.length >= MIN_BODY_CHARS) return { text: stored, source: 'stored' };
+  const rawStored = (data?.description_text as string | null) ?? '';
+  const stored = normalizeBody(rawStored);
+  if (stored.length >= MIN_BODY_CHARS) return label(stored, 'stored', rawStored);
 
   const { data: job } = await db().from('jobs').select('apply_url').eq('id', row.job_id).maybeSingle();
   const url = (job?.apply_url as string | null) ?? null;
-  if (!url) return { text: '', source: 'page' };
+  if (!url) return label('', 'page');
   try {
     const res = await fetch(url, {
       headers: { 'user-agent': 'careerhound-enrich-worker/1.0 (+https://careermonke.com)' },
       signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
     });
-    if (!res.ok) return { text: '', source: 'page' };
-    return { text: normalizeBody(await res.text()), source: 'page' };
+    if (!res.ok) return label('', 'page');
+    return label(normalizeBody(await res.text()), 'page');
   } catch {
-    return { text: '', source: 'page' };
+    return label('', 'page');
   }
 }
 
@@ -148,56 +158,14 @@ function groqKeys(): string[] {
   return (process.env.GROQ_API_KEYS || '').split(',').map((k) => k.trim()).filter(Boolean);
 }
 
-/** Same prompt, same numbered lines, same contract - only the transport differs. */
-async function callGroq(text: string): Promise<SpaceResponse> {
-  const numbered = text.split('\n').map((line, i) => `${i + 1}\t${line}`).join('\n');
-  const keys = groqKeys();
-  let lastError = 'no key';
-  for (const key of keys) {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: GROQ_MODEL,
-        temperature: 0,
-        top_p: 1,
-        max_tokens: 2048,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `Numbered posting lines:\n${numbered}` },
-        ],
-      }),
-      signal: AbortSignal.timeout(120_000),
-    });
-    if (res.status === 429 || res.status >= 500) { lastError = `${res.status}`; continue; }
-    if (!res.ok) throw new Error(`groq returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const body = (await res.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
-    const raw = body.choices?.[0]?.message?.content ?? '';
-    return {
-      extraction: JSON.parse(raw),
-      dropped_unevidenced: 0,
-      seconds: 0,
-      usage: { prompt_tokens: body.usage?.prompt_tokens, completion_tokens: body.usage?.completion_tokens },
-      model: { repo: GROQ_MODEL, file: 'groq' },
-    };
-  }
-  throw new Error(`groq: every key refused the request (last ${lastError})`);
-}
-
-async function callModel(text: string): Promise<SpaceResponse> {
-  if (PROVIDER === 'groq') return callGroq(text);
+/**
+ * The transports live in src/lib/jobs/extraction/transport.ts, with no Supabase import, so a harness can run a real
+ * row end to end without a database client. Same prompt, same numbered lines, same contract on both.
+ */
+async function callModel(text: string): Promise<ModelResponse> {
+  if (PROVIDER === 'groq') return extractViaGroq(text, { keys: groqKeys(), model: GROQ_MODEL });
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
-  const res = await fetch(`${base}/extract`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      ...(process.env.EXTRACT_AUTH_TOKEN ? { authorization: `Bearer ${process.env.EXTRACT_AUTH_TOKEN}` } : {}),
-    },
-    body: JSON.stringify({ text }),
-    signal: AbortSignal.timeout(120_000),
-  });
-  if (!res.ok) throw new Error(`model returned ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  return (await res.json()) as SpaceResponse;
+  return extractViaSpace(text, { baseUrl: base, authToken: process.env.EXTRACT_AUTH_TOKEN ?? null });
 }
 
 /** The queue is a view, so a row's state lives in job_enrichment, not in the queue. */
@@ -262,7 +230,7 @@ async function main(): Promise<void> {
 
   for (const row of batch) {
     if (rateLimited) break;
-    const { text, source } = await resolveText(row);
+    const { text, origin, provenance } = await resolveText(row);
     processed.add(row.job_id);
     if (text.length < MIN_BODY_CHARS) {
       counts.skipped_no_text++;
@@ -271,7 +239,7 @@ async function main(): Promise<void> {
     }
     const bodyHash = await sha256(text);
 
-    let response: SpaceResponse;
+    let response: ModelResponse;
     try {
       response = await callModel(text);
     } catch (err) {
@@ -305,7 +273,7 @@ async function main(): Promise<void> {
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,
-        evidence: { source, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
+        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
         rejected: result.issues, model: modelName, tokensIn, tokensOut,
       });
       await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
@@ -314,7 +282,7 @@ async function main(): Promise<void> {
 
     await record(row, {
       status: 'done', bodyHash, output: result.value,
-      evidence: { source, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
+      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, unlocatable: located.notFound.slice(0, 20) },
       rejected: null, model: modelName, tokensIn, tokensOut,
     });
     await markState(row.job_id, 'ok');
