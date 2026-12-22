@@ -27,6 +27,28 @@ So compare a dry run as a **rate and a cohort**, not as equality with one stored
 - the purgeable total should move in steps, not smoothly;
 - any **rise** in what a run would expire that is larger than the daily cohort is a stop: turn `INGEST_BOARD_SEEN` off and say so.
 
+## Measuring, on the first fire after a flag goes on
+
+The number the spec asks for is `write_ms` per written job, and the ingest already prints it per source:
+
+```
+📋 [Source Summary] <source> (<type>): fetched=…, written=…, unchanged=…, skipped=…, duplicate_skipped=…, warnings=…, fetch_ms=…, write_ms=…
+```
+
+It is not persisted in `ingest_runs` (that row carries counts, not timings), so the measurement is a read of one run's log, not a query:
+
+1. Take **one scheduled fire** after the flag went on, and grep its log for `[Source Summary]`.
+2. Sum `write_ms` and `written` across those lines. `write_ms per written job = Σwrite_ms / Σwritten`.
+3. For `INGEST_BOARD_SEEN`, the same lines answer the second question directly: the sources with `written=0` are the boards whose work was stamps only, and their `write_ms` is what board-seen should collapse.
+4. Compare against the same sum from a fire **before** the flag, taken the same way.
+
+What each step has to show:
+
+- **Bulk on**: `write_ms` per written job falls from the measured ~449 ms toward the 100 ms target. If it does not fall, the call is not the bottleneck and the number says so.
+- **Board-seen on**: `write_ms` on the `written=0` sources falls to about the cost of one board row. If those sources still spend hundreds of ms, something is still stamping.
+
+One fire is enough for a direction; a day of fires is enough for a number. Neither is a reason to turn the next flag on early: the order is bulk, measure, then board-seen, and the reverse order is the one that can expire live jobs.
+
 ## Two checks before `INGEST_BOARD_SEEN` goes on
 
 Both are about proving the run that says it is green actually exercised the new path.
