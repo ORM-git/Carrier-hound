@@ -82,6 +82,17 @@ import { markDegradedRows } from "@/lib/jobs/degradedRowMarking";
 import { readLadderTail } from "@/lib/jobs/ladderTailRead";
 import { strictContinuationCovers, strictContinuationWindow } from "@/lib/jobs/strictContinuation";
 import { ladderEnabled } from "@/lib/jobs/relaxationLadderFlag";
+import {
+  JOB_FUNCTION_CATEGORY_PARAM,
+  JOB_FUNCTION_FILTER_RPC,
+  JOB_FUNCTION_PILL_FILTER_FLAG,
+  JOB_FUNCTION_PILL_PARAM,
+  JOB_FUNCTION_SECTION_PARAM,
+  jobFunctionArgsForReader,
+  jobFunctionFilterArgs,
+  jobFunctionFilterServable,
+  jobFunctionPillFilterEnabled,
+} from "@/lib/jobs/jobFunctionFilterV3";
 import { cursorAdvances, rungAnchorAdvances, type RungAnchor } from "@/lib/pagination/feedTailCursor";
 // Signing and verification are server-only: the key never enters the client graph (service.ts, which the feed page
 // imports, reads and mints the browser's own local tail cursor with the plain encode/parse helpers only).
@@ -97,6 +108,7 @@ import { orderByPrintedScore } from "@/lib/jobs/orderByPrintedScore";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -326,6 +338,8 @@ async function getHandler(
   /** Set when this answer's rows are ranked but the walk changes order at the page after it. */
   let orderNextWord: string | null = null;
   let orderReason: string | null = null;
+  /** Set when this answer is past the ranked pool's depth: the walk crossed from rank order into the recency tail. */
+  let orderDepth: string | null = null;
   let poolArmsPartial = false;
   const respond = (body: any, init?: ResponseInit) => {
     responseStatus = init?.status ?? 200;
@@ -414,6 +428,15 @@ async function getHandler(
       getRuntimeEnv("SUPABASE_SERVICE_KEY", cfEnv)
     );
     const targetTable = hasServiceKey ? "jobs" : "jobs_public";
+    /**
+     * The source every row-serving read goes through. With a job-function filter active it is the filter RPC, not the
+     * table: applying the filter at one read site and not the others would give a filtered page 1 and an unfiltered
+     * continuation, which is a worse lie than the unfiltered feed this replaces.
+     */
+    const feedSource = () =>
+      jobFunctionRelation
+        ? (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
+        : supabaseAdmin.from(targetTable);
     // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
     // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
     // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
@@ -894,6 +917,32 @@ async function getHandler(
     if (categoryResolution.kind === "unknown") {
       return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
     }
+    // Job function section/pill filter (the taxonomy tree), resolved once here so every read below can ask the same
+    // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
+    // rendered, the client sent the pick, and the reader was shown the unfiltered feed with no signal - worse than the
+    // dark state it replaced. The args a reader may actually use are gated the same way the search route gates them.
+    const jobFunctionArgs = jobFunctionFilterArgs({
+      category: searchParams.get(JOB_FUNCTION_CATEGORY_PARAM),
+      section: searchParams.get(JOB_FUNCTION_SECTION_PARAM),
+      pill: searchParams.get(JOB_FUNCTION_PILL_PARAM),
+    });
+    const jobFunctionFlagOn = jobFunctionPillFilterEnabled(getRuntimeEnv(JOB_FUNCTION_PILL_FILTER_FLAG, cfEnv));
+    const jobFunctionArgsForQuery = jobFunctionArgsForReader({ args: jobFunctionArgs, hasServiceKey });
+    const jobFunctionServable = jobFunctionFilterServable({
+      flagOn: jobFunctionFlagOn,
+      hasServiceKey,
+      args: jobFunctionArgsForQuery,
+      industryActive: false,
+    });
+    const jobFunctionRelation = jobFunctionServable.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
+    if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
+      // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
+      return respond(
+        { error: "Job function filter is unavailable", code: "JOB_FUNCTION_FILTER_UNAVAILABLE", jobs: [], totalCount: null },
+        { status: 503 },
+      );
+    }
+
     const remoteOnly = searchParams.get("remoteOnly") === "true";
     const countryCodeParam = searchParams.get("country_code") || "";
     const locationParam = searchParams.get("location") || "";
@@ -1199,7 +1248,7 @@ async function getHandler(
     const relationRpc = industryActive;
     let query = (industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
-      : supabaseAdmin.from(targetTable))
+      : feedSource())
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
 
@@ -1658,7 +1707,7 @@ async function getHandler(
     // Hit: fetch only this page's rows by id, under the same visibility/active filters, in the cached order.
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
-      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       const { data, error: pageError } = await q.in("id", ids);
       const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
@@ -1895,7 +1944,7 @@ async function getHandler(
         job_type: jobTypeOrClause(strictFilters.jobType) ? (q: any) => q.or(jobTypeOrClause(strictFilters.jobType) as string) : undefined,
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
-      let query = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
       // built, so it is inserted there rather than moved to one end.
       query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
@@ -1930,7 +1979,7 @@ async function getHandler(
      * build ff4de768, `cheap;dur=1550` with `poolshape;desc="rows=0,bytes=0,kind=timeout"`.
      */
     const readCountryBoundedNewest = async () => {
-      let q = supabaseAdmin.from(targetTable).select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
       if (hasServiceKey) q = q.eq("is_active", true);
       if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
       // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
@@ -2492,10 +2541,10 @@ async function getHandler(
     // pattern (a Sales Advisor in Mansfield, MA, for a reader filtering San Francisco - live on 14 Dec, and it survived
     // on this route because only the deadline fallback ran the row predicate). The clause stays as the index-friendly
     // prefilter; this decides what the reader is actually served. A row the ladder relaxed on "place" is kept.
-    const applyLocationRows = (rows: any[] | null | undefined): any[] =>
-      locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all"
-        ? filterRowsByLocation(rows || [], locationParam)
-        : (rows || []);
+    const applyLocationRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] =>
+      placeAlreadyRelaxed || !(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all")
+        ? (rows || [])
+        : filterRowsByLocation(rows || [], locationParam);
     // Belt and braces on the pool: the query narrowed to eligible rows, and this is the authority that decides. A
     // remote row whose location names a foreign country, and an "India" that means Indiana, both pass the SQL
     // predicate and are removed here - the same function the search route calls, so the two routes cannot disagree.
@@ -2525,8 +2574,8 @@ async function getHandler(
     // Every other read that can put a row on this page - the continuation pool, the tail past the pool, the ladder's
     // terminal read - has to pass the same two filters, or they look like they did nothing: the pool came back with
     // two rows and the refill filled the page with twenty-five the reader could not take (the 50% cards).
-    const admitRows = (rows: any[] | null | undefined): any[] =>
-      applyEligibilityFilter(applyLocationRows(applySkillExclusion(rows)), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
+    const admitRows = (rows: any[] | null | undefined, placeAlreadyRelaxed = false): any[] =>
+      applyEligibilityFilter(applyLocationRows(applySkillExclusion(rows), placeAlreadyRelaxed), eligibilityCountries, { filterEnabled: isEligibilityActive }).eligibleJobs;
     // The cheap fallback reads the newest rows corpus-wide, and the authority above can drop every one of them: a
     // reader in India, twelve newest rows on-site in the United States, and the answer was a 503 while admissible
     // older rows sat in the table (measured in the test harness, 15 Dec). This tops up from the eligibility-NARROWED
@@ -2651,11 +2700,15 @@ async function getHandler(
      * The pool this answer was built from, as a fingerprint the ranked cursor carries (22 Dec): a position is only a
      * position in ONE list, and the pool is cached for five minutes. A walk whose pool changed is handed to the tail.
      */
-    const poolPrint = poolFingerprint(rawJobs || []);
+    // The pool's print is over the WHOLE ordered list, never the page slice: on the cached-ids path `rawJobs` holds only
+    // this page's rows, so printing it would give the same pool a different print per page and every cursor minted from it
+    // would fail its own check on the next request (22 Dec). `cachedIds` is that list, in rank order.
+    const poolPrint = poolFingerprint(cachedIds ? cachedIds.map((id) => ({ id })) : rawJobs || []);
     if (rankedWalk && rankedCursor && rankedCursor.pool !== poolPrint) {
       rankedWalk = false;
       orderWord = "recency";
       orderReason = "ranked-pool-changed";
+      orderDepth = "past-ranked-pool";
     }
     let cappedJobs = dbPaging ? dbPageRows : cachedIds ? (rawJobs || []) : rankPool(rawJobs || [], answers);
     // The rows the strict pool produced, before any deliberate admission is appended (a continuation refill, a tail
@@ -2994,9 +3047,32 @@ async function getHandler(
         // A probe that could not run is not proof of an empty rung: keep the chain open rather than end a feed on a read
         // that did not answer.
         if (probeOutcome.kind !== "ok" || probeOutcome.result?.error) return true;
-        const probeRows = admitRows(probeOutcome.result?.data || []).filter((j: any) => !probeSpec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
+        // The probe asks the same question the read will: a place rung whose rows the row-level location predicate
+        // would drop here is a rung the probe calls dry, and the feed then ends one page short of rows that exist.
+        const probeRows = admitRows(probeOutcome.result?.data || [], probeSpec.filters.location === "")
+          .filter((j: any) => !probeSpec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
         return probeRows.length > 0;
       };
+      // Page one of a place with no inventory is not a broken feed (main, 22 Dec 2026): the strict read came back with
+      // nothing and there is no continuation behind it, so this answer steps the ladder now instead of answering a bare
+      // empty list that a new reader reads as "the product is empty". The walk starts at the ladder's FIRST declared
+      // rung and never at the place by name, because the order is the ladder's (a job type and a level open before the
+      // place does); the header and the body then name whichever rung actually served. Bounded to one rung per answer by
+      // the block below, and never attempted on a degraded answer, which has its own single widening.
+      const placeFilterSet = Boolean(locationParam && locationParam.trim() && locationParam.toLowerCase() !== "all");
+      if (
+        !rungWalk &&
+        placeFilterSet &&
+        from === 0 &&
+        !feedCursor && !rankedCursor && !dbCursor && !tailCursor &&
+        !degradedReason && !poolWindowServed &&
+        cappedJobs.length === 0 &&
+        declaredOrder.length > 0
+      ) {
+        rungWalk = true;
+        rungWalkStart = null;
+        log.warn("Page one served nothing for the reader's place; stepping the ladder in this answer", { rungs: declaredOrder, page, pageSize });
+      }
       // The rung batch: ONE rung, read from the same keyset anchor, in ladder order, never skipping. A rung that is dry
       // below the anchor is passed over only because it served nothing (so the page still shows a single rung), and the
       // next request starts at the rung this one stopped on.
@@ -3047,7 +3123,12 @@ async function getHandler(
           }
           const rawRung: any[] = rungOutcome.result?.data || [];
           // The T7 hard guarantee, same as the fan-out's: never a restricted-region or on-site row from the other-countries rung.
-          const admittedRung = admitRows(rawRung).filter((j: any) => !spec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
+          // A rung that dropped the place must not have its rows dropped again here by the row-level location
+          // predicate: that is how the place rung came to serve nothing on every build before this change, whatever
+          // the read returned. The decision follows the read that produced the rows, the same rule the deadline
+          // answer keeps (src/lib/jobs/deadlineFallback.ts).
+          const admittedRung = admitRows(rawRung, spec.filters.location === "")
+            .filter((j: any) => !spec.worldwideOnly || (j.remote === true && (j.remote_scope === "worldwide" || j.remote_eligibility === "worldwide")));
           if (admittedRung.length > 0) {
             // The same cap the page keeps everywhere else. A rung is exactly where one employer's bulk import arrives
             // unshared - a relaxed read is the one that admits rows the strict filters dropped - so it takes its share
@@ -3254,6 +3335,7 @@ async function getHandler(
       rankedWalk = false;
       rankedHandover = true;
       orderNextWord = "recency";
+      orderDepth = "past-ranked-pool";
       from = 0;
       to = pageSize - 1;
     }
@@ -3724,7 +3806,7 @@ async function getHandler(
         const servedRowScore = sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt);
         return withLockedFields({
           id: row.id,
-          title: row.title || "Untitled Position",
+          title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
           company: row.company || "",
           companyId: row.company_id || null,
           company_id: row.company_id || null,
@@ -3783,7 +3865,7 @@ async function getHandler(
       const maskedRowScore = (isPro || isSignedIn) ? sharedDisplayScore(row, displayAnswersFor(row), isPro, scoredAt) : null;
       const maskedRow = withLockedFields({
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: "Verified Employer",
         companyGroupId: row.company_id ? listGroupIds.get(row.company_id) ?? null : null,
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
@@ -3972,8 +4054,9 @@ async function getHandler(
     const cursorWalk = Boolean(rankedCursor || dbCursor || tailCursor || feedCursor);
     // The cached-ids path serves the ranked list too: the cache stores the ids of a ranked answer, in rank order.
     const servedFromRankedPool = rankedWalk || (!cursorWalk && !dbPaging && !tailActive && !poolWindowServed && !poolDegraded);
-    /** Page 1 of the ranked pool: it mints the ranked walk's first cursor, and it is the only page that starts one. */
-    const rankedPageStart = !cursorWalk && !dbPaging && !tailActive && !cachedIds && !poolWindowServed && !poolDegraded && Boolean(rankedOrder);
+    // `rankedPageStart` used to sit here as the gate on the page-1 mint. The mint is now decided once, below, by
+    // `rankedPageOrder` (which is where page 1 computes the order it was served in), so the variable had no reader left
+    // and the lint gate caught it as unused (22 Dec). Removed rather than kept for symmetry.
     orderWord = servedFromRankedPool ? "ranked" : "recency";
     if (!servedFromRankedPool) {
       orderReason = orderReason ?? (dbPaging ? "filtered-db-page" : poolDegraded ? "degraded-pool" : "tail");
@@ -3981,15 +4064,27 @@ async function getHandler(
     // One place answers "what is this page's continuation" (22 Dec). The branches used to mint in their own
     // expressions and the earliest one won, so a page that reports more could carry nothing to ask with. The ranked
     // walk comes first: its window is the pool's own order, and a walk that has run out hands over below.
-    const rankedContinuationOrder = rankedOrder ?? (rankedPageStart && servedFromRankedPool && !tailActive && !rungWalkNext ? displayOrdered(cappedJobs) : null);
-    const continuation = (rankedWalk || Boolean(rankedContinuationOrder && rankedPageStart)) && to + 1 + pageSize <= (rankedContinuationOrder?.length ?? 0) && paginatedJobs.length > 0
-      ? {
-          nextCursor: await signRankedFeedCursor(
-            { off: to + 1, pool: poolPrint, at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null, id: String(paginatedJobs[paginatedJobs.length - 1].id) },
-            cursorSecret,
-          ),
-        }
-      : dbPaging
+    // Page 1 has no ranked walk yet, so it has no `rankedOrder` - it computes its own order here, and only when it was
+    // actually served from the ranked pool (a filtered or degraded page is not, and must keep the ladder's handover).
+    // The ladder only speaks for a page that was walking it: a strict cursor, a rung, or a tail. A filtered request
+    // pages through the ladder, never through the ranked pool, so the ranked order is not even computed for it.
+    const ladderInvolved = Boolean(feedCursor) || Boolean(cursorRung) || rungWalk || strictWalkContinues || tailActive;
+    const rankedPageOrder = rankedOrder ?? (
+      // The cached-ids path serves the ranked list in rank order, so it is a ranked walk too: its ids ARE the order, and
+      // a page of them that has ids left must continue as ranked rather than hand a recency cursor to a reader who was
+      // reading rank (22 Dec). Without this a cache-on answer minted a tail cursor and the next page silently re-sorted.
+      cachedIds
+      ? cachedIds
+      : !ladderInvolved && !cursorWalk && !dbPaging && !tailActive && !poolWindowServed && !poolDegraded && servedFromRankedPool
+      // A filtered request pages through the ladder, never through the ranked pool: page 1 of it must hand the ladder on
+      // rather than start a ranked walk the next page would then have to be walked as.
+      && !hasExplicitFilterParams(searchParams)
+        ? displayOrdered(cappedJobs)
+        : null
+    );
+    // Any rows left in the pool earns a cursor, not a full page's worth (22 Dec): a page that reports more must carry
+    // something to ask with. Where the ladder hands on instead, the handover IS that something - the rung cursor below.
+    const ladderContinuation = dbPaging
         ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
             const lastRow = pageRows[pageRows.length - 1];
@@ -4128,8 +4223,32 @@ async function getHandler(
               const mintedId = rungPage && feedCursor ? feedCursor.id : String(last.id);
               return { nextCursor: await signFeedTailCursor({ at: mintedAt, id: mintedId, rung: mintedRung, rungAnchor: mintedRungAnchor }, cursorSecret) };
             })();
+    // ONE place decides what this page's continuation is (22 Dec). The ladder speaks first because its handover is the
+    // stronger promise: a rung cursor continues a filtered walk that the ranked pool knows nothing about. Where the
+    // ladder handed nothing back and the ranked pool still has rows, the ranked window is the continuation; where it
+    // handed nothing and the pool is spent, this page carries none, which is the honest end.
+    const ladderHandedOn = ladderInvolved && Boolean((ladderContinuation as any)?.nextCursor);
+    const rankedHandsOn = !ladderInvolved && !rankedHandover && (rankedWalk || Boolean(rankedPageOrder)) && to + 1 <= (rankedPageOrder?.length ?? 0) && paginatedJobs.length > 0;
+    const continuation = ladderHandedOn
+      ? ladderContinuation
+      : rankedHandsOn
+        ? {
+            nextCursor: await signRankedFeedCursor(
+              { off: to + 1, pool: poolPrint, at: (paginatedJobs[paginatedJobs.length - 1] as any).posted_at ?? null, id: String(paginatedJobs[paginatedJobs.length - 1].id) },
+              cursorSecret,
+            ),
+          }
+        : ladderContinuation;
     return respond({
       jobs: formattedJobs,
+      // Which order these rows are in, and why when they are not ranked (22 Dec). Present on every answer, so no
+      // consumer has to infer the contract from our source or from a re-sort it happens to apply.
+      order: orderWord,
+      ...(orderReason ? { orderReason } : {}),
+      ...(orderNextWord ? { orderNext: orderNextWord } : {}),
+      // Whether this page is past the ranked pool's depth (22 Dec): the walk crossed from the ranked order into the
+      // recency tail, and the crossing page says so rather than leaving it to be read off a cursor that no longer ranks.
+      ...(orderDepth ? { orderDepth } : {}),
       // A page built from one arm has seen less of the corpus than one built from two, and the body says so.
       ...(poolArmsPartial ? { poolArms: "one" } : {}),
       // A page whose tail or terminal read did not answer is still a page, but it is a degraded one, and the reader (and
@@ -4144,6 +4263,7 @@ async function getHandler(
             // while promising more, and the client's own stall check reads that shape as the end of the list - two rules
             // that each looked right alone and together stop the feed with no Load More and no end marker. A field
             // cannot be mistaken for a stall, so this is the signal now.
+            // Release-lane work, preserved through the 22 Dec port: this route was cut from main, which does not carry it.
             retryRead: rungReadFailed ? "rung" : cursorTerminalFailed ? "continuation" : "tail",
           }
         : {}),

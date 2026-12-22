@@ -211,6 +211,30 @@ describe("hasNextPage follows the capped set", () => {
   }, 60000);
 });
 
+describe("the answer says what order it is in, and when it is past the ranked pool", () => {
+  it("a ranked page says ranked, and the page that crosses the depth says so", async () => {
+    // The contract the owner asked for (22 Dec): a client should never have to infer the order from our source or from a
+    // re-sort it happens to apply. `order` describes THIS answer, `orderNext` the page after it, and `orderDepth` says
+    // when the walk has left the ranked pool for the recency tail.
+    delete process.env.RECOMMENDED_FILTERED_DB_PAGING;
+    const rows = Array.from({ length: 60 }, (_, i) => row(i, `co_${i}`));
+    load(rows);
+    const pages = await walk(5);
+    expect(pages[0].body.order, "page 1 is ranked").toBe("ranked");
+    expect(pages[1].body.order, "page 2 is the next window of the same ranked list").toBe("ranked");
+    const crossing = pages.find((page: any) => page.body.orderDepth === "past-ranked-pool");
+    // Gate rule 4: `toBeTruthy` says what was expected when it fails, and the guard is what narrows the type - the
+    // expectation alone narrows nothing, so the reads below would be unchecked on a page that is missing.
+    expect(crossing, "the walk crosses the pool's depth within five pages").toBeTruthy();
+    if (!crossing) throw new Error("expected one page in five to report orderDepth 'past-ranked-pool'");
+    expect(crossing.body.order, "and the crossing page says what it is now").toBe("recency");
+    expect(crossing.body.orderNext, "and what the page after it will be").toBe("recency");
+    for (const page of pages) {
+      expect(["ranked", "recency"], "every answer names its order").toContain(page.body.order);
+    }
+  }, 60000);
+});
+
 describe("a relaxed rung is a page like any other", () => {
   // A rung is where one employer's bulk import arrives unshared: a relaxed read is the one that admits rows the
   // strict filters dropped. Reader: India, frontend roles. Rows 0-29 are their strict set; rows 30-69 are one US

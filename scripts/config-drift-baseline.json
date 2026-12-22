@@ -11,7 +11,7 @@
     ".github/workflows/ci.yml": "73800bab6f453f3a0969550c0d48148a33969e3b8eda5090e3f938b09b3429f4",
     ".github/workflows/daily-digest-cron.yml": "3bc0da18fe530e53d51cc05923a126307e94fd1387fb40a4a5148f34ddfd1cb4",
     ".github/workflows/demo-warmup.yml": "e599bcf67b907314bf28fc4452eb15d407007dd7e85664332766fd6fe941d17b",
-    ".github/workflows/ingest.yml": "c0a1186d3ae723479c8c4e3462136fa814d05919e8e53b5534d9d1063f97377c",
+    ".github/workflows/ingest.yml": "d75e0408f7f3209d8feea0a93f81136fd577671c2b80a1bd0221815f25a8a71d",
     ".github/workflows/ingest-cleanup-cron.yml": "796400841ea843b92eafa50c32ac2b691a359a737cf7cfa51740cee6aac1e7bc",
     ".github/workflows/plan-regression.yml": "60e1cde0e388fc46a871fca81138d5c963a730f3fa9e8f08c8e08718ea2b7b69",
     ".github/workflows/quality-advisory.yml": "52d876e98f668e2110e56876ae77e17be4ee3f526ffd5a2ad6ef2900cc71e7ab",
@@ -25,7 +25,7 @@
     ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "f81ad80feb4465619ada4a682d5618c281942f8a30ed8612aa9ba1300254c36c",
-    ".github/workflows/description-backfill.yml": "a0dc1ba197479bf18ca4945217cc47c07a10e2060a1d56be881f9b32d0209590",
+    ".github/workflows/description-backfill.yml": "ea9e048b389ef41c521c323d78b59c4ab19515ef88b364a2222c3193d70a5f7a",
     ".github/workflows/dunning-dispatch-cron.yml": "ca507782ec4cf1c03386beb9754b9c262e1aec15fe48f0900c92a5ce2234b4f3",
     ".github/workflows/enrich-jobs.yml": "3f6d4f8375656d974daa8b9b61cfca27fc50cb7ce39c2e19a12c554657c4053f",
     ".github/workflows/greenhouse-stripe-recovery.yml": "1bc8a3e51bcfee3ed67657c31de31ec0f4128184f4084fcb9fc580022756035f",
@@ -41,6 +41,7 @@
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
     ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38",
-    ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0"
+    ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
+    ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd"
   }
 }

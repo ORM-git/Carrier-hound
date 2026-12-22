@@ -198,8 +198,24 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
       bodyless.close();
     }
     console.log('not-ok cell: code', notOk.code, 'stdout:', JSON.stringify(notOk.stdout.slice(0, 400)), 'stderr:', JSON.stringify(notOk.stderr.slice(0, 300)));
-    assert.strictEqual(notOk.code, 0, `a source with rows and no body to fetch exits 0, not a failure (got ${notOk.code})`);
-    assert.ok(/Not a failure/.test(notOk.stderr), 'and says on stderr that nothing was fetched, rather than staying silent');
+    // Which branch this lands in depends on something the cell does not control: whether the runner can reach the
+    // board. A runner with network fetches postings that carry no body (the end state, exit 0); a runner without it
+    // fetches nothing at all (coverage, exit 5). Both are correct answers to different questions, so the cell asserts
+    // the rule for the state the run actually reports instead of pinning one environment's answer. It read as a pass
+    // in both worlds until the coverage code existed, which is exactly how a network-dependent cell hides.
+    const fetched = Number((/"fetched":(\d+)/.exec(notOk.stdout) || [])[1] ?? -1);
+    assert.ok(fetched >= 0, `the summary line carries the fetched count (stdout: ${notOk.stdout.slice(0, 200)})`);
+    if (fetched > 0) {
+      assert.strictEqual(notOk.code, 0, `postings came back and none carried a body - an end state, exit 0 (got ${notOk.code})`);
+      assert.ok(/Not a failure/.test(notOk.stderr), 'and says on stderr that nothing was fetched, rather than staying silent');
+    } else {
+      assert.strictEqual(
+        notOk.code,
+        5,
+        `nothing was fetched and no domain refused - coverage, exit 5, not a failure and not an end state (got ${notOk.code})`
+      );
+      assert.ok(/NOTHING REACHED/.test(notOk.stderr), 'and says the source was never reached, in those words');
+    }
     assertSummaryIsTheLastLine(notOk, 'not-ok');
 
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
@@ -207,7 +223,11 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     const fs = await import('fs');
     const wf = fs.readFileSync(path.resolve(process.cwd(), '.github/workflows/description-backfill.yml'), 'utf8');
     assert.ok(/rc=\$\{PIPESTATUS\[0\]\}/.test(wf), 'the workflow captures the script exit code from the pipe');
-    assert.ok(/set \+e[\s\S]{0,200}PIPESTATUS[\s\S]{0,300}GITHUB_STEP_SUMMARY[\s\S]{0,120}exit \$rc/.test(wf), 'and copies the summary line before leaving with that code');
+    assert.ok(/set \+e[\s\S]{0,200}PIPESTATUS[\s\S]{0,2000}GITHUB_STEP_SUMMARY[\s\S]{0,120}exit \$rc/.test(wf), 'and copies the summary line before leaving with that code');
+    // Exit 6 is a fire that stopped on its own terms and reported, so the workflow treats it as complete - but only
+    // when the gate finds both halves of the record in the log. Checked, not trusted: a silent 6 stays red.
+    assert.ok(/bash scripts\/backfill-exit-gate\.sh \/tmp\/backfill\.log/.test(wf), 'the workflow gates exit 6 on the record being present');
+    assert.ok(/"\$rc" = "6"[\s\S]{0,500}rc=0/.test(wf), 'and turns a gated 6 into success instead of a red job');
   } finally {
     empty.close();
     hang.close();
