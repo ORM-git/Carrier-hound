@@ -135,7 +135,19 @@ A workflow has a second companion: a row on `docs/ci-pinned-artifacts.md`, which
 
 ## Before you push: the local gate
 
-Run these, and do not call a patch ready on a subset:
+**Run the gate's own checks on the composed tree, not on the patch.** Every rule above is enforced by a script in this repo that runs in seconds, and running them before the push is the difference between CI confirming a change and CI discovering it. Eight defects landed on 22 Dec that a five-script pass would have caught in under three minutes, and one of them - an unused import - was reported as clean by a lane that had run the lint on its own tree rather than on the tree that merges.
+
+The five, in one command each, all local:
+
+```
+node scripts/run-lint.cjs                                        # rule 2, and unused vars
+npx tsx scripts/check-config-drift.ts                            # rule 8, baseline pin
+npx tsx scripts/test-pinned-artifacts-doc.ts                     # rule 8, doc row
+npx tsx scripts/test-cache-posture.ts                            # rule 3
+npx tsx scripts/test-card-hover-match.ts && npx tsx scripts/test-jobs-list-detail.ts   # rule 5
+```
+
+Then the type checks and the suites your change touches, and do not call a patch ready on a subset:
 
 ```
 npm run type-check                      # tsconfig.json; note it does NOT read scripts/
