@@ -2,6 +2,7 @@ import React from "react";
 import Link from "next/link";
 import GuideHeader from "@/components/GuideHeader";
 import { BreadcrumbJsonLd } from "@/components/seo/BreadcrumbJsonLd";
+import { PREPAID_PRICE_SUMMARY } from "@/config/plans";
 
 export const metadata = {
   title: "Cancellation & Refund Policy | Career Monke",
@@ -31,7 +32,7 @@ export default function RefundPolicyPage() {
           1. Plans and Pricing
         </h2>
         <p className="mb-2">
-          Career Monke offers prepaid plans as one-time, flat amounts: Weekly ₹499 for 7 days, Monthly ₹799 for 30 days, and Quarterly ₹1,799 for 90 days. There are no recurring charges on any plan and access ends when the paid period expires.
+          Career Monke offers prepaid plans as one-time, flat amounts: {PREPAID_PRICE_SUMMARY}. There are no recurring charges on any plan and access ends when the paid period expires. The Monthly plan is 30 days of premium access for a one-time payment of ₹799; nothing renews automatically and access ends at the end of the 30 days unless another plan is bought.
         </p>
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">2. Cancellation and Access After Cancellation</h2>
