@@ -247,7 +247,12 @@ class EndToEndTests(CallerBase):
     def test_first_run_commits_all_boards_and_second_run_is_unchanged_without_expiry(self) -> None:
         r1 = self.run_once()
         self.assertEqual(self.state_boards(), (set(BOARDS), "ok"))
-        self.assertEqual(sorted(self.env.patches), sorted(BOARDS))  # normal expiry ran for every full board
+        # Expiry runs only for boards whose read is PROVEN complete this cycle (22 Dec). ashby and lever answer their
+        # whole listing in one response, so their counts are provable; greenhouse:acme reports no total, so its read is
+        # unproven and nothing is expired on it - the same board still writes its rows.
+        self.assertEqual(sorted(self.env.patches), ["ashby:bar", "lever:foo"])
+        self.assertEqual({e["source_id"]: e["status"] for e in r1["expiry_reports"]}["greenhouse:acme"],
+                         "skipped_unproven_read")
         first_bytes = Path(self.state).read_bytes()
         self.assertTrue(all(self.src(r1, b)["fetched"] == 3 for b in BOARDS))
 
