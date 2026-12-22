@@ -2291,30 +2291,6 @@ async function getHandler(
     // select, so their text is fetched by id, once, for exactly those rows.
     // The ok branch only: a TIMEOUT pool must behave exactly as it does with the flag off, so the lean
     // transform never runs on it and the existing timeout path below is untouched.
-    // Main, 23 Dec 2026: three in four of the newest cards showed no description while the site had the text. The
-    // posting body lives in job_descriptions.description_text for the ats pipeline (74.66% of the 5,000 newest active
-    // rows), and jobs.description is the column the small board sources write; 0.86% carry both. This route read the
-    // column only, so the card showed nothing and the score for those rows was derived from an empty string. The
-    // search route has hydrated from the table since 19 Dec (search/route.ts:2649); this is the same read, in the same
-    // place relative to scoring, and it must happen BEFORE the lean block below because that block's own text read is
-    // what feeds the stored-inputs fallback.
-    if (poolOutcome.kind === "ok" && !cachedIds && !dbPaging && Array.isArray(poolOutcome.result?.data) && poolOutcome.result.data.length > 0) {
-      const poolIds = poolOutcome.result.data.map((r: any) => r.id).filter(Boolean);
-      const jobDescStart = Date.now();
-      // Bounded like every other read on this path: supabase-js has no timeout of its own, so an unread table or a
-      // stalled connection would otherwise hold the whole page open. On a budget the map is empty and the rows keep
-      // whatever their own column carried, which is the behaviour every build before this one had.
-      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, poolIds), jobDescBudget, new Map<string, string>());
-      poolOutcome = {
-        kind: "ok",
-        result: {
-          ...poolOutcome.result,
-          data: poolOutcome.result.data.map((r: any) => ({ ...r, description: resolveDescription(r.description, pageDescMap.get(r.id)) })),
-        },
-      };
-      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
-    }
     if (leanScoringInputsOn && hasResume && poolOutcome.kind === "ok" && Array.isArray(poolOutcome.result?.data)) {
       const okPool = poolOutcome;
       const poolRows: any[] = okPool.result.data;
@@ -3855,6 +3831,27 @@ async function getHandler(
         // it visible instead of a screen of placeholders nobody was told about.
         serverTiming.push("lateresume;dur=missed");
       }
+    }
+
+    // Main, 23 Dec 2026: three in four of the newest cards showed no description while the site had the text. The
+    // posting body lives in job_descriptions.description_text for the ats pipeline (74.66% of the 5,000 newest active
+    // rows), and jobs.description is the column the small board sources write; 0.86% carry both. This route read the
+    // column only, so the card showed nothing. The search route has hydrated from the table since 19 Dec and hydrates
+    // the ids on the PAGE (search/route.ts:2649, after its own slice at :2100); this is the same read, for the same
+    // ids. It is deliberately here and not at the pool: the first deploy read the POOL's ids (up to 500 rows), the
+    // bodies are large, and the read could not fit in the cap - measured live as jobdesc;dur=1200 on every request,
+    // the cap firing, the map empty, the page unchanged, and the reader paying 1.1-1.3s for it.
+    if (paginatedJobs.length > 0) {
+      const pageIds = paginatedJobs.map((r: any) => r.id).filter(Boolean);
+      const jobDescStart = Date.now();
+      // Bounded like every other read on this path: supabase-js has no timeout of its own, so a stalled table would
+      // otherwise hold the page open. On a budget the map is empty and the rows keep whatever their column carried.
+      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, pageIds), jobDescBudget, new Map<string, string>());
+      for (const row of paginatedJobs as any[]) {
+        row.description = resolveDescription(row.description, pageDescMap.get(String(row.id)));
+      }
+      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
     }
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {

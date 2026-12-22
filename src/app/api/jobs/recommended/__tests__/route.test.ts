@@ -41,6 +41,8 @@ const state = vi.hoisted(() => ({
   /** Reads of job_descriptions: the hydrate step's own record, kept apart from `queries` so the cells that count
    *  pool reads are untouched by it. */
   descReads: [] as Array<{ cols: string; ids: string[]; n: number }>,
+  /** The ids the hydrate's own `.in("job_id", ...)` asked for, per call. */
+  descRequestIds: [] as string[][],
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
   reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[]; cols: string }>,
@@ -185,6 +187,11 @@ vi.mock("@supabase/supabase-js", () => {
             // The open rows' company-mark read asks for five ids at once; without this the fake would answer every
             // row and the read would look like an extra pool query.
             return (c: string, vals: unknown[]) => {
+              // The posting-body hydrate's REQUEST ids. The response rows only prove what the table held; the defect
+              // the cells below pin was the request asking for the pool instead of the page.
+              if (table === "job_descriptions" && c === "job_id" && issuedIn === readGeneration) {
+                state.descRequestIds.push((Array.isArray(vals) ? vals : []).map((v) => String(v)));
+              }
               const wanted = new Set(vals);
               predicates.push((r) => wanted.has(r[c]));
               filters.push(`in.${c}=${vals.join(",")}`);
@@ -530,6 +537,7 @@ beforeEach(() => {
 
   state.queries = [];
   state.descReads = [];
+  state.descRequestIds = [];
   // Reads accumulate too: only state.queries was reset, so every assertion that counted this request's reads
   // was counting the file's. That is why the relation cell passes alone and failed inside the full file.
   state.reads = [];
@@ -6073,7 +6081,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(guestTiming).not.toContain("plainPool;dur=");
       expect(guestTiming).not.toContain("rung");
       // Two budgeted reads only: the strict pool and the one hedged plain read. A third would be a duplicate.
-      expect(races).toBe(2);
+      // Three budgeted reads: the strict pool, the one hedged plain read, and the posting-body hydrate, which runs on
+      // a degraded page too - the cards there still need their bodies (row 334). Re-derived on 3e2db2a3 by running
+      // this cell with the hydrate in its new place, not carried over from the previous base. A fourth is a duplicate.
+      expect(races).toBe(3);
       expect(poolPuts()).toHaveLength(0);
       expect((await response.json()).jobs).toHaveLength(5);
     } finally {
@@ -6102,7 +6113,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       // The hydrate is bounded through this same seam, so it counts - the count moved rather than the read leaving the
       // budgeted path, because the bound is what keeps a stalled job_descriptions table from holding the page open.
       // No speculative third pool read: the four pool reads are still exactly four.
-      expect(races).toBe(5);
+      // Six budgeted reads for two requests, and here is what the six are: a strict pool and the plain fallback each
+      // (four), plus the posting-body hydrate on EACH request (two, row 334) - the hydrate runs on the served page and
+      // on the degraded one alike, because the cards on both need their bodies. Re-derived on 3e2db2a3 by running this
+      // cell, not carried over. No speculative third pool read: the four pool reads are still exactly four.
+      expect(races).toBe(6);
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
       vi.useRealTimers();
@@ -7284,12 +7299,21 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     state.queries = [];
 
     const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
-    expect(res.status, JSON.stringify(await res.clone().json())).toBe(200);
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
 
     const reads = state.descReads;
     expect(reads.length, "one read for the page, not one per row").toBe(1);
     expect(reads[0].ids, "the ids are the page's own").toContain(target.id);
     expect(reads[0].cols).toContain("description_text");
+    // Main, 23 Dec 2026, after the first deploy: the read was issued for the POOL (up to 500 ids), never finished
+    // inside its cap, and cost every Pro reader 1.1-1.3s for nothing. The page is what needs the text, so the page is
+    // what the read asks for. The exact set, not a size: a pool-wide read passes any "at most a page" bound on a small
+    // fixture, which is how the first deploy shipped reading 500 ids.
+    const servedIds = (payload.jobs || []).map((j: any) => String(j.id)).sort();
+    expect(servedIds.length).toBeGreaterThan(0);
+    expect(state.descRequestIds.length, "one request for the page").toBe(1);
+    expect([...state.descRequestIds[0]].sort(), "exactly the page's ids, never the pool's").toEqual(servedIds);
   });
 
   it("keeps the column as the fallback, so a row that has its own text is untouched", async () => {
