@@ -1566,6 +1566,10 @@ export function reportSourceRow(row: SourceStats) {
     skipped: row.skipped,
     warnings: row.warnings || 0,
     errors: row.failed,
+    // Contention is its own number (22 Dec): #3145 stopped a lock timeout from reaching `errors`, and a count that
+    // lives only in the job log is a number nobody reads. Same reason `error` and `write_error_sample` sit beside it.
+    contended: row.contended || 0,
+    still_contended: row.stillContended || 0,
     // A block is its own state: it is not an error and it is not silence, and a reader needs to tell the three apart.
     blocked: row.blocked || 0,
     block_kind: row.blockKind ?? null,
@@ -2899,6 +2903,14 @@ export interface RunRecordSummary {
   schema_detection_error: string | null;
   degraded_features: Record<string, string>;
   write_error_budget_exceeded: boolean;
+  /**
+   * Job updates that hit a lock timeout and were retried after the source loop. Contention on our own table, not the
+   * source's data, so it is not a failure and does not enter the write-error budget - but it is counted here so a
+   * lock storm is readable in the run row and not only in a job log that expires.
+   */
+  contended: number;
+  /** Of `contended`, the rows still contended at the end-of-shard retry, left unwritten and never charged as failures. */
+  still_contended: number;
 }
 
 export function runRecordSummary(
@@ -2908,6 +2920,8 @@ export function runRecordSummary(
   const failed = Number(summary.totalFailed) || 0;
   const warnings = Number(summary.totalWarnings) || 0;
   const blocked = summary.sources.reduce((acc, row) => acc + (row.blocked || 0), 0);
+  const contended = summary.sources.reduce((acc, row) => acc + (row.contended || 0), 0);
+  const stillContended = summary.sources.reduce((acc, row) => acc + (row.stillContended || 0), 0);
   const schemaError = degraded.schemaDetectionError ?? null;
   const features: Record<string, string> = {};
   for (const [feature, reason] of degraded.degradedFeatures ?? []) features[feature] = reason;
@@ -2921,6 +2935,11 @@ export function runRecordSummary(
     failed,
     warnings,
     blocked,
+    // Deliberately not in `warning_reasons` and never added to `warnings`: a contended row is not evidence about the
+    // source, and this patch makes the number readable without changing any pass/fail verdict. A reader who wants a
+    // verdict on contention decides that from the count.
+    contended,
+    still_contended: stillContended,
     warning_reasons: warningReasons,
     schema_detection_error: schemaError,
     degraded_features: features,
@@ -3105,6 +3124,10 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
   try {
     const reportsDir = path.join(dir, 'reports');
     fs.mkdirSync(reportsDir, { recursive: true });
+    // The contention totals, summed from the same rows the report prints (22 Dec): #3145 moved a lock timeout out of
+    // `errors`, so without these the artifact of a shard that hit a lock storm reads exactly like a clean one.
+    const contended = summary.sources.reduce((acc, row) => acc + (row.contended || 0), 0);
+    const stillContended = summary.sources.reduce((acc, row) => acc + (row.stillContended || 0), 0);
     const report = {
       cycle_id: CYCLE_ID,
       shard_id: SHARD_INDEX,
@@ -3123,6 +3146,8 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
         duplicate_skipped: summary.totalDuplicateSkipped || 0,
         warnings: summary.totalWarnings || 0,
         errors: summary.totalFailed,
+        contended,
+        still_contended: stillContended,
       },
       coverage: shardProgress,
       sources: summary.sources.map(reportSourceRow),
@@ -3131,6 +3156,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
     // failure is something going wrong on our side or the site's; silence is a board that ran and had no rows. Reading
     // a block as a failure is how thirteen working Rippling boards would have looked dead for a day.
     const { blocked: blockedRows, failed: failedRows, silent: zeroRows } = partitionReportRows(report.sources);
+    const contendedRows = report.sources.filter((row) => row.contended > 0);
     const blockedNow = classifyBlocked(report.sources, previousBlocked);
     const jsonPath = path.join(reportsDir, 'ingest-report.json');
     fs.writeFileSync(jsonPath, JSON.stringify(report, null, 2));
@@ -3144,6 +3170,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
       `- blocked: ${summary.totalBlocked || 0} board(s) turned away by a bot challenge - kept in rotation, not counted as failures`,
+      `- write contention: ${contended} row(s) hit a lock timeout and were retried after the source loop${stillContended > 0 ? `, ${stillContended} still contended and left` : ''} - contention on our own table, not counted as errors`,
       `- attempted with no rows: ${zeroRows.length} board(s) ran and returned nothing`,
       '',
       '| source | type | fetched | written | unchanged | skipped | warnings | errors | blocked |',
@@ -3168,6 +3195,11 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       ...(failedRows.length
         ? ['', '## Failed (an error, not a block)', '', '| source | type | message |', '| --- | --- | --- |',
            ...failedRows.map((row) => `| ${row.name} | ${row.type} | ${(row.error || '').replace(/\|/g, '/')} |`)]
+        : []),
+      ...(contendedRows.length
+        ? ['', '## Write contention (a lock another writer held - not the source\'s data, not an error)', '',
+           '| source | type | contended | still contended |', '| --- | --- | --- | --- |',
+           ...contendedRows.map((row) => `| ${row.name} | ${row.type} | ${row.contended} | ${row.still_contended} |`)]
         : []),
       ...(zeroRows.length
         ? ['', '## Attempted and returned nothing (ran, no rows, no error)', '', '| source | type | fetched | written |', '| --- | --- | --- | --- |',
