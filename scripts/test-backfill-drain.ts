@@ -17,7 +17,7 @@
  */
 
 import { backfillFromJobDescriptionsTable, STUB_DESCRIPTION_FILTER } from './backfill-job-descriptions';
-import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor } from './backfill-source-descriptions';
+import { writeDescriptions, hasNoBodyAtAll, drainOutcome, drainExitCode, blockAfterBoard, EXIT, descriptionUpdatesFor, countEmptyAtSource } from './backfill-source-descriptions';
 
 const BATCH_SIZE = 100;
 const TOTAL = 250;
@@ -577,6 +577,17 @@ async function run() {
       `exactly one scoring write, on the row that had none (actual: ${store.log.scoringFor.join(',') || 'none'})`
     );
   }
+
+  // --- "came back with no body at the source" must not count rows we never looked at -----------------------------
+  // 22 Dec 2026: softgarden returned every listing row with description: '', 1,446 of them had never been fetched past
+  // a 12-per-board cap, and the drain printed them as "no body at the source" - a cap read as a property of the source.
+  // The adapter now reports what it did not consult (ctx.report.unfetched) and what it fetched and rejected under the
+  // floor (ctx.report.belowFloor); both come out of the empty count, and both are printed as their own numbers.
+  check('a fetched-and-empty posting is counted as empty at the source', countEmptyAtSource(10, 0, 0) === 10);
+  check('rows the adapter never consulted are not empty at the source', countEmptyAtSource(10, 10, 0) === 0);
+  check('a body rejected under the floor is not empty at the source', countEmptyAtSource(10, 0, 4) === 6);
+  check('both counters come out together', countEmptyAtSource(1617, 1446, 0) === 171);
+  check('the count never goes negative when the counters overstate', countEmptyAtSource(5, 40, 40) === 0);
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
