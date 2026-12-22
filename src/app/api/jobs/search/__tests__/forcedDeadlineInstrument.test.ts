@@ -65,7 +65,13 @@ beforeEach(() => {
     row("j2", "Nashik, Maharashtra, India"),
     ...Array.from({ length: 99 }, (_, i) => row(`m${i}`, "Mansfield, Massachusetts")),
   ];
-  state.delayMs = 60;
+  // 10ms, not 60 (22 Dec): the forced deadline clamps the scan budget to its 400ms floor, so a 60ms simulated read left a
+  // 6.7x margin and a loaded CI runner ate it - the scan accumulated nothing before the budget expired, the ladder ran, and
+  // the cell saw the 503 it exists to distinguish itself from (run 51039137350, twice on the same cell). The fixture's job is
+  // to make the budget expire WITH rows in hand, not to measure the runner's clock; `grow` keeps every window returning new
+  // ids, so the scan still runs until the budget is spent. 10ms is a 40x margin against the budget and 150x against the
+  // ladder floor, which is more than any runner's jitter.
+  state.delayMs = 10;
   state.grow = true;
   state.reads = 0;
 });
