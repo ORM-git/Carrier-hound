@@ -16,6 +16,7 @@ import {
   TERM_LIST_CATEGORY_SLUGS,
 } from "@/lib/jobs/categoryTitleFallback";
 import { collapseTitleBranches } from "@/lib/jobs/titleClauseCollapse";
+import { titleAlternatives } from "@/lib/jobs/__tests__/titleAlternatives";
 
 const SLUGS = [...TERM_LIST_CATEGORY_SLUGS, "cyber-security", "mobile-dev", "logistics", "engineering", "security"];
 
@@ -103,13 +104,15 @@ describe("the category chip's title terms", () => {
     // grammar never reaches the wire.
     expect(collapseTitleBranches([`title.imatch.\\ybad"hint\\y`, `title.imatch.\\ybad,hint\\y`])).toEqual([]);
     expect(collapseTitleBranches([`title.imatch.\\yok\\y`, `title.imatch.\\ybad"hint\\y`])).toEqual(["title.imatch.\\yok\\y"]);
-    // And no chip in the tables loses a term to that guard: every term is still in its chip's clause.
+    // And no chip in the tables loses a term to that guard: every term is still one of the alternatives the clause
+    // matches a title against. Read from the positive title branches, so a term that had leaked into the refusal would
+    // not count as kept.
     for (const slug of SLUGS) {
       const spec = categoryFilterSpec(slug);
       if (!spec || spec.terms.length === 0) continue;
       const clause = categoryFilterOrClause(spec);
       for (const term of spec.terms) {
-        expect(clause.includes(term), `${slug} lost "${term}"\n${clause}`).toBe(true);
+        expect(titleAlternatives(clause), `${slug} lost "${term}"\n${clause}`).toContain(term);
       }
     }
   });
