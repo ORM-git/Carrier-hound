@@ -139,7 +139,7 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-no-dummy-jobs.ts", command: "npx tsx scripts/test-no-dummy-jobs.ts", classification: "offline" },
   { name: "scripts/test-auth-guard.ts", command: "npx tsx scripts/test-auth-guard.ts", classification: "offline" },
   { name: "scripts/test-request-id.ts", command: "npx tsx scripts/test-request-id.ts", classification: "offline" },
-  { name: "scripts/test-prompt5-base.cjs", command: "node scripts/test-prompt5-base.cjs", classification: "offline" },
+  { name: "scripts/test-prompt5-base.cjs", command: "node scripts/test-prompt5-base.cjs", classification: "offline", needs: ["export"] },
   { name: "scripts/test-admin-bypass-removal.ts", command: "npx tsx scripts/test-admin-bypass-removal.ts", classification: "offline" },
   { name: "scripts/test-pro-unlock-errors.ts", command: "npx tsx scripts/test-pro-unlock-errors.ts", classification: "offline" },
   { name: "scripts/test-job-detail-redesign.ts", command: "npx tsx scripts/test-job-detail-redesign.ts", classification: "offline" },
@@ -525,6 +525,10 @@ export const WEIGHTS_STALE_AFTER_DAYS = 90;
 export const EXPORT_READING_SUITES: ReadonlySet<string> = new Set([
   "scripts/test-zoom-reflow.ts",
   "scripts/test-url-state-assertions.ts",
+  // Reads out/ from a server it starts, in a path its current cells do not exercise. Declared anyway: the scan in
+  // scripts/test-suite-runner-shard-needs.ts cannot tell an exercised read from an unexercised one, and declaring is
+  // cheaper than an allowlist that has to be maintained.
+  "scripts/test-prompt5-base.cjs",
 ]);
 
 /** Seconds a suite is expected to take, from the declared weights. */

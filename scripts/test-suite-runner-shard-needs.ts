@@ -13,6 +13,8 @@
  *
  * Run: npx tsx scripts/test-suite-runner-shard-needs.ts
  */
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import {
   EXPORT_READING_SUITES,
   SUITE_NEEDS,
@@ -51,6 +53,66 @@ const undeclared = [...EXPORT_READING_SUITES].filter((name) => {
   return !entry || !(entry.needs ?? []).includes("export");
 });
 check('every suite that reads the export declares needs: ["export"]', undeclared.length === 0, undeclared.join(", "));
+
+// 1b. The declaration is only half of it: a NEW suite that reads the repository's export has to be noticed before
+// anyone remembers to add it to the set above, which is exactly the hole the 20 Dec change fell into. This scans each
+// registered suite's source for the two shapes a reader of `out/` actually takes. The set stays the source of truth
+// for anything subtler (a harness that serves the directory rather than reading a file from it); this catches the
+// common shape, which is the one that broke.
+const READS_REPO_EXPORT = [
+  /(?:readFileSync|readdirSync|existsSync|createReadStream|statSync)\s*\(\s*[^)]*["'`]out\//,
+  /path\.(?:join|resolve)\(\s*(?:ROOT|root|REPO_ROOT|repoRoot|process\.cwd\(\)|__dirname\s*,\s*["']\.\.["'])\s*,\s*["']out["']/,
+];
+
+function readsRepoExport(src: string): boolean {
+  return READS_REPO_EXPORT.some((pattern) => pattern.test(src));
+}
+
+function undeclaredExportReaders(list: SuiteSpec[], readSource: (suite: SuiteSpec) => string): string[] {
+  return list
+    .filter((suite) => readsRepoExport(readSource(suite)) && !(suite.needs ?? []).includes("export"))
+    .map((suite) => suite.name);
+}
+
+const REPO_ROOT = path.resolve(__dirname, "..");
+// This file is the one source the scan must skip: it carries the synthetic fixtures below, which are themselves
+// `readFileSync("out/...")`, so it would otherwise report itself as an undeclared reader.
+const SELF = "scripts/test-suite-runner-shard-needs.ts";
+const bySource = undeclaredExportReaders(
+  registered.filter((suite) => suite.name !== SELF),
+  (suite) => {
+    const file = path.resolve(REPO_ROOT, suite.name);
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  }
+);
+check(
+  'every suite whose source reads the repository export declares needs: ["export"]',
+  bySource.length === 0,
+  bySource.join(", ")
+);
+
+// The scan must fire on a reader, and stay quiet on the shapes that only look like one - a temp tree that happens to
+// be called out/, and a comment that mentions out/.
+const syntheticReader: SuiteSpec = {
+  name: "scripts/test-zzz-reads-export.ts",
+  command: "npx tsx scripts/test-zzz-reads-export.ts",
+  classification: "offline",
+};
+check(
+  "the source scan catches a reader that does not declare the need",
+  undeclaredExportReaders([syntheticReader], () => `readFileSync("out/jobs.html")`).length === 1
+);
+check(
+  "the source scan accepts a reader that declares it",
+  undeclaredExportReaders([{ ...syntheticReader, needs: ["export"] }], () => `readFileSync("out/jobs.html")`).length === 0
+);
+check(
+  "the source scan ignores a temp tree called out and a comment that mentions out/",
+  undeclaredExportReaders(
+    [syntheticReader],
+    () => `// the harness serves out/ when the export exists\nconst chunks = path.join(tmp, "out", "_next");`
+  ).length === 0
+);
 
 // 2. A typo in a need must not silently do nothing.
 const unknown = registered.flatMap((suite) =>
