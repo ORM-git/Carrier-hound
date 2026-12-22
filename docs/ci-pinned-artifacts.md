@@ -33,7 +33,7 @@ than the tree it was built in, and the patch carries both halves of the diff so 
 
 ## Config-drift covered files
 
-These 39 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
+These 42 files are hashed into `scripts/config-drift-baseline.json`. A change to any of them without `--update` in the
 same patch fails the config drift step. The workflow rows are not a list anyone maintains: `coveredFiles()` scans
 `.github/workflows/`, so a workflow added tomorrow is covered the moment it exists. `EXCLUDED_WORKFLOWS` in
 `scripts/check-config-drift.ts` is the only way out, and each entry carries its reason.
@@ -52,9 +52,11 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/ingest.yml` | Ingest entry point |
 | `.github/workflows/enrich-worker.yml` | Enrichment worker: the first scheduled job that spends money and writes model output, so its cadence is pinned twice (config drift here, and the cron fallback registry) |
 | `.github/workflows/ingest-cleanup-cron.yml` | Ingest cleanup sweep |
+| `.github/workflows/payments-pack-pr.yml` | Payments and analysis tests on pull requests |
 | `.github/workflows/plan-regression.yml` | Plan regression |
 | `.github/workflows/quality-advisory.yml` | Quality advisory |
 | `.github/workflows/retention-cron.yml` | Retention sweep |
+| `.github/workflows/resume-backup-cron.yml` | Nightly resume copy to R2; reads private files with the service role |
 | `.github/workflows/check-resume-reparse-parity.yml` | Resume re-parse parity (dispatch-only, read-only): compares a stored profile's skills array to a fresh parse of the same document |
 | `.github/workflows/security-scan.yml` | Security scan |
 | `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
