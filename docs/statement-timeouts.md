@@ -22,7 +22,7 @@ To apply timeouts correctly, execution must be distinguished by how callers conn
 - **Protocol**: HTTP POST to `/rest/v1/rpc/<func>`.
 - **Mechanics**: PostgREST executes a single standalone `SELECT public.<func>(...)` command.
 - **Function Timeout Support**: **Function-level `ALTER FUNCTION ... SET statement_timeout` IS fully supported and effective for REST RPC calls** per [Supabase documentation](https://supabase.com/docs/guides/database/postgres/timeouts). When PostgREST calls the function, PostgreSQL applies the function-level configuration parameter (`pg_proc.proconfig`) for that execution.
-- **Gateway Ceiling**: The Supabase REST API gateway enforces a **maximum configurable timeout of 60 seconds**. Any RPC invoked via `supabase.rpc` cannot exceed 60 seconds regardless of database-level settings.
+- **The real ceiling is a role setting, not a gateway**: measured 22 Dec 2026, a 70-second `pg_sleep` called through `POST /rest/v1/rpc/...` with the service-role key returned `57014 canceling statement due to statement timeout` after **15.8 seconds**. A probe function returning `current_setting('statement_timeout')` as `service_role` answered `15s`. PostgREST connects as `authenticator`, which carries `statement_timeout=15s`, and that setting follows the session into `SET ROLE service_role`; the database-level 120s in `postgresql.conf` never comes into play on this route. There is no 60-second gateway to design against: the budget is 15s, and anything that needs longer has to leave the RPC route.
 - **Client-Side Abort Caveat**: An `AbortController` or `AbortSignal` on the JavaScript client only terminates the client-side HTTP waiting state. **Client abort does NOT cancel ongoing PostgreSQL backend execution or release database locks.** Real backend cancellation and lock release occur only when PostgreSQL's `statement_timeout` triggers on the server.
 
 ### Route 2: Direct PostgreSQL Connection (Session / Transaction Pooler)
@@ -51,7 +51,7 @@ To apply timeouts correctly, execution must be distinguished by how callers conn
 ## 3. Role-Level Timeout Rationale
 
 - **`authenticator` Role**: PostgREST connection pooler role. Already configured with `statement_timeout = '15s'`, `lock_timeout = '5s'`, and `idle_in_transaction_session_timeout = '60s'` in migration `20261105c_database_safety.sql`. It does not need re-assertion.
-- **`service_role` Role**: **Omitted from broad role-level timeout.** No inventory proves that every legitimate service-role task (large batch ingest, future data backfills, migrations) fits within an arbitrary ceiling like 60s. Imposing a global role-level timeout on `service_role` risks unexpectedly breaking uninventoried background tasks. Timeouts on service-role operations are applied per-function on the catalog or per-caller in scripts.
+- **`service_role` Role**: **Omitted from a role-level timeout of its own, but it does not escape one.** `pg_db_role_setting` has no entry for `service_role`, and that was read as "no ceiling". It is not: PostgREST authenticates as `authenticator`, whose `statement_timeout=15s` is applied to the session before the role switch, so every service-role RPC runs under 15 seconds. Measured 22 Dec 2026 with a probe that returns `current_setting('statement_timeout')` as `service_role`: `15s`. Anything that genuinely needs longer must not go through `supabase.rpc`.
 
 ---
 
@@ -66,7 +66,7 @@ To apply timeouts correctly, execution must be distinguished by how callers conn
 | `analyze_after_ingest()` | `20261106q_analyze_after_ingest.sql` | Maintenance / Stats | Read / Stats Sampling | **15s** | Samples statistics on `jobs`, `job_descriptions`, and `companies`. Invoked by `scripts/ingest.ts` over REST. |
 | `dedupe_jobs_by_role(boolean)` | `20261107a_jobs_role_dedupe.sql` | Feed / Deduplication | Read Scan / Partition Ranking | **30s** | Scans and partitions active listings by role key. 30s bounds full scans. |
 | `archive_expired_jobs(boolean, interval)` | `20261106l_job_archival.sql` | Retention & Archival | Read / Prune | **30s** | Moves inactive expired jobs past retention threshold. Invoked by `scripts/retention-cron.ts` over REST. |
-| `reindex_bloated_indexes(integer, boolean)` | `20261106m_reindex_maintenance.sql` | Maintenance / Indexing | Reindex Loop | **60s** | Loops over bloated indexes. Constrained to Supabase REST 60s bound (see Section 5). |
+| `reindex_bloated_indexes(integer, boolean)` | `20261106m_reindex_maintenance.sql` | Maintenance / Indexing | Reindex Loop | **none of its own (15s from the role)** | `pg_proc.proconfig` is `search_path=public` only, so the catalog row above claiming 60s describes a setting that was never applied. The effective ceiling is the 15s role setting. See the section below: this function must not be given a longer leash. |
 | `purge_operational_logs(boolean)` | `20261106a_data_retention.sql`, `20261106f_funnel_events_retention.sql` | Retention & Pruning | Read / Prune | **30s** | Scans 8 operational tables past retention windows. Invoked by `scripts/retention-cron.ts` over REST. |
 | `purge_row_change_history(boolean)` | `20261106c_change_history_triggers.sql` | Retention & Pruning | Read / Prune | **30s** | Prunes historical row mutation audit records. |
 | `purge_soft_deleted_account_data(interval)` | `20261106h_soft_delete_tombstones.sql` | Retention & Pruning | Read / Prune | **30s** | Prunes tombstoned user data past grace period. |
@@ -171,3 +171,17 @@ ALTER FUNCTION public.claim_search_alert_window(uuid, integer) RESET statement_t
 ALTER FUNCTION public.release_search_alert_window(uuid, timestamptz) RESET statement_timeout;
 ```
 If your pre-apply capture identified custom proconfig settings in your environment, restore those specific captured values.
+
+## Why `reindex_bloated_indexes` must never get a longer timeout
+
+Measured 22 Dec 2026, on the live database:
+
+- The function loops over every public-schema index of 50MB or more and runs a **plain `REINDEX INDEX`** on each, inside a single statement. At the default threshold that is **24 indexes, 2.37GB, 23 of them on `jobs`** (825,000 live rows), the largest being `jobs_feed_covering_idx` at 281MB.
+- Plain `REINDEX INDEX` takes an **ACCESS EXCLUSIVE lock on the table**, for the whole rebuild. It is not "a short write lock on one index at a time", which is what `20261106m_reindex_maintenance.sql` says and what the design rests on. With this loop, `jobs` is locked against reads as well as writes for the sum of 23 rebuilds.
+- The 15-second cancel is therefore the only thing standing between this function and the feed going down for minutes. The weekly failure since 14 Dec is the timeout doing its job, not a fault in it.
+
+Raising `statement_timeout` for this function converts a harmless weekly failure into a guaranteed outage window. The repair is the other direction:
+
+- `REINDEX INDEX CONCURRENTLY` does not block reads or writes. It cannot run inside a transaction block, which is why it cannot live inside this function, and why the loop has to leave the database rather than be given more time.
+- The shape: a read-only function answers which indexes qualify (by measured bloat, not by size); the caller then issues one `REINDEX INDEX CONCURRENTLY <index>` per statement over a direct connection, with its own per-statement timeout, one or two per run, never two on the same table at once.
+- Until that exists, the caller passes a high `min_size_mb` so one run touches one index and finishes. Note that the function orders by size descending, so any threshold that selects a single index selects the **largest** one; there is no argument that makes it start with a small one.
