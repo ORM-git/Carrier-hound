@@ -1478,8 +1478,8 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
  * A row heartbeaten within this many hours is not heartbeaten again.
  *
  * last_seen_at is an indexed column, so stamping it costs a new entry in every index on public.jobs. ingest.yml runs one
- * shard of twelve per fire, so a source is visited about once a day: 40 hours skips one visit and writes on the next,
- * about half of these writes.
+ * shard of twelve per fire, so a source that is reached every day is stamped every other visit. A run that stops at its
+ * deadline leaves the rest of its shard for the next day, and a source visited every second day is stamped every time.
  *
  * Do not raise it without checking who reads the stamp. cleanup.ts expires a job at 7 unseen days and expires_at is
  * the stamp plus 7 days, so a longer window leaves fewer missed visits before a live job expires (at 40 hours the
