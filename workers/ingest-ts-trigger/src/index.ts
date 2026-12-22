@@ -183,7 +183,12 @@ export const FALLBACK_WORKFLOWS: WorkflowRule[] = [
   // to fill and filled none. This said 1440 until 22 Dec, so the backstop waited 26 hours behind a six-hour schedule
   // and called that normal.
   { key: "description-backfill", workflow: "description-backfill.yml", cadenceMinutes: 360, slackMinutes: 120, safety: "writes", realRun: "any-completed" },
-  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 1440, slackMinutes: 120, safety: "read", realRun: "any-completed" },
+  // Twelve-hourly since 20 Dec 2026, when a second daily slot (04:30 and 12:30) was added because GitHub drops
+  // scheduled events. The gap between the two slots is 8h one way and 16h the other, and this fallback fires when
+  // the newest run is older than cadence + slack, so the slack has to clear that 16h gap: at 120 minutes it would
+  // have dispatched every night at 02:30, two hours before the 04:30 cron, forever. 720 + 360 = 18h notices a dead
+  // schedule two hours after the 04:30 slot would have run, and never fires on a healthy one.
+  { key: "source-health", workflow: "source-health-cron.yml", cadenceMinutes: 720, slackMinutes: 360, safety: "read", realRun: "any-completed" },
   { key: "dunning-dispatch", workflow: "dunning-dispatch-cron.yml", cadenceMinutes: 1440, slackMinutes: 180, safety: "money", realRun: "any-completed" },
   { key: "retention-purge", workflow: "retention-cron.yml", cadenceMinutes: 10080, slackMinutes: 720, safety: "deletes", realRun: "any-completed" },
   { key: "corpus-cleanup", workflow: "ingest-cleanup-cron.yml", cadenceMinutes: 1440, slackMinutes: 360, safety: "deletes", realRun: "any-completed" },
