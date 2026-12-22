@@ -2,7 +2,8 @@
 // Runs on GitHub Actions, one Groq key at a time, next key only when the current one is exhausted.
 import fs from 'node:fs';
 
-const MODEL = process.env.PILOT_MODEL || 'llama-3.1-8b-instant';
+const MODEL = process.env.PILOT_MODEL || 'openai/gpt-oss-20b';
+const FALLBACKS = ['openai/gpt-oss-20b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b', 'qwen/qwen3-32b'];
 const SAMPLE = 'sample.json';
 const OUT = 'pilot_results.json';
 const TPM_BUDGET = 5200; // stay under the free-tier tokens-per-minute ceiling
@@ -30,12 +31,28 @@ function gate(body, claim) {
   return { quoteFound, nameInQuote, kept: quoteFound && nameInQuote };
 }
 
-const results = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : { model: MODEL, started: new Date().toISOString(), rows: [], keys_used: 0, requests: 0 };
+let results = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : { started: new Date().toISOString(), rows: [], keys_used: 0, requests: 0 };
+// error rows are not done: drop them so a retry re-runs them
+results.rows = (results.rows || []).filter(r => !r.error);
+results.model = MODEL;
 const done = new Set(results.rows.map(r => r.idx));
 const rows = JSON.parse(fs.readFileSync(SAMPLE, 'utf8'));
 const keys = loadKeys();
 if (!keys.length) { console.error('no keys'); process.exit(1); }
 let keyIdx = 0;
+
+// confirm the model exists on this key before spending an hour
+let modelOk = null;
+try {
+  const r = await fetch('https://api.groq.com/openai/v1/models', { headers: { Authorization: `Bearer ${keys[0]}` } });
+  const j = await r.json();
+  const ids = (j.data || []).map(m => m.id);
+  console.log('AVAILABLE_MODELS ' + JSON.stringify(ids));
+  modelOk = ids.includes(MODEL) ? MODEL : (FALLBACKS.find(f => ids.includes(f)) || null);
+  console.log('MODEL_CHOSEN ' + modelOk);
+} catch (e) { console.log('MODEL_PROBE_FAILED ' + String(e).slice(0, 120)); }
+if (!modelOk) { console.error('no usable model'); process.exit(1); }
+const CHOSEN = modelOk;
 
 const win = []; // {t, tokens}
 async function pace(tokens) {
@@ -51,9 +68,10 @@ async function pace(tokens) {
 async function one(row) {
   const prompt = `TITLE: ${row.title}\nCOMPANY: ${row.company}\nPOSTING:\n${row.body}`;
   const body = {
-    model: MODEL,
+    model: CHOSEN,
     temperature: 0,
-    max_tokens: 500,
+    max_tokens: 600,
+    reasoning_effort: 'low',
     response_format: { type: 'json_object' },
     messages: [{ role: 'system', content: SYS }, { role: 'user', content: prompt }],
   };
@@ -122,6 +140,7 @@ for (const row of rows) {
   if (results.rows.length % 25 === 0) console.log('done', results.rows.length, 'keys', keyIdx + 1, 'requests', results.requests);
 }
 results.finished = new Date().toISOString();
+results.model = CHOSEN;
 results.keys_used = keyIdx + 1;
 fs.writeFileSync(OUT, JSON.stringify(results));
 console.log('TOTAL rows', results.rows.length, 'requests', results.requests, 'keys_used', results.keys_used);
