@@ -36,14 +36,18 @@ export function parseSoftgardenDetail(html: string): string | null {
   // a nav bar and a footer are more than 60 characters - and a body-shaped stub is the defect this pass exists to
   // end, so a page without either container yields null and the row stays body-less for the backfill.
   const from = cleaned.indexOf('<div id="main">');
-  const freeText = cleaned.indexOf('class="free-text"');
-  if (from < 0 && freeText < 0) return null;
+  // The fallback starts AFTER the opening tag, not at the attribute: slicing from the attribute index leaves the
+  // tag's own text (`class="free-text">`) at the head of the body. Two of three boards sampled on 23 Dec have no
+  // div#main at all, so this is the path most pages take, and the leak would have shipped into every one of them.
+  const freeTextAt = cleaned.indexOf('class="free-text"');
+  const freeText = freeTextAt >= 0 ? cleaned.indexOf('>', freeTextAt) + 1 : -1;
+  if (from < 0 && freeText <= 0) return null;
   const body = from >= 0 ? cleaned.slice(from) : cleaned.slice(freeText);
   const stops = ['id="footer"', 'class="footer', 'Jetzt bewerben', 'jetzt-bewerben'].map((m) => body.indexOf(m)).filter((i) => i > 0);
   const slice = body.slice(0, stops.length > 0 ? Math.min(...stops) : 12000);
   const text = cleanText(stripHtml(slice));
   if (text.length >= DESCRIPTION_STUB_FLOOR) return text;
-  const fallback = freeText >= 0 ? cleanText(stripHtml(cleaned.slice(freeText, freeText + 12000))) : '';
+  const fallback = freeText > 0 ? cleanText(stripHtml(cleaned.slice(freeText, freeText + 12000))) : '';
   const best = fallback.length > text.length ? fallback : text;
   return best.length > 0 ? best : null;
 }
