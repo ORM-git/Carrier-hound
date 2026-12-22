@@ -40,6 +40,6 @@
     ".github/workflows/workflow-failure-alert.yml": "7b65c64e959ca1a7f4886d4826ee8ac31422c8884de74d72fb79681ba0109342",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
-    ".github/workflows/enrich-worker.yml": "b6e4d5252ae73cab12787b79fab00db3d0bf1ae4e0ff073f03126d5f9b506492"
+    ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38"
   }
 }
