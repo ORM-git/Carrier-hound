@@ -5,6 +5,9 @@
  *   npx tsx scripts/expire-dead-links.ts --fixture <file.json>                                     (offline)
  *   npx tsx scripts/expire-dead-links.ts --db --apply [--allow-over-5pct]                          (WRITES)
  *
+ * Rows are read oldest-last_seen_at first, so each pass works on the postings a board has most likely dropped
+ * rather than re-checking the same fresh rows: newest-first advanced by only the handful it expired per pass.
+ *
  * A dry run is the default and the only mode that has been run against anything. It prints, for the rows it
  * read: how many it would expire, how many it would keep because the site blocked us, how many it could not
  * classify, and a sample of ten to-expire rows with their last_seen_at and posted_at - because the question
@@ -77,7 +80,11 @@ async function loadDb(sources: string[], limit: number): Promise<UniverseRow[]> 
     .eq("is_active", true)
     .in("source", sources)
     .not("apply_url", "is", null)
-    .order("last_seen_at", { ascending: false })
+    // Oldest first, nulls first: the rows a board stopped listing are the ones whose last_seen_at is oldest, and a
+    // row that was never stamped at all is the stalest of the lot. Newest-first re-read the same recent rows every
+    // pass and advanced only by the handful it expired - 22 rows a day out of a corpus that needs a sweep, which is
+    // spinning rather than cleaning.
+    .order("last_seen_at", { ascending: true, nullsFirst: true })
     .limit(limit);
   if (error) notRun(`database query failed: ${error.message}`);
   return (data ?? []) as UniverseRow[];
@@ -131,7 +138,7 @@ function printPlan(plan: ExpiryPlan, read: number, apply: boolean) {
   console.log(`Unclassified:     ${plan.unclassified.length}`);
   console.log(apply ? "\nAPPLY MODE: the rows below are being expired." : "\nDRY RUN: nothing is written. Pass --apply only when main has seen these numbers.");
   if (plan.expire.length > 0) {
-    console.log(`\nSample of the rows it would expire (up to ${SAMPLE_SIZE}), newest last_seen_at first:`);
+    console.log(`\nSample of the rows it would expire (up to ${SAMPLE_SIZE}), oldest last_seen_at first:`);
     for (const row of plan.expire.slice(0, SAMPLE_SIZE)) {
       console.log(`  ${row.category.padEnd(12)} ${row.company} - ${row.title}`);
       console.log(`      ${row.apply_url}`);
@@ -204,7 +211,7 @@ async function main() {
   // The sample the report needs: the two columns that tell a dead link from an old one.
   if (plan.expire.length > 0) {
     const byId = new Map(rows.map((r) => [r.id, r]));
-    console.log("\nThe same ten rows with their dates (recent last_seen_at means the board still lists it):");
+    console.log("\nThe same ten rows with their dates (an old last_seen_at means the board has not listed it in a while):");
     for (const row of plan.expire.slice(0, SAMPLE_SIZE)) {
       const r = byId.get(row.id);
       console.log(`  ${row.id}  last_seen_at=${r?.last_seen_at ?? "-"}  posted_at=${r?.posted_at ?? "-"}  first_seen_at=${r?.first_seen_at ?? "-"}  ${row.company}`);

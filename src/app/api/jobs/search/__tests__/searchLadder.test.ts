@@ -191,8 +191,17 @@ describe("the category rung's position (owner, 15 Dec)", () => {
     const rungOrder = pages.map((b) => b.relaxed?.rungs?.join("+") ?? "").filter(Boolean);
     expect(rungOrder[0]).toBe("job_type+category");
     expect(distinctRungsOnPage(pages[0])).toBeLessThanOrEqual(MAX_RUNGS_PER_PAGE);
-    // And the work model is still not a rung: nothing here names it.
-    expect(pages.every((b) => !b.relaxed.rungs.includes("work_model"))).toBe(true);
+    // And the work model is still not a rung: nothing here names it. The check keeps its full strength on every page
+    // that served a row; only an empty page is exempt, because an empty page has no rows to name a rung for - and a
+    // walk can now end on one, since the cursor continues below the oldest row the page served. Skipping the empty page
+    // is a fact about empty pages, not a licence for a page with rows to omit the field: a page that served rows here
+    // came from the ladder, so it must say which filters gave way.
+    const pagesWithRows = pages.filter((b) => ids(b).length > 0);
+    expect(pagesWithRows.length).toBeGreaterThan(0);
+    for (const b of pagesWithRows) {
+      expect(b.relaxed).toBeDefined();
+      expect(b.relaxed.rungs).not.toContain("work_model");
+    }
   });
 });
 
@@ -457,5 +466,35 @@ describe("the walk is bounded (main, 20 Dec 2026)", () => {
     expect(body.relaxed.rungs).toEqual(["job_type", "place", "category"]);
     expect(distinctRungsOnPage(body)).toBe(MAX_RUNGS_PER_PAGE);
     expect(body.hasNextPage).toBe(true);
+  });
+});
+
+// 21 Dec 2026, found live on baae13b154b5 (guest, country_code=IN, sortBy=newest, page number only): page 2500 came
+// back as page 1 - same first row, same nextCursor character for character. Two rules carry that: a page-number request
+// whose position the budget cut never located must not run the ladder (it would read the relaxed set from its own top),
+// and the tail must take the page's own offset rather than reading the corpus from 0. The cursor itself is not changed
+// here: a keyset cursor names the page's oldest posted_at row, which is the correct position for a walk on a page
+// displayed verified-first.
+describe("a page-number walk is positioned, and its cursor describes its own body", () => {
+  const R = (i: number) =>
+    mk(`00000000-0000-4000-8000-00000000010${i}`, {
+      posted_at: new Date(NOW - i * 60_000).toISOString(),
+      created_at: new Date(NOW - i * 60_000).toISOString(),
+    });
+  const rows6 = () => [R(1), R(2), R(3), R(4), R(5), R(6)];
+
+  it("a page past the corpus is empty and ends the walk, never page 1 again", async () => {
+    const body: any = await (await get("category=engineering&sortBy=newest&page=1000&pageSize=2")).json();
+    expect(ids(body)).toEqual([]);
+    expect(body.hasNextPage).toBe(false);
+    expect(body.nextCursor).toBeNull();
+  });
+
+  it("a located deep page still serves its own rows", async () => {
+    state.tables.jobs = rows6();
+    state.tables.jobs_public = rows6();
+    const all = ids({ jobs: rows6() });
+    const body: any = await (await get("category=engineering&sortBy=newest&page=2&pageSize=2")).json();
+    expect(ids(body)).toEqual([all[2], all[3]]);
   });
 });

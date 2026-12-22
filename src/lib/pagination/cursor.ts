@@ -16,6 +16,12 @@ export interface KeysetCursorPayload {
    */
   verified?: boolean | null;
   /**
+   * The page that minted this cursor was in DATE order (posted_at desc, id desc), not the verified-first match order.
+   * Distinct from `verified: null`, which says the anchor row's verified is NULL: a date-ordered page can stop on a
+   * verified row, and reading that cursor as a null-verified anchor is what lost the anchor and re-served page one.
+   */
+  dateOrder?: boolean;
+  /**
    * Relaxation ladder rung the page continues in (owner, 13 Dec). Absent or 0 means the strict query, which is what
    * every cursor written before the ladder existed means, so an old cursor keeps working and restarts nothing.
    */
@@ -40,14 +46,23 @@ export const POSTED_AT_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9}
  * Keeps exact PostgREST posted_at string format to preserve microsecond database precision.
  * Never re-serializes via new Date().toISOString().
  */
-export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; rung?: number }): string {
+/** Third element of a date-ordered cursor: the order it was minted in, in place of a verified key. */
+export const DATE_ORDER_CURSOR_MARK = "date";
+
+export function encodeCursor(postedAt: string | null | undefined, id: string, opts?: { verified?: boolean | null; rung?: number; dateOrder?: boolean }): string {
   let exactPostedAt: string | null = null;
   if (typeof postedAt === "string" && POSTED_AT_REGEX.test(postedAt.trim())) {
     exactPostedAt = postedAt.trim();
   }
   // Only the match ordering carries the leading verified key; other sorts keep the 2-part cursor.
   const rung = typeof opts?.rung === "number" && Number.isSafeInteger(opts.rung) && opts.rung > 0 ? opts.rung : 0;
-  const base = opts ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null] : [exactPostedAt, id];
+  // A date-ordered page states its order only when it also has a rung to carry: without one the cursor stays the 2-part
+  // shape it has always been, so nothing already in a reader's browser changes meaning.
+  const base = opts?.dateOrder === true
+    ? (rung > 0 ? [exactPostedAt, id, DATE_ORDER_CURSOR_MARK] : [exactPostedAt, id])
+    : opts
+      ? [exactPostedAt, id, opts.verified === true ? true : opts.verified === false ? false : null]
+      : [exactPostedAt, id];
   // The rung is appended only when there is one, so a strict page's cursor is byte-identical to what it was before the
   // ladder existed, and every cursor already in a reader's browser decodes as rung 0.
   const payload = JSON.stringify(rung > 0 ? [...base, rung] : base);
@@ -120,6 +135,7 @@ export function decodeCursor(cursorStr?: string | null): KeysetCursorPayload | n
 
     if (parsed.length >= 3) {
       const v = parsed[2];
+      if (v === DATE_ORDER_CURSOR_MARK) return { posted_at, id: idRaw, dateOrder: true, ...(rung > 0 ? { rung } : {}) };
       if (v !== true && v !== false && v !== null) return null;
       return { posted_at, id: idRaw, verified: v, ...(rung > 0 ? { rung } : {}) };
     }

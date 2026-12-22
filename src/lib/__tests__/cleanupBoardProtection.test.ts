@@ -96,3 +96,56 @@ describe("open-board protection survives a dispatch-shaped run", () => {
     expect(decision.preserved).toBe(false);
   });
 });
+
+/**
+ * 21 Dec 2026: #3007 put the read-acceptance guard in front of the unseen rule. The classifier has its own cells, but
+ * the JOIN - decideExpiry with a verdict that says the board was not read - had none, and a join with no cell is the
+ * place a guard silently stops being consulted. The census behind this: 883 sources with no successful write in seven
+ * days and 1,223 never reached at all, so a partial read mis-read as "no jobs" would start deleting rows from exactly
+ * the boards that are already fragile.
+ */
+describe("a source read that is not complete never reaches the unseen rule", () => {
+  // Seen 20 days ago: past the 7-day cutoff, so the unseen rule is the one that would take it.
+  const stale = {
+    id: "stale-1",
+    source: "greenhouse",
+    source_type: "ats",
+    expires_at: null,
+    posted_at: "2026-12-19T08:00:00.000Z",
+    last_seen_at: "2026-11-28T08:00:00.000Z",
+  };
+
+  const withRead = (verdict: string) => ({
+    ...ctx(false),
+    readAcceptance: () => verdict as any,
+  });
+
+  it("preserves the row when the board read timed out, and says why", () => {
+    const decision = decideExpiry(stale, withRead("timed-out"));
+    expect(decision.expire).toBe(false);
+    expect(decision.preserved).toBe(true);
+    expect(decision.reason).toContain("source read not accepted");
+    expect(decision.reason).toContain("timed-out");
+  });
+
+  it("preserves it for a partial or gapped read too - every verdict but complete", () => {
+    for (const verdict of ["partial", "gapped", "capped", "failed", "throttled", "unproven"]) {
+      const decision = decideExpiry(stale, withRead(verdict));
+      expect(decision.expire, `verdict ${verdict} must not expire`).toBe(false);
+      expect(decision.reason, `verdict ${verdict} must name the read`).toContain("source read not accepted");
+    }
+  });
+
+  it("still expires the row when the read WAS complete, so the guard narrows the rule rather than disabling it", () => {
+    const decision = decideExpiry(stale, withRead("complete"));
+    expect(decision.expire).toBe(true);
+    expect(decision.reason).toContain("unseen");
+  });
+
+  it("keeps the rule's old reach for a row no read can speak about", () => {
+    // An unattributed row (no board identity) is the one case the guard leaves alone on purpose: no read is evidence
+    // about it, so it keeps the behaviour it had before the guard existed.
+    const decision = decideExpiry(stale, withRead("unattributed"));
+    expect(decision.expire).toBe(true);
+  });
+});

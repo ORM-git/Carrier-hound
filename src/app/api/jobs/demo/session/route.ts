@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
-import { checkRateLimit, getClientIpFromRequest, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkRateLimit, getClientIpFromRequest, getRuntimeEnv, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
+import { checkRedisRateLimit } from "@/lib/api/redisRateLimit";
 import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_GUEST_MAX_IDS, DEMO_GUEST_OPEN_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
@@ -59,6 +60,17 @@ const DEMO_SESSION_RATE_LIMIT = { maxRequests: 60, windowSeconds: 3600 };
  * in-memory limiter still applies it.
  */
 const DEMO_RATE_LIMIT_BUDGET_MS = 2000;
+
+/**
+ * The Redis limiter is off unless the host says exactly "true" (registry: src/lib/flags/flags.ts).
+ *
+ * Off by default on purpose. It removes the ~1s Supabase round trip from every guest mint (see
+ * src/lib/api/redisRateLimit.ts for the measurement), but while Redis is down the limit degrades from global to
+ * per-isolate - a loosening of an abuse guard, which is the owner's decision rather than a deploy's.
+ */
+function demoRateLimitRedisEnabled(cfEnv?: Record<string, any>): boolean {
+  return getRuntimeEnv("DEMO_RATE_LIMIT_REDIS_ENABLED", cfEnv) === "true";
+}
 const DEMO_MINT_DEADLINE_MS = 3000;
 
 /**
@@ -373,6 +385,16 @@ async function mintSession(request: Request, timings: MintTimings): Promise<Resp
   // on the RPC, so its in-memory branch only runs once that RPC settles. The budget makes it settle, and the expiry
   // answer is the fallback's answer - the same limiter, applied locally - rather than an unconditional allow.
   const limit = await timed(timings, "rl", async () => {
+    // Redis first when the flag is on: one atomic EVAL instead of the ~1s RPC. A null answer means the store could not
+    // decide (off, failed, or past its 250ms budget) and the path below is exactly what ran before this existed.
+    if (demoRateLimitRedisEnabled(cfEnv)) {
+      const redisLimit = await checkRedisRateLimit({
+        key: `rl:demo-session:ip:${clientIp}`,
+        maxRequests: DEMO_SESSION_RATE_LIMIT.maxRequests,
+        windowSeconds: DEMO_SESSION_RATE_LIMIT.windowSeconds,
+      });
+      if (redisLimit) return redisLimit;
+    }
     const sharedLimit = await withResponseDeadline<
       Awaited<ReturnType<typeof checkSharedRateLimit>> | null
     >(

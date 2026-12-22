@@ -14,7 +14,7 @@ import {
   hasUnsafeFileNameChars,
   verifyDocxInflation,
 } from "@/lib/onboarding/step2Resume";
-import { parseOnboardingResume, saveResumeProfile, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
+import { parseOnboardingResume, saveResumeProfile, saveOnboardingContact, summarizeOutcome, type ResumeParseSummary } from "@/lib/onboarding/resumeParse";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { createLogger } from "@/lib/observability/logger";
@@ -353,6 +353,12 @@ export async function POST(req: Request) {
       });
       const saved = await saveResumeProfile(supabaseAdmin, user.id, storagePath, outcome);
       parse = summarizeOutcome(outcome, saved);
+      // Main's decision, 21 Dec: the onboarding door writes the same email and phone the Resume page door
+      // writes, so one resume does not produce two different profiles. Never overwrites contact a reader
+      // already has, never stores anything beyond email and phone, and never fails the upload.
+      if (outcome.status === "parsed") {
+        await saveOnboardingContact(supabaseAdmin, user.id, outcome.contact);
+      }
     } catch (err: any) {
       log.warn("Resume parse step threw after a committed upload", { userId, error: err?.message });
     }

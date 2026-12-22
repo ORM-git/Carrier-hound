@@ -1,0 +1,115 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The route reads its credentials from the request context, and this suite is the reason that is pinned: on live
+// (22 Dec) the flag went on and GET /api/jobs/job-functions answered 500 in 80ms, because the route built its admin
+// client from process.env, where a Pages secret does not exist in the edge runtime. Nothing caught it: the route had
+// no test of its own and the picker's hook treats any failure as "flag off", so the surface looked merely dark.
+const h = vi.hoisted(() => ({
+  env: {} as Record<string, string | undefined>,
+  client: null as null | { url: string; key: string },
+  rows: [] as any[],
+  rpcError: null as any,
+  rpcName: "",
+  rpcArgs: null as any,
+}));
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: h.env }) }));
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: (url: string, key: string) => {
+    h.client = { url, key };
+    return {
+      rpc: async (name: string, args: any) => {
+        h.rpcName = name;
+        h.rpcArgs = args;
+        return { data: h.rpcError ? null : h.rows, error: h.rpcError };
+      },
+    };
+  },
+}));
+
+import { GET } from "../route";
+
+const rows = [
+  { category: "Software", section: "Backend", pill: "Node.js", jobs: 120 },
+  { category: "Software", section: "Backend", pill: null, jobs: 300 },
+  { category: "Software", section: "Frontend", pill: "React", jobs: 90 },
+  { category: "Software", section: "Frontend", pill: null, jobs: 150 },
+];
+
+const call = (qs = "") => GET(new Request(`https://careermonke.com/api/jobs/job-functions${qs}`));
+
+const saved: Record<string, string | undefined> = {};
+const KEYS = ["SUPABASE_SERVICE_ROLE_KEY", "SUPABASE_SERVICE_KEY", "NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL"];
+
+beforeEach(() => {
+  h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true" };
+  h.client = null;
+  h.rows = rows;
+  h.rpcError = null;
+  h.rpcName = "";
+  h.rpcArgs = null;
+  // Nothing in process.env: whatever the route needs has to come from the request context, which is what the edge
+  // runtime gives it. A test that leaves the key in process.env would pass on the broken code.
+  for (const k of KEYS) {
+    saved[k] = process.env[k];
+    delete process.env[k];
+  }
+});
+
+afterEach(() => {
+  for (const k of KEYS) {
+    if (saved[k] === undefined) delete process.env[k];
+    else process.env[k] = saved[k];
+  }
+});
+
+describe("GET /api/jobs/job-functions", () => {
+  it("reads the admin credentials from the request context, not process.env", async () => {
+    h.env = {
+      JOB_FUNCTION_PILL_FILTER_ENABLED: "true",
+      NEXT_PUBLIC_SUPABASE_URL: "https://project.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "service-key-from-request-context",
+    };
+
+    const res = await call();
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    // The client was built from the request's own env: the key the edge runtime actually has.
+    expect(h.client).toEqual({ url: "https://project.supabase.co", key: "service-key-from-request-context" });
+    expect(h.rpcName).toBe("job_function_facet_counts");
+  });
+
+  it("answers 404 when the flag is off, so a caller cannot read an empty taxonomy as real", async () => {
+    h.env = { SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const res = await call();
+    expect(res.status).toBe(404);
+    expect(h.client).toBeNull();
+  });
+
+  it("reports a broken RPC as 503, not as a crash", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rpcError = { code: "XX000", message: "boom" };
+    const res = await call();
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("unavailable");
+  });
+
+  it("passes the requested category and section through, and returns sections with their pills", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const res = await call("?jobFunctionCategory=Software&jobFunctionSection=Backend");
+    const body = await res.json();
+
+    expect(h.rpcArgs).toEqual({ p_category: ["Software"], p_section: ["Backend"] });
+    expect(res.status).toBe(200);
+    expect(body.categories).toHaveLength(1);
+    const software = body.categories[0];
+    expect(software.category).toBe("Software");
+    // A section's jobs is its null-pill total, not the sum of its pills: the total already includes them.
+    expect(software.jobs).toBe(450);
+    const backend = software.sections.find((s: any) => s.section === "Backend");
+    expect(backend.jobs).toBe(300);
+    expect(backend.pills).toEqual([{ pill: "Node.js", jobs: 120 }]);
+  });
+});

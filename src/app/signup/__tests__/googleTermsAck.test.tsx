@@ -29,7 +29,8 @@ describe("signup Google button and the Terms acknowledgement", () => {
     render(<Signup />);
     await screen.findByTestId("signup-terms-checkbox");
     fireEvent.click(await screen.findByText("Sign up with Google"));
-    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    // The banner is the refusal; the terms hint is also an alert once it shows, so name the one being asserted.
+    await waitFor(() => expect(screen.getByTestId("auth-error-banner")).toBeTruthy());
     expect(oauth).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(TERMS_ACK_STORAGE_KEY)).toBeNull();
   });
@@ -78,11 +79,14 @@ describe("the consent the server receives follows the checkbox", () => {
 // sentence the handler already uses is shown next to the checkbox as soon as the tick is the only thing missing.
 describe("the reason the button cannot be pressed yet", () => {
   /* Owner, 18 Dec 2026 (live walk at 390): the button was disabled with nothing on screen saying why. The old rule
-     here - say nothing until both fields are filled - left the state a reader actually lands in unexplained, so the
-     reason is shown for as long as it is the reason. */
-  it("states the reason on an empty form, because the button is disabled there too", async () => {
+     here - say nothing until both fields are filled - left the state a reader actually lands in unexplained.
+     Owner, 21 Dec 2026: not on a pristine arrival either, because a guest from the demo read the sentence as an error
+     they had caused. So it is shown from the first engagement, on an otherwise empty form. */
+  it("states the reason once the reader engages, on an empty form, because the button is disabled there too", async () => {
     render(<Signup />);
     await screen.findByTestId("signup-terms-checkbox");
+    expect(screen.queryByTestId("signup-terms-hint")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "r" } });
     const hint = screen.getByTestId("signup-terms-hint");
     expect(hint.textContent).toContain("Please tick the box");
     expect(screen.getByRole("button", { name: /create account/i }).getAttribute("aria-describedby")).toBe("signup-terms-hint");

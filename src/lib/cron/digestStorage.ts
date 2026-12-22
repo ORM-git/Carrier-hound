@@ -82,7 +82,7 @@ export async function getTodayDigest(userId?: string, isProUser?: boolean): Prom
         const sanitizedMatches: DigestMatchItem[] = data.matched_jobs.map((item: any) => ({
           jobId: item.jobId || item.id,
           title: item.title,
-          company: isPro ? (item.company || "Verified Employer") : "Confidential Employer",
+          company: isPro ? (item.company || "") : "Confidential Employer",
           location: item.location || "Remote",
           salaryText: isPro ? (item.salaryText || item.salary || "") : "",
           applyUrl: isPro ? (item.applyUrl || "") : "",

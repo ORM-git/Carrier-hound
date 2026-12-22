@@ -13,6 +13,10 @@ describe("shouldSkipVerifiedFirst", () => {
     expect(shouldSkipVerifiedFirst({ ...base, cursor: {}, hasCursorParam: true })).toBe(true);
     expect(shouldSkipVerifiedFirst({ ...base, cursor: { verified: true }, hasCursorParam: true })).toBe(false);
     expect(shouldSkipVerifiedFirst({ ...base, cursor: { verified: null }, hasCursorParam: true })).toBe(false);
+    // A date-ordered page that also stepped a rung mints a 4-part cursor that says so in its third slot; it continues
+    // in date order. Without this the walk flipped to the verified-first query at hop 2 and lost its anchor (22 Dec).
+    expect(shouldSkipVerifiedFirst({ ...base, cursor: { dateOrder: true }, hasCursorParam: true })).toBe(true);
+    expect(shouldSkipVerifiedFirst({ ...base, cursor: { dateOrder: true, rung: 1 } as any, hasCursorParam: true })).toBe(true);
   });
   it("legacy offset page (page > 1, no cursor) keeps the old query", () => {
     expect(shouldSkipVerifiedFirst({ ...base, page: 2 })).toBe(false);

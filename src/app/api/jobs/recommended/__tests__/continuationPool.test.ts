@@ -10,7 +10,7 @@ afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
 afterEach(() => __setFeedNoCountForTests(null));
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0 }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, jobQueries: 0, poolQueries: 0, failJobsQueryNo: 0, poolDelayMs: 0 }));
 
 vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
@@ -44,7 +44,13 @@ vi.mock("@supabase/supabase-js", () => {
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
-        if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "then") return (res: any, rej: any) => {
+          // A slow read is the pool: the test sets a delay and only a wide range pays it, so the page-sized cheap read
+          // still answers at once while the pool loses its budget.
+          const slow = state.poolDelayMs > 0 && range && range[1] - range[0] > 100;
+          const go = slow ? new Promise((r) => setTimeout(r, state.poolDelayMs)).then(run) : Promise.resolve(run());
+          return go.then(res, rej);
+        };
         if (prop === "select") return (cols: string) => ((isOpenCardRead = isOpenCardRead || isCompanyMarkRead(cols)), b);
         if (prop === "eq") return (c: string, v: unknown) => ((isOpenCardRead = isOpenCardRead || c === "id"), preds.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (preds.push((r) => v.includes(r[c])), b);
@@ -190,4 +196,121 @@ describe("flag off, explicit filter, underfilled gated list", () => {
     expect(body.totalCount).toBe(feedNoCountEnabled() ? null : 2);
   });
 }
+});
+
+describe("a location filter survives the pool timing out", () => {
+  /* 21 Dec 2026, from twelve cold San Francisco reads on build 1145c67a5: eleven came back with 25 rows and one came
+     back 503 `pool-timeout-empty`, which is the "Couldn't load jobs" panel. The difference was which budget expired
+     first. When the REQUEST deadline wins, the deadline fallback answers, and it applies the reader's location to its
+     query (`deadlineFallback.ts:355`). When the POOL budget wins, the route's cheap recent read runs
+     (`route.ts:1664-1685`) - and that read carries no location predicate at all, so it returns the newest rows in the
+     corpus, the JS location filter removes every one of them, and the deliberate "a degraded answer with no rows is a
+     failure" check turns a filled pipeline into a 503. Same filter, opposite ends of the pipe. */
+  it("serves the reader's own rows from the cheap read instead of the 503", async () => {
+    const hour = 3600e3;
+    const SF = (i: number) => job(`sf-${i}`, { title: `Frontend Developer ${i}`, location: "San Francisco, CA", country_code: "US", country: "US", posted_at: new Date(base - (i + 1) * hour).toISOString() });
+    const NY = (i: number) => job(`ny-${i}`, { title: `Frontend Developer ${i}`, location: "New York, NY", country_code: "US", country: "US", posted_at: new Date(base + (i + 1) * hour).toISOString() });
+    const rows = [...Array.from({ length: 60 }, (_, i) => NY(i)), ...Array.from({ length: 60 }, (_, i) => SF(i))];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"] }],
+    };
+    // The pool read is slow and the reader's budget is short, which is the live shape: the pool loses its budget while
+    // the cheap recent read, which is a small range, answers at once. A wide range is the pool; a page-sized one is not.
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&location=San%20Francisco");
+      // On the code this cell was written against: 503 `pool-timeout-empty`, 0 rows - the "Couldn't load jobs" panel.
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(String(body.degraded)).toContain("pool-timeout");
+      expect(body.jobs.length).toBeGreaterThan(0);
+      expect(body.jobs.every((j: any) => /san francisco/i.test(String(j.location))), JSON.stringify(body.jobs.map((j: any) => j.location).slice(0, 5))).toBe(true);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});
+
+describe("a salary floor survives the pool timing out", () => {
+  /* 21 Dec 2026: the cheap recent read carried no salary predicate, so a reader whose floor excludes the newest rows
+     got a page built from rows the floor then removed - a 503, or the near-empty page another lane measured on a Pro
+     account carrying salaryMin=1200000. The pool applies the floor (route.ts:1234-1241) and so does the deadline
+     fallback (deadlineFallback.ts:357); the cheap read was the only one of the three that did not. The fixture is
+     deliberately half below the floor and newer, so an unfiltered read is visibly wrong rather than merely short. */
+  it("serves only rows at or above the reader's floor from the cheap read", async () => {
+    const hour = 3600e3;
+    const mk = (id: string, salary: number, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Bengaluru, India", country_code: "IN", country: "IN",
+      salary_min: salary, salary_max: salary + 20000, currency: "USD", salary_period: "year", salary_text: `$${salary}`,
+      posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    const below = Array.from({ length: 40 }, (_, i) => mk(`low-${i}`, 50000, i + 1));       // newest, all below the floor
+    const above = Array.from({ length: 40 }, (_, i) => mk(`high-${i}`, 150000, i + 100));   // older, all above it
+    const rows = [...below, ...above];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Bengaluru, India"] }],
+    };
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&salaryMin=100000&salaryMinCurrency=USD");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served.filter((id: string) => id.startsWith("low-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});
+
+describe("a job-type filter survives the pool timing out", () => {
+  /* 21 Dec 2026, live on build a0930edf8fd2: Chicago, country=US and jobType=full-time, pool hit its 4,134ms cap and the
+     answer was pool-timeout-fallback with ONE row - from a city that normally serves 25. The cheap recent read carried
+     no job-type predicate, so it returned every employment type and the JS authority removed the ones the reader did not
+     ask for. Same defect as the location and salary cells above: the read that fills the page carries almost none of
+     the reader's filters. The fixture puts the excluded type NEWEST, so an unfiltered read is visibly wrong. */
+  it("serves only the reader's job types from the cheap read", async () => {
+    const hour = 3600e3;
+    const mk = (id: string, type: string, ageHours: number) => job(id, {
+      title: `Frontend Developer ${id}`,
+      location: "Chicago, IL", country_code: "US", country: "US",
+      job_type: type, posted_at: new Date(base + ageHours * hour).toISOString(),
+    });
+    const contract = Array.from({ length: 40 }, (_, i) => mk(`ctr-${i}`, "contract", i + 1));      // newest, wrong type
+    const fullTime = Array.from({ length: 40 }, (_, i) => mk(`ft-${i}`, "full-time", i + 100));    // older, right type
+    const rows = [...contract, ...fullTime];
+    state.tables = {
+      jobs: rows, jobs_public: rows, subscriptions: [],
+      user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], locations: ["Chicago, IL"] }],
+    };
+    state.poolDelayMs = 4500;
+    try {
+      const { status, body } = await call("&jobType=full-time");
+      expect(status, JSON.stringify({ degraded: body.degraded, jobs: body.jobs?.length })).toBe(200);
+      expect(body.jobs.length).toBeGreaterThan(0);
+      const served = body.jobs.map((j: any) => j.id);
+      expect(served.filter((id: string) => id.startsWith("ctr-")), JSON.stringify(served.slice(0, 5))).toEqual([]);
+    } finally {
+      state.poolDelayMs = 0;
+    }
+  });
+});
+
+describe("a row with no computed score carries no revision", () => {
+  /* 21 Dec 2026: the route stamped scoreInputRevision unconditionally while matchScore comes from
+     sharedDisplayScore, which returns null for a reader with no parsed resume. A pool-timeout row shipped
+     "13.f.90a4be5f.a-1ddb7dcd" with matchScore: null on 20 Dec and cost a diagnosis two exchanges: the marks looked
+     contradictory when they were only what that builder produces. The fallback was gated on the night of 20 Dec; this
+     is the route's half. If the stamp ever comes back unconditional, "revision present" stops meaning "a score was
+     computed" and every read of these marks is less trustworthy than it looks. */
+  it("Free reader with no parsed resume: matchScore null means scoreRevision null too", async () => {
+    const { body } = await call();
+    expect(body.jobs.length).toBeGreaterThan(0);
+    for (const j of body.jobs) {
+      expect(j.matchScore, j.id).toBeNull();
+      expect(j.scoreRevision, j.id).toBeNull();
+    }
+  });
 });

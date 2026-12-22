@@ -30,7 +30,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_a",
     "company_id": "co_a",
     "comp_masked": false,
@@ -66,7 +66,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.7e492b85.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_b",
     "company_id": "co_b",
     "comp_masked": false,
@@ -102,7 +102,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.add152a0.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_c",
     "company_id": "co_c",
     "comp_masked": false,
@@ -156,7 +156,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ee070a23.a-b962d3d7"
+    "scoreRevision": null
    }
   ],
   "totalCount": 4,
@@ -204,7 +204,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ce37be83.a-none"
+    "scoreRevision": null
    },
    {
     "id": "d",
@@ -235,7 +235,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.a45d0be2.a-none"
+    "scoreRevision": null
    },
    {
     "id": "a",
@@ -266,7 +266,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-none"
+    "scoreRevision": null
    },
    {
     "id": "b",
@@ -297,7 +297,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.7e492b85.a-none"
+    "scoreRevision": null
    },
    {
     "id": "c",
@@ -328,7 +328,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.add152a0.a-none"
+    "scoreRevision": null
    },
    {
     "id": "f",
@@ -359,7 +359,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ee070a23.a-none"
+    "scoreRevision": null
    }
   ],
   "totalCount": 6,
@@ -401,7 +401,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.1adc44bd.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_a",
     "company_id": "co_a",
     "comp_masked": false,
@@ -437,7 +437,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.7e492b85.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_b",
     "company_id": "co_b",
     "comp_masked": false,
@@ -473,7 +473,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.add152a0.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_c",
     "company_id": "co_c",
     "comp_masked": false,
@@ -509,7 +509,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ee070a23.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_f",
     "company_id": "co_f",
     "comp_masked": false,
@@ -545,7 +545,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ce37be83.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_e",
     "company_id": "co_e",
     "comp_masked": false,
@@ -598,7 +598,7 @@
     "logo_url": null,
     "matchScore": null,
     "scoreBasis": "not-computed",
-    "scoreRevision": "14.f.ee070a23.a-b962d3d7",
+    "scoreRevision": null,
     "companyId": "co_f",
     "company_id": "co_f",
     "comp_masked": false,

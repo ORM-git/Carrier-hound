@@ -30,13 +30,20 @@ function relativeAge(at: number, now: number): string {
  * The card's age label: when CareerMonke first saw the job. Nothing when the arrival is unknown,
  * unparseable or in the future (a future arrival is a bad clock, never "Just now").
  */
-export function arrivalAgeLabel(firstSeenAt: string | null | undefined, now: number = Date.now()): string {
+export function arrivalAgeLabel(
+  firstSeenAt: string | null | undefined,
+  now: number = Date.now()
+): string {
   if (!firstSeenAt) return "";
   const raw = String(firstSeenAt).trim();
   if (!raw) return "";
   const at = new Date(raw).getTime();
   if (!Number.isFinite(at)) return "";
   if (at > now + CLOCK_SKEW_MS) return "";
+  // Owner request, 21 Dec 2026: keep the card's arrival-time tag through day five, then omit
+  // the text without changing whether or where the job itself appears.
+  const ageDays = Math.floor(Math.max(now - at, 0) / 86_400_000);
+  if (ageDays > 5) return "";
   return relativeAge(at, now);
 }
 
@@ -58,7 +65,10 @@ const RELATIVE_LITERALS = new Set(["today", "recently", "recently posted"]);
  * literal still reads "Posted recently" - a literal is not a date, and inventing an age for it
  * would be worse than the vague wording.
  */
-export function postedAgeLabel(postedAt: string | null | undefined, now: number = Date.now()): string {
+export function postedAgeLabel(
+  postedAt: string | null | undefined,
+  now: number = Date.now()
+): string {
   if (!postedAt) return "";
   const raw = String(postedAt).trim();
   if (!raw) return "";
