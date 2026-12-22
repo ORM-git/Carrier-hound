@@ -73,7 +73,7 @@ interface ResolvedText { text: string; origin: TextOrigin; provenance: InputProv
 
 const counts = {
   claimed: 0, written: 0, rejected: 0, skipped_no_text: 0, failed_fetch: 0, failed_model: 0,
-  provider_stopped: 0, released: 0,
+  provider_stopped: 0, released: 0, skipped_unclaimable: 0,
   // Counted, not just prevented: if honest summaries still land under the floor after it moved to 80, the prompt is
   // asking for the wrong shape and the number is the evidence for that.
   summary_below_floor: 0,
@@ -113,14 +113,14 @@ class ClaimUnavailable extends Error {
 
 const CLAIM_TIMEOUT_MS = Number(process.env.CLAIM_TIMEOUT_MS || '90000');
 
-async function claimBatch(limit: number): Promise<QueueRow[]> {
+async function readCandidates(limit: number): Promise<string[]> {
   const started = Date.now();
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new ClaimUnavailable(`queue read exceeded ${CLAIM_TIMEOUT_MS}ms`, Date.now() - started)), CLAIM_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([claimBatchInner(limit, started), timeout]);
+    return await Promise.race([candidateIds(limit, started), timeout]);
   } catch (err) {
     if (err instanceof ClaimUnavailable) throw err;
     throw new ClaimUnavailable((err as Error).message, Date.now() - started);
@@ -129,28 +129,38 @@ async function claimBatch(limit: number): Promise<QueueRow[]> {
   }
 }
 
-async function claimBatchInner(limit: number, started: number): Promise<QueueRow[]> {
+/**
+ * Candidates, in the order the queue wants them. Ids only: nothing is claimed here.
+ *
+ * This used to claim the whole batch up front, which meant every row in the batch was charged an attempt before any of
+ * them reached a model. A run that stopped early then had to give the attempts back, and every failure to give one back
+ * was a row walking towards its ceiling for no reason. Fetching ids and claiming each row immediately before its model
+ * call makes that impossible rather than repaired: a row that is never reached was never claimed, so there is nothing to
+ * give back.
+ */
+async function candidateIds(limit: number, started: number): Promise<string[]> {
   const { data, error } = await db()
     .from('job_enrichment_queue')
-    .select('job_id, body_text, missing_count')
+    .select('job_id')
     .order('missing_count', { ascending: false })
     .order('first_seen_at', { ascending: true })
     .limit(limit * 4);
   if (error) throw new ClaimUnavailable(`queue read failed after ${Date.now() - started}ms: ${error.message}`, Date.now() - started);
+  return ((data ?? []) as { job_id: string }[]).map((r) => r.job_id);
+}
 
-  const candidates = (data ?? []) as { job_id: string; body_text: string | null }[];
-  const claimed: QueueRow[] = [];
-  for (const candidate of candidates) {
-    if (claimed.length >= limit) break;
-    const { data: owned, error: claimError } = await db().rpc('claim_extraction_row', {
-      p_job_id: candidate.job_id, p_field_group: FIELD_GROUP, p_worker: WORKER_ID, p_max_attempts: MAX_ATTEMPTS,
-    });
-    if (claimError) throw new ClaimUnavailable(`claim failed for ${candidate.job_id} after ${Date.now() - started}ms: ${claimError.message}`, Date.now() - started);
-    if (owned && owned.length) {
-      claimed.push({ job_id: candidate.job_id, body_text: candidate.body_text, attempts: Number(owned[0].attempts ?? 1) });
-    }
-  }
-  return claimed;
+/**
+ * Claims exactly one row, immediately before it is used. Returns null when the row is no longer eligible - another run
+ * took it, or it is finished - which costs it nothing and is not an error.
+ */
+async function claimOne(jobId: string, started: number): Promise<QueueRow | null> {
+  const { data, error } = await db().rpc('claim_extraction_row', {
+    p_job_id: jobId, p_field_group: FIELD_GROUP, p_worker: WORKER_ID, p_max_attempts: MAX_ATTEMPTS,
+  });
+  if (error) throw new ClaimUnavailable(`claim failed for ${jobId} after ${Date.now() - started}ms: ${error.message}`, Date.now() - started);
+  const owned = (data ?? []) as { attempts?: number }[];
+  if (!owned.length) return null;
+  return { job_id: jobId, body_text: null, attempts: Number(owned[0].attempts ?? 1) };
 }
 
 /**
@@ -277,9 +287,9 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  let batch: QueueRow[];
+  let candidates: string[];
   try {
-    batch = await claimBatch(LIMIT);
+    candidates = await readCandidates(LIMIT);
   } catch (err) {
     const e = err as ClaimUnavailable;
     // Its own word and its own exit code: "claim_unavailable" is not "nothing to do".
@@ -287,16 +297,27 @@ async function main(): Promise<void> {
     console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'claim_unavailable', elapsed_ms: e.elapsedMs, error: e.message }, null, 1));
     process.exit(3);
   }
-  counts.claimed = batch.length;
-  console.log(`[worker] claimed ${batch.length} rows as ${WORKER_ID} (outcome: ran)`);
+  console.log(`[worker] ${candidates.length} candidate(s) as ${WORKER_ID}; claiming one at a time (outcome: ran)`);
+  const startedAt = Date.now();
 
   let providerStopped = false;
-  const processed = new Set<string>();
 
-  for (const row of batch) {
+  for (const jobId of candidates) {
     if (providerStopped) break;
+    if (counts.claimed >= LIMIT) break;
+    let row: QueueRow | null;
+    try {
+      row = await claimOne(jobId, startedAt);
+    } catch (err) {
+      const e = err as ClaimUnavailable;
+      console.error(`[worker] claim_unavailable after ${e.elapsedMs}ms: ${e.message}`);
+      console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'claim_unavailable', elapsed_ms: e.elapsedMs, error: e.message, ...counts }, null, 1));
+      process.exit(3);
+    }
+    // Taken by another run, or finished since the candidate read: costs the row nothing, and is not a failure.
+    if (!row) { counts.skipped_unclaimable = (counts.skipped_unclaimable ?? 0) + 1; continue; }
+    counts.claimed++;
     const { text, origin, provenance } = await resolveText(row);
-    processed.add(row.job_id);
     if (text.length < MIN_BODY_CHARS) {
       counts.skipped_no_text++;
       await markState(row.job_id, 'skipped', 'no text: queue body, stored body and page all short');
@@ -364,14 +385,10 @@ async function main(): Promise<void> {
     counts.written++;
   }
 
-  // Anything claimed but never reached goes back to pending, so the next run picks it up instead of it ageing out.
-  for (const row of batch) {
-    if (processed.has(row.job_id)) continue;
-    await markState(row.job_id, 'pending', 'released: run stopped early');
-    counts.released = (counts.released ?? 0) + 1;
-  }
+  // No sweep for unreached rows: with one claim per row, immediately before its model call, there are none. The only
+  // row that can be claimed and then abandoned is the one in flight, and that one is released where it happens.
 
-  if (providerStopped) console.error('[worker] stopped early on a provider refusal; the row was released unspent and the remaining rows are pending.');
+  if (providerStopped) console.error('[worker] stopped early on a provider refusal; that row was released unspent and no other row was claimed.');
   console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'ran', ...counts }, null, 1));
 }
 
