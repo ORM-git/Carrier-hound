@@ -91,6 +91,7 @@ import {
   getSourcePriority,
   CATEGORY_MODEL_VERSION,
 } from './utils/sanitizer';
+import { extendedExpiresAt } from './utils/expiresAt';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
 import {
@@ -1984,8 +1985,17 @@ export function resetHeartbeatRetryBudget(): void {
  * written at all (it must not erase a known date), and discovered_at is insert-only (the daily
  * digest treats it as "new job" time).
  */
-export function buildJobUpdatePayload(item: any): any {
+export function buildJobUpdatePayload(item: any, seenAt?: string): any {
   const updateItem = { ...item };
+  // A re-fetch extends the expiry instead of leaving it at the source's date (22 Dec 2026). Before this the field was
+  // written from the posting's own date by two adapters and by nobody else, so a posting still being listed but past
+  // its stated date kept a past expiry - 4,895 active rows on 22 Dec, 83% of them seen in the last 48 hours - and
+  // 747,766 had none at all. It can only move an expiry forward, so nothing a reader sees changes. The rule and the
+  // window constant live in scripts/utils/expiresAt.ts.
+  if (seenAt) {
+    const extended = extendedExpiresAt(updateItem.expires_at ?? null, seenAt);
+    if (extended) updateItem.expires_at = extended;
+  }
   const sourcePostedAt = normalizeDate(item.posted_at);
   if (sourcePostedAt === null) delete updateItem.posted_at;
   else updateItem.posted_at = sourcePostedAt;
@@ -2420,9 +2430,6 @@ export async function updateExistingJobs(
     const rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }> = [];
     await Promise.all(
       chunk.map(async ({ id, item, original }) => {
-        // An unknown source date must not erase a previously known posting date; discovered_at is
-        // insert-only. Same builder the change decision compares against, so the two cannot drift.
-        const updateItem = buildJobUpdatePayload(item);
         // Conditional on this run's stamp being newer than the row's stored last_seen_at. Two overlapping runs can
         // both read the same row as changed; without the condition the later write overwrites the earlier one's
         // fresher row with older content, and the row ends up holding fields from both fetches. Inserts are
@@ -2435,6 +2442,10 @@ export async function updateExistingJobs(
         // later writer. With no fetch instant supplied the write-time stamp is kept, which is the behaviour every
         // caller had before this.
         const seenAt = (item as any)?.__seenAt ?? fetchInstant ?? new Date().toISOString();
+        // An unknown source date must not erase a previously known posting date; discovered_at is
+        // insert-only. Same builder the change decision compares against, so the two cannot drift. The sighting is
+        // passed in so a re-fetch extends expires_at instead of leaving it at the source's own date.
+        const updateItem = buildJobUpdatePayload(item, seenAt);
         const doUpdate = () =>
           supabase
             .from('jobs')
