@@ -71,6 +71,12 @@ export interface NormalizedJob {
   job_type: 'job' | 'internship' | 'full-time' | 'part-time' | 'contract' | 'other' | null;
   seniority?: 'entry' | 'mid' | 'senior' | 'staff' | 'lead' | 'director' | 'unknown';
   description?: string | null;
+  /**
+   * The same body, cleaned but NOT cut to the 4,000-character storage cap. Used only to derive the score's
+   * inputs (skills, stated years) so a qualification listed past 4,000 characters is not invisible.
+   * Never written to the database: job_descriptions keeps `description`. Absent means "same as description".
+   */
+  descriptionFull?: string | null;
   skills?: string[];
   apply_url: string;
   source_url?: string | null;

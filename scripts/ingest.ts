@@ -2207,11 +2207,13 @@ async function fillMissingScoringInputs(
     if (!original) continue;
     // Ask the shared rule before doing any work: a row that can still stand on its stored value, or whose body cannot
     // state a requirement, must cost nothing here - not even the title-only skills extraction.
-    const body = (original.description || '').trim();
-    if (!needsScoringInputsDerivation(c.existing, body.length)) continue;
+    // Derive from the extraction-length body, not the 4,000-character stored one: a qualification listed past
+    // the storage cap is still a stated requirement. Absent descriptionFull, this is exactly today's behaviour.
+    const extractionBody = (original.descriptionFull ?? original.description ?? '').trim();
+    if (!needsScoringInputsDerivation(c.existing, extractionBody.length)) continue;
     const write = scoringInputsForLateBody(c.existing, {
       title: original.title,
-      description: original.description ?? undefined,
+      description: extractionBody || undefined,
       skills: rowSkillsForIngest(original),
       category: original.category ?? undefined,
     });
@@ -2493,11 +2495,14 @@ export async function updateExistingJobs(
             // snippet from outliving the real body that replaced it - the second half of the freeze rule.
             const storedBody = (storedBodies.get(id) ?? '').trim();
             const nextBody = original.description.trim();
+            // The growth test compares what is STORED (that is what the stored value was derived from); the
+            // derivation itself reads the extraction-length body.
+            const nextExtractionBody = (original.descriptionFull ?? original.description).trim();
             if (bodyGrewMaterially(storedBody.length, nextBody.length)) {
               try {
                 const derived = deriveScoringInputs({
                   title: original.title ?? '',
-                  description: nextBody,
+                  description: nextExtractionBody,
                   skills: rowSkillsForIngest(original),
                   category: original.category ?? undefined,
                 });
@@ -3836,7 +3841,7 @@ async function main() {
                 // graduates. The column is jsonb so a half-write is not representable.
                 ...(hasScoringInputsColumn
                   ? scoringInputsForIngestRow(
-                        { title: j.title, description: j.description, skills: rowSkillsForIngest(j), category: j.category },
+                        { title: j.title, description: j.descriptionFull ?? j.description, skills: rowSkillsForIngest(j), category: j.category },
                         titleWinsCategory(j.title, j.category, source.category) || detectCategory(j.title)
                       )
                   : {}),
