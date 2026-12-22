@@ -14,7 +14,7 @@
  */
 
 import type { CandidateProfile } from "@/lib/resume/types";
-import { parseResumeText } from "@/lib/resume/parser";
+import { parseResumeText, SKILLS_TAXONOMY } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
 
@@ -58,6 +58,17 @@ export const EMPTY_RESUME_PROFILE: OnboardingResumeProfile = {
 const PLACEHOLDER = /needs confirmation|university \/ college|^candidate$/i;
 const SECTION_HEADING =
   /^(contact|top skills|skills|languages|certifications|honors(?:-| & )awards|summary|experience|work experience|work history|professional experience|education|educational background|educational qualifications|academic background|academics|qualifications|projects|publications|profile|about|objective|interests|key responsibilities|responsibilities|roles(?: & | and )responsibilities|key achievements|achievements|tools|tools(?: & | and )technologies)\s*:?$/i;
+
+/**
+ * A section heading with no colon, arriving as if it were a skill.
+ *
+ * Row 61, 21 Dec: the label vocabulary strips "Frameworks & Libraries: React", but a PDF that prints the heading on
+ * its own line and the skills on the next gives an item that is nothing but the heading. SECTION_HEADING covers the
+ * ones a resume writes most ("Skills", "Tools & Technologies"), and this covers the rest of the same vocabulary, so a
+ * heading is dropped wherever it came from and a real skill is never dropped for being short or unfamiliar.
+ */
+const BARE_SKILL_HEADING =
+  /^(?:(?:programming|technical|core|key|soft|other|additional|general|primary|secondary|frontend|front-end|backend|back-end|full[- ]stack|cloud|devops|testing|version control|web|mobile|data|it|computer)\s+)?(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|operating systems?|os|ides?|others?|methodology|methodologies|concepts|interests|hobbies|certifications?|projects?|web|competenc(?:y|ies))(?:(?:(?:\s*(?:&|and|\/)\s*)|\s+)(?:skills?|languages?|tools?|technologies|frameworks?|libraries|databases?|platforms?|others?|methodolog(?:y|ies)|concepts))?$/i;
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
@@ -312,10 +323,169 @@ const MIXED_CASE_PREFIX =
  * short or unfamiliar. "R", "Go", "C++", "Vue" and "iOS App Development" all survive; "Sys-" and
  * "tem Design Basics." cannot.
  */
+/**
+ * Every skill, from every source, put through the same repairs before it is stored.
+ *
+ * Owner report 21 Dec, from a live profile: the stored list held "AWS (ECS, S3" and "Lambda)" beside a clean "AWS".
+ * The document said "AWS (ECS, S3, Lambda)" on one line and the PDF wrapped it inside the parenthesis, so the section
+ * reader saw two lines - and the line-level join repairs a hyphen break, not an open bracket. The item-level join
+ * (joinBrokenSkillItems) already knows how to put a bracketed list back together, but it only ran when a stored row was
+ * read, never when one was written, which is why the damage was on disk rather than only in memory.
+ *
+ * The shape decision: a parenthesised list stays ONE skill. "AWS (ECS, S3, Lambda)" is what the section splitter
+ * already stores when the line is intact, so splitting here would make the same resume parse two different ways
+ * depending on where the PDF happened to wrap, and the umbrella term is already in the taxonomy, so splitting would
+ * also store "AWS" twice beside its own parts. One rule, one shape, whichever path produced the item.
+ *
+ * Separators are re-read with splitSkillList, which never splits inside brackets, so an item that arrives with a
+ * comma at depth 0 ("Python, SQL") is still two skills, and all three bracket kinds, pipes, bullets and semicolons go
+ * through that one function. A slash is deliberately not a separator: "HTML5/CSS3" is one skill.
+ */
+export function normalizeSkillItems(items: string[]): string[] {
+  const out: string[] = [];
+  for (const item of joinBrokenSkillItems(items)) {
+    // An orphan tail: a closing bracket with no opener left, and nothing to join to. "GCP (Dataflow",
+    // "Vertex AI)", "Rekognition)" is one parenthesis the PDF wrapped twice - the join closes it after the second
+    // item, and the third is the remainder. It belongs inside the bracket the previous item just closed, so it is
+    // spliced in before that bracket instead of being stored as a word ending in punctuation.
+    const tail = String(item).trim().match(/^(.*?)([)\]}])$/);
+    if (tail && opensBrackets(item) === 0) {
+      const last = out[out.length - 1];
+      if (last && last.endsWith(tail[2])) {
+        out[out.length - 1] = `${last.slice(0, -1)}, ${tail[1].trim()}${tail[2]}`;
+        continue;
+      }
+      // Nothing to splice into: the opener went with the head of the line ("VNet)" alone, where the document read
+      // "Virtual Network (VNet)"). A closing bracket with no opener in its own item is debris, so it goes and the
+      // word is kept - the alternative is storing a skill whose last character makes it match nothing.
+      const trimmed = String(item).trim().replace(/[)\]}]+$/, "").trim();
+      const cleaned = trimmed ? cleanSkillItem(trimmed) : null;
+      if (cleaned) out.push(cleaned);
+      continue;
+    }
+    for (const part of splitSkillList(item)) {
+      const s = cleanSkillItem(part);
+      if (s) out.push(s);
+    }
+  }
+  return out;
+}
+
+/** Opening brackets in an item. With unclosedBrackets, it separates an orphan tail from a fresh item. */
+function opensBrackets(item: string): number {
+  return (String(item).match(/[({\[]/g) || []).length;
+}
+
+/**
+ * The taxonomy's own words, keyed so case and punctuation cannot hide a match.
+ *
+ * A key drops everything that is not a letter, a digit or one of +# so that "Scikit-Learn", "scikit learn" and
+ * "Scikit - learn" all compare equal. The taxonomy is the dictionary the repair is allowed to use, which keeps it
+ * deterministic and free: no model, and no guessing at what a word was supposed to be.
+ */
+function skillKey(value: string): string {
+  return String(value ?? "").toLowerCase().replace(/[^a-z0-9+#]/g, "");
+}
+
+const SKILL_TERM_KEYS = new Set(SKILLS_TAXONOMY.map(skillKey));
+
+/** The taxonomy's own spelling for each key, so a repaired item is written the way the dictionary writes it. */
+const SKILL_TERM_BY_KEY = new Map(SKILLS_TAXONOMY.map((term) => [skillKey(term), term]));
+
+/** Words that introduce a skills list. A broken one ("Languag es:") is repaired so the label can then be stripped. */
+/**
+ * The single letters that are never a fragment: the two single-letter words in English ("a lot", "I think") and the
+ * two single-letter skills ("R", "C"). The taxonomy carries "C#" and "Go" but neither "R" nor "C" on its own, so the
+ * skills are named here rather than left to a lookup that would miss them.
+ */
+const SINGLE_LETTER_WORDS = new Set(["a", "i", "r", "c"]);
+
+const SKILL_LABEL_WORDS = new Set([
+  "skills", "skill", "languages", "language", "tools", "tool", "technologies", "technology", "frameworks",
+  "framework", "libraries", "library", "databases", "database", "platforms", "platform", "concepts", "methodologies",
+  "methodology", "os", "ides", "others", "certifications", "projects", "web", "interests", "hobbies", "operating",
+  "programming", "technical", "core", "key", "soft", "data", "cloud", "devops", "testing", "mobile", "backend",
+  "frontend",
+]);
+
+/**
+ * A word the extractor split with a space, put back together - but only when the dictionary says what it was.
+ *
+ * Owner report 21 Dec, on the live profiles: "Scikit - learn", "Streamli t", "K - Means", "canvas - based scrubbers",
+ * "complex SQ L", "Languag es: Python", "O rCAD" and "Python (NumPy )" were stored as skills. The PDF has the word
+ * whole; the extraction puts a space where the line broke, or where it read the hyphen as a gap, and a skill with a
+ * space inside the word matches nothing. Measured against every stored item on 21 Dec (512 distinct items, 770 rows,
+ * 43 profiles): these rules change exactly those nine items and nothing else.
+ *
+ * The rules, in order, and why each is safe:
+ *   1. " - " between two words is a hyphen when neither side is a skill on its own. A dash used as a list separator
+ *      has a skill on at least one side ("Python - Advanced"), so that case is left alone.
+ *   2. A one- or two-letter fragment joins its neighbour only when the join makes a taxonomy term or a list label.
+ *      "SQ L" -> "SQL" and "Languag es:" -> "Languages:" are repaired; "REST API" and "Meta Ads" are untouched,
+ *      because neither side is a fragment and the pair is already a phrase the taxonomy knows.
+ *   3. A lone lowercase letter after a word of three or more letters is that word's tail: "Streamli t" -> "Streamlit".
+ *      The other end of the same break joins too, but only when the lone letter is a CAPITAL that is neither a word
+ *      ("a lot" stays two words) nor a skill on its own ("R", "C"): "O rCAD" -> "OrCAD". A capitalised single letter
+ *      at the end is left alone, so "Model X" survives.
+ *   4. A space in front of a closing bracket goes: "Python (NumPy )" -> "Python (NumPy)".
+ */
+export function repairSplitWords(item: string): string {
+  let t = String(item ?? "");
+  // Only the simple shape is touched: exactly one " - " in the item. Anything else is left as it came.
+  const dashParts = t.split(/\s+-\s+/);
+  if (dashParts.length === 2) {
+    const [left, right] = dashParts;
+    // A dash is a separator when either side is a skill on its own ("Python - Advanced"), and a hyphen when neither is.
+    if (!SKILL_TERM_KEYS.has(skillKey(left)) && !SKILL_TERM_KEYS.has(skillKey(right))) t = `${left}-${right}`;
+  }
+  if (SKILL_TERM_KEYS.has(skillKey(t))) return t;
+  let tokens = t.split(/\s+/).filter(Boolean);
+  let joinedSomething = true;
+  while (joinedSomething) {
+    joinedSomething = false;
+    for (let i = 0; i < tokens.length - 1; i++) {
+      const a = tokens[i];
+      const b = tokens[i + 1];
+      const aCore = a.replace(/:$/, "");
+      const bCore = b.replace(/:$/, "");
+      if (aCore.length > 2 && bCore.length > 2) continue;
+      if (!/^[A-Za-z.+#]+$/.test(aCore.replace(/^\(/, "")) || !/^[A-Za-z.+#]+$/.test(bCore)) continue;
+      const merged = a + b;
+      const makesTerm = SKILL_TERM_KEYS.has(skillKey(merged));
+      const makesLabel = SKILL_LABEL_WORDS.has(merged.toLowerCase().replace(/:$/, ""));
+      // A single letter is the tail of its neighbour when the join makes a term ("SQ L" -> "SQL"). A two-letter side is
+      // only a fragment when the join makes a list label ("Languag es:" -> "Languages:"), so "Power BI" stays two words.
+      const oneLetterTail = aCore.length === 1 || bCore.length === 1;
+      if (!(oneLetterTail && makesTerm) && !makesLabel) continue;
+      tokens = [...tokens.slice(0, i), merged, ...tokens.slice(i + 2)];
+      joinedSomething = true;
+      break;
+    }
+  }
+  t = tokens.join(" ");
+  t = t.replace(/\b([A-Za-z]{3,}) ([a-z])\b/g, "$1$2");
+  // The other end of the same break: a lone letter in front of a word that starts lowercase ("O rCAD" -> "OrCAD").
+  // A single letter that is a skill on its own ("R", "C") is left where it is, and a capitalised tail ("Model X")
+  // is untouched by the rule above.
+  const leading = t.split(/\s+/).filter(Boolean);
+  // A capital in the middle of the second token is what marks a broken word ("rCAD"), not an ordinary word that
+  // follows a one-letter skill or a sentence opener. Without that mark the join invents strings: "R studio" ->
+  // "Rstudio", "I think" -> "Ithink", "P roducing" -> "Producing".
+  if (leading.length > 1 && /^[A-Z]$/.test(leading[0]) && !SINGLE_LETTER_WORDS.has(leading[0].toLowerCase()) &&
+      !SKILL_TERM_KEYS.has(skillKey(leading[0])) && /^[a-z]/.test(leading[1]) && leading[1].length >= 3 &&
+      /[A-Z]/.test(leading[1].slice(1))) {
+    t = [leading[0] + leading[1], ...leading.slice(2)].join(" ");
+  }
+  // A space that landed in front of a closing bracket is the same extraction gap ("Python (NumPy )").
+  return t.replace(/\s+([)\]])/g, "$1");
+}
+
 export function cleanSkillItem(raw: string): string | null {
-  let t = String(raw ?? "")
-    .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
-    .trim();
+  let t = repairSplitWords(
+    String(raw ?? "")
+      .replace(/^[\s\-*\u2022\u00b7\u25aa\u25cf\u25cb\u25e6\u2013\u2014>]+/, "")
+      .trim()
+  );
   for (let pass = 0; pass < 2; pass++) t = t.replace(SKILL_LABEL_PREFIX, "").trim();
   if (!t) return null;
   // A word still hanging on its hyphen is the first half of something the join above could not see.
@@ -323,10 +493,32 @@ export function cleanSkillItem(raw: string): string | null {
   t = t.replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "").trim();
   if (!/[A-Za-z]/.test(t)) return null;
   if (SECTION_HEADING.test(t)) return null;
-  // A stray space inside a word ("P roducing", "m usic") is an extraction artifact, not a two-word skill. Only a single
-  // leading capital joined to a lowercase word is repaired: that shape is never a real item, and it is confined to
-  // skill items so prose ("I am") is untouched.
-  t = t.replace(/^([A-Z]) ([a-z]{2,})/, "$1$2");
+  // A heading that arrived without its colon is a heading, not a skill (row 61, 21 Dec).
+  if (BARE_SKILL_HEADING.test(t)) return null;
+  // Trailing debris: a continuation marker or a trailing "etc" is the block talking, not a skill name. Stripped after
+  // the punctuation pass above so "React (contd.)" and "Python etc." both land on the bare word.
+  t = t
+    .replace(/\s*\((?:contd?\.?|continued)\)$/i, "")
+    .replace(/\s*(?:\.{2,}|\u2026)$/, "")
+    .replace(/\s+(?:etc|and more|and so on)\.?$/i, "")
+    .replace(/[\s.,;:!?\u2022\u00b7|\u2013\u2014]+$/, "")
+    .trim();
+  if (!t) return null;
+  // A stray space inside a word ("P ython", "m usic") is an extraction artifact, not a two-word skill. The repair is
+  // anchored to the dictionary like every other join in this file: it fires only when the joined form is a term the
+  // taxonomy knows, and it writes the taxonomy's own spelling back. Without that anchor the rule invented strings -
+  // "R studio" became "Rstudio", "C sharp" became "Csharp", "I think" became "Ithink" - none of which is a skill, and
+  // the damage was stored rather than repaired.
+  //
+  // Measured 21 Dec: the old form of this rule changed 0 of the 512 distinct stored items, which is exactly why it went
+  // unnoticed. Stored data cannot show this class: a repair that works leaves no trace, and neither does the damage,
+  // because the input never made it through intact. The exposure is at the input, so the anchor is the only thing that
+  // makes the rule safe to keep.
+  const leadCapital = t.match(/^([A-Z]) ([a-z]{2,})([\s\S]*)$/);
+  if (leadCapital) {
+    const canonical = SKILL_TERM_BY_KEY.get(skillKey(leadCapital[1] + leadCapital[2]));
+    if (canonical) t = `${canonical}${leadCapital[3]}`;
+  }
   // The second half of a split word: a short lowercase fragment in front of a capitalised word.
   const words = t.split(/\s+/);
   if (words.length >= 2 && /^[a-z]{1,4}$/.test(words[0]) && !MIXED_CASE_PREFIX.test(words[0]) && /^[A-Z]/.test(words[1])) {
@@ -558,7 +750,9 @@ export function educationForStorage(input: unknown): OnboardingResumeEducation[]
 function finalize(p: OnboardingResumeProfile): OnboardingResumeProfile {
   const out: OnboardingResumeProfile = {
     jobTitles: uniqueCaseless(p.jobTitles.map((t) => cleanField(t, PROFILE_LIMITS.titleChars)), PROFILE_LIMITS.jobTitles),
-    skills: uniqueCaseless(p.skills.map((s) => cleanField(s, PROFILE_LIMITS.skillChars)), PROFILE_LIMITS.skills),
+    // Every source lands here, so the repairs live here: a bracket the PDF wrapped is put back together before it
+    // can be stored, not only when the row is read again (see normalizeSkillItems).
+    skills: uniqueCaseless(normalizeSkillItems(p.skills).map((s) => cleanField(s, PROFILE_LIMITS.skillChars)), PROFILE_LIMITS.skills),
     yearsOfExperience:
       typeof p.yearsOfExperience === "number" && Number.isFinite(p.yearsOfExperience)
         ? Math.min(PROFILE_LIMITS.maxYears, Math.max(0, Math.round(p.yearsOfExperience * 10) / 10))
@@ -669,6 +863,26 @@ function toLines(text: string): string[] {
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean);
+}
+
+/**
+ * The reader's own contact details, read from the same parse that produces the ranking profile.
+ *
+ * Kept out of OnboardingResumeProfile on purpose: that row is ranking-only and must stay contact-free
+ * (see the file header). This is the one place the onboarding door can hand the email and phone to
+ * candidate_profiles, which is where the Resume page door already stores them - main's decision, 21 Dec,
+ * so the two doors stop producing different profiles from the same document. Nothing else is returned:
+ * no name, no location, no raw text.
+ */
+export function extractResumeContact(text: string): { email: string; phone: string } {
+  try {
+    const parsed = parseResumeText(text || "");
+    const email = String(parsed.profile?.email || "").trim();
+    const phone = String(parsed.profile?.phone || "").trim();
+    return { email, phone };
+  } catch {
+    return { email: "", phone: "" };
+  }
 }
 
 /** Deterministic parse. Never throws; returns an empty profile on unreadable input. */

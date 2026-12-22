@@ -6,6 +6,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -119,6 +120,7 @@ export class OracleCloudAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const fullDescriptionById = new Map<string, string>();
+    const extractionBodyById = new Map<string, string>();
     for (const r of all) {
       if (!r || r.Id == null || !r.Title) continue;
       const id = String(r.Id);
@@ -142,6 +144,8 @@ export class OracleCloudAdapter implements SourceAdapter {
           .join('\n\n');
         const desc = cleanAndTruncateDescription(body, 4000);
         if (desc) fullDescriptionById.set(id, desc);
+        const descFull = cleanDescriptionForExtraction(body);
+        if (descFull) extractionBodyById.set(id, descFull);
       } catch {
         // A failed detail leaves the row with its list snippet; the backfill picks it up later.
       }
@@ -176,7 +180,8 @@ export class OracleCloudAdapter implements SourceAdapter {
         job_type: sourceEmploymentType(title, r.ContractType || undefined),
         seniority: detectSeniority(title),
         description:
-          fullDescriptionById.get(id) || cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500), // full body when fetched; the list snippet is only a fallback and is treated as missing on the next run
+          fullDescriptionById.get(id) || cleanAndTruncateDescription(r.ShortDescriptionStr || undefined, 1500),
+        descriptionFull: extractionBodyById.get(id) ?? null, // full body when fetched; the list snippet is only a fallback and is treated as missing on the next run
         apply_url: applyUrl,
         source_url: applyUrl,
         salary_text: null,

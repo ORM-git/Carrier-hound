@@ -4,6 +4,7 @@
 // conditional: a label naming two categories joined by "&" was not in the vocabulary, and neither was "Web".
 import { describe, expect, it } from "vitest";
 import { cleanSkillItem, extractSectionSkills, skillsForStorage } from "../resumeProfile";
+import { SKILLS_TAXONOMY } from "@/lib/resume/parser";
 
 describe("a skills block's labels stay out of the skills", () => {
   it("strips a label that names two categories joined by &", () => {
@@ -54,5 +55,54 @@ describe("a skills block's labels stay out of the skills", () => {
     expect(stored.filter((s) => s.toLowerCase() === "react")).toHaveLength(1);
     expect(stored).toContain("HTML5/CSS3");
     for (const skill of stored) expect(skill).not.toMatch(/:/);
+  });
+});
+
+// Row 61, the two symptoms #3078 does not cover: a heading that arrived without its colon, and trailing debris that
+// is not punctuation. Both are rules inside the same normaliser, so a heading is dropped and a real skill is kept
+// whichever line the PDF put it on.
+describe("a heading with no colon, and trailing debris, stay out of the skills", () => {
+  it("drops a bare section heading", () => {
+    for (const heading of ["Frameworks & Libraries", "Programming Languages", "Technical Skills", "Web Technologies", "Other Skills", "Core Competencies", "Tools & Technologies", "Skills"]) {
+      expect(cleanSkillItem(heading), heading).toBeNull();
+    }
+  });
+
+  it("keeps a real skill that merely looks like a heading", () => {
+    for (const skill of ["Advanced SQL", "Java 8", "Python 3.x", "Docker/Kubernetes", "Node.js: Express", "Go", "R", "C++"]) {
+      expect(cleanSkillItem(skill), skill).toBe(skill);
+    }
+  });
+
+  it("strips a continuation marker or a trailing etc", () => {
+    expect(cleanSkillItem("React (contd.)")).toBe("React");
+    expect(cleanSkillItem("Python (continued)")).toBe("Python");
+    expect(cleanSkillItem("Python etc.")).toBe("Python");
+    expect(cleanSkillItem("SQL and more")).toBe("SQL");
+    expect(cleanSkillItem("Kubernetes ...")).toBe("Kubernetes");
+  });
+
+  it("a block whose heading lost its colon stores skills only", () => {
+    const skills = extractSectionSkills([
+      "TECHNICAL SKILLS",
+      "Frameworks & Libraries",
+      "React, FastAPI (contd.)",
+      "Programming Languages",
+      "Python, SQL etc.",
+    ]);
+    expect(skills).toContain("React");
+    expect(skills).toContain("Python");
+    expect(skills.map((s) => s.toLowerCase())).not.toContain("frameworks & libraries");
+    expect(skills.map((s) => s.toLowerCase())).not.toContain("programming languages");
+  });
+
+  it("leaves every canonical skill exactly as it is", () => {
+    // The owner's rule for this field: better skills, not fewer. A rule that drops a heading must not also drop a
+    // short or unfamiliar product name, so the taxonomy is the check that the repair stays a repair.
+    const dropped = SKILLS_TAXONOMY.filter((s) => cleanSkillItem(s) === null);
+    const altered = SKILLS_TAXONOMY.filter((s) => { const c = cleanSkillItem(s); return c !== null && c !== s; });
+    expect(dropped).toEqual([]);
+    expect(altered).toEqual([]);
+    expect(SKILLS_TAXONOMY.length).toBe(170);
   });
 });

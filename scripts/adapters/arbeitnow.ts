@@ -6,6 +6,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
+  cleanDescriptionForExtraction,
   detectRemote,
   detectCategory,
   detectSeniority,
@@ -108,6 +109,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
         const remote = detectRemote(title, location, j.remote);
         const jobType = observedEmploymentType(title, j.job_types);
         const description = cleanAndTruncateDescription(j.description, 4000);
+        const descriptionFull = cleanDescriptionForExtraction(j.description);
         const salary = parseSalary(description, { title, location });
         const postedAt = normalizeDate(j.created_at == null ? null : j.created_at * 1000);
         const category = source.category || detectCategory(title, j.tags || []);
@@ -130,6 +132,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
           job_type: jobType,
           seniority,
           description,
+          descriptionFull: descriptionFull,
           apply_url: applyUrl,
           source_url: applyUrl,
           salary_text: salary.salary_text,

@@ -29,6 +29,15 @@ NO_CREDS = {"NEXT_PUBLIC_SUPABASE_URL": "", "SUPABASE_URL": "", "SUPABASE_SERVIC
 BOARD = "greenhouse:stripe"  # a real board id from company_seeds.json (ats:slug)
 
 
+
+def _proven_read(_rep):
+    """A board whose read is PROVEN complete, so these expiry-mechanics cells still exercise the path (22 Dec).
+
+    The read-acceptance guard has its own cells in test_expiry_read_gate.py and test_persistence.py; here the subject
+    is expiry scoping, the drop guard and the PATCH error handling, which need a board allowed to expire at all.
+    """
+    return {"complete": True, "reason": "all_pages_ok_total_matches"}
+
 def _writer_must_not_exist(*_a, **_k):
     raise AssertionError("SupabaseSetDiffWriter constructed in a mode that must not write")
 
@@ -370,7 +379,8 @@ class DryRunZeroWriteTests(unittest.TestCase):
 
         try:
             with isolated(FAKE_ENV), patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
-                    patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()):
+                    patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()), \
+                    patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read):
                 report = asyncio.run(run_ingestion.run_master_ingestion(
                     sources=["greenhouse"], seeds_path=tmp.name, dry_run=False, max_rows=55,
                     transport=httpx.MockTransport(rec),
@@ -550,7 +560,9 @@ class DryRunZeroWriteTests(unittest.TestCase):
         rec = ExpiryRecorder()
         try:
             with isolated(FAKE_ENV), patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
-                    patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()):
+                    patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()), \
+                    patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read), \
+                    patch.object(run_ingestion, "jobs_expiry_reason_supported", AsyncMock(return_value=True)):
                 report = asyncio.run(run_ingestion.run_master_ingestion(
                     sources=[BOARD], seeds_path=tmp.name, dry_run=False, max_rows=None,
                     allow_uncapped=True, no_expire=False, allow_expire=True,
@@ -625,7 +637,9 @@ class DryRunZeroWriteTests(unittest.TestCase):
 
                 with self.subTest(scenario=label), isolated(FAKE_ENV), \
                         patch.object(run_ingestion, "fetch_layer1_seed", side_effect=fake_fetch), \
-                        patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()):
+                        patch.object(run_ingestion, "SupabaseSetDiffWriter", return_value=RecordingWriter()), \
+                        patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read), \
+                        patch.object(run_ingestion, "jobs_expiry_reason_supported", AsyncMock(return_value=True)):
                     report = asyncio.run(run_ingestion.run_master_ingestion(
                         sources=[BOARD], seeds_path=tmp.name, dry_run=False, max_rows=None,
                         allow_uncapped=True, no_expire=False, allow_expire=True,

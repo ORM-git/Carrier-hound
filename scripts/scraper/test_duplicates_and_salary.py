@@ -20,6 +20,15 @@ FAKE_URL = "https://unit-test-project.supabase.co"
 FAKE_KEY = "fake-service-role-key-for-tests-0123456789"
 
 
+
+def _proven_read(_rep):
+    """A board whose read is PROVEN complete, so these expiry-mechanics cells still exercise the path (22 Dec).
+
+    The read-acceptance guard has its own cells in test_expiry_read_gate.py and test_persistence.py; here the subject
+    is expiry scoping, the drop guard and the PATCH error handling, which need a board allowed to expire at all.
+    """
+    return {"complete": True, "reason": "all_pages_ok_total_matches"}
+
 def body(code: str, constraint: str) -> str:
     return json.dumps({"code": code, "message": f'duplicate key value violates unique constraint "{constraint}"',
                        "details": "Key (apply_url)=(https://SECRET-ROW-VALUE) already exists."})
@@ -289,6 +298,7 @@ class RunTests(unittest.TestCase):
         with patch.dict(os.environ, {"NEXT_PUBLIC_SUPABASE_URL": FAKE_URL, "SUPABASE_SERVICE_ROLE_KEY": FAKE_KEY}), \
                 patch.object(run_ingestion, "load_dotenv_into_env", lambda: None), \
                 patch.object(run_ingestion, "SupabaseSetDiffWriter", writer_cls), \
+                patch.object(run_ingestion.fetch_evidence_live, "board_completeness", _proven_read), \
                 patch.object(run_ingestion, "fetch_layer1_seed", AsyncMock(return_value=(gh_rows, None))), \
                 patch.object(run_ingestion, "enrich_greenhouse_pay_transparency", AsyncMock(return_value=None)), \
                 patch.object(run_ingestion, "fetch_jobspy_india", AsyncMock(return_value=(jobspy_rows, None))),                 patch.object(run_ingestion.aggregators_mod, "BLOCKED_JOBSPY_SITES", frozenset()), \

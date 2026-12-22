@@ -157,6 +157,13 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
       "schedulePoolFallback arms this timer and returns take()/cancel(); both call the same disarm() closure, which clearTimeout()s the handle before the read starts or is aborted, and the route calls one of them on every path - cancel when strict answers or the request is abandoned, take when strict times out. The scanner pairs clears by same-scope AST text and does not follow a returned closure.",
   },
   {
+    file: "src/lib/analytics/onboardingStartFlush.ts",
+    kind: "eventListener",
+    snippetMatch: "window.addEventListener(COOKIE_CONSENT_EVENT",
+    reason:
+      "watchOnboardingStartConsent installs this listener and returns the stop() that removes it with the same named handler; the page calls that stop from its effect cleanup on unmount. The scanner pairs clears by same-scope AST text and does not follow a returned closure, which is the same shape errorCapture.ts is listed for above.",
+  },
+  {
     file: "src/lib/billing/subscription.ts",
     kind: "eventListener",
     snippetMatch: "window.addEventListener",

@@ -357,7 +357,11 @@ export default function TrackerPageInner({ returnPath = "/tracker" }: { returnPa
         has_url: Boolean(newApplyUrl.trim()),
         $insert_id: `tracker-create:${added.id}`,
       });
-      setApplications((prev) => [added, ...prev]);
+      /* Live, 20 Dec 2026: one save rendered the card twice ("Saved 2") until a reload showed 1. addApplicationToTracker
+         writes storage, which fires careermonke_tracker_updated, whose listener reloads the whole list - and this line
+         prepended the same row on top of that reload. Keep the instant feedback, but only when the row is not already
+         there, so the two paths converge on one card whichever lands first. */
+      setApplications((prev) => (prev.some((a) => a.id === added.id) ? prev : [added, ...prev]));
       setIsAddModalOpen(false);
       setNewTitle("");
       setNewCompany("");

@@ -197,7 +197,11 @@ describe("a changed input updates feed card, detail header and Match Insights to
     expect(detail).toContain("const matchScore = isUnlocked ? displayMatchScore(job, diagnostics) : freeServerScore;");
     expect(panel).toContain("const matchScore = displayMatchScore(job, diagnostics);");
     for (const route of ["recommended", "search", "pro"]) {
-      expect(readFileSync(`src/app/api/jobs/${route}/route.ts`, "utf8")).toContain("scoreRevision: scoreInputRevision(");
+      // 21 Dec 2026 (#3068): the stamp is conditional now - a row served with no score carries no revision - so this
+      // asserts the call is still there behind the gate rather than the exact literal it used to have. The guard's
+      // intent was "every route stamps a revision from scoreInputRevision", and that is still what it checks.
+      const source = readFileSync(`src/app/api/jobs/${route}/route.ts`, "utf8");
+      expect(source, route).toMatch(/scoreRevision:[^;]{0,240}?scoreInputRevision\(/s);
     }
   });
 });
