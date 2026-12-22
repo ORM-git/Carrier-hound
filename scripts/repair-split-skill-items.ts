@@ -50,6 +50,7 @@ async function main() {
   let changedRows = 0;
   let changedItems = 0;
   const illegal: string[] = [];
+  const collisions: string[] = [];
   const updates: Array<{ id: string; skills: string[] }> = [];
 
   for (const row of rows as any[]) {
@@ -67,17 +68,18 @@ async function main() {
       }
       after.push(next);
     }
-    // De-duplicate case-insensitively after repair, keeping the first spelling: the same skill twice is debris.
-    const seen = new Set<string>();
-    const deduped = after.filter((s) => {
-      const k = s.toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k);
-      return true;
-    });
-    if (deduped.length !== before.length || deduped.some((s, i) => s !== before[i])) {
+    // No de-duplication here (22 Dec, main's call): this run writes exactly the split repair, so the diff is one
+    // class and provable. A repaired item that collides with one already stored is left as a collision and reported,
+    // not merged - the duplicate question is decided after this repair has landed.
+    for (const item of before) {
+      const cleaned = cleanSkillItem(item);
+      if (!cleaned || cleaned === item) continue;
+      const already = before.some((other) => other !== item && other.toLowerCase() === cleaned.toLowerCase());
+      if (already) collisions.push(`${row.id}: "${item}" -> "${cleaned}" collides with an item already stored`);
+    }
+    if (after.some((s, i) => s !== before[i])) {
       changedRows += 1;
-      updates.push({ id: row.id, skills: deduped });
+      updates.push({ id: row.id, skills: after });
     }
   }
 
@@ -85,6 +87,10 @@ async function main() {
   console.log(`items repaired:       ${changedItems}`);
   console.log(`rows to update:       ${changedRows}`);
 
+  if (collisions.length > 0) {
+    console.log(`\ncollisions left alone (${collisions.length}) - a repaired item that matches one already stored:`);
+    for (const line of collisions) console.log(`  ${line}`);
+  }
   if (illegal.length > 0) {
     console.error(`\nREFUSING TO APPLY - ${illegal.length} change(s) are not a split repair:`);
     for (const line of illegal) console.error(`  ${line}`);
