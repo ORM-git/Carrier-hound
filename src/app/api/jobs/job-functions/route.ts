@@ -89,6 +89,51 @@ export async function GET(request: Request) {
     }
   }
 
+  // An unknown name used to be discovered only AFTER the scan: measured on production 23 Dec, a mistyped
+  // `jobFunctionCategory=Software` cost a reader 10.0s to be told `unknown-job-function`. When this colo already holds the
+  // full tree, the names can be checked against it before any scan runs. When it does not, the read has to happen anyway,
+  // so nothing changes on a cold colo - this only removes the cost from the case that was pure waste.
+  if ((p_category.length || p_section.length) && cache) {
+    try {
+      const fullUrl = new URL(url.toString());
+      fullUrl.searchParams.delete("jobFunctionCategory");
+      fullUrl.searchParams.delete("jobFunctionSection");
+      const known = await cache.match(new Request(fullUrl.toString(), { method: "GET" }));
+      if (known) {
+        const tree = (await known.json()) as { categories?: { category?: string; sections?: { section?: string }[] }[] };
+        const categories = new Set((tree.categories ?? []).map((c) => c.category).filter(Boolean) as string[]);
+        const sections = new Set((tree.categories ?? []).flatMap((c) => (c.sections ?? []).map((s) => s.section)).filter(Boolean) as string[]);
+        const unknownCategory = p_category.some((name) => !categories.has(name));
+        const unknownSection = p_section.some((name) => !sections.has(name));
+        if (unknownCategory || unknownSection) {
+          return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
+        }
+        // The tree the RPC would have scanned is already here, so the filtered answer is built from it instead of paying
+        // the scan again (23 Dec). The RPC stays the reference: `the filtered answer matches the filtered read` compares
+        // this path against it case by case, because two implementations of one rule is how the section filter diverged
+        // between preview and production tonight. A cold colo still takes the read below.
+        const filtered = ((tree.categories ?? []) as { category?: string; jobs?: number; sections?: { section?: string; jobs?: number }[] }[])
+          .filter((c) => !p_category.length || p_category.includes(c.category as string))
+          .map((c) => {
+            const sections = (c.sections ?? []).filter((s) => !p_section.length || p_section.includes(s.section as string));
+            // A category's jobs is its sections' total, recomputed for the sections that survived the filter - the same
+            // arithmetic the RPC path applies to its own rows.
+            return { category: c.category, jobs: sections.reduce((sum, s) => sum + Number(s.jobs ?? 0), 0), sections };
+          })
+          .filter((c) => c.sections.length > 0);
+        if (!filtered.length) {
+          return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
+        }
+        return NextResponse.json(
+          { ok: true, categories: filtered },
+          { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } },
+        );
+      }
+    } catch {
+      // A cache that cannot be read is not a reason to reject a filter: fall through to the read.
+    }
+  }
+
   // The credentials come from THIS request's context, not from process.env: a Pages secret is not in process.env in
   // the edge runtime, so a bare getSupabaseAdminClient() throws its missing-env error and the route answers 500 before
   // it ever reaches Postgres. Every other route that needs the admin client passes its env in the same way. Found on
