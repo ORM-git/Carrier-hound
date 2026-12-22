@@ -297,6 +297,14 @@ jobs:
           # and the clearance/citizen exclusions have nothing to read. The extractor is deterministic and the
           # column rides on the row payload, so turning it on costs one regex pass per job, no extra round trip.
           WORK_AUTH_REQUIREMENTS_ENABLED: 'true'
+          # Board-seen and bulk updates (22 Dec 2026). Both are off unless the repository variable says 'true', and
+          # both are read by the code as exactly 'true' - so merging this changes nothing until the variable is set,
+          # which is the rollout order the spec asks for: code in, flags off, then one flag at a time.
+          #   vars.INGEST_BOARD_SEEN     one "seen" row per board instead of a stamp per unchanged job
+          #   vars.INGEST_BULK_UPDATES   changed jobs written 25 to a call through jobs_apply_updates
+          # Set them in Settings -> Secrets and variables -> Actions -> Variables. No Cloudflare change is involved.
+          INGEST_BOARD_SEEN: ${{ vars.INGEST_BOARD_SEEN || 'false' }}
+          INGEST_BULK_UPDATES: ${{ vars.INGEST_BULK_UPDATES || 'false' }}
           # AI enrichment (Groq). One secret holds the keys, comma-separated: src/lib/ai/groqKeyPool.ts splits it,
           # trims, dedupes, and falls back to the single GROQ_API_KEY when the list is empty. The pool never logs a
           # key, only its index, because GitHub masks the whole secret value and not each key inside the list.
