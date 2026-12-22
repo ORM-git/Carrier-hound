@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
   rpcName: "",
   rpcArgs: null as any,
   rpcHangs: false,
+  rpcCalls: 0,
+  filterArgs: false,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: h.env }) }));
@@ -20,10 +22,20 @@ vi.mock("@supabase/supabase-js", () => ({
     h.client = { url, key };
     return {
       rpc: async (name: string, args: any) => {
+        h.rpcCalls += 1;
         h.rpcName = name;
         h.rpcArgs = args;
         if (h.rpcHangs) return new Promise(() => {});
-        return { data: h.rpcError ? null : h.rows, error: h.rpcError };
+        if (h.rpcError) return { data: null, error: h.rpcError };
+        // The reference implementation for the parity cell: the filter the function applies to its own rows. Off by
+        // default so the cells written before the tree path keep the harness they were written against.
+        if (!h.filterArgs) return { data: h.rows, error: null };
+        const cats: string[] = args?.p_category ?? [];
+        const secs: string[] = args?.p_section ?? [];
+        const data = h.rows.filter(
+          (r: any) => (!cats.length || cats.includes(r.category)) && (!secs.length || secs.includes(r.section)),
+        );
+        return { data, error: null };
       },
     };
   },
@@ -52,6 +64,8 @@ beforeEach(() => {
   h.rpcName = "";
   h.rpcArgs = null;
   h.rpcHangs = false;
+  h.rpcCalls = 0;
+  h.filterArgs = false;
   // Nothing in process.env: whatever the route needs has to come from the request context, which is what the edge
   // runtime gives it. A test that leaves the key in process.env would pass on the broken code.
   for (const k of KEYS) {
@@ -256,6 +270,67 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
 
     expect(res.status).toBe(200);
     expect(vi.getTimerCount(), "the deadline timer must not outlive the read it was guarding").toBe(0);
+  });
+
+  it("rejects an unknown filter name from the cached tree instead of paying the scan to find out", async () => {
+    // Production, 23 Dec: a mistyped `jobFunctionCategory=Software` cost 10.0s to answer 422, because the name was only
+    // checked after the whole taxonomy had been scanned. With the tree already in this colo's cache, the check costs
+    // nothing. Rule 9: the RPC call count is what moves - remove the fast check and the second call scans again.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const warm = await call();
+    expect(warm.status).toBe(200);
+    expect(h.rpcCalls).toBe(1);
+
+    const res = await call("?jobFunctionCategory=NotARealCategory");
+
+    // The scan count first: it is the defect this cell is named for. The status would pass on the old code too, ten
+    // seconds and one wasted scan later.
+    expect(h.rpcCalls, "no second scan for a name the cached tree already rules out").toBe(1);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toBe("unknown-job-function");
+  });
+
+  it("still reads for a known name when the tree is not cached in this colo", async () => {
+    // The tree path only answers where the tree is already held. On a cold colo the filter still costs the read, which is
+    // the honest bound of this change rather than something the change hides.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call("?jobFunctionCategory=Software");
+
+    expect(res.status).toBe(200);
+    expect(h.rpcCalls, "a cold colo still reads for a filtered request").toBe(1);
+  });
+
+  it("the filtered answer matches the filtered read, case by case", async () => {
+    // The worker now answers a filtered request from the cached tree, and the RPC is the reference. Two implementations
+    // of one rule drift silently - the section filter diverged between preview and production tonight and nobody could
+    // tell which was right - so every case is compared as a whole body, not a count (gate rule 10).
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.filterArgs = true; // the mocked read filters like the function it stands in for
+    const cases = [
+      "?jobFunctionCategory=Software",
+      "?jobFunctionSection=Backend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Backend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Frontend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Nope",
+      "?jobFunctionCategory=Nope",
+    ];
+
+    for (const qs of cases) {
+      cache.store.clear(); // cold: the request takes the read, and the read is the reference
+      const viaRead = await call(qs);
+      const expected = await viaRead.json();
+
+      // The cold read stored its own filtered answer under the filtered URL, so a plain hit would answer the second
+      // call and the tree path would never run. Drop that entry: what is being compared is the tree path, not the cache.
+      cache.store.delete(`https://careermonke.com/api/jobs/job-functions${qs}`);
+      await call(); // warm the tree, so the same request is answered from it
+      const viaTree = await call(qs);
+      const actual = await viaTree.json();
+
+      expect(actual, `filtered answer must match the filtered read for ${qs || "(no filter)"}`).toEqual(expected);
+      expect(viaTree.status, `status must match for ${qs}`).toBe(viaRead.status);
+    }
   });
 
   it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
