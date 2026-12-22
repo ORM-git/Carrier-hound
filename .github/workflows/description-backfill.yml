@@ -108,6 +108,12 @@ jobs:
       matrix:
         # Detail sources first: they hold the rows with no body at all.
         source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy, softgarden]
+    # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
+    # every matrix job run that one source - ten concurrent passes over the same boards on 23 Dec 2026, at ten
+    # times the per-domain request rate the pacing below is designed for. A job-level condition, not a step: a
+    # step that exits 0 does not stop the steps after it, and gating every one of them would spread this rule
+    # across the file. A scheduled run has no inputs.source, so the scheduled path is untouched.
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.source == '' || github.event.inputs.source == 'all' || contains(format(',{0},', github.event.inputs.source), format(',{0},', matrix.source))
     steps:
       - uses: actions/checkout@v7
 
