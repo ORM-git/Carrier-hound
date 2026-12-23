@@ -106,6 +106,13 @@ export function emptyStateAdvice(
      * are not dropped - but the way out is not this page's filter bar, so they are named apart, with where they change.
      */
     saved?: readonly string[];
+    /**
+     * Groups that are locked for this reader AND are actually narrowing the list. These are named rather than dropped
+     * (owner, 14 Dec: the empty state must name every filter that is actually narrowing, salary included), but they are
+     * not offered as something to adjust here, because the control opens the paywall instead of the filter. The reader
+     * is told what is narrowing and why it does not move from this bar; that is a diagnostic, not a sales line.
+     */
+    gated?: readonly string[];
   } = {}
 ): string {
   const names = opts.names ?? {};
@@ -113,6 +120,7 @@ export function emptyStateAdvice(
     new Set((list ?? []).map((label) => label.trim().toLowerCase()).filter(Boolean));
   const locked = toSet(opts.locked);
   const saved = toSet(opts.saved);
+  const gated = toSet(opts.gated);
   const entries = labels
     .filter((label) => Boolean(label && label.trim()))
     .map((label) => {
@@ -125,6 +133,8 @@ export function emptyStateAdvice(
     });
   const open = entries.filter((e) => !locked.has(e.base) && !saved.has(e.base)).map((e) => e.text);
   const held = [...new Set(entries.filter((e) => saved.has(e.base)).map((e) => e.base))];
+  // Locked and narrowing: named, with what it means, and never dressed as something to adjust from this bar.
+  const gatedHere = [...new Set(entries.filter((e) => gated.has(e.base) || (locked.has(e.base) && !saved.has(e.base))).map((e) => e.text))];
   const tail = "to view more opportunities.";
   const advice =
     open.length === 0
@@ -134,10 +144,25 @@ export function emptyStateAdvice(
         : open.length === 2
           ? `Try adjusting your ${open[0]} or ${open[1]} filters ${tail}`
           : `Try adjusting your ${open.slice(0, -1).join(", ")}, or ${open[open.length - 1]} filters ${tail}`;
-  if (held.length === 0) return advice || `Try adjusting your filters ${tail}`;
+  // Locked filters are NAMED (owner, 14 Dec: every filter that is actually narrowing), but they are not offered as
+  // something to adjust here, because the control opens the paywall instead of the filter. So they follow the sentence
+  // as a diagnostic: what is narrowing, and why it does not move from this bar. No plan name, no price, no upsell.
+  const gatedSentence = (() => {
+    if (gatedHere.length === 0) return "";
+    const oneGated = gatedHere.length === 1;
+    const whichGated = oneGated ? gatedHere[0] : `${gatedHere.slice(0, -1).join(", ")} and ${gatedHere[gatedHere.length - 1]}`;
+    return `${whichGated} ${oneGated ? "is" : "are"} narrowing this list too, and ${oneGated ? "that filter is" : "those filters are"} part of a paid plan.`;
+  })();
+  const withGated = (sentence: string) => (gatedSentence ? `${sentence} ${gatedSentence}` : sentence);
+  if (held.length === 0) {
+    return withGated(advice || `Try adjusting your filters ${tail}`);
+  }
   const one = held.length === 1;
   const which = one ? held[0] : `${held.slice(0, -1).join(", ")} and ${held[held.length - 1]}`;
   // The saved preferences are changed in Settings, which is a page the reader can open whatever their plan is.
   const savedSentence = `Your ${which} ${one ? "filter is" : "filters are"} set in your saved preferences; change ${one ? "it" : "them"} in Settings`;
-  return advice ? `${advice} ${savedSentence}.` : `${savedSentence} to widen the list.`;
+  if (advice) return `${withGated(advice)} ${savedSentence}.`;
+  // Nothing open and nothing locked: the saved sentence leads, which is what it has always done.
+  if (!gatedSentence) return `${savedSentence} to widen the list.`;
+  return `Try adjusting your filters ${tail} ${gatedSentence} ${savedSentence}.`;
 }

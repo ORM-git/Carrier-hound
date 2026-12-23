@@ -82,15 +82,18 @@ describe('emptyStateAdvice', () => {
     expect(emptyStateAdvice([])).toBe('Try adjusting your filters to view more opportunities.');
   });
 
-  it('does not name a filter the reader cannot change here (23 Dec)', () => {
+  it('names a locked filter as narrowing, without offering it as something to adjust (23 Dec)', () => {
     // Live walk: a Free reader whose Country control is Pro-locked was told "Try adjusting your search keyword or
-    // country filters" - advice that sends them to a chip that opens the paywall instead of the filter.
+    // country filters" - advice that sends them to a chip that opens the paywall instead of the filter. The answer is
+    // not to hide the filter: owner, 14 Dec, the empty state names every filter that is actually narrowing, salary
+    // included. So a locked filter is named as the cause and not offered as a fix, and the sentence says why it does
+    // not move from this bar. No plan name, no price, no upsell.
     expect(
       emptyStateAdvice(['search keyword', 'country'], { locked: ['country'] }),
-    ).toBe('Try adjusting your search keyword to view more opportunities.');
-    // With nothing open left, the sentence falls back to the one that is true for any filter set.
+    ).toBe('Try adjusting your search keyword to view more opportunities. country is narrowing this list too, and that filter is part of a paid plan.');
+    // With nothing open left, the sentence still names the cause rather than going generic.
     expect(emptyStateAdvice(['country'], { locked: ['country'] })).toBe(
-      'Try adjusting your filters to view more opportunities.',
+      'Try adjusting your filters to view more opportunities. country is narrowing this list too, and that filter is part of a paid plan.',
     );
   });
 
