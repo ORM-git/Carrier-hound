@@ -1838,6 +1838,21 @@ export function detectCategory(title: string = '', tags: string[] = []): string 
   // which made every unmatched title 'engineering' (317k of 470k active jobs).
   // All v2 branches are title-only: tags/department never pull a job into a class.
 
+  // A non-engineering head role keeps its own category even when the title says "engineer": a Legal Solutions
+  // Engineer is a legal role and a Customer Success Engineer is support. Explicit destinations rather than a bare
+  // exclusion - dropping them to 'other' would trade a wrong specific category for the bucket no filter reaches,
+  // which is the trade this repo has already refused once today.
+  if (/legal (solutions? )?engineer|legal engineering/i.test(titleOnly)) {
+    return 'legal';
+  }
+  if (
+    /customer success engineer|customer engineering|support engineering|technical support engineer|product support engineer|desktop support engineer|customer support engineer/i.test(
+      titleOnly
+    )
+  ) {
+    return 'customer-support';
+  }
+
   // Explicit engineering branch (software/tech titles the earlier branches miss).
   if (
     /engineer|developer|programmer|software|\bsde\b|\bsdet\b|full.?stack|front.?end|back.?end|coder|reliability/i.test(titleOnly)
