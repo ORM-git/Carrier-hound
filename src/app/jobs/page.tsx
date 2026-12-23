@@ -114,6 +114,7 @@ import {
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
+import { filtersLocked } from "@/lib/jobs/filterLock";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
@@ -4211,13 +4212,32 @@ function JobsPageInner() {
   /* The one sentence both zero-row surfaces say about the filters. The degraded card needs it too (17 Dec): "we could
      not read your city" must never be dressed as "your city has no jobs", so it states the filters and the way out
      alongside its own failure sentence. */
+  /* The advice must not send a reader to a control that will not open (live walk, 23 Dec): "Try adjusting your search
+     keyword or country filters" beside a Country control that is Pro-locked for this reader. Groups the reader cannot
+     change here are left out of the sentence; groups that come from their saved preferences are named apart, because
+     the way out of those is Settings, not this bar. */
   const emptyStateAdviceText = emptyStateAdvice(
     [
       // The keyword is not a filter group the count sees, so it is named here.
       ...(debouncedSearch.trim() ? ["search keyword"] : []),
       ...activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }),
     ],
-    { names: emptyStateFilterNames }
+    {
+      names: emptyStateFilterNames,
+      // Category is the one filter a guest or Free reader may change (filterLock.ts); every other group is locked.
+      locked: filtersLocked(isPro, planUnknown)
+        ? activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }).filter((label) => {
+            const base = label.trim().toLowerCase();
+            // filterLock.ts names what the lock covers: country, level, job type, work model, date posted, experience,
+            // company, salary, source and the All Filters sheet. Category works, and location is not in that list - the
+            // city box stays usable for a Free reader - so neither may be dropped from the sentence. Naming a locked
+            // group sends the reader to the paywall; dropping an open one is the same wrong sentence from the other side.
+            return base !== "category" && base !== "location";
+          })
+        : [],
+      // The same rows the Current filters panel labels "(saved)", so the two surfaces name the same set.
+      saved: savedFilterRows.map(([label]) => label.replace(/\s*\(saved\)$/i, "").trim().toLowerCase()),
+    }
   );
 
   /* A pool timeout that composed to nothing is not a fault, and a Retry cannot fix it: the same filters spend the same

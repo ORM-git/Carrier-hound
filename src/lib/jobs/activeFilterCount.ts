@@ -93,18 +93,76 @@ export function activeFilterLabels(values: ActiveFilterValues, opts: { yearsOn?:
  */
 export function emptyStateAdvice(
   labels: readonly string[],
-  opts: { names?: Record<string, string | null | undefined> } = {}
+  opts: {
+    names?: Record<string, string | null | undefined>;
+    /**
+     * Groups this reader cannot change on this surface - a Pro-only control for a Free reader. Naming one sends the
+     * reader to a chip that opens the paywall instead of the filter, so they are left out of the sentence.
+     * Live walk, 23 Dec: "Try adjusting your search keyword or country filters" beside a Pro-locked Country control.
+     */
+    locked?: readonly string[];
+    /**
+     * Groups that come from the reader's saved preferences rather than this session. They narrow the feed, so they
+     * are not dropped - but the way out is not this page's filter bar, so they are named apart, with where they change.
+     */
+    saved?: readonly string[];
+    /**
+     * Groups that are locked for this reader AND are actually narrowing the list. These are named rather than dropped
+     * (owner, 14 Dec: the empty state must name every filter that is actually narrowing, salary included), but they are
+     * not offered as something to adjust here, because the control opens the paywall instead of the filter. The reader
+     * is told what is narrowing and why it does not move from this bar; that is a diagnostic, not a sales line.
+     */
+    gated?: readonly string[];
+  } = {}
 ): string {
   const names = opts.names ?? {};
-  const parts = labels
+  const toSet = (list?: readonly string[]) =>
+    new Set((list ?? []).map((label) => label.trim().toLowerCase()).filter(Boolean));
+  const locked = toSet(opts.locked);
+  const saved = toSet(opts.saved);
+  const gated = toSet(opts.gated);
+  const entries = labels
     .filter((label) => Boolean(label && label.trim()))
     .map((label) => {
-      const name = String(names[label] ?? "").trim();
-      return name ? `${label} (${name})` : label;
+      // The label keeps the case it was written with: the sentence is read by a person and the existing cells assert
+      // "location (San Francisco)", not its lowercase. Only the set lookups are case-insensitive.
+      const text = label.trim();
+      const base = text.toLowerCase();
+      const name = String(names[base] ?? "").trim();
+      return { base, text: name ? `${text} (${name})` : text };
     });
+  const open = entries.filter((e) => !locked.has(e.base) && !saved.has(e.base)).map((e) => e.text);
+  const held = [...new Set(entries.filter((e) => saved.has(e.base)).map((e) => e.base))];
+  // Locked and narrowing: named, with what it means, and never dressed as something to adjust from this bar.
+  const gatedHere = [...new Set(entries.filter((e) => gated.has(e.base) || (locked.has(e.base) && !saved.has(e.base))).map((e) => e.text))];
   const tail = "to view more opportunities.";
-  if (parts.length === 0) return `Try adjusting your filters ${tail}`;
-  if (parts.length === 1) return `Try adjusting your ${parts[0]} filter ${tail}`;
-  if (parts.length === 2) return `Try adjusting your ${parts[0]} or ${parts[1]} filters ${tail}`;
-  return `Try adjusting your ${parts.slice(0, -1).join(", ")}, or ${parts[parts.length - 1]} filters ${tail}`;
+  const advice =
+    open.length === 0
+      ? ""
+      : open.length === 1
+        ? `Try adjusting your ${open[0]}${open[0] === "search keyword" ? "" : " filter"} ${tail}`
+        : open.length === 2
+          ? `Try adjusting your ${open[0]} or ${open[1]} filters ${tail}`
+          : `Try adjusting your ${open.slice(0, -1).join(", ")}, or ${open[open.length - 1]} filters ${tail}`;
+  // Locked filters are NAMED (owner, 14 Dec: every filter that is actually narrowing), but they are not offered as
+  // something to adjust here, because the control opens the paywall instead of the filter. So they follow the sentence
+  // as a diagnostic: what is narrowing, and why it does not move from this bar. No plan name, no price, no upsell.
+  const gatedSentence = (() => {
+    if (gatedHere.length === 0) return "";
+    const oneGated = gatedHere.length === 1;
+    const whichGated = oneGated ? gatedHere[0] : `${gatedHere.slice(0, -1).join(", ")} and ${gatedHere[gatedHere.length - 1]}`;
+    return `${whichGated} ${oneGated ? "is" : "are"} narrowing this list too, and ${oneGated ? "that filter is" : "those filters are"} part of a paid plan.`;
+  })();
+  const withGated = (sentence: string) => (gatedSentence ? `${sentence} ${gatedSentence}` : sentence);
+  if (held.length === 0) {
+    return withGated(advice || `Try adjusting your filters ${tail}`);
+  }
+  const one = held.length === 1;
+  const which = one ? held[0] : `${held.slice(0, -1).join(", ")} and ${held[held.length - 1]}`;
+  // The saved preferences are changed in Settings, which is a page the reader can open whatever their plan is.
+  const savedSentence = `Your ${which} ${one ? "filter is" : "filters are"} set in your saved preferences; change ${one ? "it" : "them"} in Settings`;
+  if (advice) return `${withGated(advice)} ${savedSentence}.`;
+  // Nothing open and nothing locked: the saved sentence leads, which is what it has always done.
+  if (!gatedSentence) return `${savedSentence} to widen the list.`;
+  return `Try adjusting your filters ${tail} ${gatedSentence} ${savedSentence}.`;
 }
