@@ -27,7 +27,6 @@ function walk(dir: string): string[] {
 const ALLOWLIST = new Set([
   "src/lib/account/exportHandler.ts:163",
   "src/lib/account/exportHandler.ts:177",
-  "src/lib/account/deleteHandler.ts:418",
   "src/lib/resume/storage.ts:159",
   "src/lib/cron/digestStorage.ts:61",
 ]);

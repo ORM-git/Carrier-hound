@@ -26,6 +26,7 @@ import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnr
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
+import { readFeedPrepool, writeFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
@@ -627,12 +628,25 @@ async function getHandler(
               (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
             );
           // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
+          // The four reads below are cached together or not at all (23 Dec): they run in parallel, so the group's wall
+          // time is the slowest of them, and caching two of the three would save nothing at all - the uncached one
+          // still sets the wall. Both entries are read here, before the group, and written back below only when the
+          // read that produced them was a real answer.
+          const prepoolRedis = getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) });
+          const [cachedEntitlement, cachedProfile] = await Promise.all([
+            settleWithin(readFeedPrepool<any>("entitlement", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
+            settleWithin(readFeedPrepool<any>("profile", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
+          ]);
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
-            marked(resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
-            marked(settleWithin(
+            marked(cachedEntitlement !== null
+              ? Promise.resolve(cachedEntitlement)
+              : resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
+            marked(cachedProfile && "prefs" in cachedProfile
+              ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
+              : settleWithin(
               supabaseAdmin
                 .from("user_preferences")
                 // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
@@ -643,7 +657,9 @@ async function getHandler(
               { data: null, error: null } as { data: any; error: any }
             ), "prefs"),
             isOnboardingStep2EnabledServer(cfEnv)
-              ? marked(settleWithin(
+              ? marked(cachedProfile && "resumeProfile" in cachedProfile
+                ? Promise.resolve(cachedProfile.resumeProfile ?? null)
+                : settleWithin(
                   loadResumeProfileForRanking(supabaseAdmin, user.id, (door, ms) => {
                     if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
                   }),
@@ -658,6 +674,16 @@ async function getHandler(
           prepoolEntitlementMs = settleMarks.ent ?? null;
           prepoolPrefsMs = settleMarks.prefs ?? null;
           prepoolResumeMs = settleMarks.resume ?? null;
+          // Write back only real answers. `null` from resolveFeedEntitlement means the read failed, not that the reader
+          // is Free, and a budgeted read that missed returns the same shape as "no row" - caching either would turn a
+          // one-off failure into five minutes of the wrong answer.
+          if (cachedEntitlement === null && entitlement !== null) {
+            writeFeedPrepool("entitlement", user.id, entitlement, prepoolRedis).catch(() => false);
+          }
+          const prefsSettledInTime = prepoolPrefsMs !== null && prepoolPrefsMs < PREPOOL_READ_BUDGET_MS;
+          if (cachedProfile === null && prefsSettledInTime && !resumeUnread) {
+            writeFeedPrepool("profile", user.id, { prefs: prefsResult?.data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
+          }
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
           // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
           // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
