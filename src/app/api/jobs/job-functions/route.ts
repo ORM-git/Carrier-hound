@@ -166,13 +166,76 @@ export async function GET(request: Request) {
   }
 
   if (taxonomyStaticEnabled(getRuntimeEnv(JOB_FUNCTION_TAXONOMY_STATIC, env))) {
+    const supabaseForSnapshot = getSupabaseAdminClient(env);
+    // Per-colo cache for the static answer (23 Dec). The static path returns before the route's own cache below, so every
+    // reader in every colo paid the one row read - measured 739-776ms of a 0.84-0.88s response. The row is the same for
+    // everyone and changes only when the refresh writes it, so the answer is cacheable for the same 600 seconds the RPC
+    // path uses.
+    //
+    // Two rules, because a cached tree that outlives its snapshot is a slower version of the bug this endpoint was fixed
+    // for:
+    //  - the entry carries the snapshot's `computed_at` and its own stored-at time;
+    //  - a hit older than STATIC_REVALIDATE_MS re-checks the row OFF the response path, and if computed_at moved the entry
+    //    is dropped so the NEXT request rebuilds. Without that the colo would serve the old tree for the rest of the TTL,
+    //    which is the "cached entry lives its full 600s after the snapshot moved" case.
+    // A cold colo still pays the one round trip: this fixes repeats, not first reads, and the first read is the US-to-Asia
+    // distance rather than anything in the query.
+    const staticCache = (globalThis as any).caches?.default as
+      | { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, r2: Response) => Promise<void>; delete: (r: Request) => Promise<boolean> }
+      | undefined;
+    // A distinct key from the RPC path's `cacheKey` (same URL): the two answers carry different shapes (`taxonomy` and
+    // `counts` here, a bare tree there), and one cache entry serving both would be a body the other path never wrote.
+    const staticKeyUrl = new URL(url.toString());
+    staticKeyUrl.searchParams.set("__cm_static", "1");
+    const staticCacheKey = new Request(staticKeyUrl.toString(), { method: "GET" });
+    const STATIC_TTL_SECONDS = 600;
+    const STATIC_REVALIDATE_MS = 60_000;
+    const revalidateStaticEntry = (servedComputedAt: string) => {
+      const run = async () => {
+        try {
+          const fresh = await withDeadline(
+            Promise.resolve((supabaseForSnapshot as any).from("job_function_facet_snapshot").select("computed_at").eq("id", 1).maybeSingle()),
+            SNAPSHOT_READ_BUDGET_MS,
+          );
+          const nowComputedAt = String(fresh?.data?.computed_at ?? "");
+          if (nowComputedAt && nowComputedAt !== servedComputedAt) await staticCache!.delete(staticCacheKey);
+        } catch {
+          // A failed re-check keeps the entry: it expires on its own, and a cache that cannot be checked is not a reason
+          // to serve nothing.
+        }
+      };
+      try {
+        const ctx = getRequestContext().ctx as { waitUntil?: (p: Promise<unknown>) => void } | undefined;
+        if (ctx?.waitUntil) ctx.waitUntil(run());
+        else void run();
+      } catch {
+        void run();
+      }
+    };
+    if (staticCache) {
+      try {
+        const hit = await staticCache.match(staticCacheKey);
+        if (hit) {
+          const served = new Response(hit.body, { status: hit.status, headers: new Headers(hit.headers) });
+          served.headers.set("x-cm-cache-store", "hit");
+          const storedAt = Number(hit.headers.get("x-cm-static-stored-at") || 0);
+          if (supabaseForSnapshot && Number.isFinite(storedAt) && Date.now() - storedAt > STATIC_REVALIDATE_MS) {
+            revalidateStaticEntry(hit.headers.get("x-cm-static-snapshot") || "");
+          }
+          return served;
+        }
+      } catch {
+        // A cache that cannot be read is not a reason to answer nothing: build and store as usual.
+      }
+    }
     // The reader path becomes the definition plus a counts snapshot. No scan, no RPC, and a complete answer when the
     // snapshot is missing - which is the whole point: 9.2-9.8s of GROUP BY for 19 categories that never change per reader.
-    const supabaseForSnapshot = getSupabaseAdminClient(env);
     const base = curatedTree();
     const snapshotStarted = Date.now();
     let counts: FacetCountRow[] | null = null;
     let snapshotState = "missing";
+    /** The snapshot row's own computed_at, carried onto the cached entry so a hit can tell whether the row has moved. */
+    let snapshotComputedAt = "";
     if (supabaseForSnapshot) {
       try {
         // Bounded far below the old facets deadline: this is one row, and a slow snapshot is not a reason to make a
@@ -190,7 +253,8 @@ export async function GET(request: Request) {
           // `hit,rows=356,age=3m`: the row's size and age in the header, so the gate on turning this path on can be
           // checked from a single live read instead of a database session - and so every future refresh is checkable
           // the same way.
-          const computedAt = Date.parse(String(out?.data?.computed_at ?? ""));
+          snapshotComputedAt = String(out?.data?.computed_at ?? "");
+          const computedAt = Date.parse(snapshotComputedAt);
           const age = Number.isFinite(computedAt) ? `${Math.max(0, Math.round((Date.now() - computedAt) / 60000))}m` : "unknown";
           snapshotState = `hit,rows=${rows.length},age=${age}`;
         }
@@ -236,7 +300,31 @@ export async function GET(request: Request) {
       { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } },
     );
     mark("app", Date.now() - startedAt);
-    return withMarks(staticResponse);
+    const answered = withMarks(staticResponse);
+    if (staticCache && !counts) {
+      // An answer with no counts is the definition alone, and caching it would let one bad minute in a colo replace good
+      // counts for every reader there for the full TTL - the "a stale or empty snapshot must not replace good counts"
+      // rule this path was gated on. It stays uncached, so the next reader asks the row again.
+      answered.headers.set("x-cm-cache-store", "empty");
+    } else if (staticCache) {
+      try {
+        // The stored copy carries the snapshot's identity and when it was stored, so a later hit can tell whether the row
+        // it came from is still the row the refresh last wrote.
+        // The Server-Timing marks ride along: they describe the response being replayed, and the snapshot mark's `age` is
+        // how a reader tells how old the served counts are. Overwriting them with a fresh timing would be a lie about work
+        // this response did not do.
+        const storedHeaders = new Headers(answered.headers);
+        storedHeaders.set("Cache-Control", `public, max-age=${STATIC_TTL_SECONDS}`);
+        storedHeaders.set("x-cm-static-stored-at", String(Date.now()));
+        storedHeaders.set("x-cm-static-snapshot", String((counts && (snapshotComputedAt || "")) || ""));
+        const stored = new Response(answered.clone().body, { status: answered.status, headers: storedHeaders });
+        await staticCache.put(staticCacheKey, stored);
+        answered.headers.set("x-cm-cache-store", "stored");
+      } catch {
+        answered.headers.set("x-cm-cache-store", "refused");
+      }
+    }
+    return answered;
   }
 
   // The credentials come from THIS request's context, not from process.env: a Pages secret is not in process.env in
