@@ -389,7 +389,7 @@ export default function StartPage() {
       <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-sm space-y-4 text-center">
         <h1 className="text-lg font-bold text-zinc-900">How do you want to start?</h1>
         <p className="text-sm leading-relaxed text-zinc-600">
-          Your account is ready. Pick a plan to unlock the full feed and finish setting up, or look around the demo first.
+          Your account is ready. Pick a plan to unlock the full feed; setting up continues after you pay. Or look around the demo first, without one.
         </p>
         <div className="flex flex-col gap-2 pt-1">
           <button
