@@ -38,6 +38,9 @@ const TSX_BIN = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
 // `code: null` from a failed spawn, which reads exactly like the bug this cell was written to catch.
 assert.ok(fs.existsSync(TSX_BIN), `expected the tsx binary at ${TSX_BIN} (run npm ci)`);
 
+/** How long a child gets before this file kills it: well under the shard's own per-file timeout. */
+const CHILD_TIMEOUT_MS = 45_000;
+
 interface Run {
   code: number | null;
   signal: string | null;
@@ -48,6 +51,14 @@ interface Run {
   ready: boolean;
   /** True when the child had to be hard-killed: the handler did not take the process down on the signal. */
   hardKilled: boolean;
+  /**
+   * True when the child did not exit on its own: it was taken down by a signal, by our own hard kill, or by the
+   * child-level timeout below. A killed child and a child that chose an exit code look identical through `code`
+   * alone - 143 is 128+15, a kill - which is how a loaded shard turned a timeout into a product-looking failure.
+   */
+  killed: boolean;
+  /** Why `killed` is true, for the message a reader gets instead of a bare number. */
+  killReason: string | null;
 }
 
 /**
@@ -89,6 +100,7 @@ function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run>
     let signalled = false;
     let hardKilled = false;
     let ready = false;
+    let timedOut = false;
     let graceTimer: NodeJS.Timeout | null = null;
     const signalNow = () => {
       if (signalled) return;
@@ -127,10 +139,30 @@ function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run>
           }
         }, 60_000)
       : null;
+    // A child-level ceiling, well under the shard's own per-file timeout. Without it a starved child is killed by
+    // the runner and the file reports whatever the runner's kill looks like - on 23 Dec that was a 143 that read as
+    // a product bug. With it the kill is ours, it is named, and it says what it was.
+    const childTimer = setTimeout(() => {
+      timedOut = true;
+      killGroup('SIGKILL');
+    }, CHILD_TIMEOUT_MS);
     child.on('close', (code, signal) => {
       if (readyTimer) clearTimeout(readyTimer);
       if (graceTimer) clearTimeout(graceTimer);
-      resolve({ code, signal, stdout, stderr, signalled, ready, hardKilled });
+      clearTimeout(childTimer);
+      // 143 is 128 + SIGTERM: a process that was killed, not one that chose 143. A signal in `signal`, our own hard
+      // kill, or the ceiling above are all "it did not exit on its own", and they are the cases where the exit code
+      // says nothing about the script's behaviour.
+      const killedBySignal = signal !== null || code === 143;
+      const killed = killedBySignal || hardKilled || timedOut;
+      const killReason = timedOut
+        ? `the child did not finish inside ${CHILD_TIMEOUT_MS}ms and was killed (a timeout under load, not an exit code)`
+        : killedBySignal
+          ? `the child was killed by ${signal ?? 'SIGTERM'} (exit code ${code ?? 'null'}); it did not choose that code`
+          : hardKilled
+            ? 'the child had to be hard-killed after the signal'
+            : null;
+      resolve({ code, signal, stdout, stderr, signalled, ready, hardKilled, killed, killReason });
     });
   });
 }
@@ -171,7 +203,10 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     assert.ok(signalled.ready, 'the child announced its handlers before the signal was sent');
     assert.ok(signalled.signalled, 'the signal was sent');
     assert.strictEqual(signalled.hardKilled, false, 'the handler took the process down on its own, before the hard kill');
-    assert.strictEqual(signalled.code, 6, 'a signalled run exits 6, not 143');
+    // Before the exit code is read: a killed child's code is not a result. Without this, a starved runner produced
+    // `actual: 143` in 1.31s where a healthy run takes 7.63s, and it read as a product failure.
+    assert.strictEqual(signalled.killed, false, `the child did not exit on its own: ${signalled.killReason}`);
+    assert.strictEqual(signalled.code, 6, 'a signalled run exits 6');
     assert.ok(/STOPPED by SIGTERM/.test(signalled.stderr), 'and names the signal on stderr');
     assertSummaryIsTheLastLine(signalled, 'signal');
 
