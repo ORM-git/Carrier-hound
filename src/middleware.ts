@@ -652,9 +652,11 @@ async function middlewareImpl(request: NextRequest) {
     if (ctaTarget) return NextResponse.redirect(new URL(ctaTarget, request.url));
   }
 
-  // 1a. Early access redirect: permanently redirect /early-access to /signup (HTTP 301)
+  // 1a. Early access redirect: permanently redirect /early-access to /signup (HTTP 301), carrying the destination the
+  // other signup entries carry. Without it a reader who asked for early access confirms their address and lands on
+  // pricing without ever seeing the category step - the same lost parameter the bare hrefs had (23 Dec 2026).
   if (pathname === "/early-access" || pathname.startsWith("/early-access/")) {
-    return NextResponse.redirect(new URL("/signup", request.url), 301);
+    return NextResponse.redirect(new URL("/signup?next=%2Fjobs", request.url), 301);
   }
 
   // 1a'. Retired Dashboard: legacy /dashboard and /dashboard/* links land on Jobs, the signed-in home.

@@ -25,7 +25,7 @@ const ALLOWED = new Map<string, string>([
   ["src/app/login/page.tsx", "conditional: carries `next` when the reader had one, bare only when there was none"],
   ["src/app/sitemap.ts", "the sitemap's own URL entry for the page, not a link a reader follows"],
   ["src/lib/landing/viewJobsHref.ts", "pathname comparison in the landing CTA's own guard, not a link"],
-  ["src/middleware.ts", "three non-link uses: the matcher path list, a pathname comparison for session holders, and the /early-access 301 target"],
+  ["src/middleware.ts", "two non-link uses: the matcher path list and the pathname comparison for session holders. The /early-access 301 now carries next=%2Fjobs, so it is not on this list"],
 ]);
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
