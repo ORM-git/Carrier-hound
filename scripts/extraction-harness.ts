@@ -43,6 +43,8 @@ interface RowResult {
   tokens_in: number;
   tokens_out: number;
   error?: string;
+  /** Not a model failure: the row had too little text to extract. Excluded from the error count. */
+  skipped?: boolean;
 }
 
 function arg(name: string, fallback?: string): string {
@@ -52,10 +54,14 @@ function arg(name: string, fallback?: string): string {
   throw new Error(`missing --${name}`);
 }
 
-const MODEL = arg('model');
+const PROVIDER = arg('provider', 'groq') as 'groq' | 'space';
+// --model is what a groq run compares. A space run does not need it: the server owns the model, so requiring it would be
+// a required flag that changes nothing, and the first run after a free path appears has to be one command, not two.
+const MODEL = process.argv.includes('--model') ? arg('model') : PROVIDER === 'space' ? 'space' : (() => {
+  throw new Error('--model is required for --provider groq');
+})();
 const ROWS = Number(arg('rows', '50'));
 const OUT = arg('out', `/tmp/extraction-harness-${MODEL.replace(/[^a-z0-9]+/gi, '-')}.json`);
-const PROVIDER = arg('provider', 'groq') as 'groq' | 'space';
 const BASE = process.env.SUPABASE_URL ?? '';
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY ?? '';
 
@@ -96,14 +102,19 @@ async function main() {
       tokens_out: 0,
     };
     if (text.length < 200) {
-      results.push({ ...base, error: 'body too short to extract' });
+      results.push({ ...base, error: 'body too short to extract', skipped: true });
       continue;
     }
     try {
       const response =
         PROVIDER === 'groq'
           ? await extractViaGroq(text, { keys: groqKeys, model: MODEL })
-          : await extractViaSpace(text, { baseUrl: process.env.EXTRACT_URL ?? 'http://127.0.0.1:8080' });
+          : await extractViaSpace(text, {
+              baseUrl: process.env.EXTRACT_URL ?? 'http://127.0.0.1:8080',
+              // A tunnel (Kaggle, Colab, any box with a public URL) should set EXTRACT_AUTH_TOKEN and the server's
+              // EXTRACT_AUTH_TOKEN to the same value. Unset on both sides is the local default and stays tokenless.
+              authToken: process.env.EXTRACT_AUTH_TOKEN ?? null,
+            });
       base.parsed = true;
       base.seconds = response.seconds;
       base.tokens_in = response.usage?.prompt_tokens ?? 0;
@@ -127,7 +138,8 @@ async function main() {
     process.stderr.write(`${results.length}/${rows.length} ${base.accepted ? 'ok' : base.error ? 'error' : 'rejected'}\n`);
   }
 
-  const attempted = results.filter((r) => !r.error || r.parsed).length;
+  const skipped = results.filter((r) => r.skipped).length;
+  const attempted = results.length - skipped;
   const codeHistogram: Record<string, number> = {};
   for (const r of results) for (const c of r.issue_codes) codeHistogram[c] = (codeHistogram[c] ?? 0) + 1;
 
@@ -139,10 +151,12 @@ async function main() {
     rows_attempted: attempted,
     parsed: results.filter((r) => r.parsed).length,
     accepted: results.filter((r) => r.accepted).length,
-    // Both rates are over rows ATTEMPTED, not rows requested: a model that errors is not a model that rejects.
+    // Both rates are over rows ATTEMPTED, not rows requested: a model that errors is not a model that rejects, and a
+    // row too short to extract is neither.
     valid_json_rate: attempted ? Number((results.filter((r) => r.parsed).length / attempted).toFixed(3)) : 0,
     accepted_rate: attempted ? Number((results.filter((r) => r.accepted).length / attempted).toFixed(3)) : 0,
-    errors: results.filter((r) => r.error).length,
+    skipped,
+    errors: results.filter((r) => r.error && !r.skipped).length,
     issue_codes: codeHistogram,
     quote_less_claims_total: results.reduce((n, r) => n + r.quote_less_claims, 0),
     tokens_in_total: results.reduce((n, r) => n + r.tokens_in, 0),
