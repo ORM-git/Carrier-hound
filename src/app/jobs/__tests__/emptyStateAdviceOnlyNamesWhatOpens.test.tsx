@@ -50,16 +50,26 @@ afterEach(() => {
 
 describe("the empty state's advice points only at controls this reader can open", () => {
   it("names the search keyword and puts the saved country in Settings", async () => {
+    // The layout is an input to this DOM, so pin it and prove the pin: the page reads `(max-width: 639px)` through
+    // matchMedia, which answers from `h.desktop` (jobsHarness). If that ever drifts, this line says so instead of the
+    // cell failing later on copy that a different layout does not render.
+    window.innerWidth = 1280;
+    expect(window.matchMedia("(max-width: 639px)").matches).toBe(false);
     await mount("/jobs?search=zzqqxxv");
-    // The keyword reaches the sentence through the debounced value, so wait for it rather than reading the first paint.
+    // ONE read, one assertion window. The keyword reaches the sentence through the debounced value, and a late context
+    // read re-enters the loading state, so reading the advice inside waitFor and again afterwards sampled two different
+    // renders - that is what failed on CI under coverage and passed standalone. Every assertion below is made on the
+    // same text, and nothing is widened or retried beyond this single waitFor.
     await waitFor(
-      () => expect(advice().textContent || "").toContain("Try adjusting your search keyword to view more opportunities."),
+      () => {
+        const text = advice().textContent || "";
+        expect(text).toContain("Try adjusting your search keyword to view more opportunities.");
+        expect(text).toContain("Your country filter is set in your saved preferences; change it in Settings.");
+        // The defect itself: a country "filter" named as if it were a control on this page.
+        expect(text).not.toMatch(/country filters/);
+      },
       { timeout: 4000 },
     );
-    const text = advice().textContent || "";
-    expect(text).toContain("Your country filter is set in your saved preferences; change it in Settings.");
-    // The defect itself: a country "filter" named as if it were a control on this page.
-    expect(text).not.toMatch(/country filters/);
   });
 
 });
