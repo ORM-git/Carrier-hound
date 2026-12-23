@@ -33,7 +33,7 @@
     ".github/workflows/license-guard.yml": "b7cd53a3d9b77c0fe947c04fd91c37595c27cf642476ef18d13e1cd18d7a948a",
     ".github/workflows/oracle-descriptions-backfill.yml": "dc1d28baae6d15e4343be98c43042f8d0c73c687ccb7473a3061235f6d2d0020",
     ".github/workflows/postgrest-fixture-record.yml": "a32acd3efbc01bb019aa25543cbd63cc5269278de110b0fb71c3b46544ad89fc",
-    ".github/workflows/python-ingest.yml": "2bb321fcea93d286e339ca42f73d06f4785f4318a46f4225d909b8455f6402da",
+    ".github/workflows/python-ingest.yml": "12a4817d616b6b557a77fc36cebbb463d68407d870cd397d39aa1cf7fef97073",
     ".github/workflows/radar-refresh-cron.yml": "dbb9a7f6933299348f0e63b49d882039e10eb8ac32e9b744af9e40b4f26fcd0c",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
