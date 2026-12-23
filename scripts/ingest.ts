@@ -4450,7 +4450,16 @@ async function main() {
           source: source.type, board: source.target, startedAt: sourceStartedAt,
           finishedAt: new Date().toISOString(),
           // mapped = what the adapter itself returned from its response (ingest-level dedupe/validation is not a fetch gap).
-          outcome: { ok: true, fetched: rawJobs.length, mapped: rawJobs.length },
+          // fetched = what the response LISTED, from the adapter's own page report. Passing rawJobs.length in both slots made
+          // "every job mapped" true by construction, so an adapter that dropped a listed posting for a missing title or
+          // link still recorded a complete read (23 Dec, Ashby). With the two numbers separate, that drop is a gap.
+          outcome: {
+            ok: true,
+            fetched: fetchCtx.report?.pages?.length
+              ? fetchCtx.report.pages.reduce((n, p) => n + (p.jobsReturned || 0), 0)
+              : rawJobs.length,
+            mapped: rawJobs.length,
+          },
           report: fetchCtx.report,
           capped: Boolean(MAX_PER_SOURCE),
         });

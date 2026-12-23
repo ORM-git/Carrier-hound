@@ -1,5 +1,5 @@
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { SourceAdapter } from './types';
+import { FetchContext, SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
@@ -80,13 +80,27 @@ export interface AshbyResponse {
 export class AshbyAdapter implements SourceAdapter {
   readonly type = 'ashby';
 
-  async fetchJobs(source: SourceConfig): Promise<NormalizedJob[]> {
+  async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const slug = source.target.trim().toLowerCase();
     const url = `https://api.ashbyhq.com/posting-api/job-board/${slug}?includeCompensation=true`;
     const data = await politeFetchJson<AshbyResponse>(url);
 
     if (!data || !Array.isArray(data.jobs)) {
       return [];
+    }
+
+    // What the response listed, and what this adapter then dropped (23 Dec). Ashby marks a posting unlisted with
+    // `isListed: false`, and those are legitimately absent from the board - but a LISTED posting that is dropped for a
+    // missing title or apply URL is a fetch gap, and until this was reported the pipeline could not see it: ingest passed
+    // the same number as fetched and as mapped, so "every job mapped" was true by construction on every Ashby run.
+    const listedRows = data.jobs.filter((j) => j && j.isListed !== false);
+    const unlisted = data.jobs.length - listedRows.length;
+    if (ctx?.report) {
+      ctx.report.pages.push({ index: 0, status: 'ok', httpStatus: 200, jobsReturned: listedRows.length });
+      ctx.report.reportedTotal = listedRows.length;
+      if (unlisted > 0) {
+        ctx.report.unlistedRows = (ctx.report.unlistedRows ?? 0) + unlisted;
+      }
     }
 
     const companyName = source.name.replace(/\s*\(Ashby\)$/i, '').trim();
