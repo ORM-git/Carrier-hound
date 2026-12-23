@@ -24,7 +24,7 @@ const FEATURE_ROWS: FeatureRow[] = [
     title: "Tailor your resume to each role",
     description: "Get a resume and cover letter draft matched to the job.",
     buttonText: "Try AI resume tools",
-    href: "/signup",
+    href: "/signup?next=%2Fjobs",
     visual: <cm-tailor-resume compact />,
   },
   {
@@ -32,7 +32,7 @@ const FEATURE_ROWS: FeatureRow[] = [
     title: "Personalized job matches",
     description: "See how well your skills fit each role.",
     buttonText: "Find my matches",
-    href: "/signup",
+    href: "/signup?next=%2Fjobs",
     visual: <cm-job-matches compact />,
   },
 ];

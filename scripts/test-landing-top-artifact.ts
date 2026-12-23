@@ -57,7 +57,7 @@ async function runTests() {
 
   console.log("\nTest 2: nav CTA wiring...");
   assert.ok(page.includes('<a className="nav-btn" href="/login">Sign in</a>'), "nav CTA is Sign in and links /login (owner 4 Dec 7:28)");
-  assert.ok(page.includes('href="/signup"'), "match CTAs still link /signup");
+  assert.ok(page.includes('href="/signup?next=%2Fjobs"'), "match CTAs still link /signup, with the destination");
   assert.ok(page.includes("VIEW_JOBS_AUTH_HREF"), "View Jobs CTAs must use VIEW_JOBS_AUTH_HREF (auth-aware)");
   console.log("  -> [PASS-LOCAL] Nav + hero CTA wiring verified.");
 

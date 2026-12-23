@@ -16,7 +16,7 @@ export default function CategorySelectModal({ open, onOpenChange }: CategorySele
 
   const handleContinue = () => {
     onOpenChange(false);
-    router.push("/signup");
+    router.push("/signup?next=%2Fjobs");
   };
 
   return (

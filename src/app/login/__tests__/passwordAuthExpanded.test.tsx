@@ -159,7 +159,7 @@ describe("/login password sign-in", () => {
     // The way forward is the point of the message: one link, to signup, carrying the address they typed.
     const hint = screen.getByTestId("auth-signup-hint");
     const link = hint.querySelector("a")!;
-    expect(link.getAttribute("href")).toBe("/signup?email=no-such-reader%40example.test");
+    expect(link.getAttribute("href")).toBe("/signup?email=no-such-reader%40example.test&next=%2Fjobs");
     expect(replace).not.toHaveBeenCalled();
     // Asked once, after the failed attempt, and never before it.
     expect(withAnswer.mock.calls.filter((c) => String(c[0]) === "/api/auth/account-exists")).toHaveLength(1);

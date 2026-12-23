@@ -23,7 +23,7 @@ describe('public footer', () => {
       ['Worldwide Remote', '/worldwide'],
       ['Pricing & Plans', '/pricing'],
       ['Log In', '/login'],
-      ['Get Started', '/signup'],
+      ['Get Started', '/signup?next=%2Fjobs'],
       ['Privacy Policy', '/privacy-policy'],
       ['Terms & Conditions', '/terms-and-conditions'],
       ['Cancellation & Refund Policy', '/refund-policy'],

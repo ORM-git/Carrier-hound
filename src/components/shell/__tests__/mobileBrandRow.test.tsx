@@ -51,7 +51,7 @@ describe("shared mobile brand row", () => {
     expect(row.contains(login)).toBe(true);
     expect(row.contains(signup)).toBe(true);
     expect(login.getAttribute("href")).toBe("/login");
-    expect(signup.getAttribute("href")).toBe("/signup");
+    expect(signup.getAttribute("href")).toBe("/signup?next=%2Fjobs");
   });
   it("a signed-in reader sees no guest actions in the brand row", () => {
     render(<AppTopBar pageLabel="JOBS" user={user} />);
