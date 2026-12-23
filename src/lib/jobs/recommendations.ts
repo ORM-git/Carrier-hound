@@ -453,7 +453,6 @@ export function levelFromTitle(title?: string | null): number | null {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     const prev = i > 0 ? words[i - 1] : "";
-    const next = i + 1 < words.length ? words[i + 1] : "";
     if (w === "manager" || w === "management") {
       if (MANAGED_FUNCTIONS.has(prev)) return 3;
     } else if (w === "staff" || w === "lead") {
