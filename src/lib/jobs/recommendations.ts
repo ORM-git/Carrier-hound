@@ -622,12 +622,8 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     // Too short a list is not evidence of fit (see SKILLS_EVIDENCE_MIN): a posting that names one skill the reader
     // happens to have would otherwise score the whole part. Unstated, not scaled - the half credit the mix gives an
     // unmeasured part is the honest answer, and it is the same answer for every reader on that posting.
-    if (jobSkills.length < SKILLS_EVIDENCE_MIN) {
-      return notStated(
-        `This job lists only ${jobSkills.length} skill${jobSkills.length === 1 ? "" : "s"}, too few to measure a match`,
-        "job"
-      );
-    }
+    // (the cutoff that used to stand here returned notStated for a list shorter than SKILLS_EVIDENCE_MIN, which made
+    // every thin posting score exactly what a silent one scores - see the denominator floor below)
     // Compared by skillMatchKey, so ReactJS and React are one skill here (7.2 case 1). The saved-exclusion filter
     // keeps reading skillKey: that key is mirrored in SQL, and merging aliases there would hide more jobs than the
     // reader excluded.
@@ -639,12 +635,19 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared", "job");
     // The plain coverage ratio (owner, 15 Dec). The 1.5 boost that used to sit here meant two thirds coverage scored the
     // same as all of it, which is a second plateau at the top of the range - the exact thing this change exists to remove.
-    const points = max * (hit / listed.size);
+    // 7.2 case 3, second pass (owner, 24 Dec): SKILLS_EVIDENCE_MIN is a floor on the DENOMINATOR, not a cutoff on the
+    // list. A posting that names one or two skills has not said nothing - it has said one or two things - so the part
+    // is measured on what it names, against at least three: 1 of 1 earns a third of the part, 2 of 2 earns two thirds,
+    // which is above the zero a posting that names nothing earns and below a posting that names three the reader has.
+    // The cutoff made every thin posting score exactly the silent row (33.17 for 0 listed, 1 of 1, 2 of 2 and 1 of 2
+    // alike), which is the conflation of thin and silent rather than the rule about silence.
+    const thin = listed.size < SKILLS_EVIDENCE_MIN;
+    const points = max * (hit / Math.max(listed.size, SKILLS_EVIDENCE_MIN));
     return {
       points,
       stated: true,
       reason: hit > 0
-        ? `Your resume covers ${hit} of this job's ${listed.size} listed skills`
+        ? `Your resume covers ${hit} of this job's ${listed.size} listed skills${thin ? ` (a list this short is measured against ${SKILLS_EVIDENCE_MIN})` : ""}`
         : "None of this job's listed skills appear on your resume",
     };
   }
@@ -1537,10 +1540,22 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // the other three parts keeps the half credit, because there a missing sentence means no requirement to meet, and a
   // reader whose own resume did not parse (or whose plan hid the input) keeps it too - the reader is not marked down
   // for what they did not say.
+  // The credit a part earns when nobody measured it. Seniority is lower on purpose (owner, 24 Dec): an unstated level
+  // must sit below every stated stretch that is meant to beat it. seniorityFraction is 1.0 / 0.6 / 0.5 / 0.4 / 0.3 for a
+  // gap of 0-4, and the 22 Dec note chose those steps so each stays above the silence credit - but at 0.5 that held for
+  // one step and failed for two: silence and a two-level stretch tied, and the tie broke 1.65 points the wrong way on a
+  // thin posting (Senior 58.91 above an unstated Frontend 57.26 for an entry reader). At 0.45, one step 0.6, two 0.5 and
+  // three 0.4 all sit above silence, and a four-level stretch at 0.3 still earns less than a level nobody stated.
+  const SILENCE_CREDIT: Record<"skills" | "experience" | "seniority" | "industry", number> = {
+    skills: STRIPPED_PART_CREDIT,
+    experience: STRIPPED_PART_CREDIT,
+    seniority: 0.45,
+    industry: STRIPPED_PART_CREDIT,
+  };
   const unmeasuredCredit = parts.reduce((n, x) => {
     if (x.part.stated) return n;
     const silentSide = unstated[x.key];
-    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : STRIPPED_PART_CREDIT);
+    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : SILENCE_CREDIT[x.key]);
   }, 0);
   // What we cannot see is credited at half of what we can see, not at half of the maximum. A row whose measurable parts
   // all pass gets 0.5 for the part nobody could measure; a row whose measurable parts all fail gets nothing for it, so a
@@ -1596,7 +1611,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // when the JOB named nothing. Without this the bars and the number disagreed on exactly those rows - a bar showing 52
   // under a number saying 39 - which is the parity this whole mechanism exists to keep.
   const unstatedCreditFor = (key: "skills" | "experience" | "seniority" | "industry") =>
-    key === "skills" && unstated.skills === "job" ? 0 : STRIPPED_PART_CREDIT * measuredMix;
+    key === "skills" && unstated.skills === "job" ? 0 : SILENCE_CREDIT[key] * measuredMix;
   const shareOf = (key: "skills" | "experience" | "seniority" | "industry", part: { points: number; stated: boolean }, weight: number, max: number) =>
     99 * weight * (part.stated ? Math.min(1, part.points / max) : unstatedCreditFor(key));
   PART_SHARES.set(breakdown, {

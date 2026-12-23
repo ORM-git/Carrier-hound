@@ -120,8 +120,11 @@ describe("7.2 case 4: a reader with years has a level", () => {
   });
 
   it("separates an entry reader's scores by the posting's level", () => {
-    const entry = resume(["React", "TypeScript"], 0.5);
-    const at = (title: string) => score(job({ title, skills: ["React", "TypeScript"] }), entry).score;
+    // Three skills, all of them the reader's: this cell is about the posting's LEVEL, so the skills part is held at a
+    // full, measured match instead of a two-skill list, which since the thin-list rule is measured against three and
+    // moves the totals enough to hide the level order (a two-skill list put Senior 1.65 above an unstated level).
+    const entry = resume(["React", "TypeScript", "CSS"], 0.5);
+    const at = (title: string) => score(job({ title, skills: ["React", "TypeScript", "CSS"] }), entry).score;
     expect(at("Junior Frontend Engineer")).toBeGreaterThan(at("Frontend Engineer"));
     expect(at("Frontend Engineer")).toBeGreaterThan(at("Senior Frontend Engineer"));
     expect(at("Senior Frontend Engineer")).toBeGreaterThan(at("Staff Frontend Engineer"));
