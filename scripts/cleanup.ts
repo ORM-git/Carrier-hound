@@ -448,6 +448,21 @@ export const MAX_USABLE_POSTED_DAYS = 1825; // five years: longer than any live 
  *  reports is what ONE run does; the rest of the backlog is a count (countExpiryCandidates), not rows. */
 export const MAX_EXPIRY_ROWS_PER_RUN = 10_000;
 
+/**
+ * The most rows one PostgREST response can carry, whatever `p_limit` asks for.
+ *
+ * The project's PostgREST config sets `max_rows = 1000`, and it applies to setof-returning RPCs, so a function call
+ * asking for 10,000 rows comes back with 1,000 and says nothing about the truncation. Measured on 23 Dec 2026: a
+ * direct SQL call of `job_expiry_candidates(..., 2000)` returned 2,000 rows while the same call through the API
+ * returned 1,000, and no `db_max_rows` or `pgrst.*` exists in pg_settings, pg_db_role_setstat or any role's
+ * rolconfig - so nothing in the database can move it.
+ *
+ * It is a fact about the API, not about the candidate set, and the read must not treat it as evidence about the set:
+ * while this is 1,000, MAX_EXPIRY_ROWS_PER_RUN is unreachable through PostgREST, and a response that comes back at
+ * the cap is a response that was cut off, not a set that ended.
+ */
+export const API_MAX_ROWS_PER_RESPONSE = 1_000;
+
 /** How many preserved rows a cleanup run names in its log. The count is the fact; a 9,000-line list buries it. */
 export const PRESERVED_LIST_LIMIT = 20;
 
@@ -753,6 +768,9 @@ export async function runJobCleanup(
     console.warn('   \u26a0\ufe0f [Cleanup] this client has no rpc; reading expiry candidates with the existing query.');
   }
   const plan = expiryReadPlan(canCallFunction, expiryBound);
+  // What this read can deliver at most, and therefore all it can honestly claim about the set: a function call is
+  // capped by the API, the query path pages up to the run's own bound.
+  const readCeiling = plan.source === 'function' ? Math.min(expiryBound, API_MAX_ROWS_PER_RESPONSE) : expiryBound;
   let expiryReadSource: 'function' | 'query' = plan.source;
   let expiryDrain: Awaited<ReturnType<typeof readExpiryCandidates>>;
   let res: { data: any[]; error: any };
@@ -772,8 +790,11 @@ export async function runJobCleanup(
         rows,
         error: null,
         pagesRead: 1,
-        reachedEnd: rows.length < plan.limit,
-        truncated: rows.length >= plan.limit,
+        // Against the ceiling, not against p_limit. A 1,000-row response to a 10,000-row request is the API's cap
+        // doing its job, and reading it as "the set ended" is how a run reported a completeness it never had: on
+        // 23 Dec a live-shaped read logged "reached the end of the set" over a corpus of 439,839.
+        reachedEnd: rows.length < readCeiling,
+        truncated: rows.length >= readCeiling,
       };
       console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
     } else if (isFunctionMissingError(rpc.error)) {
@@ -800,13 +821,19 @@ export async function runJobCleanup(
   const expiryTruncated = !dryRun && expiryDrain.truncated;
   if (expiryTruncated) {
     console.warn(
-      `   ⚠️ [Cleanup] Read stopped at the ${expiryBound.toLocaleString()}-row bound; this run covered one run's ` +
-        `worth of the set, not all of it.`
+      `   ⚠️ [Cleanup] Read stopped at ${readCeiling.toLocaleString()} row(s) without reaching the end of the set; ` +
+        `this run covered one run's worth, not all of it.` +
+        (readCeiling < expiryBound
+          ? ` The API returns at most ${API_MAX_ROWS_PER_RESPONSE.toLocaleString()} rows per response, below this ` +
+            `run's ${expiryBound.toLocaleString()}-row bound.`
+          : '')
     );
   }
   console.log(
     `   - [Cleanup] Expiry read: ${res.data.length} candidate row(s) over ${expiryDrain.pagesRead} page(s)` +
-      (expiryDrain.reachedEnd ? ', reached the end of the set' : `, stopped at the ${expiryBound.toLocaleString()}-row bound`)
+      (expiryDrain.reachedEnd
+        ? ', reached the end of the set'
+        : `, read ${res.data.length} of at most ${readCeiling.toLocaleString()} and did NOT reach the end of the set`)
   );
 
   // The backlog, counted rather than drained. Same predicate as the read above; the database does the counting and
@@ -1126,7 +1153,7 @@ export async function runJobCleanup(
     permanentlyDeleted,
     preservedBoardJobs: preservedBoardJobs.length,
     failures,
-    ...(expiryTruncated ? { truncated: true, truncationBound: expiryBound } : {}),
+    ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
     expiryReadSource,
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares
