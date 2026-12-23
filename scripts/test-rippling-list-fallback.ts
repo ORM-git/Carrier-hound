@@ -301,8 +301,11 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   const knownCtx: any = {
     partialListing: false,
     knownJobs: new Map([
-      ["known-n1", { description: "stored body for n1", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
-      ["known-n2", { description: "stored body for n2", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+      // Real bodies, above DESCRIPTION_STUB_FLOOR (400). They were 19-character strings until 23 Dec, which the stub
+      // rule counts as "no usable body" - so with the fetch-order fix these rows are correctly fetched, and this cell
+      // would have been asserting the old bug (a stored stub that no run would ever refetch) rather than reuse.
+      ["known-n1", { description: "stored body for n1 ".padEnd(500, "y"), salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+      ["known-n2", { description: "stored body for n2 ".padEnd(500, "z"), salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
     ]),
   };
   let knownThrew: any = null;
@@ -345,7 +348,9 @@ const src = { id: "x", name: "Acme (Rippling)", type: "rippling" as any, target:
   }) as any;
   const mixedCtx: any = {
     knownJobs: new Map([
-      ["mixed-m1", { description: "stored body for m1", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
+      // Above DESCRIPTION_STUB_FLOOR for the same reason as known-n1 above: a 19-character string is a stub under the
+      // 23 Dec rule, so it would be fetched and this cell would assert the old skip instead of reuse.
+      ["mixed-m1", { description: "stored body for m1 ".padEnd(500, "w"), salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }],
     ]),
   };
   const mixed = await new RipplingAdapter().fetchJobs({ ...src, id: "m", name: "Mixed (Rippling)", target: "mixed" }, mixedCtx);
