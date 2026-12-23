@@ -2,7 +2,14 @@ name: Job description backfill
 
 # Fills posting bodies for the sources whose adapters need more than the list payload:
 # workable and breezy (one request per board - the feed carries the body behind a param),
-# bamboohr, oracle and paylocity (one request per posting - the body only exists on a detail endpoint).
+# bamboohr, oracle and paylocity (one request per posting - the body only exists on a detail endpoint),
+# and softgarden (one request per posting - the body is on the vacancy page).
+#
+# softgarden is here for one backlog, not for a live feed. Its adapter wrote description: '' on every row by
+# construction until it gained a detail fetch on 23 Dec 2026, so the 1,993 rows it wrote on 22 Dec are
+# body-less BY CONSTRUCTION, not by failure. Its hourly shard now fills 12 postings per board per run and
+# leaves stored stubs to this job, the way every other detail source does. It is the newest entry here and
+# had never fetched a detail in CI, so its fires are sized small on purpose (see the case block below).
 #
 # Safety rules this workflow is built around:
 #   * It NEVER replaces a description that already exists. The script only selects rows with no body at
@@ -35,11 +42,19 @@ name: Job description backfill
 
 on:
   schedule:
-    # Every 6 hours at :40 UTC. Measured 21 Dec: ingest.yml fires every 2 hours at :17 and each run takes ~100
-    # minutes, so the ingest occupies ~83% of the clock and the only gaps are 20 minutes wide. A drain that needs
-    # 100 minutes can never fit in a gap, so waiting for one is a skip with extra steps. Four fires a day at
-    # per-source limits sized to ~90 minutes is what actually drains a backlog.
-    - cron: '40 0-23/6 * * *'
+    # Every 3 hours at :40 UTC - eight slots a day.
+    #
+    # WHY 3 AND NOT 6 (22 Dec 2026). The scheduler is not punctual for this repository and the expression is not
+    # the reason. The six-hourly cron produced two fires in the five slots after it landed, and 27 of the 36 slots
+    # in the nine days before it left no run record at all. A dropped slot leaves nothing behind, which is how it
+    # differs from a concurrency collision: that leaves a cancelled record. Every scheduled run here starts hours
+    # off its slot - the old daily 02:00 cron landed at 07:05-07:50Z, db-health-probe's Monday 02:13 slot ran at
+    # 08:47Z, source-health's daily 04:30 slot ran between 10:15 and 21:12Z - so the delay is longer than a
+    # six-hour interval and consecutive fires collapse into one. The answer to a scheduler that drops most events
+    # is more events to drop from, not a better-timed single one: eight slots against one survivor is a different
+    # week from four against one. The concurrency block below still serialises a burst, and the timeout is
+    # unchanged.
+    - cron: '40 0-23/3 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -74,25 +89,58 @@ jobs:
     # 150, not 120. Oracle finished the 00:40Z fire at 111.6 minutes - 8.4 minutes inside the old wall - and it is
     # the largest description backlog in the corpus, so the next slow board would have cancelled it at the wall and
     # lost its summary. On 21 Dec four jobs (oracle, careerplug, paylocity, bamboohr) were cut at exactly 120 minutes
-    # after writing steadily until then, and none could report what it did. The cadence is 6 hours and max-parallel
-    # is 9, so the matrix is one wave: the worst case is 150 minutes inside a 360-minute gap, and the only thing the
-    # extra 30 minutes costs is runner time on a genuinely hung job.
+    # after writing steadily until then, and none could report what it did. The cadence is 3 hours and max-parallel
+    # is 10, so the matrix is one wave: the worst case is 150 minutes inside a 180-minute gap, and the only thing the
+    # extra 30 minutes costs is runner time on a genuinely hung job. At 150 minutes a fire, eight slots a day cannot
+    # all run, which is what the concurrency block is for: a run that arrives while one is in flight waits its turn
+    # instead of doubling the fleet.
     timeout-minutes: 150
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
-      # 9, not 4, and the number matters: there are nine sources, a job is capped at 120 minutes, and the workflow
-      # fires every 6 hours with cancel-in-progress false. At 4 the nine sources run in three waves, so a bad day is
+      # 10, not 4, and the number matters: there are ten sources, a job is capped at 120 minutes, and the workflow
+      # fires every 6 hours with cancel-in-progress false. At 4 the ten sources run in three waves, so a bad day is
       # 3 x 120 = 360 minutes - longer than the 6-hour cadence - and the next fire queues behind it and is dropped
-      # silently. That is the failure this file exists to stop. At 9 the worst case is one wave, 120 minutes, well
+      # silently. That is the failure this file exists to stop. At 10 the worst case is one wave, 120 minutes, well
       # inside the interval. The sources do not contend for the rate floor: the script paces per registrable domain
       # at 1 req/s (2 s for paylocity), and each matrix entry is a different domain.
-      max-parallel: 9
+      max-parallel: 10
       matrix:
         # Detail sources first: they hold the rows with no body at all.
-        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy]
+        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy, softgarden]
     steps:
       - uses: actions/checkout@v7
+
+      # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
+      # every matrix job run that one source - ten concurrent passes over the same boards on 23 Dec 2026, at ten
+      # times the per-domain request rate the pacing below is designed for. It is a step rather than a job-level
+      # `if:` because the matrix context is not available at job level (the first attempt at this guard was a
+      # job-level condition that GitHub refused to parse: the workflow ran with zero jobs). A scheduled run has
+      # no inputs.source, so the scheduled path is untouched.
+      - name: Stand down when this job is not the dispatched source
+        id: guard
+        env:
+          DISPATCH_SOURCE: ${{ github.event.inputs.source }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          want="${DISPATCH_SOURCE:-}"
+          if [ -z "$want" ] || [ "$want" = "all" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case ",$want," in
+            *",${{ matrix.source }},"*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::dispatch asked for $want; this job is ${{ matrix.source }} - standing down"
+              ;;
+          esac
 
       - uses: actions/setup-node@v4
         with:
@@ -100,6 +148,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       # No ingest guard. It waited for a gap that does not exist: ingest.yml runs ~100 minutes of every 120,
@@ -107,9 +156,11 @@ jobs:
       # that works is the per-domain 1 req/s pacing inside the script and its stop-on-429. The jitter below keeps
       # nine jobs from landing at the same instant, which is the only part of the collision a guard could fix.
       - name: Stagger this source's start
+        if: steps.guard.outputs.run == 'true'
         run: sleep $(( RANDOM % 600 ))
 
       - name: Backfill descriptions (${{ matrix.source }})
+        if: steps.guard.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
@@ -129,23 +180,31 @@ jobs:
           if [ "$EVENT_NAME" = "schedule" ]; then
             SOURCE="${{ matrix.source }}"
           fi
-          # Per-source limits, derived from what each source actually reached before the 120-minute wall rather
-          # than from a rate estimate. Measured on two fires - 21 Dec run #8 and 20 Dec run #7 - as rows written
-          # per source inside the 120-minute job: oracle 3,066 (#8; #7 died on the robots 403 before fetching),
-          # careerplug 2,198 (#8) and 2,351 (#7), paylocity 1,771 (#8) and 2,275 (#7), bamboohr 1,991 (#8) and
-          # 3,151 (#7). Each limit is about three quarters of the SLOWER of that source's two fires, so the limit
-          # lands before the wall instead of at it: 3,066/2,198/1,771/1,991 -> 2,300/1,650/1,330/1,500. Taking the
-          # slower fire rather than the mean is deliberate - the failure mode is a job cancelled at the wall with
-          # no summary, and the slower fire is the one that says where the wall is.
+          # Per-source limits, sized to spend the 150-minute budget instead of stopping short of it.
+          #
+          # The first cut took three quarters of the SLOWER of two 120-minute fires, which was right for a
+          # 120-minute wall. The wall is 150 now, and the measured fire shows the limit binding long before the
+          # clock: on 22 Dec oracle wrote 2,560 rows and finished at 111.6 minutes of 150, so about 38 minutes went
+          # unspent while 66,982 rows waited. Each limit below is that fire's observed rate carried to roughly 140
+          # minutes, rounded down for a slower board mix: 2,300/1,650/1,330/1,500 -> 2,900/2,050/1,650/1,850. The
+          # margin is deliberate - the failure mode is a job cancelled at the wall with no summary. Exit 6 exists
+          # for the fire that does stop early, but a fire that never reaches the wall is still the better one.
           case "${SOURCE}" in
-            oracle) DEFAULT_LIMIT=2300 ;;
-            careerplug) DEFAULT_LIMIT=1650 ;;
-            paylocity) DEFAULT_LIMIT=1330 ;;
-            bamboohr) DEFAULT_LIMIT=1500 ;;
-            *) DEFAULT_LIMIT=1000 ;;
+            oracle) DEFAULT_LIMIT=2900 ;;
+            careerplug) DEFAULT_LIMIT=2050 ;;
+            paylocity) DEFAULT_LIMIT=1650 ;;
+            bamboohr) DEFAULT_LIMIT=1850 ;;
+            # softgarden drains a backlog that exists by construction (see the header), and it is the newest source
+            # here, so the first fires spend little: 600 rows, and 12 details per board - the same per-board cap the
+            # hourly shard uses. 509 boards x 12 is 6,108, so the per-board cap never binds this backlog; the row
+            # limit does, and it is what a fire costs. Raise it once a fire has run clean and the drain rate is known.
+            softgarden) DEFAULT_LIMIT=600; PER_BOARD=12 ;;
+            *) DEFAULT_LIMIT=1250 ;;
           esac
           LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
           ARGS="--source=${SOURCE} --limit=${LIMIT}"
+          # Only a source that says so takes a per-board cap; every other source keeps the script's own default.
+          if [ -n "${PER_BOARD:-}" ]; then ARGS="${ARGS} --per-board=${PER_BOARD}"; fi
           if [ "$MODE" != "apply" ]; then
             ARGS="${ARGS} --dry"
           fi
@@ -161,5 +220,17 @@ jobs:
           npx tsx scripts/backfill-source-descriptions.ts ${ARGS} | tee /tmp/backfill.log
           rc=${PIPESTATUS[0]}
           set -e
+          # Exit 6 is the fire that stopped itself between boards, out of time: it did its job and said where it
+          # stopped, so it is a completed fire and not a failure. That is only true when the log holds BOTH halves of
+          # the record - the per-source lines and the JSON on the last line - so the condition is checked, not
+          # trusted: a silent 6 that printed nothing stays a failure.
+          if [ "$rc" = "6" ]; then
+            if bash scripts/backfill-exit-gate.sh /tmp/backfill.log; then
+              echo "exit 6 with the summary and JSON in the log: the fire stopped on its own terms and reported"
+              rc=0
+            else
+              echo "::error::exit 6 without a summary and JSON - the fire stopped and left no record"
+            fi
+          fi
           tail -n 1 /tmp/backfill.log >> "$GITHUB_STEP_SUMMARY"
           exit $rc

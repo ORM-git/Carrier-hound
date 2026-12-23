@@ -25,6 +25,20 @@
 --
 -- The only additive DDL is one function, so the claim is atomic and two overlapping runs cannot take the same row.
 
+
+-- Function grants, the rule for every function a migration creates.
+--
+--   revoke execute on function public.<fn>(<args>) from public, anon, authenticated;
+--   grant  execute on function public.<fn>(<args>) to service_role;
+--
+-- In the same statement that creates the function, not later. PostgREST exposes every function in the public schema that
+-- the requesting role can execute, so a helper written for a worker is a public endpoint the moment it exists: anon
+-- needs no login and no key beyond the publishable one. Two functions created on 22 Dec 2026 shipped with the default
+-- grant and were only caught the same afternoon - claim_extraction_row, which lets a caller increment attempts on any
+-- job, and candidate_extraction_rows, which returns job ids and body text.
+--
+-- Only relax this for a function the site itself calls from the browser, and say why in a comment above it.
+--
 create or replace function public.claim_extraction_row(p_job_id uuid, p_field_group text, p_worker text, p_max_attempts int default 3)
 returns table (job_id uuid, attempts smallint, body_hash text)
 language sql
@@ -46,6 +60,9 @@ as $$
    where e.status in ('pending','failed') and e.attempts < p_max_attempts
   returning e.job_id, e.attempts, e.body_hash;
 $$;
+
+revoke execute on function public.claim_extraction_row(uuid, text, text, int) from public, anon, authenticated;
+grant  execute on function public.claim_extraction_row(uuid, text, text, int) to service_role;
 
 -- Candidate selection, used by the worker. Ordering matches the view's intent: most missing fields first, then oldest.
 --   select q.job_id, q.body_text, q.missing_count
@@ -84,5 +101,83 @@ as $$
      and status <> 'ok';
 $$;
 
+revoke execute on function public.release_extraction_attempt(uuid, text, text) from public, anon, authenticated;
+grant  execute on function public.release_extraction_attempt(uuid, text, text) to service_role;
+
 -- Pre-check:  select proname from pg_proc where proname = 'release_extraction_attempt';
 -- Post-check: select job_id, attempts, status from public.job_enrichment where field_group = 'job-extraction-v1' limit 5;
+
+-- Measured on the live database, 22 Dec 2026, EXPLAIN (ANALYZE, BUFFERS) on the candidate query the worker issues:
+--
+--   Limit (actual time=13824.708..14035.285 rows=100)
+--     -> Nested Loop Left Join (actual time=13824.706..14035.221 rows=100)
+--          -> Parallel Seq Scan on jobs j (actual time=0.685..12883.334 rows=381637 loops=2)
+--          -> Sort Method: external merge  Disk: 17888kB / 16944kB
+--   Buffers: shared hit=1878 read=253400, temp read=1666 written=4362
+--
+-- 14.0 seconds, a sequential scan of 763k active rows, and a disk sort on a computed expression (missing_count) that
+-- no index can serve. It is tolerable while this is the only thing asking, and it is not worth optimising: the
+-- served-jobs design replaces this query with an indexed read on job_served (see sql/002_served_jobs.sql).
+--
+-- Interim, recorded rather than implemented: ordering by first_seen_at and capping the scan removes the disk sort, not
+-- the scan. What was implemented instead is the thing that matters more: a claim that fails or times out reports
+-- outcome 'claim_unavailable' with its elapsed time and exit code 3, so the run log can never confuse it with an empty
+-- queue.
+--
+-- Run ids carry their origin: the worker writes 'worker-<id>', the bench lane writes 'bench-<id>'. Counting rows by
+-- field group alone is not safe - the bench's first batch wrote 'job-job-extraction', and its rows are separable today
+-- only by model and run_id. A `purpose` column is in the owner's 27 Dec SQL batch.
+
+-- The queue's identity is the contract version, not a hardcoded string.
+--
+-- job_enrichment_queue joins job_enrichment on field_group = 'job_core' (read from pg_get_viewdef on 22 Dec). This pass
+-- writes field_group = 'job-extraction-v1', so for every row it owns the join finds nothing: finished and exhausted rows
+-- stay eligible in the view forever, claim_extraction_row refuses them, and a run can spend its whole candidate window
+-- claiming zero and reporting "claimed 0" - which reads exactly like an empty queue.
+--
+-- Decided deliberately: the contract version IS the identity of a pass. A new contract version legitimately re-extracts
+-- the corpus, so the queue must be per version. The view keeps its 'job_core' filter because that is what it was built
+-- for, and a check on 22 Dec found no other reader of it in the repository (GitHub code search: enrich-worker.ts and this
+-- file only) and no dependent view in the database, so nothing else is relying on the mismatch being harmless.
+--
+-- This function is the worker's candidate contract: same join, same ordering, same eligibility rule, with the field
+-- group as a parameter.
+create or replace function public.candidate_extraction_rows(p_field_group text, p_limit int default 100)
+returns table (job_id uuid, body_text text, missing_count integer, first_seen_at timestamptz)
+language sql
+stable
+-- PARALLEL SAFE is not decoration. Without it a function disables parallel query inside itself, and the planner fell
+-- back to a serial merge join over 766k rows: the first version of this function took over 100 seconds for five rows
+-- and would have hit the worker's claim timeout. With it, the plan is a parallel seq scan with a gather merge and the
+-- call returns in 12.7 s against the view's 14.0 s. Measured on the live database, 22 Dec 2026.
+parallel safe
+as $$
+  select b.job_id, b.body_text, b.missing_count, b.first_seen_at
+  from (
+    select j.id as job_id,
+           coalesce(nullif(btrim(d.description_text), ''), nullif(btrim(j.description), '')) as body_text,
+           j.first_seen_at,
+           (j.salary_min is null)::integer
+             + (j.experience_years_min is null and j.experience_years_max is null)::integer
+             + (j.seniority_level is null or btrim(j.seniority_level) = '')::integer as missing_count
+    from jobs j
+    left join job_descriptions d on d.job_id = j.id
+    where j.is_active
+  ) b
+  left join job_enrichment e on e.job_id = b.job_id and e.field_group = p_field_group
+  where b.body_text is not null and length(b.body_text) >= 200
+    and (e.job_id is null
+      or (e.status in ('pending', 'failed') and e.attempts < 3)
+      or (e.status = 'ok' and e.body_hash <> encode(digest(b.body_text, 'sha256'), 'hex')))
+  order by b.missing_count desc, b.first_seen_at
+  limit greatest(p_limit, 0);
+$$;
+
+revoke execute on function public.candidate_extraction_rows(text, int) from public, anon, authenticated;
+grant  execute on function public.candidate_extraction_rows(text, int) to service_role;
+
+comment on function public.candidate_extraction_rows(text, int) is
+  'Eligible rows for one enrichment pass, identified by its field group. Replaces reading job_enrichment_queue, whose eligibility join is hardcoded to job_core.';
+
+-- Pre-check:  select proname from pg_proc where proname = 'candidate_extraction_rows';
+-- Post-check: select count(*) from public.candidate_extraction_rows('job-extraction-v1', 100);

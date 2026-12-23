@@ -111,6 +111,11 @@ async function runState(f: Flags): Promise<StateRun> {
   state.redisInits = 0;
   const cases: CaseRun[] = [];
   for (const [name, qs, token] of MATRIX_CASES) {
+    // Case boundary (23 Dec): the feed now caches entitlement and the reader's profile, and a case must not start with
+    // entries an earlier case wrote under different flags. Only the prepool keys are dropped - the ranking cache's own
+    // keys and their per-state reset are untouched, and within a case the cache still carries across requests, which
+    // is the behaviour the cache exists for.
+    for (const k of Array.from(state.redis.keys())) if (k.startsWith("cm:prepool:")) state.redis.delete(k);
     const run: CaseRun = { name, bodies: [], queries: [], redis: [] };
     for (let i = 0; i < 2; i++) {
       state.jobQueries = [];
@@ -236,7 +241,7 @@ describe("flag matrix (8 states x 7 cases x 2 requests)", () => {
     });
   });
   it("M5 cache entries never cross-key: one key per user and filter set, each tagged with the pool version", () => {
-    const keys = Array.from(new Set(runs.T0C1P1.redis.filter((c) => c.startsWith("set ")).map((c) => c.slice(4))));
+    const keys = Array.from(new Set(runs.T0C1P1.redis.filter((c) => c.startsWith("set cc:v1:ranking:")).map((c) => c.slice(4))));
     // u1: all/page1/page2 share one filter set (pageSize/page excluded); datePosted and country_code are underfilled in this
     // fixture, so they are filled and not stored (see M4); u2 = 1
     expect(keys).toHaveLength(2);

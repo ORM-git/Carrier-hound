@@ -26,8 +26,41 @@ async function loadCleanup() {
  * filters, ordering and a limit. It evaluates the same way the database would rather than pattern-matching
  * on what the code was expected to send, so a wrong filter fails the test.
  */
-function fakeDb(rows: Row[]) {
+/**
+ * The function cleanup calls when the client has an rpc: public.job_expiry_candidates.
+ *
+ * It answers with the shape the real function returns - the candidate rows, and no count (the backlog has its own
+ * function since 23 Dec) - and applies the same
+ * predicate, so a cell can drive the new read instead of only the query it replaced. The single source for that
+ * predicate is the function's own body in docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql;
+ * this is a fake's reading of it, and it has to move when that does.
+ */
+function expiryCandidatesFromFixture(rows: Row[], args: any) {
+  const nowIso = String(args?.p_now ?? '');
+  const unseen = String(args?.p_unseen_cutoff ?? '');
+  const postedCutoff = String(args?.p_posted_cutoff ?? '');
+  const floor = String(args?.p_usable_floor ?? '');
+  const skipUnseen = Boolean(args?.p_skip_unseen);
+  const matched = rows.filter((r) => {
+    if (r.is_active === false) return false;
+    if (r.expires_at && r.expires_at < nowIso) return true;
+    if (!skipUnseen && r.last_seen_at && r.last_seen_at < unseen) return true;
+    if (r.posted_at && r.posted_at < postedCutoff && r.posted_at >= floor) return true;
+    return false;
+  });
+  matched.sort((a, b) => {
+    const ap = a.posted_at ?? '~'; // nulls last, as the function orders them
+    const bp = b.posted_at ?? '~';
+    if (ap !== bp) return ap < bp ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
+  return { data: page, error: null };
+}
+
+function fakeDb(rows: Row[], opts: { withRpc?: boolean } = {}) {
   const reads: { or: string[]; method: [string, string, any][]; limit: number | null }[] = [];
+  const rpcCalls: Array<{ name: string; args: any }> = [];
 
   function matches(row: Row, term: string): boolean {
     const inner = /^and\((.*)\)$/.exec(term);
@@ -109,7 +142,15 @@ function fakeDb(rows: Row[]) {
     return q;
   }
 
-  return { client: { from: () => builder() } as any, reads };
+  const client: any = { from: () => builder() };
+  if (opts.withRpc) {
+    client.rpc = async (name: string, args: any) => {
+      rpcCalls.push({ name, args });
+      if (name === 'job_expiry_candidates') return expiryCandidatesFromFixture(rows, args);
+      return { data: null, error: null };
+    };
+  }
+  return { client, reads, rpcCalls };
 }
 
 describe("the expiry read moves through its candidate set", () => {
@@ -162,6 +203,48 @@ describe("the expiry read moves through its candidate set", () => {
     expect(expiryReads.length).toBe(2);
     expect(expiryReads[1].or.length).toBe(2);
     expect(expiryReads[1].or[1]).toContain('posted_at.gt.');
+  });
+
+  it("reads the same candidate set through job_expiry_candidates, and expires the same rows", async () => {
+    const { runJobCleanup } = await loadCleanup();
+    const now = Date.now();
+
+    // The same shape as the cursor cell above: a full page of live board jobs the exemption preserves, then the rows
+    // that should expire. Through the function there is no cursor to get past, because the function returns the set
+    // in one call - so what this cell pins is that the new read describes the same set and ends in the same 500.
+    const rows: Row[] = [
+      ...Array.from({ length: 1000 }, (_, i) => ({
+        id: `a-preserved-${String(i).padStart(4, '0')}`,
+        is_active: true,
+        title: `Role ${i}`,
+        company: 'Acme',
+        source: 'greenhouse',
+        source_type: 'ats',
+        posted_at: daysAgo(60, now),
+        last_seen_at: daysAgo(1, now),
+        expires_at: null,
+      })),
+      ...Array.from({ length: 500 }, (_, i) => ({
+        id: `b-expire-${String(i).padStart(4, '0')}`,
+        is_active: true,
+        title: `Old role ${i}`,
+        company: 'Elsewhere',
+        source: 'wpjobs',
+        source_type: 'direct',
+        posted_at: daysAgo(59, now),
+        last_seen_at: daysAgo(1, now),
+        expires_at: null,
+      })),
+    ];
+
+    const { client, reads, rpcCalls } = fakeDb(rows, { withRpc: true });
+    const result = await runJobCleanup(client, {});
+
+    expect(result.expiryReadSource).toBe('function');
+    expect(rpcCalls.filter((c) => c.name === 'job_expiry_candidates').length).toBe(1);
+    // One call, not ten pages: the function's bound is the run's bound.
+    expect(reads.filter((r) => r.or.some((o) => o.includes('and(posted_at.lt.'))).length).toBe(0);
+    expect(result.markedExpired).toBe(500);
   });
 
   it("continues on id alone once the posted_at values run out", async () => {

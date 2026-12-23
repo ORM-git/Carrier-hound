@@ -22,6 +22,7 @@ import { getActiveJobsCount } from "@/lib/jobs/activeJobsCount";
 import { formatPostedDate } from "@/lib/jobs/formatPostedDate";
 import { displayCountry } from "@/lib/countries";
 import { routeErrorContext } from "@/lib/observability/routeErrorContext";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/top10" } });
 
@@ -263,7 +264,7 @@ export async function POST(req: Request) {
 
       const standardizedJob: StandardJobScoringInput = {
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         remote: Boolean(row.remote),
@@ -278,7 +279,7 @@ export async function POST(req: Request) {
 
       const liveJob: LiveJob = {
         id: row.id,
-        title: row.title || "Untitled Position",
+        title: row.title ? cleanJobTitle(row.title) : "Untitled Position",
         company: row.company || "",
         location: row.location || (row.remote ? "Remote (Worldwide)" : "Remote"),
         date: formatPostedDate(row.posted_at || row.first_seen_at),

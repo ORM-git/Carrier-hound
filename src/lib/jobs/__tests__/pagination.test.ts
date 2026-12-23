@@ -119,6 +119,14 @@ describe("isStalledCursor", () => {
   it("a fresh cursor progresses", () => {
     expect(isStalledCursor("c2", { hasNextPage: true, nextCursor: "c3" }, seen)).toBe(false);
   });
+  it("an explicit retry state is not a stall, even with no cursor and hasNextPage true", () => {
+    // The server says "retry this read" two ways: it promises more and hands nothing back, or (since 22 Dec) it names
+    // the read in `retryRead`. The first shape is also what a cursor that never advanced looks like, so the client used
+    // to read a retry as the end of the list - the feed stopped with no Load More and no end marker. The field is the
+    // difference, and it has to win over the shape.
+    expect(isStalledCursor("c2", { hasNextPage: true, nextCursor: null, retryRead: "rung" }, seen)).toBe(false);
+    expect(isStalledCursor("c2", { hasNextPage: true, nextCursor: "c2", retryRead: "tail" }, seen)).toBe(false);
+  });
   it("a repeated or already-consumed cursor stalls", () => {
     expect(isStalledCursor("c3", { hasNextPage: true, nextCursor: "c3" }, new Set())).toBe(true);
     expect(isStalledCursor("c2", { hasNextPage: true, nextCursor: "c1" }, seen)).toBe(true);

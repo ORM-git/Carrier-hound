@@ -211,10 +211,20 @@ async function main() {
   // off-peak weekly slot; REINDEX CONCURRENTLY cannot run inside a
   // function). Fail-open: until the migration is applied the function is
   // missing - warn and skip without failing the cron run.
+  // One index per run, deliberately. Measured 22 Dec 2026: the 50MB default selects 24 indexes totalling 2.37GB, 23 of
+  // them on jobs, and the function issues a plain REINDEX for each inside ONE statement, which has one 120-second
+  // statement_timeout for the whole loop. Plain REINDEX takes ACCESS EXCLUSIVE on the table, not the "short write lock"
+  // the migration's comment describes, so a loop that long is minutes of jobs locked for reads as well as writes. The
+  // 120s cancel is what has been preventing that, which is why the run failed instead of the feed.
+  //
+  // 250MB leaves exactly one index today (jobs_feed_covering_idx, 281MB): one lock window, progress every week, and the
+  // run reports green. This is an argument at the call site on purpose; the function's logic is unchanged. The real fix
+  // is REINDEX CONCURRENTLY per index outside the function, recorded in docs/statement-timeouts.md.
+  const REINDEX_MIN_SIZE_MB = 250;
   const reindexStart = Date.now();
   const { data: reindexData, error: reindexError } = await supabase.rpc(
     "reindex_bloated_indexes",
-    { dry_run: dry }
+    { dry_run: dry, min_size_mb: REINDEX_MIN_SIZE_MB }
   );
 
   if (reindexError) {

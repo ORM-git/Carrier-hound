@@ -10,6 +10,7 @@ import { createErrorResponse } from "@/lib/api/errorResponse";
 import { reportErrorToSentry } from "@/lib/monitoring/sentryErrorReporter";
 import { withRouteSpan } from "@/lib/monitoring/tracing";
 import { createLogger } from "@/lib/observability/logger";
+import { cleanJobTitle } from "@/lib/jobs/jobTitle";
 
 /**
  * GET /api/radar/jobs - the jobs behind one radar pin.
@@ -176,7 +177,7 @@ export async function GET(req: Request) {
 
       const jobs = pageRows.map((row) => ({
         id: row.id,
-        title: row.title || "Engineering Role",
+        title: row.title ? cleanJobTitle(row.title) : "Engineering Role",
         // The same masking the jobs_public view applies to a non-paying reader. Location falls back
         // to the pin the reader clicked, which tells them nothing they did not just ask for.
         company: isPaid ? row.company || "" : "Verified Employer",

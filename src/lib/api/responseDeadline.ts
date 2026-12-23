@@ -62,8 +62,14 @@ export const SEARCH_SEND_RESERVE_MS = 700;
 /**
  * Query time the post-budget ladder's floor needs AFTER the windowed budget expires. Measured by the ladder work on
  * 17-18 Dec; it is a separate number from the send cost because the floor will be tuned and the send will not.
+ *
+ * Tuned 1500 -> 2400 on 22 Dec, against three live reads of three queries (build a3545c85087c, guest, three reads
+ * each): Nashik db 313/403/848ms, San Francisco db 1514/1518/1818ms, remote+India db 558/1073/1458ms. The ladder gets
+ * ONE narrowed read, so a floor under the slowest read a reader actually waits on abandons that read before the
+ * database can answer it - on San Francisco the old floor expired 18-318ms before the slowest measured read came back.
+ * 2400 clears 1818 with margin. The budget gives up the same 900, so the total is unchanged (see below).
  */
-export const SEARCH_LADDER_FLOOR_MS = 1500;
+export const SEARCH_LADDER_FLOOR_MS = 2400;
 
 /**
  * Held back from the request deadline for a windowed scan, in two named parts: the ladder's floor, then the send.
@@ -78,8 +84,9 @@ export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
 /**
  * The windowed search branch's budget: the configured budget, or whatever is left before the request deadline once the
  * ladder floor and the send are held back - whichever is smaller. With the production numbers (configured 8000,
- * deadline 6500) that is 6500 - 2200 = 4300ms, so the budget expires at 4.3s, the floor gets its 1.5s, the send gets
- * its 0.7s, and the request still lands inside the deadline.
+ * deadline 6500) that is 6500 - 3100 = 3400ms, so the budget expires at 3.4s, the floor gets its 2.4s, the send gets
+ * its 0.7s, and the request still lands inside the deadline. 3400 still covers the slowest measured single read
+ * (1818ms, San Francisco) plus most of a second one, so the floor did not cost a city its page.
  *
  * A caller that passes no deadline (anything that is not the wrapped route) keeps the configured budget unchanged.
  */

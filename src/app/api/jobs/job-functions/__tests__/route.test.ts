@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   rpcError: null as any,
   rpcName: "",
   rpcArgs: null as any,
+  rpcHangs: false,
+  rpcCalls: 0,
+  filterArgs: false,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: h.env }) }));
@@ -19,15 +22,27 @@ vi.mock("@supabase/supabase-js", () => ({
     h.client = { url, key };
     return {
       rpc: async (name: string, args: any) => {
+        h.rpcCalls += 1;
         h.rpcName = name;
         h.rpcArgs = args;
-        return { data: h.rpcError ? null : h.rows, error: h.rpcError };
+        if (h.rpcHangs) return new Promise(() => {});
+        if (h.rpcError) return { data: null, error: h.rpcError };
+        // The reference implementation for the parity cell: the filter the function applies to its own rows. Off by
+        // default so the cells written before the tree path keep the harness they were written against.
+        if (!h.filterArgs) return { data: h.rows, error: null };
+        const cats: string[] = args?.p_category ?? [];
+        const secs: string[] = args?.p_section ?? [];
+        const data = h.rows.filter(
+          (r: any) => (!cats.length || cats.includes(r.category)) && (!secs.length || secs.includes(r.section)),
+        );
+        return { data, error: null };
       },
     };
   },
 }));
 
 import { GET } from "../route";
+import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
 
 const rows = [
   { category: "Software", section: "Backend", pill: "Node.js", jobs: 120 },
@@ -48,6 +63,9 @@ beforeEach(() => {
   h.rpcError = null;
   h.rpcName = "";
   h.rpcArgs = null;
+  h.rpcHangs = false;
+  h.rpcCalls = 0;
+  h.filterArgs = false;
   // Nothing in process.env: whatever the route needs has to come from the request context, which is what the edge
   // runtime gives it. A test that leaves the key in process.env would pass on the broken code.
   for (const k of KEYS) {
@@ -111,5 +129,257 @@ describe("GET /api/jobs/job-functions", () => {
     const backend = software.sections.find((s: any) => s.section === "Backend");
     expect(backend.jobs).toBe(300);
     expect(backend.pills).toEqual([{ pill: "Node.js", jobs: 120 }]);
+  });
+});
+
+describe("the facets answer is cached, bounded, and honest about a filter that matches nothing", () => {
+  const makeCache = () => {
+    const store = new Map<string, Response>();
+    return {
+      store,
+      match: vi.fn(async (r: Request) => store.get(r.url)),
+      put: vi.fn(async (r: Request, res: Response) => {
+        store.set(r.url, res);
+      }),
+    };
+  };
+  let cache: ReturnType<typeof makeCache>;
+
+  beforeEach(() => {
+    cache = makeCache();
+    vi.stubGlobal("caches", { default: cache });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("serves the next reader from the cache instead of paying the scan again", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const first = await call();
+    expect(first.status).toBe(200);
+    expect(cache.put).toHaveBeenCalledTimes(1);
+
+    // If the route read again, this empty answer would come back instead of the payload it already had.
+    h.rows = [];
+    const second = await call();
+    const body = await second.json();
+
+    expect(cache.match).toHaveBeenCalledTimes(2);
+    expect(second.status).toBe(200);
+    expect(body.categories).toHaveLength(1);
+    expect(body.categories[0].category).toBe("Software");
+    // One scan for two readers: the second answer came out of the store.
+    expect(cache.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not answer until the store has landed when nothing else will wait on it", async () => {
+    // The harness gives no `ctx.waitUntil` (getRequestContext returns only env), which is the Pages case that made one
+    // cold read in three populate the cache from the same colo (measured on the preview, 22 Dec).
+    //
+    // Gate rule 9: the write is held open by the test, not by a timer, so the answer cannot depend on how fast the
+    // machine is. A route that fires and forgets resolves while the store is still pending; an awaiting route cannot
+    // resolve until this test releases it. Nothing but the bug moves that result.
+    let release!: () => void;
+    let landed = false;
+    cache.put = vi.fn(
+      (r: Request, res: Response) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            landed = true;
+            cache.store.set(r.url, res);
+            resolve();
+          };
+        }),
+    );
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    let answered = false;
+    const pending = call().then((res) => {
+      answered = true;
+      return res;
+    });
+    // Let every microtask the route has queued run: an unawaited write has nothing left to wait for by now.
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(answered, "the route must not answer while the cache write is still in flight").toBe(false);
+    expect(landed).toBe(false);
+
+    release();
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(landed, "and the write it waited for actually landed").toBe(true);
+  });
+
+  it("stores a copy the Workers cache can honour, while the client keeps the route's own header", async () => {
+    // `stale-while-revalidate` is documented as unsupported by `cache.put`/`cache.match`, and a Cache-Control the cache
+    // reads as "do not store" turns the write into a silent 413. The stored copy carries `max-age`; the client still gets
+    // the route's header. Remove the swap and the stored header assertion fails.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    const stored = cache.store.get("https://careermonke.com/api/jobs/job-functions");
+    expect(stored, "the answer was stored").toBeTruthy();
+    expect(stored!.headers.get("Cache-Control")).toBe("public, max-age=600");
+    expect(res.headers.get("Cache-Control")).toBe("public, s-maxage=600, stale-while-revalidate=300");
+  });
+
+  it("says so when the cache refuses the write, instead of looking like it stored", async () => {
+    // The defect that cost a night: `cache.put` resolves to undefined whether or not it stored, and the rejection was
+    // caught and dropped, so a cache that never stored anything read as healthy. Remove the catch-and-report and this
+    // cell reads `stored` on a refused write.
+    cache.put = vi.fn(async () => {
+      const err: any = new Error("response too large");
+      err.status = 413;
+      throw err;
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    try {
+      const res = await call();
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-cm-cache-store")).toBe("refused:413:response too large");
+      expect(res.headers.get("Server-Timing") || "").toContain("cachestore;dur=");
+      expect(logged).toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it("marks a served answer as a hit", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const first = await call();
+    expect(first.headers.get("x-cm-cache-store")).toBe("stored");
+
+    const second = await call();
+
+    expect(second.headers.get("x-cm-cache-store")).toBe("hit");
+  });
+
+  it("leaves no deadline timer behind when the read answers first", async () => {
+    // Rule 9: this fails when the clear is missing, and nothing else can move it. With the timer paired, a fast read
+    // leaves nothing armed; remove the `clearTimeout` and this reads 1. Before 22 Dec the clear sat inside each settle
+    // callback, which is why the lifecycle guard reported the timer as unpaired on the release head.
+    vi.useFakeTimers();
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call();
+
+    expect(res.status).toBe(200);
+    expect(vi.getTimerCount(), "the deadline timer must not outlive the read it was guarding").toBe(0);
+  });
+
+  it("rejects an unknown filter name from the cached tree instead of paying the scan to find out", async () => {
+    // Production, 23 Dec: a mistyped `jobFunctionCategory=Software` cost 10.0s to answer 422, because the name was only
+    // checked after the whole taxonomy had been scanned. With the tree already in this colo's cache, the check costs
+    // nothing. Rule 9: the RPC call count is what moves - remove the fast check and the second call scans again.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const warm = await call();
+    expect(warm.status).toBe(200);
+    expect(h.rpcCalls).toBe(1);
+
+    const res = await call("?jobFunctionCategory=NotARealCategory");
+
+    // The scan count first: it is the defect this cell is named for. The status would pass on the old code too, ten
+    // seconds and one wasted scan later.
+    expect(h.rpcCalls, "no second scan for a name the cached tree already rules out").toBe(1);
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toBe("unknown-job-function");
+  });
+
+  it("still reads for a known name when the tree is not cached in this colo", async () => {
+    // The tree path only answers where the tree is already held. On a cold colo the filter still costs the read, which is
+    // the honest bound of this change rather than something the change hides.
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call("?jobFunctionCategory=Software");
+
+    expect(res.status).toBe(200);
+    expect(h.rpcCalls, "a cold colo still reads for a filtered request").toBe(1);
+  });
+
+  it("the filtered answer matches the filtered read, case by case", async () => {
+    // The worker now answers a filtered request from the cached tree, and the RPC is the reference. Two implementations
+    // of one rule drift silently - the section filter diverged between preview and production tonight and nobody could
+    // tell which was right - so every case is compared as a whole body, not a count (gate rule 10).
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.filterArgs = true; // the mocked read filters like the function it stands in for
+    const cases = [
+      "?jobFunctionCategory=Software",
+      "?jobFunctionSection=Backend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Backend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Frontend",
+      "?jobFunctionCategory=Software&jobFunctionSection=Nope",
+      "?jobFunctionCategory=Nope",
+    ];
+
+    for (const qs of cases) {
+      cache.store.clear(); // cold: the request takes the read, and the read is the reference
+      const viaRead = await call(qs);
+      const expected = await viaRead.json();
+
+      // The cold read stored its own filtered answer under the filtered URL, so a plain hit would answer the second
+      // call and the tree path would never run. Drop that entry: what is being compared is the tree path, not the cache.
+      cache.store.delete(`https://careermonke.com/api/jobs/job-functions${qs}`);
+      await call(); // warm the tree, so the same request is answered from it
+      const viaTree = await call(qs);
+      const actual = await viaTree.json();
+
+      expect(actual, `filtered answer must match the filtered read for ${qs || "(no filter)"}`).toEqual(expected);
+      expect(viaTree.status, `status must match for ${qs}`).toBe(viaRead.status);
+    }
+  });
+
+  it("never stores a failed read: a blip must not become the answer for the whole TTL", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rpcError = { code: "XX000", message: "boom" };
+
+    const res = await call();
+
+    expect(res.status).toBe(503);
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("answers on its own deadline instead of sitting on the platform ceiling", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rpcHangs = true;
+    vi.useFakeTimers();
+
+    const pending = call();
+    await vi.advanceTimersByTimeAsync(FACETS_DEADLINE_MS + 10);
+    const res = await pending;
+
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toBe("timeout");
+    expect(res.headers.get("retry-after")).toBe("2");
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("fails honestly when a filter matches nothing, instead of ok:true with an empty tree", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rows = [];
+
+    // The corpus's own names are "Healthcare", "Software/Internet/AI"; a display label is not one of them.
+    const res = await call("?jobFunctionCategory=Engineering%20%26%20Software");
+    const body = await res.json();
+
+    expect(res.status).toBe(422);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("unknown-job-function");
+    expect(cache.put).not.toHaveBeenCalled();
+  });
+
+  it("still returns the filtered tree when the filter does match", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+
+    const res = await call("?jobFunctionCategory=Software");
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.categories).toHaveLength(1);
   });
 });

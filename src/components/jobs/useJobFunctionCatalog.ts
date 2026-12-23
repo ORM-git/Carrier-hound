@@ -11,6 +11,11 @@ type State = {
   loading: boolean;
   /** True only when the route answered with sections and pills, which it does only when the server flag is on. */
   enabled: boolean;
+  /**
+   * True when the flag is on but the read failed: the route said neither 404 (flag off) nor ok. The flat list is then
+   * a fallback, not the feature, and the picker says so once instead of letting the reader read "no sections anywhere".
+   */
+  degraded: boolean;
 };
 
 /**
@@ -26,7 +31,7 @@ type State = {
  * they type.
  */
 export function useJobFunctionCatalog(): State {
-  const [state, setState] = useState<State>({ categories: [], loading: true, enabled: false });
+  const [state, setState] = useState<State>({ categories: [], loading: true, enabled: false, degraded: false });
 
   useEffect(() => {
     let cancelled = false;
@@ -34,18 +39,19 @@ export function useJobFunctionCatalog(): State {
       try {
         const res = await fetch("/api/jobs/job-functions");
         if (res.status === 404) {
-          if (!cancelled) setState({ categories: [], loading: false, enabled: false });
+          if (!cancelled) setState({ categories: [], loading: false, enabled: false, degraded: false });
           return;
         }
         const json = (await res.json()) as { ok?: boolean; categories?: CategoryWithSections[] };
         if (!cancelled && json?.ok && Array.isArray(json.categories)) {
-          setState({ categories: json.categories, loading: false, enabled: true });
+          setState({ categories: json.categories, loading: false, enabled: true, degraded: false });
           return;
         }
       } catch {
         // Fall through: no sections, categories only.
       }
-      if (!cancelled) setState({ categories: [], loading: false, enabled: false });
+      // The flag is on (no 404) and the read still failed: that is degraded, and the picker says so.
+      if (!cancelled) setState({ categories: [], loading: false, enabled: false, degraded: true });
     })();
     return () => {
       cancelled = true;

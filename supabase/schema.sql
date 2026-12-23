@@ -173,3 +173,32 @@ drop trigger if exists jobs_touch_last_seen on public.jobs;
 create trigger jobs_touch_last_seen
   before update on public.jobs
   for each row execute function public.touch_job_last_seen();
+
+
+-- ── JOB FETCH EVIDENCE (applied from 20261222a_job_fetch_evidence.sql) ───────
+-- One row per board fetch, written by both ingest pipelines. The table has been live since 1 Dec 2026; the
+-- migration records its shape so a rebuilt database comes up with it.
+create table if not exists public.job_fetch_evidence (
+  id                     uuid primary key default gen_random_uuid(),
+  version                text not null check (char_length(version) between 1 and 64),
+  source                 text not null check (char_length(source) between 1 and 200),
+  board                  text not null check (char_length(board) between 1 and 200),
+  pipeline               text not null check (pipeline in ('ts', 'python')),
+  schema_mapping_version text not null check (char_length(schema_mapping_version) between 1 and 64),
+  started_at             timestamptz not null,
+  finished_at            timestamptz not null,
+  pages                  jsonb not null check (jsonb_typeof(pages) = 'array'),
+  reported_total         integer check (reported_total is null or reported_total >= 0),
+  mapped_jobs            integer not null check (mapped_jobs >= 0),
+  complete               boolean not null,
+  completeness_reason    text not null check (char_length(completeness_reason) between 1 and 100),
+  created_at             timestamptz not null default now(),
+  check (finished_at >= started_at)
+);
+
+create index if not exists job_fetch_evidence_board_recent_idx
+  on public.job_fetch_evidence (source, board, finished_at desc);
+
+alter table public.job_fetch_evidence enable row level security;
+revoke all on public.job_fetch_evidence from public, anon, authenticated;
+grant select on public.job_fetch_evidence to service_role;

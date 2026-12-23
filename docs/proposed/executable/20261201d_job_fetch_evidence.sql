@@ -1,7 +1,8 @@
 -- =============================================================================
--- Migration: 20261201d_job_fetch_evidence.sql   (NOT APPLIED - owner applies after approval)
--- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261201d_job_fetch_evidence
+-- Migration: 20261201d_job_fetch_evidence.sql   (APPLIED - recorded as supabase/migrations/20261222a_job_fetch_evidence.sql, 22 Dec 2026)
+-- The applied copy is the migration file. This file stays as the proposal of record, and the two define the same table:
+-- scripts/test-job-fetch-evidence-schema.ts fails if they drift apart. Recorded against the live database with
+--   node scripts/record-migration.cjs 20261222a_job_fetch_evidence
 --
 -- Checklist row 78 (persistence slice): one durable row per board fetch, shared by the TS and
 -- Python pipelines, carrying the fetch-evidence-v1 contract merged in src/lib/ingestion/fetchEvidence.ts (#932).
@@ -77,7 +78,7 @@ BEGIN
 END;
 $fn$;
 
-REVOKE ALL ON FUNCTION public.record_job_fetch_evidence(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.record_job_fetch_evidence(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_job_fetch_evidence(jsonb) TO service_role;
 
 -- =============================================================================

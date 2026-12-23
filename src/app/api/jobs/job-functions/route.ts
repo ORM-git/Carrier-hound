@@ -7,8 +7,32 @@ import {
   jobFunctionPillFilterEnabled,
   parseJobFunctionNames,
 } from "@/lib/jobs/jobFunctionFilterV3";
+import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
 
 export const runtime = "edge";
+
+// The deadline lives in a lib module: a route file may only export the route's own fields, and this failed the
+// production build when it was exported from here (22 Dec).
+
+/** Thrown when the facets read outlives FACETS_DEADLINE_MS. */
+class FacetsDeadline extends Error {}
+
+async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  // The timer is armed in the executor and cleared in this function's `finally`, which is the pairing the lifecycle
+  // guard recognises. Clearing inside each settle callback looked paired and was not: every branch had to remember, a
+  // branch added later would not, and a fast read that settled first still left a live timer behind (22 Dec).
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new FacetsDeadline(`facets read exceeded ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Sections and pills for the job function sheet, counted from the same join the feed filters with.
@@ -41,6 +65,75 @@ export async function GET(request: Request) {
   const p_category = parseJobFunctionNames(url.searchParams.get("jobFunctionCategory"));
   const p_section = parseJobFunctionNames(url.searchParams.get("jobFunctionSection"));
 
+  // This deployment ignores `Cache-Control` on a Pages function: measured live 22 Dec, the header this route carries
+  // came back cf-cache-status: DYNAMIC on every call, so every reader paid the full 7.8-15.3s scan. The sibling
+  // categories route documents the same measurement (categories/route.ts:18-20) and works around it with the Workers
+  // cache; this route now does the same, keyed on the request URL. Flag off is answered above, so a cached payload can
+  // never outlive the flag.
+  const cache = (globalThis as any).caches?.default as
+    | { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, res: Response) => Promise<void> }
+    | undefined;
+  const cacheKey = new Request(url.toString(), { method: "GET" });
+  if (cache) {
+    try {
+      const hit = await cache.match(cacheKey);
+      if (hit) {
+        // A hit says so, so a reader of the headers can tell "the cache is working" from "the cache is being asked and
+        // never answering" without waiting for a population measurement (22 Dec).
+        const served = new Response(hit.body, { status: hit.status, headers: new Headers(hit.headers) });
+        served.headers.set("x-cm-cache-store", "hit");
+        return served;
+      }
+    } catch {
+      // A cache that cannot be read is not a reason to answer nothing: read and store as usual.
+    }
+  }
+
+  // An unknown name used to be discovered only AFTER the scan: measured on production 23 Dec, a mistyped
+  // `jobFunctionCategory=Software` cost a reader 10.0s to be told `unknown-job-function`. When this colo already holds the
+  // full tree, the names can be checked against it before any scan runs. When it does not, the read has to happen anyway,
+  // so nothing changes on a cold colo - this only removes the cost from the case that was pure waste.
+  if ((p_category.length || p_section.length) && cache) {
+    try {
+      const fullUrl = new URL(url.toString());
+      fullUrl.searchParams.delete("jobFunctionCategory");
+      fullUrl.searchParams.delete("jobFunctionSection");
+      const known = await cache.match(new Request(fullUrl.toString(), { method: "GET" }));
+      if (known) {
+        const tree = (await known.json()) as { categories?: { category?: string; sections?: { section?: string }[] }[] };
+        const categories = new Set((tree.categories ?? []).map((c) => c.category).filter(Boolean) as string[]);
+        const sections = new Set((tree.categories ?? []).flatMap((c) => (c.sections ?? []).map((s) => s.section)).filter(Boolean) as string[]);
+        const unknownCategory = p_category.some((name) => !categories.has(name));
+        const unknownSection = p_section.some((name) => !sections.has(name));
+        if (unknownCategory || unknownSection) {
+          return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
+        }
+        // The tree the RPC would have scanned is already here, so the filtered answer is built from it instead of paying
+        // the scan again (23 Dec). The RPC stays the reference: `the filtered answer matches the filtered read` compares
+        // this path against it case by case, because two implementations of one rule is how the section filter diverged
+        // between preview and production tonight. A cold colo still takes the read below.
+        const filtered = ((tree.categories ?? []) as { category?: string; jobs?: number; sections?: { section?: string; jobs?: number }[] }[])
+          .filter((c) => !p_category.length || p_category.includes(c.category as string))
+          .map((c) => {
+            const sections = (c.sections ?? []).filter((s) => !p_section.length || p_section.includes(s.section as string));
+            // A category's jobs is its sections' total, recomputed for the sections that survived the filter - the same
+            // arithmetic the RPC path applies to its own rows.
+            return { category: c.category, jobs: sections.reduce((sum, s) => sum + Number(s.jobs ?? 0), 0), sections };
+          })
+          .filter((c) => c.sections.length > 0);
+        if (!filtered.length) {
+          return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
+        }
+        return NextResponse.json(
+          { ok: true, categories: filtered },
+          { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } },
+        );
+      }
+    } catch {
+      // A cache that cannot be read is not a reason to reject a filter: fall through to the read.
+    }
+  }
+
   // The credentials come from THIS request's context, not from process.env: a Pages secret is not in process.env in
   // the edge runtime, so a bare getSupabaseAdminClient() throws its missing-env error and the route answers 500 before
   // it ever reaches Postgres. Every other route that needs the admin client passes its env in the same way. Found on
@@ -50,16 +143,43 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: "unavailable" }, { status: 503 });
   }
 
-  const { data, error } = await (supabase as any).rpc(JOB_FUNCTION_FACETS_RPC, {
-    p_category: p_category.length ? p_category : null,
-    p_section: p_section.length ? p_section : null,
-  });
+  let data: unknown = null;
+  let error: { code?: string; message?: string } | null = null;
+  let timedOut = false;
+  try {
+    const out = await withDeadline(
+      Promise.resolve(
+        (supabase as any).rpc(JOB_FUNCTION_FACETS_RPC, {
+          p_category: p_category.length ? p_category : null,
+          p_section: p_section.length ? p_section : null,
+        }),
+      ),
+      FACETS_DEADLINE_MS,
+    );
+    data = out?.data ?? null;
+    error = out?.error ?? null;
+  } catch (err: any) {
+    if (err instanceof FacetsDeadline) timedOut = true;
+    else error = { code: "XX000", message: err?.message || String(err) };
+  }
+
+  if (timedOut) {
+    // Not cached and not silent: a retry costs the reader two seconds, and the sheet keeps its flat list meanwhile.
+    return NextResponse.json({ ok: false, error: "timeout" }, { status: 503, headers: { "Retry-After": "2" } });
+  }
 
   if (error) {
     // A missing function is the deployment order, not a fault: the sheet then shows categories only, which is the
     // behaviour every reader has today.
     const missing = String(error?.code || "") === "PGRST202" || /could not find the function|does not exist/i.test(String(error?.message || ""));
     return NextResponse.json({ ok: false, error: missing ? "not deployed" : "unavailable" }, { status: missing ? 404 : 503 });
+  }
+
+  // A filter that matches nothing is not the same answer as "this category has no sections": the RPC's names are the
+  // corpus's own ("Healthcare", "Software/Internet/AI"), so a caller that passes a display label ("Engineering &
+  // Software") would otherwise read ok:true with an empty tree and show the reader nothing. Fail honestly instead.
+  if ((p_category.length || p_section.length) && !((data ?? []) as unknown[]).length) {
+    return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
   }
 
   type Row = { category: string | null; section: string | null; pill: string | null; jobs: number | string };
@@ -94,8 +214,44 @@ export async function GET(request: Request) {
     })
     .sort((a, b) => b.jobs - a.jobs || a.category.localeCompare(b.category));
 
-  return NextResponse.json(
+  const response = NextResponse.json(
     { ok: true, categories: out },
     { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } }
   );
+
+  // A successful read is stored so the next reader in this colo does not pay the scan. A failure never is: a blip must
+  // not become the answer for the rest of the TTL.
+  //
+  // The write is AWAITED and its outcome is reported (22 Dec). Two measured reasons: a write nobody waits on is cancelled
+  // when the response ends (the preview populated 2 of 3 same-URL pairs), and a write the cache REFUSES looks exactly
+  // like a successful one, because `cache.put` resolves to undefined either way - the code caught and dropped that
+  // rejection, so a cache that never stored anything read as healthy for as long as nobody counted. Awaiting costs a few
+  // milliseconds on a cold read and nothing on a hit, and it is the only way this answer can say what happened.
+  if (cache) {
+    const storeStarted = Date.now();
+    // The stored copy carries a header the Workers cache can honour: `stale-while-revalidate` is documented as not
+    // supported by `cache.put`/`cache.match`, and a Cache-Control the cache reads as "do not store" makes the write a
+    // silent 413. The client still receives the route's own header above, which is the one browsers and the CDN read.
+    const cacheable = new Response(response.clone().body, {
+      status: response.status,
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=600" },
+    });
+    let outcome = "stored";
+    try {
+      await cache.put(cacheKey, cacheable);
+    } catch (err: any) {
+      const status = err?.status ?? err?.code ?? "error";
+      const message = String(err?.message ?? err).replace(/"/g, "'").slice(0, 80);
+      outcome = `refused:${status}:${message}`;
+      console.error("facets cache store refused", { outcome, key: cacheKey.url });
+    }
+    response.headers.set("x-cm-cache-store", outcome);
+    const prior = response.headers.get("Server-Timing");
+    response.headers.set(
+      "Server-Timing",
+      `${prior ? `${prior}, ` : ""}cachestore;dur=${Date.now() - storeStarted};desc="${outcome.replace(/"/g, "'")}"`,
+    );
+  }
+
+  return response;
 }

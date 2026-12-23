@@ -25,7 +25,36 @@ async function loadCleanup() {
  * both reads, and update/delete/in for the writes. It records every or() filter it is given, so a
  * test can read what the query asked for rather than only what came back.
  */
-function fakeDb(pages: Row[][]) {
+/**
+ * The function cleanup calls when the client has an rpc: public.job_expiry_candidates, with the shape it returns - the
+ * candidate rows. The predicate is the function's own, from
+ * docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql; this is a fake's reading of it, and it has
+ * to move when that does.
+ */
+function expiryCandidates(rows: Row[], args: any) {
+  const nowIso = String(args?.p_now ?? "");
+  const unseen = String(args?.p_unseen_cutoff ?? "");
+  const postedCutoff = String(args?.p_posted_cutoff ?? "");
+  const floor = String(args?.p_usable_floor ?? "");
+  const skipUnseen = Boolean(args?.p_skip_unseen);
+  const matched = rows.filter((r) => {
+    if (r.is_active === false) return false;
+    if (r.expires_at && r.expires_at < nowIso) return true;
+    if (!skipUnseen && r.last_seen_at && r.last_seen_at < unseen) return true;
+    if (r.posted_at && r.posted_at < postedCutoff && r.posted_at >= floor) return true;
+    return false;
+  });
+  matched.sort((a, b) => {
+    const ap = a.posted_at ?? "~"; // nulls last, as the function orders them
+    const bp = b.posted_at ?? "~";
+    if (ap !== bp) return ap < bp ? -1 : 1;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
+  return { data: page, error: null };
+}
+
+function fakeDb(pages: Row[][], opts: { rpcRows?: Row[] } = {}) {
   const filters: string[] = [];
   let reads = 0;
   const q: any = {
@@ -47,7 +76,12 @@ function fakeDb(pages: Row[][]) {
     in: async () => ({ error: null }),
     delete: () => q,
   };
-  return { client: { from: () => q } as any, filters };
+  const client: any = { from: () => q };
+  if (opts.rpcRows) {
+    client.rpc = async (name: string, args: any) =>
+      name === "job_expiry_candidates" ? expiryCandidates(opts.rpcRows!, args) : { data: null, error: null };
+  }
+  return { client, filters };
 }
 
 describe("the 45-day max-age rule and an absurd posted_at", () => {
@@ -140,5 +174,32 @@ describe("the 45-day max-age rule and an absurd posted_at", () => {
     const floor = new Date(now - FLOOR_DAYS * DAY).toISOString().slice(0, 10);
     expect(filters[0]).toContain("posted_at.gte.");
     expect(filters[0]).toContain(floor);
+  });
+
+  it("reaches the same two decisions through job_expiry_candidates", async () => {
+    const { runJobCleanup } = await loadCleanup();
+    const now = Date.now();
+    const seen = seenYesterday(now);
+
+    // The same four rows as the cell above, read through the function instead of the query. The floor is the
+    // function's parameter rather than a filter string, so the thing this pins is the outcome: the absurd date
+    // preserves nothing and expires nothing, the 60-day date does exactly what it did before.
+    const rows: Row[] = [
+      { id: "absurd-ats", title: "Account Executive", company: "Pillar Technology", source: "lever", source_type: "ats",
+        posted_at: postedDaysAgo(3558, now), last_seen_at: seen, expires_at: null, is_active: true },
+      { id: "absurd-direct", title: "Engineer", company: "Somewhere", source: "wpjobs", source_type: "direct",
+        posted_at: postedDaysAgo(3558, now), last_seen_at: seen, expires_at: null, is_active: true },
+      { id: "old-ats", title: "Nurse", company: "Hospital", source: "greenhouse", source_type: "ats",
+        posted_at: postedDaysAgo(60, now), last_seen_at: seen, expires_at: null, is_active: true },
+      { id: "old-direct", title: "Clerk", company: "County", source: "wpjobs", source_type: "direct",
+        posted_at: postedDaysAgo(60, now), last_seen_at: seen, expires_at: null, is_active: true },
+    ];
+
+    const { client } = fakeDb([rows, []], { rpcRows: rows });
+    const result = await runJobCleanup(client, {});
+
+    expect(result.expiryReadSource).toBe("function");
+    expect(result.preservedBoardJobs).toBe(1);
+    expect(result.markedExpired).toBe(1);
   });
 });

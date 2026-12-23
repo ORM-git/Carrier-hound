@@ -40,7 +40,7 @@ function pickerSurface(): "demo" | "feed" {
  * pick (multi-select needs backend support and is deliberately not faked).
  * CM blue instead of the reference's teal.
  */
-/** A selection in the Jobright taxonomy: category, and the section or pill under it when one was picked. */
+/** A selection in the job-function taxonomy: category, and the section or pill under it when one was picked. */
 export type JobFunctionSelection = { category: string; section?: string | null; pill?: string | null };
 
 export default function JobFunctionPicker({
@@ -77,7 +77,7 @@ export default function JobFunctionPicker({
   // phone panel offered a different 18. The taxonomy-derived list is gone from this component on purpose: two
   // hand-kept lists had already drifted from the data and from each other.
   const { options, loading, degraded, retry } = useCategoryCatalog();
-  // Sections and pills. `enabled` is false unless the server flag is on, and then this picker renders the Jobright
+  // Sections and pills. `enabled` is false unless the server flag is on, and then this picker renders the taxonomy
   // tree instead of the one-level category list: 18 Dec, "same sections, labels, order, pills" on both surfaces.
   const tree = useJobFunctionCatalog();
   const [openCategory, setOpenCategory] = useState<string | null>(selection?.category ?? null);
@@ -131,7 +131,15 @@ export default function JobFunctionPicker({
         />
       </div>
 
-      {/* Jobright tree: category, then its sections, then their pills. Rendered only when the server flag is on and
+      {/* The flag is on but the read failed: the flat list below is a fallback, not the feature, and a reader must not
+          read "no sections anywhere" as the product. Flag off answers 404 and says nothing. */}
+      {tree.degraded && (
+        <p className="px-1 text-[11px] text-[#B45309]" data-testid={`${idPrefix}-tree-degraded`}>
+          Sections and pills aren&apos;t available right now. Categories still work.
+        </p>
+      )}
+
+      {/* The taxonomy tree: category, then its sections, then their pills. Rendered only when the server flag is on and
           the caller asked for the full selection; otherwise the one-level list below is exactly what shipped before. */}
       {onSelect && tree.enabled ? (
         <div
