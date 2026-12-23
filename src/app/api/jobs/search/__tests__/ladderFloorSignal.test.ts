@@ -166,9 +166,12 @@ describe("a read that loses the race is aborted, not left running", () => {
 
     expect(res.status).toBe(503);
     expect(res.headers.get("x-cm-degraded")).toBe("handler-deadline");
-    // The answer did not wait for the 3,000ms read...
-    expect(elapsed).toBeLessThan(3000);
-    // ...and the read was cancelled rather than abandoned.
+    // The answer did not wait for the 3,000ms read, and the read was cancelled rather than abandoned.
+    //
+    // That used to be asserted as `elapsed < 3000` as well, which was the same fact stated in wall-clock time - and the
+    // only part of this case that a loaded machine could fail. The counter below proves it without a clock: a read the
+    // answer waited for resolves instead of aborting, so `abortedMidFlight` would be 0, not 1. Removed rather than
+    // widened, because a widened bound only moves the day it goes red.
     expect(state.abortedMidFlight).toBe(1);
   }, 20000);
 });
