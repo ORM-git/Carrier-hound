@@ -672,15 +672,23 @@ async function main() {
   // written with. A row that is a duplicate, whose update fails, or that the run cap cuts keeps the request but
   // not the body, and the next visit pays again. Counted as "fetched" alone, that repeat cost is invisible.
   const bodyCounts = countDetailBodies(['a', 'b', 'c', 'd'], new Set(['a', 'c']));
-  check('a fetched body that landed is counted as landed, not as dropped',
-    bodyCounts.fetched === 4 && bodyCounts.landed === 2 && bodyCounts.dropped === 2, bodyCounts);
-  check('every fetched body accounted for: landed plus dropped equals fetched',
-    bodyCounts.landed + bodyCounts.dropped === bodyCounts.fetched, bodyCounts);
+  check('a fetched body that landed on a written row is counted as landed',
+    bodyCounts.fetched === 4 && bodyCounts.landed === 2 && bodyCounts.filled === 0 && bodyCounts.unaccounted === 2, bodyCounts);
+  check('every fetched body accounted for: landed plus filled plus unaccounted equals fetched',
+    bodyCounts.landed + bodyCounts.filled + bodyCounts.unaccounted === bodyCounts.fetched, bodyCounts);
   const nothingWritten = countDetailBodies(['a', 'b'], new Set<string>());
-  check('a run that wrote none of them reports all of them dropped rather than zero',
-    nothingWritten.dropped === 2 && nothingWritten.landed === 0, nothingWritten);
-  check('no detail bodies means no accounting to report', 
-    JSON.stringify(countDetailBodies([], new Set())) === JSON.stringify({ fetched: 0, landed: 0, dropped: 0 }));
+  check('a run that wrote none of them reports them unaccounted rather than zero',
+    nothingWritten.unaccounted === 2 && nothingWritten.landed === 0, nothingWritten);
+  // 23 Dec 2026: an unchanged row is offered the body through the description fill, and that is not a drop. On run
+  // 51236252597, 722 bodies landed this way and were reported as 722 wasted requests.
+  const offered = countDetailBodies(['a', 'b', 'c'], new Set(['a']), new Set(['b']));
+  check('a body offered to an unchanged row counts as filled, not as unaccounted',
+    offered.landed === 1 && offered.filled === 1 && offered.unaccounted === 1, offered);
+  const allOffered = countDetailBodies(['a', 'b'], new Set<string>(), new Set(['a', 'b']));
+  check('a source whose bodies all went to the fill reports nothing unaccounted',
+    allOffered.unaccounted === 0 && allOffered.filled === 2, allOffered);
+  check('no detail bodies means no accounting to report',
+    JSON.stringify(countDetailBodies([], new Set())) === JSON.stringify({ fetched: 0, landed: 0, filled: 0, unaccounted: 0 }));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

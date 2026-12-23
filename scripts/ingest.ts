@@ -2284,10 +2284,18 @@ export function evaluateWriteErrorBudget(
  */
 export function countDetailBodies(
   fetchedIds: readonly string[],
-  written: ReadonlySet<string>
-): { fetched: number; landed: number; dropped: number } {
+  written: ReadonlySet<string>,
+  offeredToFill: ReadonlySet<string> = new Set<string>()
+): { fetched: number; landed: number; filled: number; unaccounted: number } {
+  // Three outcomes, not two (23 Dec 2026). A body fetched for a row this run did not write was reported as
+  // "dropped", but the unchanged path offers exactly that body to the description fill - a row stored without a body
+  // gets it there, a row that already has one is left alone (ignoreDuplicates). Calling both "dropped" made 722
+  // landed bodies look like 722 wasted requests on run 51236252597. The fill cannot say which of the two happened, so
+  // it is named for what is known: offered to the fill. `unaccounted` is the part nothing explains, and that is the
+  // number worth watching.
   const landed = fetchedIds.filter((id) => written.has(id)).length;
-  return { fetched: fetchedIds.length, landed, dropped: fetchedIds.length - landed };
+  const filled = fetchedIds.filter((id) => !written.has(id) && offeredToFill.has(id)).length;
+  return { fetched: fetchedIds.length, landed, filled, unaccounted: fetchedIds.length - landed - filled };
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
@@ -2436,6 +2444,17 @@ export async function upsertLegacyTypedJobs(
 
 /** Unchanged rows are heartbeaten in batches of this many ids per statement. */
 export const UNCHANGED_TOUCH_CHUNK = 50;
+
+/**
+ * How a per-source phase mark prints on the summary line: the offset in ms, or `na` when the source never reached
+ * that step (a source with nothing to look up has no lookup, one whose rows all changed has no heartbeat touch).
+ *
+ * `na` is the point of it. A mark printed as 0 would read as "the lookup took no time" and quietly join the sources
+ * that really did run one, which is how a phase gets reported as free when it never ran at all.
+ */
+export function formatPhaseMark(ms: number | null | undefined): string {
+  return typeof ms === 'number' && Number.isFinite(ms) ? String(Math.max(0, Math.round(ms))) : 'na';
+}
 
 export interface PlannedUpdate {
   id: string;
@@ -4321,6 +4340,19 @@ async function main() {
     // two Date.now() reads and one subtraction, and no call is added or moved.
     const sourceStartMs = Date.now();
     let sourceFetchMs: number | null = null;
+    // Where the rest of the source's time went, as offsets from sourceStartMs on the summary line. write_ms is a
+    // residual (total minus fetch), so on its own it cannot say whether a source's cost was the identity lookup, the
+    // heartbeat touch or everything after them - 23 Dec 2026 a fire was read as "6.3s of write per source" when the
+    // number was subtraction, and the split had to be inferred from hop counts. These two marks make it arithmetic:
+    //   t_lookup_ms - fetch_ms  = the identity lookup (one select per 100 ids)
+    //   t_touch_ms  - t_lookup_ms = planning plus the heartbeat statement
+    //   write_ms    - t_touch_ms  = everything after the touch (detail persist, company resolution, evidence)
+    // Log only: two Date.now() reads, no call added, moved or awaited differently.
+    let markLookupMs: number | null = null;
+    let markTouchMs: number | null = null;
+    // source_job_ids whose body this source offers to the unchanged-row description fill, collected where the fill
+    // is built so the detail-body count can tell "offered to a row that may already have one" apart from "written".
+    const offeredToFillIds: string[] = [];
     try {
       const sourceAdapter = getAdapter(source.type);
       if (!sourceAdapter) {
@@ -4672,6 +4704,7 @@ async function main() {
                 canonical: hasSourceIdColumn,
                 compareColumns: lookupColumns,
               });
+              if (markLookupMs === null) markLookupMs = Date.now() - sourceStartMs;
 
               const { toInsert, toUpdate, unchanged } = planExistingWrites(identityPayload, identityChunk, existing, compareColumns);
               // What was actually changing, per source. This is the measurement: without it "updated"
@@ -4703,6 +4736,7 @@ async function main() {
                     source.name,
                     sourceFetchedAt
                   );
+                  markTouchMs = Date.now() - sourceStartMs;
                   if (touchError) {
                     console.warn(`   \u26a0\ufe0f [Heartbeat Error] ${source.name}: last_seen_at touch failed: ${touchError}`);
                   }
@@ -4727,6 +4761,9 @@ async function main() {
                       };
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
+                  for (const row of unchanged) {
+                    if (row.original?.description && row.original.source_job_id) offeredToFillIds.push(row.original.source_job_id);
+                  }
                   if (descFill.length > 0) {
                     const fillWrite = await jobsWrite(
                       () => supabase
@@ -4782,9 +4819,14 @@ async function main() {
             // A body that cost a request and did not land is refetched on the next visit. It is its own number
             // because "fetched" hides it: the request was paid, the row is not there, and nothing else in the run
             // log would ever mention it.
-            const bodies = countDetailBodies(detailFetchedIds, stats.writtenSourceJobIds ?? new Set<string>());
+            const bodies = countDetailBodies(
+              detailFetchedIds,
+              stats.writtenSourceJobIds ?? new Set<string>(),
+              new Set(offeredToFillIds)
+            );
             console.log(
-              `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s), ${bodies.landed} landed, ${bodies.dropped} dropped (refetched next visit).`
+              `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s): ${bodies.landed} on written rows, ` +
+                `${bodies.filled} offered to unchanged rows (an existing body is never replaced), ${bodies.unaccounted} unaccounted.`
             );
           }
 
@@ -4886,7 +4928,7 @@ async function main() {
       const sourceTotalMs = Date.now() - sourceStartMs;
       const fetchMs = sourceFetchMs ?? sourceTotalMs;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}, t_lookup_ms=${formatPhaseMark(markLookupMs)}, t_touch_ms=${formatPhaseMark(markTouchMs)}`
       );
       if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
         const top = Object.entries(stats.changedColumns)
