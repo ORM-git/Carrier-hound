@@ -326,7 +326,7 @@ export default function LoginPage() {
               {signinFailed && error && (
                 <p className="text-[14px] text-[#475569]" data-testid="auth-signup-hint">
                   New here?{" "}
-                  <a className="font-semibold text-[#1C41BA] underline" href={`/signup?email=${encodeURIComponent(email.trim())}`}>
+                  <a className="font-semibold text-[#1C41BA] underline" href={`/signup?email=${encodeURIComponent(email.trim())}&next=%2Fjobs`}>
                     Create an account
                   </a>
                 </p>

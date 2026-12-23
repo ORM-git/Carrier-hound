@@ -161,7 +161,7 @@ export default function AppTopBar({
                 Log in
               </Link>
               <Link prefetch={false}
-                href="/signup"
+                href="/signup?next=%2Fjobs"
                 data-testid="app-mobile-guest-signup"
                 className="inline-flex items-center justify-center h-9 px-3.5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-colors min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
               >
@@ -413,7 +413,7 @@ export default function AppTopBar({
                 Log in
               </Link>
               <Link prefetch={false}
-                href="/signup"
+                href="/signup?next=%2Fjobs"
                 className="inline-flex items-center justify-center h-9 px-4 sm:px-5 rounded-full text-[13px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[36px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
               >
                 Get started

@@ -259,7 +259,7 @@ export default function AppNavDrawer({
                 Log in
               </Link>
               <Link prefetch={false}
-                href="/signup"
+                href="/signup?next=%2Fjobs"
                 onClick={close}
                 className="w-full min-h-[44px] rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"
               >

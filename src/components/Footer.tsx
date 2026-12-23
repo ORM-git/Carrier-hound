@@ -225,7 +225,7 @@ export default function Footer({ isGuide = false }: FooterProps) {
                 </Link>
               </li>
               <li>
-                <Link prefetch={false} href="/signup" className={publicFooterLinkClass}>
+                <Link prefetch={false} href="/signup?next=%2Fjobs" className={publicFooterLinkClass}>
                   Get Started
                 </Link>
               </li>

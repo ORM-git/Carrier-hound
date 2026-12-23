@@ -32,7 +32,7 @@ describe("sign-in to sign-up hand-off", () => {
     await waitFor(() => expect(screen.getByTestId("auth-signup-hint")).toBeTruthy());
     expect(screen.getByRole("alert").textContent).toContain("Incorrect email or password");
     const link = screen.getByText("Create an account").closest("a")!;
-    expect(link.getAttribute("href")).toBe("/signup?email=new.person%40example.test");
+    expect(link.getAttribute("href")).toBe("/signup?email=new.person%40example.test&next=%2Fjobs");
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
   });

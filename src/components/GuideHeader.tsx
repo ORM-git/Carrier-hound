@@ -340,7 +340,7 @@ export default function GuideHeader() {
                   Log in
                 </Link>
                 <Link prefetch={false}
-                  href="/signup"
+                  href="/signup?next=%2Fjobs"
                   className="inline-flex items-center justify-center h-10 px-5 rounded-full text-[14px] font-medium bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:bg-[#1E40AF] transition-all duration-200 min-h-[44px] sm:min-h-[40px] shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] focus-visible:ring-offset-1"
                 >
                   Get started
@@ -481,7 +481,7 @@ export default function GuideHeader() {
                 Log in
               </Link>
               <Link prefetch={false}
-                href="/signup"
+                href="/signup?next=%2Fjobs"
                 onClick={() => setDrawerOpen(false)}
                 className="w-full h-11 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] active:bg-[#1E40AF] text-white flex items-center justify-center font-medium text-[14px] shadow-sm transition-colors"
               >

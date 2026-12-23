@@ -193,7 +193,7 @@ export default function HomePage() {
 </div>
 <div className="mc-badge" aria-hidden="true"><b className="tnum" data-n="95" data-d="350">95<small>%</small></b><span>Overall</span></div>
 </div>
-</div></div><a className="btn btn-ghost d-cta" href="/signup">Find my matches <span className="ar">→</span></a>
+</div></div><a className="btn btn-ghost d-cta" href="/signup?next=%2Fjobs">Find my matches <span className="ar">→</span></a>
 </article>
 
 <article className="demo demo-globe" id="globeDemo">
