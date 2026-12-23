@@ -14,7 +14,7 @@
  */
 
 import type { CandidateProfile } from "@/lib/resume/types";
-import { parseResumeText, SKILLS_TAXONOMY } from "@/lib/resume/parser";
+import { parseResumeText, stripMarkdownForParsing, SKILLS_TAXONOMY } from "@/lib/resume/parser";
 import { stripControlChars, stripHtmlAndExecutableMarkup } from "@/lib/security/xss";
 import { placeName as sharedPlaceName } from "@/lib/geo/placeName";
 
@@ -888,7 +888,9 @@ export function extractResumeContact(text: string): { email: string; phone: stri
 /** Deterministic parse. Never throws; returns an empty profile on unreadable input. */
 export function parseResumeProfileRules(text: string, now: Date = new Date()): OnboardingResumeProfile {
   // Joined before anything reads them, so the timeline and education see the same whole words the skills do.
-  const lines = joinBrokenLines(toLines(text || ""));
+  // Markdown structure goes first, for the same reason parseResumeText strips it: a .md resume's markers are
+  // syntax, not content, and the timeline and skills must not read them as words.
+  const lines = joinBrokenLines(toLines(stripMarkdownForParsing(text || "")));
   if (lines.length === 0) return { ...EMPTY_RESUME_PROFILE };
 
   let base: CandidateProfile | null = null;
