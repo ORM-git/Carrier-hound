@@ -199,11 +199,14 @@ class NoDuplicateTests(Base):
         def a_429_then_page(r):
             served["a"] += 1
             return httpx.Response(429, headers={"Retry-After": "1"}) if served["a"] == 1 else pages(3)(r)
-        report, writer = self.ingest({"a": a_429_then_page, "b": LONG_429, "c": pages(2)})
+        # The blocked tenant is last on purpose: a refusal with nothing completed yet points at that tenant and the
+        # cohort carries on, but one after a completed board stops it (see the rate-limit cells). Either way each job
+        # is written once.
+        report, writer = self.ingest({"a": a_429_then_page, "b": pages(2), "c": LONG_429})
         sent = writer.sync_jobs_set_diff.await_args.args[1]
         keys = [(j["source_id"], j["source_job_id"]) for j in sent]
         self.assertEqual(len(keys), len(set(keys)), "no duplicate rows")
-        self.assertEqual(sorted({k[0] for k in keys}), ["workday:ta:Ext", "workday:tc:Ext"])
+        self.assertEqual(sorted({k[0] for k in keys}), ["workday:ta:Ext", "workday:tb:Ext"])
         self.assertEqual(sum(1 for k in keys if k[0] == "workday:ta:Ext"), 3, "a's retried page counted once")
 
 

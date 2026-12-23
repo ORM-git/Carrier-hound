@@ -471,7 +471,11 @@ async def run_master_ingestion(
             if wd_plan else ([], [])
         )
 
+        wd_stopped: dict[str, Any] | None = None
+
         async def run_workday_boards() -> list[dict[str, Any]]:
+            nonlocal wd_stopped
+            completed_in_run = 0
             reports: list[dict[str, Any]] = []
             started = time.monotonic()
             per_board_worst = fetchers_mod.get_workday_tenant_spacing_seconds() + fetchers_mod.WORKDAY_MAX_BACKOFF_PER_PAGE_SECONDS
@@ -531,6 +535,21 @@ async def run_master_ingestion(
                         retry_after=seen.get("retry_after"),
                     )
                 reports.append(rep)
+                if rep["completed"]:
+                    completed_in_run += 1
+                # Stop only when a board has already completed in THIS run and a later one is refused: that is the
+                # positional ceiling the evidence shows (boards 1-2 complete, the 3rd is refused in two of three fires).
+                # A refusal in the first slot with nothing completed points at that tenant instead, so the cohort keeps
+                # going - the isolation rule the tenant-cooldown cells state, which this must not overturn.
+                if "retry_after" in seen and completed_in_run > 0:
+                    # The refusal is the run's ceiling, not this tenant's (23 Dec): after about two boards the run
+                    # starts being refused and the third slot failed in two of three fires. Continuing spends the rest
+                    # of the cap on boards that will also be refused, and each attempt costs that tenant a cooldown.
+                    # So the cohort stops here for this run. The rest are deferred, not failed, and their own tenants
+                    # keep the cooldown they already had - the refused board's cooldown was recorded just above.
+                    wd_stopped = {"after": sid, "deferred": len(wd_chosen) - i - 1}
+                    wd_deferred.extend(workday_schedule.rate_limited_stop(wd_chosen[i + 1:]))
+                    break
             if not dry_run:
                 workday_schedule.save_state(wd_state_path, wd_boards)  # failures/cooldowns persist even if writes fail later
             return reports
@@ -990,6 +1009,11 @@ async def run_master_ingestion(
                 guard_parts.append(f"{len(failed_sources)} failed Workday board(s) wrote nothing")
             if rate_limited_sources:
                 guard_parts.append(f"{len(rate_limited_sources)} rate-limited board(s) deferred to their cooldown")
+                if wd_stopped:
+                    guard_parts.append(
+                        f"the Workday cohort stopped for this run after the first refusal "
+                        f"({wd_stopped['deferred']} board(s) left for later fires)"
+                    )
             guard_block_reason = (
                 "workday_isolated: " + "; ".join(guard_parts) + "; completed boards were written; Workday never expires"
             )
@@ -1041,6 +1065,9 @@ async def run_master_ingestion(
                     for r in workday_reports if r.get("truncated")
                 ],
                 "rate_limited": len(rate_limited_sources),
+                # Set when a refusal ended the cohort for this run: which board, and how many were left. This is the
+                # number that says whether stopping early converted refusals into completions or just did less work.
+                "stopped_on_rate_limit": wd_stopped,
                 "zero_job_boards": workday_zero_job_boards,
                 "jobs_written": workday_jobs_written,
                 "deferred": len(wd_deferred),
