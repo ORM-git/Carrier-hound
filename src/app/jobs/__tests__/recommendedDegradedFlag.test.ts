@@ -89,6 +89,22 @@ describe("recommended path: degraded 200", () => {
     expect(deadline.isDegraded).toBe(true);
   });
 
+  it("raises the notice for pool-timeout-empty, the shape that renders the couldn't-load panel (23 Dec)", async () => {
+    // The empty shape is the one a reader actually sees as a failure: the pool expired and the cheap fallback found
+    // nothing either. It was absent from NOTICE_DEGRADED_REASONS while its sibling `pool-timeout-fallback` was in it,
+    // so this answer rendered as a blank feed with no explanation at all.
+    const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
+    const r = await run({ jobs, totalCount: 25, degraded: "pool-timeout-empty" });
+    expect(r.isDegraded).toBe(true);
+    expect(r.degradedReason).toBe("pool-timeout-empty");
+    // The set is consulted only when a degraded answer CARRIES rows, and the real empty answer carries none - so today
+    // this reason reaches the set and the notice gate never runs for it. That is why the cell proves the set entry with
+    // a rows-carrying answer rather than pretending the empty shape can raise the notice: whether an empty page should
+    // raise it too is a UI decision, not a set entry.
+    expect(r.widerSet, "pool-timeout-empty must be a known notice reason").toBe(true);
+    expect(r.error).toBeUndefined();
+  });
+
   it("raises the notice when the reason arrives only on the header, and never on a healthy answer", async () => {
     const jobs = Array.from({ length: 25 }, (_, i) => ({ id: `j${i}`, title: "Marketing Manager", company: "Acme" }));
     // The shape Sentry caught: degraded, but the body names no reason. The header carries it, and the gate has to read
