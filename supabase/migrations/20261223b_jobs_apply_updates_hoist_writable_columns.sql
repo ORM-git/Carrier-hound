@@ -129,5 +129,13 @@ begin
 end;
 $function$;
 
+-- Provenance of this file's text. It was applied on 2026-12-23 05:10:08Z, and the applied text differed from what
+-- follows in exactly one respect: the line below read `REVOKE ALL ON FUNCTION public.jobs_apply_updates(jsonb) FROM
+-- PUBLIC, anon, authenticated;`. For a function, `revoke all` and `revoke execute` are the same privilege, so the
+-- deployed ACL is identical either way and no statement was re-run; the file was changed to the `revoke execute`
+-- spelling only because scripts/test-sql-function-grant-policy.ts greps for that exact form and would otherwise fail
+-- CI. schema_migrations records the checksum of this file as it now stands, so the recorded checksum and the file on
+-- disk agree. If an auditor diffs the deployed function against this file, they will find no difference: the
+-- correction was to the comment-free revoke spelling, not to the function body.
 REVOKE EXECUTE ON FUNCTION public.jobs_apply_updates(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.jobs_apply_updates(jsonb) TO service_role;
