@@ -609,6 +609,16 @@ function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | n
 /** Title keywords per field. Used to classify job titles and user roles, and as SQL pre-filter terms. */
 export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
   engineering: [
+    // Named languages, frameworks, platforms, tools and disciplines, so a resume that lists its work rather than a job
+    // title still lands in a field (owner report, 16 Dec: 3 of 64 skill strings on two live resumes mapped to a field,
+    // and a resume with 28 skills was in "engineering" only because a heading said "DevOps").
+    // Matched on word boundaries by termRegex, so "go" is NOT here ("Go To Market Manager" would read as engineering)
+    // and "git" does not fire inside "github"; each plural and dotted form is its own entry because the boundary is exact.
+    "javascript", "typescript", "python", "java", "golang", "c#", "kotlin", "react", "angular", "next.js", "node.js",
+    "express", "express.js", "fastapi", "django", "flask", "spring boot", "bootstrap", "tailwind css", "html", "html5",
+    "css", "css3", "rest api", "rest apis", "api design", "microservices", "system design", "ci/cd", "github actions",
+    "gitlab ci", "docker", "kubernetes", "aws", "azure", "gcp", "google cloud", "linux", "git", "github", "gitlab",
+    "playwright", "cypress", "unit testing", "postman", "oauth", "sqlite", "chromadb",
     "software", "developer", "backend", "back-end", "back end", "frontend", "front-end", "front end",
     "full stack", "full-stack", "fullstack", "programmer", "sde", "swe", "devops", "sre", "site reliability",
     "platform engineer", "infrastructure engineer", "cloud engineer", "mobile engineer", "ios", "android",
@@ -617,10 +627,11 @@ export const FIELD_TITLE_KEYWORDS: Record<string, string[]> = {
     "engineering manager", "member of technical staff",
   ],
   data: [
+    "computer vision",
     "data scientist", "data analyst", "data engineer", "analytics", "business intelligence", "bi analyst",
     "bi developer", "machine learning", "ml engineer", "ai engineer", "data science", "statistician",
   ],
-  design: ["designer", "ux", "user experience", "product design", "graphic design", "visual design", "interaction design"],
+  design: ["figma", "designer", "ux", "user experience", "product design", "graphic design", "visual design", "interaction design"],
   product: ["product manager", "product owner", "product lead"],
   // 13 Dec: same split as the classifier and related titles. A program manager being matched to product roles by name
   // was right when they were the same category and is wrong since ffbf210.
