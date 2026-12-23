@@ -7332,3 +7332,43 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     expect(state.descReads.length, "the read is not skipped when the column already has text").toBe(1);
   });
 });
+
+// What a guest may see in Server-Timing (23 Dec).
+// ---------------------------------------------------------------------------------------------------
+// A guest response carried `total;dur` and nothing else, so a slow page on a named location could not be attributed to
+// an arm, a cache state or the deadline: the San Francisco re-take could only say "one read was slow". These cells pin
+// the narrow set that is now published to an anonymous request - the pool marks, which describe the feed's read and
+// nothing about the person - and pin that the reader-only split stays behind the resolved-reader gate.
+describe("the phase marks a guest may see", () => {
+  it("publishes only allow-listed marks to an anonymous request, and publishes the feed's own", async () => {
+    const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=guest-marks"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("server-timing") || "";
+    const { GUEST_PHASE_MARKS, timingMarkName } = await import("@/lib/jobs/guestTimingMarks");
+    const names = timing.split(",").map((entry) => timingMarkName(entry)).filter(Boolean);
+    // A SUBSET check, not an absence check (23 Dec). The first version asserted that six reader-only names were missing,
+    // and a guest request never generates any of them - so it passed with the gate reverted. Under that mutation the
+    // header leaked prepool, score, compose, rankcap and jobdesc, none of which it was looking for. Every name that does
+    // appear must be allow-listed, which fails both when the gate is reverted and when a new mark is published without
+    // being added to the list.
+    const unexpected = names.filter((name) => !GUEST_PHASE_MARKS.has(name));
+    expect(unexpected, `marks published to a guest but not allow-listed: ${unexpected.join(", ")} in ${timing}`).toEqual([]);
+    // And the marks the feed question depends on are actually there: the subset check alone would pass on `total` only,
+    // which is exactly what the reverted gate published.
+    expect(names, `the pool mark is missing from a guest header: ${timing}`).toContain("pool");
+    expect(names, `the db mark is missing from a guest header: ${timing}`).toContain("db");
+    // The other direction: an unlisted mark is DROPPED by the filter rather than leaked, so the guard for it is the
+    // list itself. Pinned here so a change that publishes wholesale cannot pass as a change that publishes a list.
+    const { guestPhaseMarks } = await import("@/lib/jobs/guestTimingMarks");
+    expect(guestPhaseMarks(["newphase;dur=1", "pool;dur=2;desc=\"cache=hit\""])).toEqual(["pool;dur=2;desc=\"cache=hit\""]);
+  }, 25000);
+
+  it("says in the pool mark whether a cache answered it", async () => {
+    const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=guest-poolcache"));
+    const timing = res.headers.get("server-timing") || "";
+    // Without the state a 40ms pool and a 3,400ms pool read the same in the header, which is what made "a different
+    // plan or a different cache state" unanswerable from one response.
+    expect(timing, `the pool mark carries no cache state: ${timing}`).toMatch(/pool;dur=\d+(;desc="cache=(hit|miss|off)")?/);
+    if (/poolcache;dur=/.test(timing)) expect(timing).toContain('desc="cache=');
+  }, 25000);
+});

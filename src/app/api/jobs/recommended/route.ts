@@ -62,6 +62,7 @@ import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/l
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, capJobsPerCompanyPage, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
+import { guestPhaseMarks } from "@/lib/jobs/guestTimingMarks";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
@@ -1763,6 +1764,11 @@ async function getHandler(
     };
 
     timing.begin("db");
+    // The db stage, as a header mark (23 Dec). The route timed this stage only into the request log, so a response
+    // could not say whether its 40ms pool and its 3,400ms pool were the same read: two db clusters that tight are a
+    // cache hit and a cache miss, and the header had no way to show either. Measured through the pool phase, which is
+    // where this route's db time sits; the later hydration read carries its own `hydrate` mark.
+    const dbStageStart = Date.now();
     // Pool-query watchdog (owner report 6 Dec): the personalized pool (relevance pre-filter plus
     // saved-country superset) can run far past any usable wait, and a request that never resolves
     // leaves the feed on skeletons. Over budget, fail loud as a retryable degraded (503) - the
@@ -1954,6 +1960,7 @@ async function getHandler(
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
+    // Which phase marks an anonymous request may see, and why (23 Dec): see src/lib/jobs/guestTimingMarks.ts.
     const timingHeaderValue = (builderMs: number) =>
       timingReader
         // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
@@ -1963,7 +1970,7 @@ async function getHandler(
         ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
-          : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
+          : [`total;dur=${Math.round(builderMs)}`, ...guestPhaseMarks(serverTiming), ...timingReasons].join(", ");
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
     let poolDegraded = false;
@@ -2321,7 +2328,10 @@ async function getHandler(
     // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
-    serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    // The pool mark carries the cache state that produced it (23 Dec): without it a 40ms pool and a 3,400ms pool read
+    // the same in the header, and "different plan or different cache state" is unanswerable from one response.
+    serverTiming.push(`pool;dur=${Date.now() - strictStart}${poolCacheState !== "off" ? `;desc="cache=${poolCacheState}"` : ""}`);
+    serverTiming.push(`db;dur=${Date.now() - dbStageStart};desc="through-pool"`);
     markPoolShape("pool", poolOutcome);
     poolArmsPartial = poolOutcome.kind === "ok" && Boolean((poolOutcome.result as any)?.armsPartial);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard
