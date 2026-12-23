@@ -23,7 +23,11 @@ export const UNKNOWN_SALARY = "Unlisted";
  * chip. It fires only when experienceFact read the row and found nothing - never as a stand-in for a row whose
  * text was not sent to the surface.
  */
-export const UNKNOWN_EXPERIENCE = "0+ years";
+// The unknown default used to be "0+ years", which reads as a requirement of zero and is indistinguishable from a
+// posting that states one. A live audit of 346 cards found it on every single one (23 Dec 2026): the field was not
+// reading the postings, it was printing this constant. It now uses the same word the salary and location cells use
+// for unknown, so a reader scanning one row does not meet two words for the same silence.
+export const UNKNOWN_EXPERIENCE = "Unlisted";
 
 export interface JobFacts {
   /** Always a value: the job's own location, or UNKNOWN_LOCATION. */
@@ -102,12 +106,15 @@ export function experienceFact(job: FactSource | null | undefined): string | nul
   // The stored figure, for a row whose body is not on it. Placed after the row's own text and before the older
   // structured bounds: a row that carries its body is still parsed from it, a row that does not answers from what the
   // ingest derived out of that same body with the same extractor, and the bounds are the field populated on no rows.
-  // Tested with typeof, not truthiness: a stored 0 is a statement ("up to N years"), not a missing value.
-  if (typeof job.requiredYearsMin === "number" && Number.isFinite(job.requiredYearsMin) && job.requiredYearsMin >= 0) {
+  //
+  // A stored 0 is not a statement (23 Dec 2026). It is what the column holds when nothing was extracted, and printing
+  // it as "0+ yrs" is the same lie as the old unknown default: silence must not read as a requirement. A posting that
+  // really does say "0+ years" states it in its own text, and that path above still returns it unchanged.
+  if (typeof job.requiredYearsMin === "number" && Number.isFinite(job.requiredYearsMin) && job.requiredYearsMin > 0) {
     return `${Math.trunc(job.requiredYearsMin)}+ yrs`;
   }
 
-  const lo = typeof job.min_experience_years === "number" ? job.min_experience_years : null;
+  const lo = typeof job.min_experience_years === "number" && job.min_experience_years > 0 ? job.min_experience_years : null;
   const hi = typeof job.max_experience_years === "number" ? job.max_experience_years : null;
   return shortYears(lo, hi) || null;
 }

@@ -182,15 +182,18 @@ describe("card and detail print the same facts", () => {
     expect([...card].sort()).toEqual(phoneSpelling(detail, senior).sort());
   });
 
-  it("a job that states no years prints 0+ years on both, never a blank cell", () => {
+  it("a job that states no years prints Unlisted on both, never a blank cell", () => {
+    // The cell's name is the decision (owner, 13 Dec): the point was to stop a blank cell, and "0+ years" was only how
+    // that was implemented. It also claimed a requirement of zero, which a silent posting does not state - a live audit
+    // found it on 346 of 346 cards (23 Dec 2026). "Unlisted" stops the blank cell and claims nothing.
     const noYears = { ...base, title: "Product Designer", description: "Design our mobile app." } as LiveJob;
     renderDetail(noYears);
     const detail = detailFacts();
     cleanup();
     renderCard(noYears);
     const card = cardFacts();
-    expect(detail).toContain("0+ years");
-    expect(card).toContain("0+ years");
+    expect(detail).toContain("Unlisted");
+    expect(card).toContain("Unlisted");
     expect([...card].sort()).toEqual(phoneSpelling(detail, noYears).sort());
   });
 });
