@@ -4,7 +4,7 @@
 -- display preference: it decides which rows the run reaches at all. Ordered by posted_at, the head is the oldest
 -- postings, and those are exactly the rows the open-board guard preserves, because a board that has listed a job for
 -- years returns it on every crawl. Measured on 23 Dec 2026 (mode: full-run predicate, skip_unseen = false):
--- 10,000 candidates read, 61 expired. The candidate set was 439,839 rows, of which 94,288 were genuinely stale
+-- 1,000 candidates read, 61 expired. The candidate set was 439,839 rows, of which 94,288 were genuinely stale
 -- (last_seen_at outside the 7-day window) and none of them was reachable, because they sit behind a head that never
 -- clears: the head only advances by the rows that expire.
 --
@@ -18,6 +18,21 @@
 --
 -- Nulls first: a row with no last_seen_at has never been seen, which is the deadest state a row can be in, and it
 -- belongs at the head rather than behind every dated row.
+
+--
+-- =============================================================================
+-- ROLLBACK (commented, never executed):
+--   This file replaces one function definition and touches no rows, so there is nothing to backfill or restore: the
+--   undo is the previous definition, and it lives in 20261223a_job_board_seen_and_expiry_candidates.sql.
+--   Either re-apply that file's function body, or run this file's CREATE OR REPLACE with the ORDER BY changed back to
+--     order by j.posted_at asc nulls last, j.id asc
+--   followed by the same revoke and grant the guard block below already runs:
+--     revoke execute on function public.job_expiry_candidates(timestamptz, timestamptz, timestamptz, timestamptz, boolean, integer) from public, anon, authenticated;
+--     grant  execute on function public.job_expiry_candidates(timestamptz, timestamptz, timestamptz, timestamptz, boolean, integer) to service_role;
+--   A DROP is not the undo: cleanup calls this function, so dropping it moves the read to the fallback query path
+--   rather than back to the previous order. To stop the new order without touching the database at all, the caller
+--   side of this change is in scripts/cleanup.ts, whose expirySelect carries the same order.
+-- =============================================================================
 
 do $guard$
 begin
