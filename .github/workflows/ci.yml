@@ -112,6 +112,12 @@ jobs:
         # default. A ratchet against a committed baseline, about a second.
         run: npx tsx scripts/test-sql-function-grant-policy.ts
 
+      - name: SQL Table RLS Policy Check
+        # Grep-level and offline: every table a SQL file creates in public must enable row level security in the same
+        # file, because the default ACL grants anon and authenticated SELECT/INSERT/UPDATE/DELETE on new public tables
+        # and RLS is the only gate on them. A ratchet against a committed baseline, about a second.
+        run: npx tsx scripts/test-sql-table-rls-policy.ts
+
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
