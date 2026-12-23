@@ -170,6 +170,11 @@ export const FLAGS: readonly FlagDefinition[] = [
     description: "/api/jobs/recommended: after 900ms of an unresolved strict pool on an uncached anonymous first page, start the same plain read the timeout fallback would run. Strict retains priority and the hedge is aborted if strict answers. OFF = try plain only after strict times out. Enable only after a load check." },
   { envVar: "RECOMMENDED_STAGE_MARKS", rule: "off_by_explicit_false", defaultEnabled: false, scope: "server",
     description: "/api/jobs/recommended adds per-stage Server-Timing marks to the degraded shape, and only to a caller that asks with `x-cm-timing: full`. Off, or without the header, the header is one coarse total." },
+  // 23 Dec 2026: the scorer compares a posting's derived_skills when the feed left fewer than SKILLS_EVIDENCE_MIN to
+  // measure. strict_true and default off, because it moves numbers on live cards and moves some of them down; any value
+  // other than "true" turns it back off.
+  { envVar: "DERIVED_SKILLS_IN_SCORE", rule: "strict_true", defaultEnabled: false, scope: "server",
+    description: "The fit score's skills part compares jobs.derived_skills when jobs.skills has fewer than three entries. OFF = the score is exactly as it was, with an unstated skills part credited at half the measured mix." },
   { envVar: "CM_EXCLUDED_SKILLS_RPC", rule: "strict_one", defaultEnabled: false, scope: "server",
     description: "Owner readiness flag: saved excluded skills are filtered via the RPC on search/recommended. Set only after the RPC is applied and cost-checked." },
   { envVar: "CM_PREFERRED_SKILLS_RANKING", rule: "strict_one", defaultEnabled: false, scope: "server",

@@ -1,3 +1,4 @@
+import { derivedSkillsEnabled, scoringSkills } from "@/lib/jobs/derivedSkills";
 /**
  * src/lib/jobs/recommendations.ts
  *
@@ -449,14 +450,9 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   const max = SCORE_PART_MAX.skills;
   // A row shape that throws on read must not turn a feed into an error card (owner rule, and the search route already
   // guards its exclusion filter the same way). The score reads skills on every lane now, so the read is guarded here.
-  let jobSkills: string[] = [];
-  try {
-    jobSkills = Array.isArray(job.skills)
-      ? job.skills.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0)
-      : [];
-  } catch {
-    jobSkills = [];
-  }
+  // Which skills to compare against: the feed's, unless the flag is on and the feed left too few to measure, in which
+  // case the derived set (23 Dec). The read and its guards live in derivedSkills.ts so the rule is in one place.
+  const jobSkills: string[] = scoringSkills(job, SKILLS_EVIDENCE_MIN, derivedSkillsEnabled());
   if (jobSkills.length > 0) {
     // Too short a list is not evidence of fit (see SKILLS_EVIDENCE_MIN): a posting that names one skill the reader
     // happens to have would otherwise score the whole part. Unstated, not scaled - the half credit the mix gives an
