@@ -657,6 +657,15 @@ async function main() {
     assert.strictEqual(bulkUpdateStats.rows, 2, 'and it carries its rows');
     assert.strictEqual(bulkUpdateStats.fallbacks, 0, 'no fallback');
     assert.ok(/calls=1 rows=2/.test(bulkUpdateSummaryLine()), 'the line carries the numbers a keeper can grep');
+    // Rows alone cannot answer whether the bulk path batches: two rows in one call and two calls of one row print the
+    // same `rows=2`. The histogram is what separates them, so it is pinned here.
+    assert.ok(
+      /chunks=1:0,2-5:1,6-10:0,11-20:0,21-25:0 min=2 max=2/.test(bulkUpdateSummaryLine()),
+      'the line says how the rows were batched, not only how many there were'
+    );
+    assert.strictEqual(bulkUpdateStats.chunks.twoToFive, 1, 'a two-row chunk lands in the 2-5 bucket');
+    assert.strictEqual(bulkUpdateStats.minChunk, 2, 'and the extremes describe what was actually sent');
+    assert.strictEqual(bulkUpdateStats.maxChunk, 2, 'and the extremes describe what was actually sent');
 
     // A path that ran and fell back must not read like a path that never ran: the two used to be the same absence.
     resetBulkUpdateStats();
