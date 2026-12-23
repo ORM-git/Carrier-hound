@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-22",
+  "generated": "2026-12-23",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -37,11 +37,12 @@
     ".github/workflows/radar-refresh-cron.yml": "dbb9a7f6933299348f0e63b49d882039e10eb8ac32e9b744af9e40b4f26fcd0c",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
-    ".github/workflows/workflow-failure-alert.yml": "7b65c64e959ca1a7f4886d4826ee8ac31422c8884de74d72fb79681ba0109342",
+    ".github/workflows/workflow-failure-alert.yml": "9d835527a903878a357d8639b0d1a8e6fe76000e837b50ada183d8ac55ffcef9",
     ".github/workflows/dead-link-dry-run.yml": "1c8e146e29006dc8a81e53e2b6c60c29338f8a1fadc4a696c855bdd636b4b9b8",
     ".github/workflows/oracle-thin-once.yml": "fd48f6531d06f4e30359abebc0c44ede2d4b85810e779ee4f6c0a4b71a71aa96",
     ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38",
     ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
-    ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd"
+    ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd",
+    ".github/workflows/ingest-watchdog.yml": "b77b9d070f6b6142101f82c074ca3ed7759a3d420bd248dc876e9781226fa8d6"
   }
 }

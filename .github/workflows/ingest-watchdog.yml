@@ -23,8 +23,9 @@ on:
         type: boolean
         default: false
 
+# The workflow-level block is read-only, as every workflow here must be; the one write this needs (dispatching
+# ingest.yml) is declared on the job itself.
 permissions:
-  actions: write
   contents: read
 
 # Two watchdogs must never race each other into two dispatches.
@@ -36,6 +37,9 @@ jobs:
   check:
     name: Check for a missing ingest fire
     runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
     timeout-minutes: 10
     steps:
       - name: Check, then dispatch only if nothing is running and nothing started in 90 minutes

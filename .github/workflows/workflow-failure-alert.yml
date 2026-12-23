@@ -11,6 +11,9 @@ on:
       - "Read-only DB Health Probe"
       - "Inbound Reply Poll"
       - "Daily Job Ingestion & Cleanup Pipeline"
+      # The watchdog that covers a dropped ingest fire. If it fails, the fallback for the fallback is gone, and a
+      # silent watchdog looks exactly like a schedule that is keeping up.
+      - "Ingest Watchdog (dispatch a fire only when one is missing)"
       - "Scaled Job Ingestion & Cleanup Pipeline"
       # The python ingest workflow was renamed to "(every 6 hours)" and this list kept the old name, so its
       # failures stopped being alerted: a workflow_run trigger matches the workflow NAME exactly. Both are kept

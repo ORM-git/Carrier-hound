@@ -213,6 +213,10 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   "license-guard.yml": "weekly check that also runs on pull requests",
   "plan-regression.yml": "weekly check that also runs on pull requests",
   "security-scan.yml": "weekly scan that also runs on pull requests",
+  // The workflow this worker is a fallback FOR cannot itself be watched by the worker: it would dispatch ingest on
+  // the watchdog's silence, which is the double-fire both exist to avoid.
+  "ingest-watchdog.yml": "the ingest watchdog is a fallback dispatcher itself; a missed watchdog fire is visible in its own run history",
+
 };
 
 const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);

@@ -27,6 +27,8 @@ const WRITE_ALLOWLIST: { [file: string]: string[] } = {
   "workflow-failure-alert.yml": ["issues: write"],
   // Claude Code commits to a branch, opens and updates pull requests, and comments on them.
   "claude.yml": ["contents: write", "pull-requests: write", "issues: write"],
+  // Dispatches the scheduled ingest when no fire is queued, running or recent - the one write is workflow_dispatch.
+  "ingest-watchdog.yml": ["actions: write"],
 };
 
 function text(n: string) { return fs.readFileSync(DIR + "/" + n, "utf8"); }
