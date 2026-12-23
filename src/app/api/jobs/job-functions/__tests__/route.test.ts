@@ -602,3 +602,189 @@ describe("a section's total is its no-pill count plus its pills (23 Dec)", () =>
     expect(sectionOf(await res.json(), "Education and Training", "Academic Teaching")?.jobs).toBe(10651);
   }, 30000);
 });
+
+// The per-colo cache on the static path (23 Dec). The static answer returned before the route's own cache, so every
+// reader in every colo paid the one row read: measured live, 739-776ms of a 0.84-0.88s response, and the row is the same
+// for every reader. These cells pin the three things that make the cache safe rather than just faster: a repeat does not
+// read the row again, a hit is the same shape as a fresh answer, and an entry whose snapshot has moved does not live out
+// its 600s.
+describe("the static answer is cached per colo (23 Dec)", () => {
+  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
+  const snapshotRows = () => [
+    { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
+    { category: "Software/Internet/AI", section: "Backend Engineering", pill: "Backend Engineer", jobs: 120 },
+    { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 },
+  ];
+  const makeCache = () => {
+    const store = new Map<string, Response>();
+    return {
+      store,
+      match: vi.fn(async (r: Request) => store.get(r.url)),
+      put: vi.fn(async (r: Request, res: Response) => {
+        store.set(r.url, res);
+      }),
+      delete: vi.fn(async (r: Request) => store.delete(r.url)),
+    };
+  };
+  let cache: ReturnType<typeof makeCache>;
+
+  beforeEach(() => {
+    cache = makeCache();
+    vi.stubGlobal("caches", { default: cache });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("serves the next reader from the colo cache instead of paying the row read again", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+
+    const first = await call();
+    expect(first.status).toBe(200);
+    expect(first.headers.get("x-cm-cache-store")).toBe("stored");
+    expect(h.snapshotReads).toBe(1);
+
+    // If the route read the row again, this empty snapshot would come back as the definition with no counts.
+    h.snapshotRows = [];
+    const second = await call();
+    const body = await second.json();
+
+    expect(second.status).toBe(200);
+    expect(second.headers.get("x-cm-cache-store")).toBe("hit");
+    // One row read for two readers: the second answer came out of the colo cache.
+    expect(h.snapshotReads).toBe(1);
+    expect(body.counts).toBe("snapshot");
+  }, 30000);
+
+  it("serves a hit that is the same shape as a fresh answer, counts field included", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+
+    const freshRes = await call();
+    const fresh = await freshRes.json();
+    const hitRes = await call();
+    const hit = await hitRes.json();
+
+    // A hit, not a rebuild: without this the cell would pass on the code it is meant to test.
+    expect(hitRes.headers.get("x-cm-cache-store")).toBe("hit");
+    expect(hit.ok).toBe(true);
+    expect(hit.counts).toBe("snapshot");
+    expect(hit.taxonomy).toEqual(fresh.taxonomy);
+    expect(hit.categories).toEqual(fresh.categories);
+  }, 30000);
+
+  // The condition on turning this on: a cached entry must not be able to outlive the snapshot row it came from. A hit
+  // older than the revalidate window re-checks the row off the response path, and when computed_at has moved the entry
+  // is dropped so the next reader rebuilds instead of the colo serving the old tree for the rest of its 600s.
+  it("drops the entry when the snapshot row has moved, so the next reader rebuilds", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    await call();
+    const key = [...cache.store.keys()][0];
+    const stored = cache.store.get(key)!;
+    const aged = new Headers(stored.headers);
+    aged.set("x-cm-static-stored-at", String(Date.now() - 120_000));
+    cache.store.set(key, new Response(await stored.text(), { status: 200, headers: aged }));
+
+    // The refresh wrote a newer row while this colo held the old tree.
+    h.snapshotComputedAt = "2026-12-23T10:34:00.000Z";
+    await call();
+    await vi.waitFor(() => expect(cache.delete).toHaveBeenCalledTimes(1), { timeout: 2000 });
+    expect(cache.store.has(key)).toBe(false);
+
+    const rebuilt = await call();
+    expect(rebuilt.headers.get("x-cm-cache-store")).toBe("stored");
+    // Two reads for three requests: the second was a hit, the third rebuilt after the drop.
+    expect(h.snapshotReads).toBeGreaterThanOrEqual(2);
+  }, 30000);
+
+  it("keeps the entry when the row has not moved", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    await call();
+    const key = [...cache.store.keys()][0];
+    const stored = cache.store.get(key)!;
+    const aged = new Headers(stored.headers);
+    aged.set("x-cm-static-stored-at", String(Date.now() - 120_000));
+    cache.store.set(key, new Response(await stored.text(), { status: 200, headers: aged }));
+
+    await call();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(cache.delete).not.toHaveBeenCalled();
+    expect(cache.store.has(key)).toBe(true);
+  }, 30000);
+
+  // The static answer carries `taxonomy` and `counts`; the RPC path's entry at the same URL is a bare tree. One key for
+  // both would let either path serve a body the other never wrote, which is the kind of mixed cache that only shows up
+  // as a wrong field months later.
+  it("stores under its own key, so the RPC path can never serve a static body", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    await call();
+
+    const keys = [...cache.store.keys()];
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toContain("__cm_static=1");
+    expect(keys[0]).not.toBe("https://careermonke.com/api/jobs/job-functions");
+  }, 30000);
+
+  it("still answers when the cache cannot be read, and says refused when it will not store", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    cache.match.mockRejectedValueOnce(new Error("cache down"));
+    const readFailed = await call();
+    expect(readFailed.status).toBe(200);
+    expect((await readFailed.json()).counts).toBe("snapshot");
+
+    // A fresh colo for the second half: the call above did store, so a hit here would never reach the write.
+    cache.store.clear();
+    cache.put.mockRejectedValueOnce(new Error("quota"));
+    const storeRefused = await call();
+    expect(storeRefused.status).toBe(200);
+    expect(storeRefused.headers.get("x-cm-cache-store")).toBe("refused");
+  }, 30000);
+
+  // The gate this path was turned on under: an empty or stale snapshot must not replace good counts. A definition-only
+  // answer is not cached at all, so one bad minute in a colo cannot become every reader's answer for the next 600s.
+  it("never caches an answer with no counts, so a missing row cannot become the answer for the TTL", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = null;
+    const missing = await call();
+    expect(missing.status).toBe(200);
+    expect((await missing.json()).counts).toBe("none");
+    expect(missing.headers.get("x-cm-cache-store")).toBe("empty");
+    expect(cache.put).not.toHaveBeenCalled();
+    expect(cache.store.size).toBe(0);
+
+    // The row comes back and the next reader gets counts, not the definition it saw a minute earlier.
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    const recovered = await call();
+    expect((await recovered.json()).counts).toBe("snapshot");
+    expect(recovered.headers.get("x-cm-cache-store")).toBe("stored");
+  }, 30000);
+
+  it("caches a filtered answer under its own filtered key", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = snapshotRows();
+    h.snapshotComputedAt = "2026-12-23T08:34:00.000Z";
+    const filtered = "?jobFunctionCategory=Healthcare";
+    await call(filtered);
+    const keys = [...cache.store.keys()];
+    expect(keys).toHaveLength(1);
+    expect(keys[0]).toContain("jobFunctionCategory=Healthcare");
+    expect(keys[0]).toContain("__cm_static=1");
+
+    const again = await call(filtered);
+    expect(again.headers.get("x-cm-cache-store")).toBe("hit");
+    const body = await again.json();
+    expect(body.categories.map((c: any) => c.category)).toEqual(["Healthcare"]);
+  }, 30000);
+});
