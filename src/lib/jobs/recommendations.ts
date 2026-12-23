@@ -642,6 +642,14 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     // The cutoff made every thin posting score exactly the silent row (33.17 for 0 listed, 1 of 1, 2 of 2 and 1 of 2
     // alike), which is the conflation of thin and silent rather than the rule about silence.
     const thin = listed.size < SKILLS_EVIDENCE_MIN;
+    // 15 is the scorer this one replaces, kept reachable only so the same row can be scored both ways for the shadow
+    // line: it has to reproduce 15, cutoff included, or the shadow compares 16 with something that is not 15.
+    if (thin && scorerVersion === 15) {
+      return notStated(
+        `This job lists only ${listed.size} skill${listed.size === 1 ? "" : "s"}, too few to measure a match`,
+        "job"
+      );
+    }
     const points = max * (hit / Math.max(listed.size, SKILLS_EVIDENCE_MIN));
     return {
       points,
@@ -1552,10 +1560,13 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     seniority: 0.45,
     industry: STRIPPED_PART_CREDIT,
   };
+  // Both of this file's 24 Dec rules are 16-only, for the same reason as the thin-list cutoff: 15 must reproduce 15.
+  const silenceCredit = (key: "skills" | "experience" | "seniority" | "industry") =>
+    scorerVersion === 15 ? STRIPPED_PART_CREDIT : SILENCE_CREDIT[key];
   const unmeasuredCredit = parts.reduce((n, x) => {
     if (x.part.stated) return n;
     const silentSide = unstated[x.key];
-    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : SILENCE_CREDIT[x.key]);
+    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : silenceCredit(x.key));
   }, 0);
   // What we cannot see is credited at half of what we can see, not at half of the maximum. A row whose measurable parts
   // all pass gets 0.5 for the part nobody could measure; a row whose measurable parts all fail gets nothing for it, so a
@@ -1611,7 +1622,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // when the JOB named nothing. Without this the bars and the number disagreed on exactly those rows - a bar showing 52
   // under a number saying 39 - which is the parity this whole mechanism exists to keep.
   const unstatedCreditFor = (key: "skills" | "experience" | "seniority" | "industry") =>
-    key === "skills" && unstated.skills === "job" ? 0 : SILENCE_CREDIT[key] * measuredMix;
+    key === "skills" && unstated.skills === "job" ? 0 : silenceCredit(key) * measuredMix;
   const shareOf = (key: "skills" | "experience" | "seniority" | "industry", part: { points: number; stated: boolean }, weight: number, max: number) =>
     99 * weight * (part.stated ? Math.min(1, part.points / max) : unstatedCreditFor(key));
   PART_SHARES.set(breakdown, {

@@ -50,9 +50,15 @@ describe("the score version pair", () => {
     // Aliased resume: v16 and v15 disagree, so the row is logged and counted as changed.
     const aliased = createScoreShadow(1);
     const current = scoreJobRecommendation(job, answers(["ReactJS", "NodeJS", "Postgres"], 3), NOW, { shadow: aliased, shadowIndex: 0 });
-    // Canonical resume: both versions agree, so no pair line is written for it.
+    // Canonical resume against a posting that STATES its level: both versions agree on all four parts, so no pair line
+    // is written for it. (The plain `job` no longer qualifies as the agreeing control: since 24 Dec, 16 reads a level
+    // from the resume's years and gives an unstated level 0.45, so on a row where either side is silent the two
+    // versions differ by design - which is the shadow doing its job, not a logging bug.)
     const canonicalShadow = createScoreShadow(1);
-    scoreJobRecommendation(job, answers(["React", "Node.js", "PostgreSQL"], 3), NOW, { shadow: canonicalShadow, shadowIndex: 0 });
+    const statedJob = { ...job, title: "Senior Frontend Engineer" } as any;
+    const statedAnswers = answers(["React", "Node.js", "PostgreSQL"], 3);
+    (statedAnswers.resumeProfile as any).jobTitles = ["Senior Frontend Engineer"];
+    scoreJobRecommendation(statedJob, statedAnswers as any, NOW, { shadow: canonicalShadow, shadowIndex: 0 });
     const pairLines = lines(spy, "[ScoreVersion] v");
     spy.mockRestore();
     expect(pairLines).toHaveLength(1);
