@@ -366,36 +366,29 @@ async function getHandler(
       process.env.NODE_ENV === "test" &&
       process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 
-    if (!isLegacy && !loadTestBypass(req)) {
-      const clientIp = getClientIpFromRequest(req);
-      const ipLimit = await checkSharedRateLimit(
-        `recommended:ip:${clientIp}`,
-        FEED_RATE_LIMIT.maxRequests,
-        FEED_RATE_LIMIT.windowSeconds,
-        () =>
-          checkRateLimit(
-            clientIp,
-            searchRateLimitStore,
-            FEED_RATE_LIMIT.maxRequests,
-            FEED_RATE_LIMIT.windowSeconds * 1000
-          )
-      );
-
-      if (!ipLimit.allowed) {
-        return respond(
-          {
-            error: "Rate limit exceeded. Please try again shortly.",
-            retryAfter: ipLimit.retryAfter,
-          },
-          {
-            status: 429,
-            headers: {
-              "Retry-After": String(ipLimit.retryAfter),
-            },
-          }
+    // The limiter is STARTED here and awaited after the pool read, not here (23 Dec). It is a Supabase RPC, so it pays
+    // the same hop as the query; awaited here it added its whole cost to the critical path - measured 04:38-04:39Z, five
+    // guest shapes where serialized equalled db plus ratelimit exactly (745+798=1543). Overlapped with the pool read it
+    // hides behind the query, and a denial still returns 429: the wasted query is cheaper than making every allowed
+    // reader pay the limiter serially.
+    const limiterStartedAt = Date.now();
+    const ipLimitPromise: Promise<Awaited<ReturnType<typeof checkSharedRateLimit>> | null> = isLegacy || loadTestBypass(req)
+      ? Promise.resolve(null)
+      : checkSharedRateLimit(
+          `recommended:ip:${getClientIpFromRequest(req)}`,
+          FEED_RATE_LIMIT.maxRequests,
+          FEED_RATE_LIMIT.windowSeconds,
+          () =>
+            checkRateLimit(
+              getClientIpFromRequest(req),
+              searchRateLimitStore,
+              FEED_RATE_LIMIT.maxRequests,
+              FEED_RATE_LIMIT.windowSeconds * 1000
+            )
         );
-      }
-    }
+    // A promise nothing awaits on a path that returns before the pool must not surface as an unhandled rejection: the
+    // handler awaits it on every path that reaches the pool, and this marks it handled on the ones that do not.
+    ipLimitPromise.catch(() => {});
 
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
@@ -2317,6 +2310,32 @@ async function getHandler(
         throw error;
       }
       if (poolOutcome.kind !== "timeout") plainPoolHedge?.cancel();
+    }
+    // The limiter is awaited HERE, after the query has been paid for, so its round trip overlaps the read instead of
+    // preceding it. `ratelimit;dur` reports what this request actually waited for it - near zero when the overlap
+    // worked, the full hop when the query came back first. A denial answers 429 with the query's cost already spent,
+    // which is the trade: the limit still holds and still counts the request before anything is served.
+    const ipLimit = await ipLimitPromise;
+    if (ipLimit) {
+      serverTiming.push(`ratelimit;dur=${Date.now() - limiterStartedAt}`);
+      if (!ipLimit.allowed) {
+        plainPoolHedge?.cancel();
+        return respond(
+          {
+            error: "Rate limit exceeded. Please try again shortly.",
+            retryAfter: ipLimit.retryAfter,
+          },
+          {
+            status: 429,
+            headers: {
+              "Retry-After": String(ipLimit.retryAfter),
+              // The refusal carries the marks too: a 429 that reports no timing is the one answer where a reader
+              // cannot tell a limiter from a broken route.
+              "Server-Timing": timingHeaderValue(Date.now() - strictStart),
+            },
+          }
+        );
+      }
     }
     // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
