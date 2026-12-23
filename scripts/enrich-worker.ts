@@ -323,9 +323,12 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // A misconfigured key list must not claim work. Without this, an empty GROQ_API_KEYS threw inside the row loop, the
-  // throw was classified as a row error, and the worker claimed 25 rows, failed all 25, spent an attempt on each and
-  // exited 0 - the silence we fixed once already, with attempts burned on rows that were never at fault.
+  // Defence in depth, not a fix for an open hole: an empty GROQ_API_KEYS already stops the run one step earlier, at
+  // assertModelHealthy -> "GROQ_API_KEYS is not set for the groq provider", exit 2, before anything is claimed. This
+  // guard covers what that one cannot: a key list that empties after the health check, and the pacer, whose next()
+  // indexes the key list and would otherwise throw inside the row loop - where the throw is classified as a ROW error,
+  // spends one of the row's three attempts, and lets the run finish as 'ran'. A misconfiguration must never cost a row
+  // an attempt.
   if (PROVIDER === 'groq' && groqKeys().length === 0) {
     console.error('[worker] no provider keys configured: set GROQ_API_KEYS; stopping without claiming.');
     console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'misconfigured', reason: 'no provider keys' }, null, 1));

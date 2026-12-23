@@ -432,6 +432,11 @@ const codes = (payload: unknown) => {
 
   // 36 - the worker's group and the group the readers filter on are the same string. Read from the migration that names
   // it, so the two cannot drift apart silently: this is the reader side, taken from the file that documents it.
+  //
+  // What this cell CANNOT see: it collects `field_group = '<literal>'` from this one file. A reader that moves to a
+  // parameter, to another file, to a view definition, or that filters in application code becomes invisible here, and
+  // the cell keeps passing while the drift it guards comes back. It covers the documented reader, not every reader -
+  // the next one added has to extend it.
   const queueSql = readFileSync(new URL('../sql/extraction_queue.sql', import.meta.url), 'utf8');
   const readerGroups = Array.from(queueSql.matchAll(/field_group\s*=\s*'([^']+)'/g)).map((m) => m[1]);
   assert.ok(readerGroups.includes(EXTRACTION_FIELD_GROUP), `a reader filters on ${EXTRACTION_FIELD_GROUP}; found ${readerGroups.join(', ')}`);
