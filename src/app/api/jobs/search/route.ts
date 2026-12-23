@@ -2320,7 +2320,15 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
         const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
-          if (Date.now() > ladderDeadline) break;
+          if (Date.now() > ladderDeadline) {
+            // The walk's own budget, not a rung's: it used to break here in silence, and on an empty page that is
+            // indistinguishable from "no jobs" - the reader got 200, no rows, no cursor and nothing naming the cut
+            // (23 Dec, twice live on a Kohima cursor hop at ~3.5s). Same flag as a dropped rung, because it is the
+            // same fact: the walk stopped short of the page, not the corpus.
+            ladderBudgetDropped = true;
+            log.warn("search rung walk out of budget", { rungsWalked, rows: rows.length, pageSize });
+            break;
+          }
           if (rungsWalked >= rungCap) {
             // Stopped at the cap with the page still short. The cursor below carries the walk on, and the rows already
             // added carry the relaxed labelling, so the page never passes as a plain full-looking list.
@@ -2933,6 +2941,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     const ladderCutPage = ladderBudgetDropped;
     // One value for why this page is short, computed once and read by both the body and the header.
     const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
+    // An EMPTY page is the one shape a reader reads as "there is nothing", so it has to say which path produced it.
+    // `partial` already names a cut on a page that carries rows; a monitor sweeping headers for a bad window sees
+    // `x-cm-empty` on the page where the distinction actually matters. Null on a genuine end of results, which is the
+    // case this must not decorate: nothing was cut there.
+    const emptyCut = rows.length === 0 ? cutReason : null;
     return NextResponse.json({
       ...occupationSearchFields(formattedJobs, getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
       ...(servedRelaxations.length > 0 ? { relaxed: { rungs: servedRelaxations, labels: rungLabels(servedRelaxations) } } : {}),
@@ -2948,6 +2961,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       // the total above and the floor's affordance below are held back for it, because a page that stopped early cannot
       // say how many rows there are or that the floor is what shortened it (18 Dec).
       ...(cutReason ? { partial: true, partialReason: cutReason } : {}),
+      ...(emptyCut ? { emptyCut } : {}),
       // A page-number request past the strict set whose size could not be established: the ladder stood down rather
       // than serving the same window again, so the page ends here and says why it cannot continue by page number.
       ...(pageNumberRefused ? { pagePastStrict: true } : {}),
@@ -2972,6 +2986,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // complete 200 there, and the only degraded answers we ever caught were the ones a header named. Same fact as
         // `partial` + `partialReason` in the body, in the place the monitors can see it: which cut, and why.
         ...(cutReason ? { "x-cm-partial": cutReason } : {}),
+        ...(emptyCut ? { "x-cm-empty": emptyCut } : {}),
         ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
     });

@@ -156,6 +156,8 @@ describe("a relaxation rung runs under the scan's budget", () => {
     // worth nothing. This is what a `ladderCutPage` that ignored the page's length would fail.
     expect(body.partial).toBeUndefined();
     expect(res.headers.get("x-cm-partial")).toBeNull();
+    expect(body.emptyCut).toBeUndefined();
+    expect(res.headers.get("x-cm-empty")).toBeNull();
     // The relaxed labelling the reader already had is unchanged: the rung that filled the page still says which filter
     // gave way, in the body and in the header.
     expect(body.relaxed.rungs).toContain("place");
@@ -177,6 +179,25 @@ describe("a relaxation rung runs under the scan's budget", () => {
     expect(body.partial).toBe(true);
     expect(body.partialReason).toBe("ladder");
     expect(res.headers.get("x-cm-partial")).toBe("ladder");
+    // And the page that says "no jobs" says which path produced it, in a header a monitor can sweep without reading
+    // bodies (23 Dec). Live, twice tonight, a cursor hop answered 200 with no rows and no cursor; the reader had no way
+    // to tell a cut from an empty corpus, and neither did I without the body.
+    expect(body.emptyCut).toBe("ladder");
+    expect(res.headers.get("x-cm-empty")).toBe("ladder");
+  }, 20000);
+
+  it("a genuinely empty page carries no cut marker", async () => {
+    // Nothing matched and nothing was cut: this is the one empty page that must stay undecorated, or the marker stops
+    // meaning anything.
+    state.strictRows = [];
+    state.rungRows = [];
+    const res = await GET(new Request("http://localhost/api/jobs/search?page=1&pageSize=25&location=Nashik"));
+    const body = await res.json();
+    expect(body.jobs).toEqual([]);
+    expect(body.partial).toBeUndefined();
+    expect(body.emptyCut).toBeUndefined();
+    expect(res.headers.get("x-cm-partial")).toBeNull();
+    expect(res.headers.get("x-cm-empty")).toBeNull();
   }, 20000);
 
   it("keeps the walk moving past rows the filter rejected, with a real cursor", async () => {
