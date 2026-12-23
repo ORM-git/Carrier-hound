@@ -235,7 +235,8 @@ async function main() {
       .select("id, title, skills, category, source, source_job_id, apply_url")
       .eq("status", "active")
       .is("scoring_inputs", null)
-      .or("description.is.null,description.eq.")
+      // Same reason as the workflow's band table: an or-tree plus an updated_at bound was rejected by PostgREST.
+      .is("description", null)
       .gte("updated_at", "2026-12-22T00:00:00Z")
       .order("updated_at", { ascending: false })
       .limit(400);

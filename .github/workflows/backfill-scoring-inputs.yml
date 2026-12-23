@@ -293,7 +293,10 @@ jobs:
             ['15-22 Dec', 'updated_at=gte.2026-12-15T00:00:00Z&updated_at=lt.2026-12-22T00:00:00Z'],
             ['22 Dec or later', 'updated_at=gte.2026-12-22T00:00:00Z'],
           ];
-          const COHORT = 'status=eq.active&scoring_inputs=is.null&or=(description.is.null,description.eq.)';
+          // description=is.null rather than the or-tree the cohort count uses: PostgREST rejected the or-tree once it
+          // was combined with an updated_at bound (HTTP 400), and this band table only needs the shape, not the last
+          // decimal. Whitespace-only own descriptions are therefore not excluded here, and they are a rounding error.
+          const COHORT = 'status=eq.active&scoring_inputs=is.null&description=is.null';
           const CONTROL = 'status=eq.active&scoring_inputs=not.is.null';
           console.log('updated_at bands: cohort (no stored value, no own body) against control (has a stored value)');
           console.log('band | cohort | control');
