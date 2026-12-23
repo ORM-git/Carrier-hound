@@ -216,6 +216,9 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   // Read-only and self-contained: a missed fire costs 15 minutes of drift coverage, and the next one compares the
   // same two commits. It also fails loudly rather than silently, which is the property the fallback exists to give.
   "deploy-drift.yml": "read-only production-vs-main comparison every 15 minutes; a missed fire costs one interval and the next one covers it",
+  // Deliberately NOT in FALLBACK_WORKFLOWS: the probe exists to find out whether the GitHub scheduler fires this slot
+  // at all, so a worker rescue dispatch would destroy the signal it is measuring.
+  "scheduler-probe.yml": "throwaway probe that measures whether a cron slot fires; a fallback dispatch would erase the result",
 };
 
 const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
