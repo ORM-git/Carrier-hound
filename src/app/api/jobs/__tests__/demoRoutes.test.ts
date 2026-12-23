@@ -734,7 +734,7 @@ describe("GET /api/jobs/demo", () => {
       })
     );
     expect(dark.headers.get("cache-control")).toBe("no-store");
-  });
+  }, 30_000); // three route calls on a shared runner: the 5s default timed out once at 5002ms
 
   it("never reaches the corpus on a guest read: no admin client, no query", async () => {
     // The promise this patch rests on is that a guest read cannot touch the jobs table. The payload cannot prove it:

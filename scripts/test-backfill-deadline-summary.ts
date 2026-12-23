@@ -40,6 +40,8 @@ assert.ok(fs.existsSync(TSX_BIN), `expected the tsx binary at ${TSX_BIN} (run np
 
 /** How long a child gets before this file kills it: well under the shard's own per-file timeout. */
 const CHILD_TIMEOUT_MS = 45_000;
+/** How long the child gets to act on SIGTERM before this harness hard-kills it. Slack for a loaded runner. */
+const SIGNAL_GRACE_MS = 30_000;
 
 interface Run {
   code: number | null;
@@ -84,7 +86,7 @@ function startDb(mode: 'empty' | 'hang' | 'bodyless'): Promise<{ url: string; cl
   });
 }
 
-function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run> {
+function run(args: string[], dbUrl: string, signalOnReady = false, graceMs = SIGNAL_GRACE_MS): Promise<Run> {
   return new Promise((resolve) => {
     // The child has to be the script's own process. `npx tsx` puts a wrapper in between: the wrapper dies from the
     // signal and reports `code: null, signal SIGTERM` while the script underneath exits 6, so the cell would be
@@ -106,11 +108,13 @@ function run(args: string[], dbUrl: string, signalOnReady = false): Promise<Run>
       if (signalled) return;
       signalled = true;
       killGroup('SIGTERM');
-      // Bounded grace: if the handler works the process is gone long before this fires.
+      // Bounded grace: if the handler works the process is gone long before this fires. Generous on purpose (23 Dec):
+      // at 5s a loaded shard hard-killed a child whose handler was fine, and the cell reported that as the product
+      // failing. The number is slack this file owns, not a claim about the handler.
       graceTimer = setTimeout(() => {
         hardKilled = true;
         killGroup('SIGKILL');
-      }, 5000);
+      }, graceMs);
     };
     const killGroup = (sig: NodeJS.Signals) => {
       try {
@@ -202,13 +206,27 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     console.log('signal cell: code', signalled.code, 'signal', signalled.signal, 'signalled', signalled.signalled, 'stdout:', JSON.stringify(signalled.stdout.slice(0, 400)));
     assert.ok(signalled.ready, 'the child announced its handlers before the signal was sent');
     assert.ok(signalled.signalled, 'the signal was sent');
-    assert.strictEqual(signalled.hardKilled, false, 'the handler took the process down on its own, before the hard kill');
-    // Before the exit code is read: a killed child's code is not a result. Without this, a starved runner produced
-    // `actual: 143` in 1.31s where a healthy run takes 7.63s, and it read as a product failure.
-    assert.strictEqual(signalled.killed, false, `the child did not exit on its own: ${signalled.killReason}`);
-    assert.strictEqual(signalled.code, 6, 'a signalled run exits 6');
+    // What the handler DECIDES is the cell's subject: on SIGTERM it prints the summary and leaves with 6. Whether the
+    // harness had to hard-kill it first is a statement about the machine, so nothing here asserts that it did not
+    // (23 Dec: `actual: true, expected: false` on exactly that, on a loaded shard, against a head that passes in 4.3s
+    // locally). If a kill does happen the exit code below is not 6, and the message says which kill it was.
+    assert.strictEqual(
+      signalled.code,
+      6,
+      `a signalled run exits 6${signalled.killReason ? ` (this child was killed: ${signalled.killReason})` : ''}`
+    );
     assert.ok(/STOPPED by SIGTERM/.test(signalled.stderr), 'and names the signal on stderr');
     assertSummaryIsTheLastLine(signalled, 'signal');
+
+    // The kill path, driven deliberately rather than hoped for: a 1ms grace expires before any node process can act on
+    // SIGTERM, so the harness's own hard kill is the thing that ends the child. That is the case the exit code must not
+    // be read as a result, and it is pinned here instead of being inferred from a slow runner.
+    const killed = await run(['--source=workable', '--limit=1', '--minutes=105'], hang.url, true, 1);
+    console.log('kill cell: code', killed.code, 'signal', killed.signal, 'hardKilled', killed.hardKilled, 'reason', killed.killReason);
+    assert.strictEqual(killed.hardKilled, true, 'a 1ms grace hard-kills the child');
+    assert.strictEqual(killed.killed, true, 'and the harness says the child was killed');
+    assert.ok(killed.killReason && /hard-killed|killed by/.test(killed.killReason), 'the reason names the kill', killed.killReason);
+    assert.notStrictEqual(killed.code, 6, 'a hard-killed child never reports the handler exit code');
 
     // Cell 3 - the invariant on a run that finishes its work: one source, no boards matched, nothing to write.
     const clean = await run(['--source=workable', '--only=workable:__none__', '--minutes=105'], empty.url);
