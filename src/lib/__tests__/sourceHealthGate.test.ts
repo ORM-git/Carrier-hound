@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { decideSourceHealthGate } from "@/lib/observability/sourceHealthGate";
+import { decideSourceHealthGate, annotationError } from "@/lib/observability/sourceHealthGate";
 import {
   evaluateBlockedBoards,
   evaluateSourceFreshness,
@@ -490,5 +490,21 @@ describe("blocked boards: the count on the row the gate never read", () => {
     expect(reading.status).toBe("none");
     expect(reading.count).toBe(0);
     expect(reading.boards).toEqual([]);
+  });
+});
+
+describe("annotationError", () => {
+  it("turns the verdict into a workflow command so the run page carries the reason", () => {
+    expect(annotationError("[SOURCE-HEALTH-ALERT] radar payload is 3.2h behind")).toBe(
+      "::error::[SOURCE-HEALTH-ALERT] radar payload is 3.2h behind",
+    );
+  });
+
+  it("escapes what would break the command", () => {
+    // A raw newline ends a workflow command, so a multi-line reason would arrive as its first line only. A bare %
+    // is the escape character itself.
+    expect(annotationError("a\nb")).toBe("::error::a%0Ab");
+    expect(annotationError("50% of boards")).toBe("::error::50%25 of boards");
+    expect(annotationError("a\rb")).toBe("::error::a%0Db");
   });
 });

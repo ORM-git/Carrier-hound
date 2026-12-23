@@ -239,3 +239,16 @@ export function decideSourceHealthGate(input: SourceHealthGateInput): SourceHeal
         : `Source health is healthy; all ${expected} configured sources were visited inside the freshness window.`,
   };
 }
+
+/**
+ * The gate's verdict as a GitHub annotation.
+ *
+ * A plain stderr line is not an annotation: GitHub surfaces only workflow commands, so `console.error(reason)` landed
+ * in a log nobody on the other side can open and the run page said "Process completed with exit code 1" and nothing
+ * else (Source Health #48, red for fourteen hours on 22 Dec 2026 with no reason attached). The escapes are GitHub's
+ * documented ones - a raw newline ends the command, so a multi-line reason would be cut to its first line.
+ */
+export function annotationError(message: string): string {
+  const escaped = String(message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  return `::error::${escaped}`;
+}

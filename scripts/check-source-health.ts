@@ -26,7 +26,7 @@ import { fetchIngestRunsInWindow } from "../src/lib/observability/sourceHealthRu
 import { aggregateRunsByFamily } from "../src/lib/observability/sourceFamilyAggregation";
 import { partitionRunningRows, STALE_RUN_MINUTES } from "../src/lib/observability/staleRun";
 import { evaluateRadarFreshness } from "../src/lib/observability/radarFreshness";
-import { decideSourceHealthGate } from "../src/lib/observability/sourceHealthGate";
+import { decideSourceHealthGate, annotationError } from "../src/lib/observability/sourceHealthGate";
 
 const MAX_FAILURES_IN_WINDOW = 1;
 const STALE_AFTER_HOURS = Number(process.env.SOURCE_HEALTH_STALE_HOURS) || 12; // GitHub delivers only 2-3 of the 6 daily 4h ingest slots; healthy gaps reached 11.3h (week of 2026-11-15), so 8h false-alarmed.
@@ -382,7 +382,8 @@ async function main() {
   // A gap is not a failure. Cycles that ran out of time with no failed shard are reported as amber and the job
   // passes; a run of gaps that outlives staleAfterHours has already escalated to degraded, which exits 1 above.
   if (decision.notice) console.log(`::notice::${decision.notice}`);
-  if (decision.error) console.error(decision.error);
+  // As an annotation, not a plain stderr line: the run page has to be able to say why it is red.
+  if (decision.error) console.error(annotationError(decision.error));
   if (decision.alert) await emailAlert(decision.alert.kind, decision.alert.summary);
   if (decision.message) console.log(decision.message);
   // The dead-target gate is additional, never a replacement: it runs only when the health verdict is otherwise a
