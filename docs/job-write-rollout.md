@@ -109,6 +109,31 @@ What each step has to show:
 
 One fire is enough for a direction; a day of fires is enough for a number. Neither is a reason to turn the next flag on early: the order is bulk, measure, then board-seen, and the reverse order is the one that can expire live jobs.
 
+## The hoist: measured, no saving
+
+`jobs_apply_updates` was rewritten on 23 Dec 2026 to resolve the writable-column set once per call instead of once per
+row (migration `20261223b_jobs_apply_updates_hoist_writable_columns.sql`, applied 05:09:5xZ). The projection was a 17 to
+20 percent cut in per-call time. It did not happen.
+
+| window | calls | total ms | ms/call |
+| --- | --- | --- | --- |
+| before, fire window (the comparison the projection was made against) | 415 | 59,280.1 | 142.84 |
+| before, every call the statement had made | 979 | 148,172.8 | 151.35 |
+| after, first 105 calls past the baseline | 105 | 15,799.4 | 150.470 |
+| either body, all calls | 1,084 | 163,972.2 | 151.266 |
+
+Against the fire-window figure the new body is 7.630 ms/call worse, +5.34 percent. Against the mean over every
+pre-change call it is -0.06 percent, which is indistinguishable from nothing. `pg_stat_statements` reports `rows` equal
+to `calls` for this statement across its whole life, so each call returns one row and there is no per-row figure to
+normalise by.
+
+**The record: no saving is visible, and the 17 to 20 percent projection was not met.** Do not describe this change as a
+performance improvement; a later reader will otherwise find it described that way and believe it.
+
+It is kept for a reason that is not milliseconds: resolving the writable-column set once per call is the correct shape
+for the statement, and the per-row `information_schema.columns` read it removes was also the thing that kept the
+table's grant posture invisible during the 23 Dec audit.
+
 ## Two checks before `INGEST_BOARD_SEEN` goes on
 
 Both are about proving the run that says it is green actually exercised the new path.
