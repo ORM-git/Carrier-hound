@@ -15,6 +15,7 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
+  Lock,
 } from "lucide-react";
 
 export interface NavItem {
@@ -176,6 +177,11 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/tracker",
     icon: CheckSquare,
     isActive: (p) => p === "/tracker" || p === "/applications",
+    // Live walk, 23 Dec: a Free reader's sidebar carried Tracker as an ordinary destination, and the tap landed on
+    // /pricing?next=%2Ftracker - the gate was named one click later, by the paywall, and never by the item. The item
+    // now reads as gated before it is clicked, the same treatment the Pro-locked filter chips use. What is gated does
+    // not change: the href is still /tracker and the route still decides.
+    proOnly: true,
   },
   {
     id: "profile",
@@ -202,12 +208,16 @@ export const NAV_ITEMS: NavItem[] = [
 
 interface AppIconRailProps {
   currentRoute?: string;
+  /** The reader's plan, when the host knows it. `undefined` means unknown, and an unknown plan draws no lock: we do
+   * not mark a destination as gated without knowing that it is. */
+  isPro?: boolean;
+  planUnknown?: boolean;
   /** "eager" (default) prefetches every visible nav route on mount. "intent" warms a route on hover, focus or
    * touch and leaves the idle pass to NavPrefetchOnIdle. /jobs passes "intent". */
   prefetchMode?: NavPrefetchMode;
 }
 
-export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: AppIconRailProps) {
+export default function AppIconRail({ currentRoute, prefetchMode = "eager", isPro, planUnknown = false }: AppIconRailProps) {
   const pathname = usePathname() || currentRoute || "/jobs";
   const { isExpanded, toggle } = useSidebarMode();
 
@@ -289,6 +299,10 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: Ap
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = item.isActive(pathname);
+              // A Pro destination reads as gated only when the plan is known and it is not Pro. An unknown plan draws
+              // nothing, because a lock we cannot justify is its own inaccuracy.
+              const gated = item.proOnly === true && isPro === false && !planUnknown;
+              const label = gated ? `${item.label}: Pro feature` : item.label;
 
               if (isExpanded) {
                 /* Expanded Mode: Full-width row, 20px icon + 14px label, hover highlight */
@@ -297,7 +311,9 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: Ap
                     key={item.id}
                     href={item.href}
                     prefetch={prefetchFor(item.href, pathname)}
-                    aria-label={item.label}
+                    aria-label={label}
+                    title={gated ? `${item.label} is part of Pro` : undefined}
+                    data-locked={gated ? "true" : undefined}
                     aria-current={active ? "page" : undefined}
                     className={`w-full h-[46px] flex items-center gap-3 px-3 rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
                       active
@@ -308,9 +324,10 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: Ap
                     <Icon className={`w-5 h-5 stroke-[1.75] shrink-0 transition-colors ${
                       active ? "text-[#2563EB]" : "text-[#090E34] group-hover:text-[#2563EB]"
                     }`} />
-                    <span className="text-[14px] leading-none tracking-tight">
+                    <span className={`text-[14px] leading-none tracking-tight ${gated ? "text-[#64748B]" : ""}`}>
                       {item.label}
                     </span>
+                    {gated ? <Lock className="w-3.5 h-3.5 shrink-0 text-[#94A3B8] ml-auto" aria-hidden="true" /> : null}
                   </NavPrefetchLink>
                 );
               }
@@ -321,7 +338,9 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: Ap
                   key={item.id}
                   href={item.href}
                   prefetch={prefetchFor(item.href, pathname)}
-                  aria-label={item.label}
+                  aria-label={label}
+                  title={gated ? `${item.label} is part of Pro` : undefined}
+                  data-locked={gated ? "true" : undefined}
                   aria-current={active ? "page" : undefined}
                   className={`w-[56px] h-[56px] flex flex-col items-center justify-center rounded-[12px] transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2 relative group ${
                     active
@@ -333,10 +352,11 @@ export default function AppIconRail({ currentRoute, prefetchMode = "eager" }: Ap
                     active ? "text-[#2563EB]" : "text-[#090E34] group-hover:text-[#2563EB]"
                   }`} />
                   <span className={`text-[11px] leading-none mt-1 tracking-tight ${
-                    active ? "font-bold text-[#1D4ED8]" : "font-medium text-[#090E34]"
+                    active ? "font-bold text-[#1D4ED8]" : gated ? "font-medium text-[#64748B]" : "font-medium text-[#090E34]"
                   }`}>
                     {item.label}
                   </span>
+                  {gated ? <Lock className="w-3 h-3 absolute top-1.5 right-1.5 text-[#94A3B8]" aria-hidden="true" /> : null}
                 </NavPrefetchLink>
               );
             })}
