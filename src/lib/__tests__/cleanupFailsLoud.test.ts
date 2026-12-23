@@ -22,7 +22,12 @@ function fakeClient(opts: { expiryError?: Failure; purgeError?: Failure; deleteE
   let purgeServed = false;
 
   const supabase: any = {
-    from: () => ({
+    // The purge asks saved_jobs which of its candidates a reader kept. Nothing is saved in these cases, so the answer
+    // is empty and each case tests the failure it names.
+    from: (table?: string) =>
+      table === "saved_jobs"
+        ? { select: () => ({ in: () => ({ is: async () => ({ data: [], error: null }) }) }) }
+        : ({
       select: () => {
         const chain: any = {
           eq: () => chain,

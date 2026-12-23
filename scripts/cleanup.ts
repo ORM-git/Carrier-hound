@@ -393,6 +393,45 @@ export function purgeCandidateQuery(
 }
 
 /** The purge backlog as a number, from the same predicate the live purge reads with. */
+/**
+ * Purge candidates minus the ones a reader has saved.
+ *
+ * The deletion is the database's (public.archive_expired_jobs archives into jobs_archive and deletes the row), so the
+ * guard has to be here, in what the run chooses to hand it: a saved row that reaches the delete is gone along with its
+ * saved_jobs row, by cascade, with nothing left for the reader to see.
+ *
+ * A failed lookup stops the purge rather than letting it through: "we could not tell which rows are saved" is not a
+ * reason to delete the ones that are, and the cost of stopping is one run's purge, which the next run repeats.
+ */
+export async function excludeSavedJobs(
+  supabase: SupabaseClient,
+  jobs: ReadonlyArray<{ id: string }>
+): Promise<{ kept: Array<{ id: string }>; skipped: number; error: any }> {
+  if (jobs.length === 0) return { kept: [], skipped: 0, error: null };
+  const saved = new Set<string>();
+  const ids = jobs.map((j) => String(j.id));
+  for (let i = 0; i < ids.length; i += 200) {
+    let data: unknown;
+    let error: any;
+    try {
+      ({ data, error } = await supabase
+        .from('saved_jobs')
+        .select('job_id')
+        .in('job_id', ids.slice(i, i + 200))
+        .is('deleted_at', null));
+    } catch (thrown: any) {
+      // A thrown read is the same fact as a returned error: we do not know which rows are saved.
+      return { kept: [], skipped: 0, error: { message: thrown?.message || String(thrown) } };
+    }
+    if (error) return { kept: [], skipped: 0, error };
+    for (const row of (data || []) as Array<{ job_id?: string | null }>) {
+      if (row?.job_id) saved.add(String(row.job_id));
+    }
+  }
+  const kept = jobs.filter((j) => !saved.has(String(j.id)));
+  return { kept, skipped: jobs.length - kept.length, error: null };
+}
+
 export async function countPurgeCandidates(
   supabase: SupabaseClient,
   deleteCutoff: string
@@ -508,6 +547,15 @@ export interface CleanupResult {
   backlogCandidates?: number | null;
   /** Dry run only: how many rows are past the purge cutoff right now, counted by the database. */
   purgeBacklogCandidates?: number | null;
+  /**
+   * Purge candidates kept because a reader has them saved (23 Dec 2026).
+   *
+   * saved_jobs.job_id is ON DELETE CASCADE and the row holds only (id, user_id, job_id, created_at, deleted_at), so a
+   * purge does not just unlink a saved job, it destroys the entry: nothing is left to render and the reader's list
+   * silently loses a row they put there. applications.job_id is SET NULL and keeps its own copy, so applications were
+   * never at risk; saved jobs were, and nothing in the selection knew it.
+   */
+  purgeSkippedSaved?: number;
   /** Dry run only: the ids one run would act on, in the order a run would act on them, and how many candidates that
    *  run reads. This is the set a live run expires over the same corpus; the acceptance test pins them equal. */
   dryRunFirstPass?: { candidates: number; expireIds: string[] };
@@ -1076,6 +1124,7 @@ export async function runJobCleanup(
   let purgeJobs: any[] | null = null;
   let selectPurgeError: any = null;
   let purgeBacklog: number | null = null;
+  let purgeSkippedSaved = 0;
 
   // One definition of the purge candidate set, as for expiry: the live read and the dry-run count both use it.
   const purgeSelect = () =>
@@ -1092,6 +1141,23 @@ export async function runJobCleanup(
       failures.push({ stage: "count-purge", message: counted.error.message });
     } else {
       purgeBacklog = counted.count;
+      // The owner decides the purge off this number, so it has to be the number a live run would delete. A saved job is
+      // never purged: take it out of the first window the live run would read, the same way the live path does.
+      if (purgeBacklog > 0) {
+        const windowRes = await purgeSelect().limit(PURGE_ROWS_PER_RUN);
+        if (windowRes.error) {
+          console.error(`❌ [Cleanup] Failed to read the purge window for the saved-job check:`, windowRes.error.message);
+          failures.push({ stage: "count-purge", message: windowRes.error.message });
+        } else if (windowRes.data && windowRes.data.length > 0) {
+          const guarded = await excludeSavedJobs(supabase, windowRes.data);
+          if (guarded.error) {
+            console.error(`❌ [Cleanup] Failed to check saved jobs in the purge window:`, guarded.error.message);
+            failures.push({ stage: "count-purge", message: `saved-job check failed: ${guarded.error.message}` });
+          } else {
+            purgeSkippedSaved = guarded.skipped;
+          }
+        }
+      }
     }
   } else {
     const purgeRes = await purgeSelect().limit(PURGE_ROWS_PER_RUN);
@@ -1108,6 +1174,20 @@ export async function runJobCleanup(
       purgeJobs = purgeRes.data;
       selectPurgeError = purgeRes.error;
     }
+    // A saved job is not purgeable, whatever its dates say: the reader put it there, and the cascade would take the
+    // entry with the row.
+    if (!selectPurgeError && purgeJobs && purgeJobs.length > 0) {
+      const guarded = await excludeSavedJobs(supabase, purgeJobs);
+      if (guarded.error) {
+        console.error(`❌ [Cleanup] Failed to check saved jobs before purging:`, guarded.error.message);
+        failures.push({ stage: "select-purge", message: `saved-job check failed: ${guarded.error.message}` });
+        purgeJobs = [];
+        selectPurgeError = guarded.error;
+      } else {
+        purgeJobs = guarded.kept as any[];
+        purgeSkippedSaved = guarded.skipped;
+      }
+    }
   }
 
   if (selectPurgeError) {
@@ -1119,12 +1199,23 @@ export async function runJobCleanup(
     } else {
       // Same distinction as the expiry number: what the backlog holds, and what one run takes from it.
       permanentlyDeleted = purgeBacklog;
+      if (purgeSkippedSaved > 0) {
+        console.log(
+          `   ↷ [Purge Skip] ${purgeSkippedSaved} job(s) kept because a reader saved them (saved_jobs row with deleted_at null)`
+        );
+      }
+      const dryRunTake = Math.max(0, Math.min(purgeBacklog, PURGE_ROWS_PER_RUN) - purgeSkippedSaved);
       console.log(
         `\n🗑️ [Cleanup] DRY RUN: ${purgeBacklog.toLocaleString()} inactive/expired job(s) are past the ${permanentDeleteDays}-day purge cutoff right now (exact count). ` +
-          `A live run purges the first ${PURGE_ROWS_PER_RUN.toLocaleString()} it reads, so a run takes about ${Math.min(purgeBacklog, PURGE_ROWS_PER_RUN).toLocaleString()} until the backlog clears.`
+          `A live run purges the first ${PURGE_ROWS_PER_RUN.toLocaleString()} it reads${purgeSkippedSaved > 0 ? `, minus the ${purgeSkippedSaved} a reader saved` : ''}, so a run takes about ${dryRunTake.toLocaleString()} until the backlog clears.`
       );
     }
   } else if (purgeJobs && purgeJobs.length > 0) {
+    if (purgeSkippedSaved > 0) {
+      console.log(
+        `   \u21b7 [Purge Skip] ${purgeSkippedSaved} job(s) kept because a reader saved them (saved_jobs row with deleted_at null)`
+      );
+    }
     permanentlyDeleted = purgeJobs.length;
     console.log(`\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d):`);
     for (const p of purgeJobs) {
@@ -1154,6 +1245,7 @@ export async function runJobCleanup(
     preservedBoardJobs: preservedBoardJobs.length,
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
+    ...(purgeSkippedSaved > 0 ? { purgeSkippedSaved } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),
     expiryReadSource,
     // A dry run's answer to "what would one run do", in the order a run would act on it. The acceptance test compares

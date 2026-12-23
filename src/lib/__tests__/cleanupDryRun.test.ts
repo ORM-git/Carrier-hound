@@ -123,7 +123,10 @@ describe("the dry run counts the same candidate set the live run reads", () => {
     await runJobCleanup(dry.supabase, { dryRun: true, skipUnseenCheck: true });
 
     expect(live.purgeReadFilters).toHaveLength(1);
-    expect(dry.purgeReadFilters).toHaveLength(0); // the dry run reads no purge rows at all
+    // The dry run reads one bounded window - the ids a live run would take - so it can subtract the jobs a reader saved
+    // and print the number a live run would actually delete. It still never pages through the backlog: the backlog is
+    // the head count above.
+    expect(dry.purgeReadFilters).toHaveLength(1);
     expect(normalise(dry.countFilters[1])).toBe(normalise(live.purgeReadFilters[0]));
   });
 });
