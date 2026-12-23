@@ -2284,10 +2284,18 @@ export function evaluateWriteErrorBudget(
  */
 export function countDetailBodies(
   fetchedIds: readonly string[],
-  written: ReadonlySet<string>
-): { fetched: number; landed: number; dropped: number } {
+  written: ReadonlySet<string>,
+  offeredToFill: ReadonlySet<string> = new Set<string>()
+): { fetched: number; landed: number; filled: number; unaccounted: number } {
+  // Three outcomes, not two (23 Dec 2026). A body fetched for a row this run did not write was reported as
+  // "dropped", but the unchanged path offers exactly that body to the description fill - a row stored without a body
+  // gets it there, a row that already has one is left alone (ignoreDuplicates). Calling both "dropped" made 722
+  // landed bodies look like 722 wasted requests on run 51236252597. The fill cannot say which of the two happened, so
+  // it is named for what is known: offered to the fill. `unaccounted` is the part nothing explains, and that is the
+  // number worth watching.
   const landed = fetchedIds.filter((id) => written.has(id)).length;
-  return { fetched: fetchedIds.length, landed, dropped: fetchedIds.length - landed };
+  const filled = fetchedIds.filter((id) => !written.has(id) && offeredToFill.has(id)).length;
+  return { fetched: fetchedIds.length, landed, filled, unaccounted: fetchedIds.length - landed - filled };
 }
 
 const UPDATE_RETRY_DELAY_MS = 500;
@@ -4308,6 +4316,9 @@ async function main() {
     // Log only: two Date.now() reads, no call added, moved or awaited differently.
     let markLookupMs: number | null = null;
     let markTouchMs: number | null = null;
+    // source_job_ids whose body this source offers to the unchanged-row description fill, collected where the fill
+    // is built so the detail-body count can tell "offered to a row that may already have one" apart from "written".
+    const offeredToFillIds: string[] = [];
     try {
       const sourceAdapter = getAdapter(source.type);
       if (!sourceAdapter) {
@@ -4716,6 +4727,9 @@ async function main() {
                       };
                     })
                     .filter((x): x is { job_id: string; description_text: string; updated_at: string } & Record<string, unknown> => x !== null);
+                  for (const row of unchanged) {
+                    if (row.original?.description && row.original.source_job_id) offeredToFillIds.push(row.original.source_job_id);
+                  }
                   if (descFill.length > 0) {
                     const fillWrite = await jobsWrite(
                       () => supabase
@@ -4771,9 +4785,14 @@ async function main() {
             // A body that cost a request and did not land is refetched on the next visit. It is its own number
             // because "fetched" hides it: the request was paid, the row is not there, and nothing else in the run
             // log would ever mention it.
-            const bodies = countDetailBodies(detailFetchedIds, stats.writtenSourceJobIds ?? new Set<string>());
+            const bodies = countDetailBodies(
+              detailFetchedIds,
+              stats.writtenSourceJobIds ?? new Set<string>(),
+              new Set(offeredToFillIds)
+            );
             console.log(
-              `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s), ${bodies.landed} landed, ${bodies.dropped} dropped (refetched next visit).`
+              `   ⏱ [Detail Persist] ${source.name}: ${bodies.fetched} body request(s): ${bodies.landed} on written rows, ` +
+                `${bodies.filled} offered to unchanged rows (an existing body is never replaced), ${bodies.unaccounted} unaccounted.`
             );
           }
 
