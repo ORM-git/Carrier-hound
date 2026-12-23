@@ -43,6 +43,7 @@
     ".github/workflows/enrich-worker.yml": "f4770e834afece2637c688943580f9c969a4fe30f8ca7ed7cac66b52ee2d3c38",
     ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
     ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd",
-    ".github/workflows/job-function-facets-refresh.yml": "e8303394d188a37a54b7139e114f1e9b82d7de0d90c4967de1a6189365a7653a"
+    ".github/workflows/job-function-facets-refresh.yml": "f3944c4e38eaa03bbdbfe4c95f0cdc42253f290d118731cec6ae5cd8f2685b45",
+    ".github/workflows/job-function-taxonomy-guard.yml": "198d9bf97b2eef7da67b702e4fbdfb53fcc481edc7abbf016b35dc46687de88e"
   }
 }
