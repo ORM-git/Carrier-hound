@@ -96,7 +96,27 @@ jobs:
           if [ "$HAS_URL" -eq 0 ] || [ "$HAS_KEY" -eq 0 ]; then
             echo "::warning title=No Supabase secrets::Cleanup ran in offline dry-run mode; nothing was deleted."
           fi
-          npx tsx scripts/ingest.ts $ARGS
+          # Main, 23 Dec 2026: run 51221857820 succeeded and left no output anywhere - the step took 17 seconds and
+          # the job log carried only runner setup, so a dry run whose numbers cannot be read proved nothing. The
+          # output is captured to a file and published to the step summary below; what cleanup does is unchanged.
+          npx tsx scripts/ingest.ts $ARGS 2>&1 | tee "$RUNNER_TEMP/cleanup-dry.log"
+
+      - name: Publish what the dry run printed
+        if: always()
+        run: |
+          set -euo pipefail
+          LOG="$RUNNER_TEMP/cleanup-dry.log"
+          if [ -s "$LOG" ]; then
+            {
+              echo "### Cleanup dry run: what it printed"
+              echo '```'
+              tail -c 60000 "$LOG"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Cleanup dry run printed nothing at all" >> "$GITHUB_STEP_SUMMARY"
+            echo "The step ran and wrote no output; a dry run with no readable output proves nothing." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   live:
     name: Corpus Cleanup (live)
