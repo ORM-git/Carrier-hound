@@ -306,6 +306,18 @@ jobs:
             const k = await count(`${CONTROL}&${qs}`);
             console.log(`${label} | ${c} | ${k}`);
           }
+          // Whether the derivation's evidence is leaning on the row's own skills column. The control rows re-derived
+          // 1-13 skills each; if the cohort's rows have an empty skills column and the control's do not, then what the
+          // derivation reads most of its evidence from is that column, not the body - and the emptiness is about the
+          // column that was never filled, not about the text.
+          console.log('');
+          console.log('skills column, cohort against control');
+          for (const [label, base] of [['cohort', COHORT], ['control', CONTROL]]) {
+            const total = await count(base);
+            const nullSkills = await count(`${base}&skills=is.null`);
+            const emptySkills = await count(`${base}&skills=eq.{}`);
+            console.log(`${label}: ${total} rows, skills null ${nullSkills}, skills empty ${emptySkills}`);
+          }
           NODE
 
       - name: Dry run (no writes)
