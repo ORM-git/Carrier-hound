@@ -159,9 +159,9 @@ export const LIFECYCLE_ALLOWLIST: LifecycleAllowlistEntry[] = [
   {
     file: "src/lib/jobs/poolArmHedge.ts",
     kind: "timeout",
-    snippetMatch: "args.readFastArm()",
+    snippetMatch: "void (async () => {",
     reason:
-      "hedgePoolArms arms this hedge timer inside a Promise executor and clears it in the finally() of the very Promise.race it guards, so the timer is cleared on every outcome - hedged answer, primary answer, rejection, or an abandoned request. The scanner pairs clearTimeout by same-scope AST text and does not follow a clear that sits in a .finally() callback.",
+      "hedgePoolArms arms this hedge timer inside a Promise executor and clears it in the finally() of the very Promise.race it guards, so the timer is cleared on every outcome - hedged answer, primary answer, rejection, or an abandoned request. The scanner pairs clearTimeout by same-scope AST text and does not follow a clear that sits in a .finally() callback. The snippet moved on 23 Dec when the timer's body stopped reading a named arm (args.readFastArm()) and became the race over the arms the pool already has; the arming and the clear are unchanged.",
   },
   {
     file: "src/lib/analytics/onboardingStartFlush.ts",
