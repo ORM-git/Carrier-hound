@@ -85,7 +85,6 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-ingest-board-seen-bulk-updates.ts", command: "npx tsx scripts/test-ingest-board-seen-bulk-updates.ts", classification: "offline" },
   { name: "scripts/test-ingest-fire-guard.ts", command: "npx tsx scripts/test-ingest-fire-guard.ts", classification: "offline" },
   { name: "scripts/test-named-zone-dates.ts", command: "npx tsx scripts/test-named-zone-dates.ts", classification: "offline" },
-  { name: "scripts/test-python-greenhouse-transition.ts", command: "npx tsx scripts/test-python-greenhouse-transition.ts", classification: "offline" },
   { name: "scripts/test-radar-gc-math.ts", command: "npx tsx scripts/test-radar-gc-math.ts", classification: "offline" },
   { name: "scripts/test-release-versioning-policy.ts", command: "npx tsx scripts/test-release-versioning-policy.ts", classification: "offline" },
   { name: "scripts/test-sql-function-grant-policy.ts", command: "npx tsx scripts/test-sql-function-grant-policy.ts", classification: "offline" },

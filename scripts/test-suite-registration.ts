@@ -26,6 +26,11 @@ import { SUITES } from './suite-runner';
  * listed so the number is visible, not so it stays. Do not add an entry without a reason about the file.
  */
 export const NOT_IN_SUITES: Readonly<Record<string, string>> = {
+  // Fails inside the CI shard while passing standalone (23 Dec): the Python helper it shells out to exits non-zero
+  // there, and the cell asserts that status is 0. Registering it would make main red for a reason nobody has
+  // diagnosed yet, which is the trade this file exists to avoid. Diagnose it, then move it into SUITES.
+  'scripts/test-python-greenhouse-transition.ts': 'the Python helper exits non-zero in the CI runner; passes standalone',
+
   // Needs a live Postgres, which the suite runner does not have.
   'scripts/test-10m-schema-step1-postgres.ts': 'live postgres: creates and tears down a real cluster',
   'scripts/test-10m-schema-step1-rehearsal.ts': 'live postgres rehearsal of the 10m schema step',
