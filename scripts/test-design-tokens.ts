@@ -34,7 +34,7 @@ const BASELINE_HEADER_HREFS: Record<string, number> = {
   "/settings?tab=notifications": 1,
   "/settings?tab=billing": 1,
   "/login": 2,
-  "/signup": 2,
+  "/signup?next=%2Fjobs": 2,
 };
 const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "/": 1,
@@ -55,7 +55,7 @@ const BASELINE_FOOTER_HREFS: Record<string, number> = {
   "/radar": 0,
   // /tracker is a protected route too, so it left the public footer with /radar: 1 -> 0 (audit group 5).
   "/tracker": 0,
-  "/signup": 1,
+  "/signup?next=%2Fjobs": 1,
   "/privacy": 1,
 };
 
