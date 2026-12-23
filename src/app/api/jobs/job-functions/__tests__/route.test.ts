@@ -144,10 +144,12 @@ describe("GET /api/jobs/job-functions", () => {
     expect(body.categories).toHaveLength(1);
     const software = body.categories[0];
     expect(software.category).toBe("Software");
-    // A section's jobs is its null-pill total, not the sum of its pills: the total already includes them.
-    expect(software.jobs).toBe(450);
+    // A section's jobs is its no-pill count PLUS its pills: the rows partition the section, so 300 with no pill and
+    // 120 under Node.js is 420. Reading the null-pill row as the total answered 300 and understated it. The category is
+    // the sum of its sections: Backend 420 + Frontend (150 + 90) 240 = 660.
+    expect(software.jobs).toBe(660);
     const backend = software.sections.find((s: any) => s.section === "Backend");
-    expect(backend.jobs).toBe(300);
+    expect(backend.jobs).toBe(420);
     expect(backend.pills).toEqual([{ pill: "Node.js", jobs: 120 }]);
   });
 });
@@ -457,7 +459,8 @@ describe("the static taxonomy path (23 Dec)", () => {
     const software = body.categories.find((c: any) => c.category === "Software/Internet/AI");
     expect(software.sections).toHaveLength(1);
     expect(software.sections[0].section).toBe("Backend Engineering");
-    expect(software.sections[0].jobs).toBe(300);
+    // 300 with no pill plus the 120 under Backend Engineer: the snapshot's rows partition the section too.
+    expect(software.sections[0].jobs).toBe(420);
     expect(software.sections[0].pills).toEqual([{ pill: "Backend Engineer", jobs: 120 }]);
     expect(h.rpcCalls).toBe(0);
   }, 30000);
@@ -547,5 +550,55 @@ describe("the static taxonomy path (23 Dec)", () => {
     expect(res.status).toBe(200);
     expect(body.categories.length).toBe(19);
     expect(body.counts).toBe("none");
+  }, 30000);
+});
+
+describe("a section's total is its no-pill count plus its pills (23 Dec)", () => {
+  // Both wrong readings were live. Reading the null-pill row as the total understated every section that has both
+  // halves (Academic Teaching: 3,278 no-pill + 6,493 + 880 = 10,651). Reading the pills alone reported the sections with
+  // no null-pill row as empty over live jobs (Product Marketing 439, VC/PE 13, Environmental Protection 5).
+  const productMarketing = [{ category: "Marketing", section: "Product Marketing", pill: "Product Marketing", jobs: 439 }];
+  const academicTeaching = [
+    { category: "Education and Training", section: "Academic Teaching", pill: null, jobs: 3278 },
+    { category: "Education and Training", section: "Academic Teaching", pill: "K-12 Teaching", jobs: 6493 },
+    { category: "Education and Training", section: "Academic Teaching", pill: "Higher Education Teaching", jobs: 880 },
+  ];
+  const sectionOf = (body: any, category: string, section: string) =>
+    body.categories.find((c: any) => c.category === category)?.sections.find((s: any) => s.section === section);
+
+  it("the snapshot path sums a section with no null-pill row (Product Marketing 439)", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.snapshotRows = productMarketing;
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=snapshot-pm"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(sectionOf(body, "Marketing", "Product Marketing")?.jobs).toBe(439);
+    expect(body.categories.find((c: any) => c.category === "Marketing")?.jobs).toBe(439);
+  }, 30000);
+
+  it("the snapshot path sums both halves when the section has them (Academic Teaching 10,651)", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.snapshotRows = academicTeaching;
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=snapshot-at"));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(sectionOf(body, "Education and Training", "Academic Teaching")?.jobs).toBe(10651);
+    expect(body.categories.find((c: any) => c.category === "Education and Training")?.jobs).toBe(10651);
+  }, 30000);
+
+  it("the RPC path sums a section with no null-pill row (Product Marketing 439)", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rows = productMarketing;
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=rpc-pm"));
+    expect(res.status).toBe(200);
+    expect(sectionOf(await res.json(), "Marketing", "Product Marketing")?.jobs).toBe(439);
+  }, 30000);
+
+  it("the RPC path sums both halves when the section has them (Academic Teaching 10,651)", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.rows = academicTeaching;
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?sectiontotal=rpc-at"));
+    expect(res.status).toBe(200);
+    expect(sectionOf(await res.json(), "Education and Training", "Academic Teaching")?.jobs).toBe(10651);
   }, 30000);
 });

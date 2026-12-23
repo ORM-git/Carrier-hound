@@ -54,7 +54,7 @@ export function curatedTree(): TaxonomyCategory[] {
  * carrying a category the definition does not contain is a classifier bug, not a new option to show.
  */
 export function mergeCounts(base: TaxonomyCategory[], rows: FacetCountRow[]): TaxonomyCategory[] {
-  const byCategory = new Map<string, Map<string, { sectionJobs: number; pills: Map<string, number> }>>();
+  const byCategory = new Map<string, Map<string, { noPillJobs: number | null; pills: Map<string, number> }>>();
   for (const row of rows) {
     if (!row?.category || !row.section) continue;
     const jobs = Number(row.jobs) || 0;
@@ -65,11 +65,11 @@ export function mergeCounts(base: TaxonomyCategory[], rows: FacetCountRow[]): Ta
     }
     let entry = sections.get(row.section);
     if (!entry) {
-      entry = { sectionJobs: 0, pills: new Map() };
+      entry = { noPillJobs: null, pills: new Map() };
       sections.set(row.section, entry);
     }
     if (row.pill) entry.pills.set(row.pill, jobs);
-    else entry.sectionJobs = Math.max(entry.sectionJobs, jobs);
+    else entry.noPillJobs = Math.max(entry.noPillJobs ?? 0, jobs);
   }
 
   const merged: TaxonomyCategory[] = [];
@@ -88,7 +88,16 @@ export function mergeCounts(base: TaxonomyCategory[], rows: FacetCountRow[]): Ta
         .map((pill) => ({ pill: pill.pill, jobs: counts.pills.get(pill.pill) ?? 0 }))
         .filter((pill) => pill.jobs > 0)
         .sort((a, b) => b.jobs - a.jobs || a.pill.localeCompare(b.pill));
-      const sectionJobs = counts.sectionJobs;
+      // The rows PARTITION a section: the null-pill row counts the jobs in it that carry no pill, and each pill row
+      // counts the jobs that carry that pill. They never overlap and the null-pill row is never the section, so a
+      // section's total is their sum. Measured on Academic Teaching 23 Dec: 3,278 with no pill + 6,493 K-12 Teaching +
+      // 880 Higher Education Teaching = 10,651, which is the section's active rows exactly.
+      //
+      // Both wrong readings are pinned by cells: reading the null-pill row as the total understated every section that
+      // has both by its pill sum, and reading the pills alone reported the three sections that arrive with no null-pill
+      // row as empty (Product Marketing 439, VC/PE 13, Environmental Protection 5). MAX over the null-pill rows, because
+      // a section can arrive with more than one of them and they are the same count.
+      const sectionJobs = (counts.noPillJobs ?? 0) + [...counts.pills.values()].reduce((sum, n) => sum + n, 0);
       if (sectionJobs <= 0 && pills.length === 0) continue;
       keptSections.push({ section: section.section, jobs: sectionJobs, pills });
     }
