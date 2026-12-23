@@ -1,0 +1,45 @@
+name: Job Function Taxonomy Guard
+
+# Fails a pull request that edits the curated job-function vocabulary in a way that stops naming a function the live
+# corpus carries. That is the moment a deny is introduced and the moment a person can fix it: the sheet is built from
+# this file, so a value it drops becomes a filter option that silently disappears for every reader.
+#
+# It reads the live corpus through the public /api/jobs/job-functions response rather than the RPC, because a pull
+# request from a fork has no service key - and the check is worth more when it runs everywhere than when it runs only
+# where secrets are exposed. The same script with a service key present calls job_function_facet_counts directly.
+
+on:
+  pull_request:
+    paths:
+      - "data/jobright-job-function-taxonomy.json"
+      - "scripts/check-job-function-taxonomy-coverage.ts"
+      - "src/lib/jobs/jobFunctionTaxonomyCoverage.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-function-taxonomy-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Curated vocabulary still names every live function
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Check the curated vocabulary against the live corpus
+        run: npx tsx scripts/check-job-function-taxonomy-coverage.ts
