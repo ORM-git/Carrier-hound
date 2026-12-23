@@ -266,6 +266,34 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
   }
   try { options.onOrderCreated?.(); } catch {}
 
+  /**
+   * Retire the order this attempt just created, so a reader who closes the sheet is not left with a row that nothing
+   * will ever pick up (23 Dec 2026). Two facts make this the client's job and not a sweep's: the abandoned-order sweep
+   * is off in production (its workflow step needs provider keys the repo does not have), and this is the only moment
+   * anything knows the attempt ended without a payment.
+   *
+   * It is safe even when the reader pays afterwards - a sheet left open, a retried tab, a slow bank redirect. Both
+   * /api/billing/razorpay/verify and the webhook reopen an `expired` row the provider proves was captured
+   * (src/lib/billing/expiredOrderRecovery.ts) before fulfilling it, so retirement can never cost a reader access.
+   *
+   * Best effort, and never awaited by the reader's screen: a failed retirement leaves exactly today's behaviour.
+   * The route is addressed by the provider order id because that is the only id this client is ever given.
+   */
+  const retireUnconfirmedOrder = async (): Promise<void> => {
+    try {
+      const { createClient } = await import("../supabase/client");
+      const { data: { session } } = await createClient().auth.getSession();
+      if (!session?.access_token) return;
+      await fetch("/api/billing/orders/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ providerOrderId: orderData.orderId }),
+      });
+    } catch {
+      // never let retirement break the reader's screen
+    }
+  };
+
   // 3. Ensure Razorpay Checkout SDK is ready
   const isLoaded = await scriptPromise;
   if (!isLoaded) {
@@ -329,6 +357,9 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     },
     modal: {
       ondismiss: function () {
+        // The reader closed the sheet without a payment result. Retire the order; a handler that already started
+        // (confirmationStarted) owns the row instead, because a payment may really have gone through.
+        if (!confirmationStarted) void retireUnconfirmedOrder();
         if (!confirmationStarted) options.onDismiss?.();
       },
     },
@@ -339,6 +370,9 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     if (typeof rzp.on === "function") {
       rzp.on("payment.failed", function (resp: any) {
         if (confirmationStarted) return;
+        // A failed attempt is not a payment. Retire the order rather than leave a row the pricing page would describe
+        // as an unconfirmed payment; the reader retries from the page, which creates a fresh order.
+        void retireUnconfirmedOrder();
         const errorDesc =
           resp?.error?.description ||
           resp?.error?.reason ||
@@ -348,7 +382,15 @@ export async function openRazorpayCheckout(options: RazorpayCheckoutOptions = {}
     }
     rzp.open();
     // What the reader's browser actually did with the sheet, so the next abandonment is a fact rather than a reading.
-    watchForPaymentSheet({ onSheetVisible: options.onSheetVisible, onSheetNotVisible: options.onSheetNotVisible });
+    watchForPaymentSheet({
+      onSheetVisible: options.onSheetVisible,
+      onSheetNotVisible: (waitedMs: number) => {
+        // No sheet ever rendered, so this order cannot have been charged: retire it. A sheet that rendered late still
+        // reaches the handler above, and a capture after retirement is reopened before fulfilment.
+        if (!confirmationStarted) void retireUnconfirmedOrder();
+        options.onSheetNotVisible?.(waitedMs);
+      },
+    });
   } catch (err: any) {
     fail(
       CHECKOUT_FAILURE_CODES.MODAL_OPEN_FAILED,

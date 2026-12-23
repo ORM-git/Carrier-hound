@@ -29,7 +29,7 @@ vi.mock("@supabase/supabase-js", () => ({
             if (state.updateError) return { data: null, error: state.updateError };
             const match = state.rows.filter(
               (r) =>
-                r.id === filter.id &&
+                (filter.id !== undefined ? r.id === filter.id : r.provider_order_id === filter.provider_order_id) &&
                 r.user_id === filter.user_id &&
                 r.status === filter.status
             );
@@ -109,5 +109,37 @@ describe("cancelling an unconfirmed order", () => {
     const res = await POST(request({}));
     expect(res.status).toBe(400);
     expect(state.updates).toHaveLength(0);
+  });
+
+  // 23 Dec 2026: the checkout client is never given our row id - /api/billing/razorpay/order answers with Razorpay's
+  // order id and nothing else - so the abandoned-checkout retirement arrives with the provider's id. The same three
+  // properties must hold on that path: only the caller's row, only while it is `created`, and no answer that says
+  // whose order a miss was.
+  it("retires by the provider order id for the checkout client", async () => {
+    state.rows = [{ id: "row-9", provider_order_id: "order_rzp_9", user_id: "u-reader", status: "created" }];
+    const res = await POST(request({ providerOrderId: "order_rzp_9" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ cancelled: true });
+    expect(state.updates[0].provider_order_id).toBe("order_rzp_9");
+    expect(state.updates[0].values.status).toBe("expired");
+    expect(state.updates[0].user_id).toBe("u-reader");
+    expect(state.updates[0].status).toBe("created");
+    // It must not address the row by an id the caller never sent.
+    expect(state.updates[0].id).toBeUndefined();
+  });
+
+  it("a provider order id belonging to another reader moves nothing", async () => {
+    state.rows = [{ id: "row-9", provider_order_id: "order_rzp_9", user_id: "someone-else", status: "created" }];
+    const res = await POST(request({ providerOrderId: "order_rzp_9" }));
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.code).toBe("NOTHING_TO_CANCEL");
+    expect(JSON.stringify(body)).not.toContain("someone-else");
+  });
+
+  it("a paid order cannot be retired by its provider id either", async () => {
+    state.rows = [{ id: "row-9", provider_order_id: "order_rzp_9", user_id: "u-reader", status: "paid" }];
+    const res = await POST(request({ providerOrderId: "order_rzp_9" }));
+    expect(res.status).toBe(404);
   });
 });

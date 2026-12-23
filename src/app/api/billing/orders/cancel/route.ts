@@ -17,6 +17,11 @@ import { createLogger } from "@/lib/observability/logger";
  *
  * Only the reader's own `created` row can move. A paid order is not cancellable here (that is a refund, a different
  * decision with money in it), and another account's order is not addressable at all.
+ *
+ * Two callers, two identifiers (23 Dec 2026). The pricing notice holds the row id it read from `payment_orders`, and
+ * the checkout client holds only the provider's order id: /api/billing/razorpay/order answers with Razorpay's id and
+ * never ours. So either id is accepted, and both paths are scoped to the caller and to `status = 'created'`, which is
+ * what keeps "addressable" meaning "my own unconfirmed order" whichever id arrives.
  */
 export const runtime = "edge";
 
@@ -43,7 +48,11 @@ export async function POST(request: Request) {
     body = {};
   }
   const orderId = typeof body?.orderId === "string" ? body.orderId.trim() : "";
-  if (!orderId) {
+  const providerOrderId = typeof body?.providerOrderId === "string" ? body.providerOrderId.trim() : "";
+  if (!orderId && !providerOrderId) {
+    return json({ error: "Which order?", code: "ORDER_ID_REQUIRED" }, 400);
+  }
+  if (orderId.length > 64 || providerOrderId.length > 64) {
     return json({ error: "Which order?", code: "ORDER_ID_REQUIRED" }, 400);
   }
 
@@ -59,10 +68,11 @@ export async function POST(request: Request) {
     return json({ error: "Sign in first", code: "NOT_AUTHENTICATED" }, 401);
   }
 
-  const { data, error } = await supabaseAdmin
+  let retire = supabaseAdmin
     .from("payment_orders")
-    .update({ status: "expired", updated_at: new Date().toISOString() })
-    .eq("id", orderId)
+    .update({ status: "expired", updated_at: new Date().toISOString() });
+  retire = orderId ? retire.eq("id", orderId) : retire.eq("provider_order_id", providerOrderId);
+  const { data, error } = await retire
     .eq("user_id", user.id)
     .eq("status", "created")
     .select("id");
