@@ -24,6 +24,12 @@ export interface NavItem {
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   isActive: (pathname: string) => boolean;
+  /**
+   * This destination is gated behind the reader's plan. The rail names the gate before the click (23 Dec, live walk):
+   * Tracker sat here as an ordinary nav item and went straight to /pricing. The href does not change and the route
+   * still decides - this only says what the item is.
+   */
+  proOnly?: boolean;
 }
 
 // Routes a signed-out visitor is not about to open: prefetching them costs bytes
