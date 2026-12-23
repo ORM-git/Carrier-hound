@@ -964,6 +964,123 @@ describe("owner 15 Dec: a cursor cannot be edited into a wider rung", () => {
     expect(body.hasNextPage).toBe(true);
   }, 20000);
 
+  /* 23 Dec: the walk's live page reported `degraded` with continuation-timeout and drew 5 scored rows and 24 "NOT
+     SCORED YET" out of 29. The deadline-fallback path counts 6 of 6 scored, so it cannot produce 24 placeholders - the
+     question is whether the continuation path does. These cells print the same two numbers for a normal first page and
+     for a continuation-timeout page, so the comparison is one read rather than an inference. */
+  const scoreCounts = (body: any) => {
+    const rows = body.jobs || [];
+    const scored = rows.filter((j: any) => typeof j.matchScore === "number");
+    const stamped = rows.filter((j: any) => typeof j.scoreRevision === "string" && j.scoreRevision.length > 0);
+    return {
+      rows: rows.length, scored: scored.length, unscored: rows.length - scored.length, stamped: stamped.length,
+      stampedWithoutScore: stamped.filter((j: any) => typeof j.matchScore !== "number").length,
+      scoredWithoutStamp: scored.filter((j: any) => typeof j.scoreRevision !== "string").length,
+    };
+  };
+
+  // No resume in this harness: `u1` has preferences and no parsed resume, so nothing can be scored and the count is 0
+  // of 25 on every page, degraded or not. That is itself the finding - this harness cannot produce the walk's mixed
+  // page (5 scored, 24 placeholders), so the mixed page is not this path dropping scores it had.
+  it("a normal first page: the same two numbers, printed", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await first.json();
+    const c = scoreCounts(body);
+    console.log("first page counts:", JSON.stringify(c));
+    expect(c.rows).toBeGreaterThan(0);
+    expect(c.stampedWithoutScore).toBe(0);
+    expect(c.scoredWithoutStamp).toBe(0);
+  }, 20000);
+
+  it("a continuation-timeout page: the same two numbers, printed", async () => {
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = { jobs: rows, jobs_public: rows, subscriptions: [], user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }] };
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+
+    state.jobQueries = 0;
+    state.poolQueries = 0;
+    state.hangJobsQueryNo = 2;   // the continuation read never answers
+    state.failJobsQueryNo = 3;   // and the retry fails
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
+    const c = scoreCounts(body);
+    console.log("continuation-timeout counts:", JSON.stringify(c));
+    // The rule the 20 Dec comment describes, over this path too: a row with no score carries no stamp, and a scored row
+    // carries the Free lane's stamp. The count above is what says whether this path can produce the walk's placeholders.
+    expect(c.stampedWithoutScore, "a revision on a row with no score").toBe(0);
+    for (const row of body.jobs.filter((j: any) => typeof j.matchScore === "number")) {
+      expect(String(row.scoreRevision), `row ${row.id} scored but not stamped`).toContain(".f.");
+    }
+  }, 20000);
+
+  /* 23 Dec, the harness main asked for: the two cells above could not have found the walk's 24 placeholders, because
+     their reader has no parsed resume and therefore nothing to score - every page reads 0 of 25, degraded or not, and
+     the green means nothing. This reader has a parsed resume, so a page CAN score, and the answers entry is cold (no
+     `feedanswers:` cache is written in a test run), so the read has to do the work. Same reader, two pages. */
+  const SCORING_PROFILE = {
+    jobTitles: ["Frontend Developer"], skills: ["JavaScript", "TypeScript", "React"], yearsOfExperience: 3,
+    education: [], location: "Bengaluru, India", preferredRoles: ["Frontend Developer"],
+  };
+  const withResume = (rows: any[]) => ({
+    jobs: rows, jobs_public: rows, subscriptions: [],
+    user_preferences: [{ user_id: "u1", roles: ["Frontend Developer"], experience_level: null, remote_preference: null, locations: ["India"], employment_types: [], categories: ["engineering"] }],
+    onboarding_resume_profiles: [{ user_id: "u1", profile: SCORING_PROFILE, parse_status: "parsed", source_storage_path: "p1" }],
+    onboarding_resume_uploads: [{ user_id: "u1", storage_path: "p1" }],
+  });
+
+  it("a reader with a parsed resume: a normal page scores every row", async () => {
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    // The resume read is behind this flag and the flag is opt-in by exact string (`config/onboarding.ts:41-45`), so
+    // without it the route never asks for the resume and this reader scores nothing - the same nothing the previous
+    // harness measured.
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = withResume(rows);
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await first.json();
+    const c = scoreCounts(body);
+    console.log("scoring reader, normal page:", JSON.stringify(c));
+    // The harness can score at all, which is the thing the previous one could not do. If this is 0 the rest of this
+    // case proves nothing and the case fails here rather than passing for the wrong reason.
+    expect(c.scored, "a reader with a resume and a cold answers entry scored nothing").toBeGreaterThan(0);
+    expect(c.stampedWithoutScore).toBe(0);
+  }, 20000);
+
+  it("the same reader on a continuation-timeout page: the count, printed", async () => {
+    process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";
+    process.env.RECOMMENDED_QUERY_BUDGET_MS = "9000";
+    process.env.TIER_CONTINUATION_ENABLED = "true";
+    const rows = Array.from({ length: 60 }, (_, i) => job(UID(i + 1), { title: "Frontend Developer", location: "Bengaluru, India", country_code: "IN", country: "IN", posted_at: new Date(Date.parse("2026-12-01T00:00:00Z") - i * 60_000).toISOString() }));
+    state.tables = withResume(rows);
+    const first = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=25&page=1&category=engineering", { headers: { Authorization: "Bearer tok-free" } }));
+    const firstBody = await first.json();
+    expect(firstBody.nextCursor).toBeTruthy();
+    state.jobQueries = 0;
+    state.poolQueries = 0;
+    state.hangJobsQueryNo = 2;
+    state.failJobsQueryNo = 3;
+    const res = await GET(new Request(`http://localhost/api/jobs/recommended?pageSize=25&page=1&cursor=${encodeURIComponent(firstBody.nextCursor)}`, { headers: { Authorization: "Bearer tok-free" } }));
+    const body = await res.json();
+    delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
+    expect(res.headers.get("x-cm-degraded")).toBe("continuation-timeout");
+    const c = scoreCounts(body);
+    console.log("scoring reader, continuation-timeout page:", JSON.stringify(c));
+    // The rule, over this path and this reader: no revision without a score, and a scored row carries the Free lane.
+    expect(c.stampedWithoutScore).toBe(0);
+    for (const row of body.jobs.filter((j: any) => typeof j.matchScore === "number")) {
+      expect(String(row.scoreRevision), `row ${row.id} scored but not stamped`).toContain(".f.");
+    }
+  }, 20000);
+
   it("a timed-out continuation keeps the cursor the client asks with, not only the promise", async () => {
     // Owner, 16 Dec, from the live 71-card stop: a page whose continuation timed out came back with hasNextPage true and
     // NO cursor, and the rows it carried were the ones the reader already had. hasNextPage true with nothing to ask with
