@@ -41,6 +41,7 @@ vi.mock("@/components/seo/BreadcrumbJsonLd", () => ({ BreadcrumbJsonLd: () => nu
 vi.mock("react-toastify", () => ({ toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() } }));
 
 import PricingPage from "../page";
+import { LIVE_CHECKOUT_WINDOW_MS } from "@/components/billing/UnconfirmedOrdersNotice";
 
 const DAY = 24 * 60 * 60 * 1000;
 const createdOrder = (over: Record<string, unknown> = {}) => ({
@@ -141,48 +142,71 @@ describe("Pricing shows an unconfirmed order on the account (row 9)", () => {
     expect(q.eq).toHaveBeenCalledWith("status", "created");
   });
 
-  it("an order older than the sweep window keeps the uncertain register, never a non-completion claim", async () => {
+  it("an order past the live window renders no notice at all (23 Dec)", async () => {
+    // Red cell for the live window: before it, this row rendered the notice in the uncertain register, for a checkout
+    // that ended days ago and that nothing in production will ever retire (the sweep is off). A reader was told a
+    // payment of theirs was unconfirmed, indefinitely. Remove the isLiveCheckout filter and this cell fails.
     mockFrom.mockReturnValue(
       ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 3 * DAY).toISOString() })], error: null }),
     );
     await mountPage();
 
-    // The row may well have had an attempt the banner cannot see, so no age may claim it was never completed.
-    expect(container!.textContent).not.toContain("was never completed");
-    expect(container!.textContent).not.toContain("never completed");
-    expect(container!.textContent).not.toContain("Nothing has been added");
-    expect(container!.textContent).toContain("has not been confirmed yet");
-    expect(container!.textContent).toContain("If you were debited, contact");
-    expect(container!.textContent).not.toContain("unlikely to still be settling");
-    // Outside the window nothing writes to the row, so "Check again" could not change the answer.
+    expect(container!.querySelector('[data-testid="pricing-unconfirmed-order"]')).toBeNull();
+    expect(container!.textContent).not.toContain("A checkout from an earlier visit was not confirmed");
+    expect(container!.textContent).not.toContain("has not been confirmed yet");
+    // And the sales page is untouched by its absence.
+    expect(container!.querySelectorAll("button[data-plan-code]").length).toBeGreaterThan(0);
+  });
+
+  it("an order past the live window is not described at any age, and the boundary is the window itself", async () => {
+    for (const ageMs of [LIVE_CHECKOUT_WINDOW_MS + 60_000, 30 * DAY]) {
+      mockFrom.mockReturnValue(
+        ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - ageMs).toISOString() })], error: null }),
+      );
+      await mountPage();
+      expect(container!.querySelector('[data-testid="pricing-unconfirmed-order"]')).toBeNull();
+      act(() => root?.unmount());
+      container?.remove();
+      root = null;
+      container = null;
+    }
+  });
+
+  it("a live row keeps the notice, the re-read control and the reader's own cancel", async () => {
+    mockFrom.mockReturnValue(
+      ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 5 * 60 * 1000).toISOString() })], error: null }),
+    );
+    await mountPage();
+
+    expect(container!.querySelector('[data-testid="pricing-unconfirmed-order"]')).not.toBeNull();
     const buttons = Array.from(container!.querySelectorAll("button")).map((b) => b.textContent || "");
-    expect(buttons.some((t) => t.includes("Check again"))).toBe(false);
-    // The reader can still retire it themselves.
+    // Inside the window a payment can still be settling, so the re-read can change the answer.
+    expect(buttons.some((t) => t.includes("Check again"))).toBe(true);
     expect(buttons.some((t) => t.includes("Cancel this order"))).toBe(true);
   });
 
-  it("a row inside the window and a row outside it render the same sentence", async () => {
-    mockFrom.mockReturnValue(ordersQuery({ data: [createdOrder()], error: null }));
+  it("two ages inside the window render the same sentence: the copy is not branched on age", async () => {
+    mockFrom.mockReturnValue(
+      ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 2 * 60 * 1000).toISOString() })], error: null }),
+    );
     await mountPage();
     const fresh = container!.querySelector('[data-testid="pricing-unconfirmed-order"]')!.textContent || "";
     act(() => root?.unmount());
     container?.remove();
 
     mockFrom.mockReturnValue(
-      ordersQuery({ data: [createdOrder({ created_at: new Date(Date.now() - 30 * DAY).toISOString() })], error: null }),
+      ordersQuery({
+        data: [createdOrder({ created_at: new Date(Date.now() - 55 * 60 * 1000).toISOString() })],
+        error: null,
+      }),
     );
     await mountPage();
-    const old = container!.querySelector('[data-testid="pricing-unconfirmed-order"]')!.textContent || "";
+    const later = container!.querySelector('[data-testid="pricing-unconfirmed-order"]')!.textContent || "";
 
-    // Same body sentence at 30 minutes and at 30 days: the age branch is gone, only the "Check again" button differs.
     // The stamp inside the sentence is the order's own time, so the comparison starts at the fixed phrase.
     const tail = (t: string) => (t.match(/has not been confirmed yet\.[\s\S]*?sort it out\./) || [""])[0];
     expect(tail(fresh)).not.toBe("");
-    expect(tail(old)).toBe(tail(fresh));
-    // The only age-dependent element left is the re-read control: it can change the answer only inside the window.
-    expect(fresh).toContain("Check again");
-    expect(old).not.toContain("Check again");
-    expect(old).toContain("Cancel this order");
+    expect(tail(later)).toBe(tail(fresh));
   });
 
   it("the component source cannot reintroduce a non-completion claim", async () => {

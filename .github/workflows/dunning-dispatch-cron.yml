@@ -12,6 +12,11 @@ on:
   schedule:
     - cron: "30 4 * * *" # daily 04:30 UTC (10:00 IST)
   workflow_dispatch:
+    inputs:
+      payment_report:
+        description: "Read-only payment report: webhook events, orders paid since 13 Dec, orders stuck at created, and the sweep's decision table for the last hour. Writes nothing."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -75,3 +80,31 @@ jobs:
         # switch is ever turned on; the script prints the full decision table before any write either way, and each
         # write re-checks status = 'created' in its own statement.
         run: npx tsx scripts/sweep-abandoned-payment-orders.ts --window-hours 24 --mode live --apply
+
+      # ------------------------------------------------------------------------------------------------------------
+      # Read-only diagnostics (23 Dec 2026). Both steps print and write nothing, and both exist because the answer
+      # lives in tables and at the provider, reachable only from here: webhook_events is service-role only and
+      # payment_orders is RLS-scoped to each reader, so no reader-facing route can report on another account's order.
+      #
+      # They are gated on a manual dispatch with payment_report=true, never on the schedule, and they do not touch
+      # the sweep's switch: PAYMENT_SWEEP_ENABLED still decides whether anything is ever retired server-side.
+      # ------------------------------------------------------------------------------------------------------------
+      - name: Report webhook events and paid orders (read-only)
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && github.event.inputs.payment_report == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/report-webhook-events.ts --since 2026-12-13T00:00:00Z
+
+      # The sweep's own decision table, with no --apply. --window-hours 1 is deliberate: the incident's newest order
+      # was 13 hours old, and the scheduled 24-hour window would not have looked at it at all. Every candidate prints
+      # with the provider's counters (status, amount_paid, attempts, payments) and the reason code, so this step is how
+      # the provider's own answer about a stuck order is read without a dashboard.
+      - name: Sweep abandoned payment orders (dry run, read-only)
+        if: ${{ always() && github.event_name == 'workflow_dispatch' && github.event.inputs.payment_report == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
+        run: npx tsx scripts/sweep-abandoned-payment-orders.ts --window-hours 1 --mode live
