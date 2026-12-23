@@ -18,6 +18,8 @@ import {
 import { describeInput } from '../src/lib/jobs/extraction/input';
 import { classifyModelError, numberedLines } from '../src/lib/jobs/extraction/transport';
 import { trimSummaryInPayload, SUMMARY_MAX_CHARS } from '../src/lib/jobs/extraction/summary';
+import { EXTRACTION_FIELD_GROUP, isExtractionFieldGroup } from '../src/lib/jobs/extraction/fieldGroup';
+import { readFileSync } from 'node:fs';
 
 const POSTING = [
   'Senior Backend Engineer',
@@ -417,11 +419,29 @@ const codes = (payload: unknown) => {
   stub.summary = 'A'.repeat(FLOOR);
   assert.ok(validateExtraction(stub, POSTING).ok, 'at the floor it passes');
 
+  // 34 - the field group the worker writes IS the contract name. The worker once built it as
+  // `job-${EXTRACTION_CONTRACT_VERSION}`, which is `job-job-extraction-v1`, and 51 rows were written into a group no
+  // reader asks for. This cell is the one that would have caught it before the run.
+  assert.strictEqual(EXTRACTION_FIELD_GROUP, EXTRACTION_CONTRACT_VERSION, 'the field group is the contract name');
+  assert.ok(!EXTRACTION_FIELD_GROUP.startsWith('job-job-'), 'the group never carries the prefix twice');
+
+  // 35 - the doubled form is rejected outright, so a future prefix added to a value that already has one fails here
+  // rather than shipping a run that writes orphans.
+  assert.ok(!isExtractionFieldGroup(`job-${EXTRACTION_CONTRACT_VERSION}`), 'the doubled form is not a valid group');
+  assert.ok(isExtractionFieldGroup(EXTRACTION_CONTRACT_VERSION), 'the plain contract name is the valid group');
+
+  // 36 - the worker's group and the group the readers filter on are the same string. Read from the migration that names
+  // it, so the two cannot drift apart silently: this is the reader side, taken from the file that documents it.
+  const queueSql = readFileSync(new URL('../sql/extraction_queue.sql', import.meta.url), 'utf8');
+  const readerGroups = Array.from(queueSql.matchAll(/field_group\s*=\s*'([^']+)'/g)).map((m) => m[1]);
+  assert.ok(readerGroups.includes(EXTRACTION_FIELD_GROUP), `a reader filters on ${EXTRACTION_FIELD_GROUP}; found ${readerGroups.join(', ')}`);
+  assert.ok(!readerGroups.some((g) => g.startsWith('job-job-')), 'no reader asks for a doubled group');
+
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
 }
 
-console.log('extraction contract: 33 cells passed');
+console.log('extraction contract: 36 cells passed');
 })().catch((err) => { console.error(err); process.exit(1); });
 

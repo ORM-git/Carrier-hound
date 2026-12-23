@@ -43,6 +43,9 @@ export function classifyModelError(message: string): ModelErrorKind {
   if (/\b(429|500|502|503|504)\b/.test(message)) return "provider";
   if (/timeout|timed out|ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|fetch failed|socket hang up/i.test(message)) return "provider";
   if (/every key refused/i.test(message)) return "provider";
+  // A configuration fault, not this row's fault: it must never spend a row's attempt. The worker also checks the key
+  // list before claiming, so this is the second line rather than the first.
+  if (/no provider keys configured/i.test(message)) return "provider";
   return "row";
 }
 

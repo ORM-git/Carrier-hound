@@ -34,6 +34,7 @@ import { EXTRACTION_CONTRACT_VERSION, SUMMARY_MIN_CHARS, locateMissingEvidence, 
 import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
 import { TokenPacer, sleep } from '../src/lib/jobs/extraction/pace';
+import { EXTRACTION_FIELD_GROUP } from '../src/lib/jobs/extraction/fieldGroup';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
@@ -43,10 +44,9 @@ const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = `worker-${process.env.WORKER_ID || Date.now()}`;
 // Our own field group: the 'job_core' queue in job_enrichment_queue is a different pass, and staying out of it means
 // neither pass can starve the other.
-// The contract name IS the field group. It already reads 'job-extraction-v1', and prefixing it again wrote
-// 'job-job-extraction-v1' - a group no reader has ever asked for, which is why a run that wrote 9 rows left the coverage
-// count unchanged. Measured 23 Dec 2026: 51 rows under the double prefix, 44 under the correct one.
-const FIELD_GROUP = EXTRACTION_CONTRACT_VERSION;
+// The contract name IS the field group, defined once in fieldGroup.ts so the writer and the readers cannot drift again.
+// Measured 23 Dec 2026, before the fix: 51 rows under 'job-job-extraction-v1', 44 under the correct group.
+const FIELD_GROUP = EXTRACTION_FIELD_GROUP;
 const MIN_BODY_CHARS = 600;
 const PAGE_TIMEOUT_MS = 20_000;
 const MAX_ATTEMPTS = 3;
@@ -321,6 +321,15 @@ async function main(): Promise<void> {
   } catch (err) {
     console.error(`[worker] ${(err as Error).message}; stopping without claiming.`);
     process.exit(2);
+  }
+
+  // A misconfigured key list must not claim work. Without this, an empty GROQ_API_KEYS threw inside the row loop, the
+  // throw was classified as a row error, and the worker claimed 25 rows, failed all 25, spent an attempt on each and
+  // exited 0 - the silence we fixed once already, with attempts burned on rows that were never at fault.
+  if (PROVIDER === 'groq' && groqKeys().length === 0) {
+    console.error('[worker] no provider keys configured: set GROQ_API_KEYS; stopping without claiming.');
+    console.log(JSON.stringify({ worker: WORKER_ID, contract: EXTRACTION_CONTRACT_VERSION, outcome: 'misconfigured', reason: 'no provider keys' }, null, 1));
+    process.exit(5);
   }
 
   let batch: QueueRow[];
