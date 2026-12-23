@@ -64,6 +64,11 @@ on:
         required: false
         type: string
         default: ''
+      sample:
+        description: 'Diagnostic: show the opening 120 characters of N uninformative cohort bodies (dry path only)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -81,6 +86,7 @@ jobs:
       mode: ${{ steps.decide.outputs.mode }}
       limit_arg: ${{ steps.decide.outputs.limit_arg }}
       control_arg: ${{ steps.decide.outputs.control_arg }}
+      sample_arg: ${{ steps.decide.outputs.sample_arg }}
     steps:
       - name: Decide dry or write
         id: decide
@@ -89,6 +95,7 @@ jobs:
           CONFIRM: ${{ github.event.inputs.confirm }}
           LIMIT: ${{ github.event.inputs.limit }}
           CONTROL: ${{ github.event.inputs.control }}
+          SAMPLE: ${{ github.event.inputs.sample }}
         run: |
           set -euo pipefail
           control_arg=""
@@ -103,6 +110,17 @@ jobs:
             control_arg="--control $CONTROL"
           fi
           echo "control_arg=$control_arg" >> "$GITHUB_OUTPUT"
+          sample_arg=""
+          SAMPLE_TRIMMED="${SAMPLE:-}"
+          SAMPLE_TRIMMED="${SAMPLE_TRIMMED// /}"
+          if [ -n "$SAMPLE_TRIMMED" ]; then
+            if ! printf '%s' "$SAMPLE_TRIMMED" | grep -Eq '^[0-9]+$'; then
+              echo "sample must be a whole number, got: $SAMPLE" >&2
+              exit 1
+            fi
+            sample_arg="--sample $SAMPLE_TRIMMED"
+          fi
+          echo "sample_arg=$sample_arg" >> "$GITHUB_OUTPUT"
           limit_arg=""
           if [ -n "${LIMIT// /}" ]; then
             if ! printf '%s' "$LIMIT" | grep -Eq '^[0-9]+$'; then
@@ -196,7 +214,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.limit_arg }}
+        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.sample_arg }} ${{ needs.plan.outputs.limit_arg }}
 
   write:
     name: Fill scoring_inputs

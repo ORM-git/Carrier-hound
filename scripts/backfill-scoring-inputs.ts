@@ -44,6 +44,7 @@ interface Row {
   title: string | null;
   skills: string[] | null;
   category: string | null;
+  source?: string | null;
 }
 
 function arg(name: string, fallback: string | null = null): string | null {
@@ -164,7 +165,15 @@ async function main() {
     // Body length, in bands, for every row scanned. A derivation that says nothing is a fact about the text, and the
     // length is the cheapest thing that separates "the posting states nothing" from "we stored a snippet".
     lengthHist: { under60: 0, s60to199: 0, s200to599: 0, s600to1499: 0, s1500plus: 0 } as Record<string, number>,
+    // Per source, because "the cohort says nothing" is not actionable and "these four sources say nothing" is: the
+    // fetch that produces their bodies is one owner's problem, not a property of the column.
+    bySource: {} as Record<string, { scanned: number; substantive: number; saidNothing: number; writable: number }>,
   };
+  const tally = (src: string) =>
+    (buckets.bySource[src] ||= { scanned: 0, substantive: 0, saidNothing: 0, writable: 0 });
+  // How many uninformative bodies to show the opening of, so a human can see what kind of text this is.
+  const sampleArg = arg("sample", null);
+  let sampleLeft = sampleArg === null ? 0 : Number(sampleArg) || 0;
   const band = (len: number): string =>
     len < 60 ? "under60" : len < 200 ? "s60to199" : len < 600 ? "s200to599" : len < 1500 ? "s600to1499" : "s1500plus";
   let lastId = "";
@@ -179,7 +188,7 @@ async function main() {
     const pageSize = Math.min(batch, limit - scanned);
     let query = supabase
       .from("jobs")
-      .select("id, title, skills, category")
+      .select("id, title, skills, category, source")
       .is("scoring_inputs", null)
       .eq("status", "active")
       // The cohort, not the population. A row that carries its own body in jobs.description already scores from real
@@ -225,6 +234,9 @@ async function main() {
     const payload: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }[] = [];
     for (const row of rows) {
       const text = (bodyById.get(row.id) || "").trim();
+      const src = row.source || "(none)";
+      tally(src).scanned += 1;
+      if (text.length >= 60) tally(src).substantive += 1;
       buckets.lengthHist[band(text.length)] += 1;
       if (text.length === 0) buckets.noDescription += 1;
       else if (text.length < 60) buckets.shortDescription += 1;
@@ -247,8 +259,16 @@ async function main() {
       // would freeze the row against the body that arrives later. Same rule the ingest gate applies.
       if (saysNothing(inputs)) {
         buckets.saidNothing += 1;
+        tally(src).saidNothing += 1;
+        if (sampleLeft > 0) {
+          sampleLeft -= 1;
+          // The opening of the body only. This is data for whoever owns the fetch: it says what kind of text it is
+          // without anyone having to open the row.
+          console.log(`\nsample ${row.id} source=${src} len=${text.length}: ${text.slice(0, 120).replace(/\s+/g, " ")}`);
+        }
         continue;
       }
+      tally(src).writable += 1;
       payload.push({ id: row.id, scoring_inputs: inputs });
     }
     if (payload.length === 0) continue;
@@ -296,6 +316,13 @@ async function main() {
       `\nelapsed ${Math.round((Date.now() - startedAt) / 1000)}s at ${rowsPerMinute(scanned, startedAt)} rows/min scanned` +
       (dryRun ? "" : `, ${rowsPerMinute(written, startedAt)} rows/min written`)
   );
+  const top = Object.entries(buckets.bySource)
+    .sort((a, b) => b[1].scanned - a[1].scanned)
+    .slice(0, 15);
+  console.log("\nby source: scanned / substantive / says nothing / writable");
+  for (const [src, v] of top) {
+    console.log(`  ${src}: ${v.scanned} / ${v.substantive} / ${v.saidNothing} / ${v.writable}`);
+  }
 }
 
 main().catch((err) => {
