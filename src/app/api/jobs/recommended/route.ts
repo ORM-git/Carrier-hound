@@ -2399,25 +2399,50 @@ async function getHandler(
       // and that script hit the URL edge at 500 ids. EVERY missing id has to be fetched - fetching a prefix and scoring
       // the rest from no text at all is exactly the mixed-quality page this fallback exists to prevent, just larger.
       const LEAN_TEXT_CHUNK = 100;
-      let textReadFailed = false;
+      // Bounded concurrency (18 Dec). The loop this replaces awaited each chunk in turn, so a corpus that is half
+      // NULL - it is 49.1% NULL today - put five sequential ~237KB reads on a request whose client deadline is 6.5s
+      // and whose prepool budget is 1.5s: on a slow day that is a timeout, not a slow page. Run together, the chunks
+      // cost roughly the slowest one instead of their sum. The cap keeps a 1,000-row fallback from opening every
+      // chunk at once; the failure rule is unchanged - any failed chunk sets textReadFailed and the request is
+      // answered the non-lean way, which is what `break` did.
+      const LEAN_TEXT_CONCURRENCY = 3;
+      const chunks: string[][] = [];
       for (let i = 0; i < missingIds.length; i += LEAN_TEXT_CHUNK) {
-        const chunk = missingIds.slice(i, i + LEAN_TEXT_CHUNK);
-        const { data: textRows, error } = await supabaseAdmin
-          .from(targetTable)
-          .select("id, description")
-          .or(VISIBLE_SOURCE_FILTER)
-          .in("id", chunk);
-        if (error) {
-          // A chunk that cannot be read is not a chunk that can be scored. Record the failure and stop: the rows whose
-          // text never arrived are left out of this answer rather than scored from nothing, and the warning says so.
+        chunks.push(missingIds.slice(i, i + LEAN_TEXT_CHUNK));
+      }
+      const chunkResults: Array<{ textRows: any[] | null; error: any } | null> = chunks.map(() => null);
+      let nextChunk = 0;
+      const runChunkWorker = async () => {
+        while (true) {
+          const index = nextChunk++;
+          if (index >= chunks.length) return;
+          const { data: textRows, error } = await supabaseAdmin
+            .from(targetTable)
+            .select("id, description")
+            .or(VISIBLE_SOURCE_FILTER)
+            .in("id", chunks[index]);
+          chunkResults[index] = { textRows: textRows || null, error };
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(LEAN_TEXT_CONCURRENCY, chunks.length) }, () => runChunkWorker())
+      );
+      let textReadFailed = false;
+      for (let i = 0; i < chunkResults.length; i++) {
+        const result = chunkResults[i];
+        if (!result) continue;
+        if (result.error) {
+          // A chunk that cannot be read is not a chunk that can be scored. Record the failure and stop reading the
+          // rest: the rows whose text never arrived are left out of this answer rather than scored from nothing,
+          // and the warning says so.
           textReadFailed = true;
           log.warn("Lean scoring inputs: text fallback read failed; omitting the rows it could not read", {
-            chunk: chunk.length,
-            code: (error as any)?.code ?? null,
+            chunk: chunks[i].length,
+            code: (result.error as any)?.code ?? null,
           });
           break;
         }
-        for (const r of textRows || []) textById.set(r.id, r.description);
+        for (const r of result.textRows || []) textById.set(r.id, r.description);
       }
       const transformed = poolRows.map((row, i) => {
         if (stored[i]) return leanScoringRow(row, row.scoring_inputs) ?? row;

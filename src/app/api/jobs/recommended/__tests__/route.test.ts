@@ -4705,6 +4705,31 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
       expect(leanBody.jobs.length).toBe(full.jobs.length);
     });
 
+    it("flag on, the text fallback issues one query per chunk and never fetches an id twice", async () => {
+      // 18 Dec: the fallback loop awaited each chunk in turn, so a half-NULL corpus (49.1% today) put five sequential
+      // ~237KB reads inside one request. It now runs them with a bounded worker pool. The rule the change must not
+      // break is coverage: every missing id is read exactly once, in chunks of 100, and none is read twice.
+      delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      state.failWhen = null;
+      state.queries = [];
+      process.env.RECOMMENDED_LEAN_SCORING_INPUTS = "1";
+      try {
+        const res = await recommendedRoute(req(url, "tok-free-with-answers"));
+        expect(res.status).toBe(200);
+        const chunkReads = state.queries.filter(
+          (q: any) => q.table === "jobs" && /^id,\s*description$/.test(q.cols.trim())
+        );
+        const ids = chunkReads.flatMap((q: any) => q.ids);
+        const unique = new Set(ids);
+        expect(unique.size, "no id is fetched twice").toBe(ids.length);
+        // One query per 100 missing ids, and no query larger than the chunk size.
+        expect(chunkReads.length).toBe(Math.ceil(ids.length / 100));
+        expect(chunkReads.every((q: any) => q.ids.length <= 100)).toBe(true);
+      } finally {
+        delete process.env.RECOMMENDED_LEAN_SCORING_INPUTS;
+      }
+    });
+
     it("flag on, the whole text read fails: still the same answer, never a short page", async () => {
       const { full, leanBody } = await leanVsFull(() => true);
       expect(leanBody.jobs.map((j: any) => [j.id, j.matchScore])).toEqual(full.jobs.map((j: any) => [j.id, j.matchScore]));
