@@ -266,6 +266,45 @@ describe("pricing offer + mobile per-day design", () => {
     expect(spinBtn.getAttribute("aria-busy")).toBeNull();
   });
 
+  it("the win closes the wheel: one dialog and one claim control, not two (23 Dec 2026)", async () => {
+    // Measured live on 8ace33d8f687 after a real spin: the result sheet opened on top of the wheel and nothing closed
+    // the wheel, so the accessibility tree carried dialog "Spin to unlock your personal plan!" and dialog "Woo hoo!"
+    // at once, each with a "CLAIM MY DISCOUNT" button. A screen reader reader had two modals and two identical
+    // controls; a sighted reader saw SPIN still live behind the prize. Removing the setSheetState(wheelSheet, false)
+    // line from openResult() fails this cell.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1200);
+    });
+
+    const wheel = container.querySelector("#cmWheelSheet")!;
+    const result = container.querySelector("#cmResultSheet")!;
+    // The prize is on screen...
+    expect(result.className).toContain("show");
+    expect(result.getAttribute("aria-hidden")).toBeNull();
+    expect(result.hasAttribute("inert")).toBe(false);
+    // ...and the wheel is closed, not merely behind it.
+    expect(wheel.className).not.toContain("show");
+    expect(wheel.getAttribute("aria-hidden")).toBe("true");
+    expect(wheel.hasAttribute("inert")).toBe(true);
+    // Exactly one claim control is exposed to the accessibility tree.
+    const exposed = Array.from(container.querySelectorAll("button")).filter(
+      (b) => /claim my discount/i.test(b.textContent || "") && !b.closest('[aria-hidden="true"]') && !(b as HTMLButtonElement).disabled,
+    );
+    expect(exposed).toHaveLength(1);
+  });
+
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);

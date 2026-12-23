@@ -722,6 +722,12 @@ export default function PricingOffer({
     const openResult = () => {
       if (lockedRef.current) return;
       syncSheetCentre();
+      /* One dialog at a time (23 Dec 2026). The result opened on top of the wheel and nothing closed the wheel, so the
+         accessibility tree carried two modal dialogs at once and both exposed a "CLAIM MY DISCOUNT" button - measured
+         live: dialog "Spin to unlock your personal plan!" with the claim control, and dialog "Woo hoo!" with the same
+         control. The wheel's job ends the moment the result exists; the result carries the prize and its own claim
+         control, so the wheel goes back to its closed state (inert + aria-hidden) rather than staying open behind it. */
+      setSheetState(wheelSheet, false);
       setSheetState(resultSheet, true);
       syncScrim();
     };
