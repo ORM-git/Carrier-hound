@@ -569,6 +569,9 @@ export function decideExpiry(
   // An open board job seen inside the window is alive, whichever date field says otherwise. Set here rather than
   // returned, so the rules below still get their say: a job that is ALSO unseen or past max age is judged by them.
   let preservedByBoard = false;
+  // A row shielded by the read verdict on one rule is not thereby exempt from the others: it falls through to the
+  // rules below, which judge its dates instead of its absence. Set here, above rule 1, because rule 1 shields too.
+  let shieldedByRead: string | null = null;
   // 1. Explicit expiration timestamp passed
   if (job.expires_at && job.expires_at < ctx.nowIso) {
     // A date is not proof of death, and until 23 Dec this branch acted on the date alone: `expires_at` is written as
@@ -578,19 +581,18 @@ export function decideExpiry(
     // enough to act on lets a date expire a row, and no evidence at all is `unread`, which shields.
     const expiryVerdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : "unread";
     if (!unseenExpiryAllowed(expiryVerdict)) {
-      return {
-        expire: false,
-        reason: `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`,
-        preserved: true,
-      };
-    }
-    // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
-    // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
-    // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
-    // openings to close a handful that were genuinely finished. A job the board has dropped stops updating
-    // last_seen_at, so it becomes eligible here once the window passes - the exemption delays that, it does not
-    // prevent it.
-    if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
+      // 24 Dec: this used to return here, and that made an unproven read an exemption from every rule below rather
+      // than a shield on this one. A row past `expires_at` on a board nobody could read kept its 45-day maximum
+      // unjudged, so the one date rule that IS retention policy never ran on exactly the rows most likely to need it -
+      // a board that stopped being read keeps its rows forever. Set the shield and fall through, the way rule 2 does.
+      shieldedByRead = `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`;
+    } else if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
+      // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
+      // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
+      // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
+      // openings to close a handful that were genuinely finished. A job the board has dropped stops updating
+      // last_seen_at, so it becomes eligible here once the window passes - the exemption delays that, it does not
+      // prevent it.
       preservedByBoard = true;
     } else {
       return { expire: true, reason: `expires_at (${job.expires_at}) < now`, preserved: false };
@@ -603,13 +605,15 @@ export function decideExpiry(
   //    row is NOT expired on the unseen rule, and it falls through to the age rules below, which judge its dates
   //    instead of its absence - so an unreadable board still drains at the posted_at maximum rather than living
   //    forever.
-  let shieldedByRead: string | null = null;
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
     const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'unread';
     if (unseenExpiryAllowed(verdict)) {
       return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
     }
-    shieldedByRead = `source read not accepted (${verdict}): a timed-out or partial read is not a miss (last seen ${job.last_seen_at})`;
+    const unseenShield = `source read not accepted (${verdict}): a timed-out or partial read is not a miss (last seen ${job.last_seen_at})`;
+    // Both rules can shield the same row. Keep both reasons: a dry-run log that shows only the last one hides which
+    // rule the row survived.
+    shieldedByRead = shieldedByRead ? `${shieldedByRead}; ${unseenShield}` : unseenShield;
   }
   // 3. posted_at older than maxPostedDays, and inside the usable window
   if (job.posted_at && job.posted_at < ctx.postedCutoff && ctx.isUsablePostedAt(job.posted_at, ctx.usablePostedFloor)) {
