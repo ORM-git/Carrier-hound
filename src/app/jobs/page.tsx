@@ -114,6 +114,7 @@ import {
 import { useSecondsUntil } from "@/lib/ui/useSecondsUntil";
 import { FEED_BOOTSTRAP_GATE_MS, FEED_STALL_DEADLINE_MS, TIER_SETTLE_RACE_MS } from "@/lib/jobs/feedBootstrapGate";
 import { activeFilterGroupCount, activeFilterLabels, emptyStateAdvice } from "@/lib/jobs/activeFilterCount";
+import { matchesSearchTerm } from "@/lib/jobs/localSearch";
 import { arrivalAgeLabel } from "@/lib/jobs/cardAge";
 import { savedControlDisplay, savedPrioritiesSummary, SAVED_CONTROL_KEYS, type SavedControlKey } from "@/lib/preferences/savedControlDisplay";
 import { savedSalaryFloorSeed } from "@/lib/preferences/salaryFloorSeed";
@@ -3094,6 +3095,15 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
+    // The reader's own lists (saved, liked, applied) are built here from the tracker, so the search box had nothing to
+    // narrow them: the Active row and the Current filters panel claimed a search that never ran, and a reader who
+    // searched their saved list read the unfiltered records as the answer (live walk, 23 Dec). The keyword narrows
+    // these three lists here, on the rows themselves.
+    if (activeTab === "saved" || activeTab === "liked" || activeTab === "applied") {
+      const ownListTerm = debouncedSearch.trim();
+      if (ownListTerm) result = result.filter((job) => matchesSearchTerm(job, ownListTerm));
+    }
+
     // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
     // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
     // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
@@ -3176,6 +3186,7 @@ function JobsPageInner() {
   }, [
     liveJobs,
     activeTab,
+    debouncedSearch,
     savedApps,
     appliedApps,
     postDemo,
