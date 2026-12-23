@@ -186,11 +186,16 @@ describe("the expiry read moves through its candidate set", () => {
     const { runJobCleanup } = await loadCleanup();
     const now = Date.now();
 
-    // The shape of the real set, and the reason for the 23 Dec order: 10,000 live board jobs the guard preserves
-    // (posted 60 days ago, seen yesterday) and 500 genuinely stale ones behind them (posted 59 days ago, seen 40 days
-    // ago). The preserved block is deliberately larger than the run's bound, because that is the shape that made the
-    // old order fail: ordered by posted_at the whole budget went to the preserved block and the run expired nothing,
-    // while ordered by last_seen_at the head is the stale block and the run spends its budget on rows that can leave.
+    // The shape of the real set: 10,000 live board jobs the guard preserves (posted 60 days ago, seen yesterday) and
+    // 500 genuinely stale ones behind them (posted 59 days ago, seen 40 days ago), with the preserved block larger
+    // than the run's bound so one read cannot cover the set.
+    //
+    // What this cell tests, and what it does not. It drives the fake client, which sorts by the field the client asks
+    // for, so it cannot see the migration's ORDER BY at all: revert that ORDER BY and this cell still passes. What it
+    // pins is that the client asks for the order it intends, continues each page from the last row the previous one
+    // examined, and stops at its own bound instead of calling the set ended. The SQL order is proved by the ORDER BY
+    // pin below, which reads the migration, and by the four cells in cleanupExpiryOrder.test.ts, which run the two
+    // function bodies.
     const rows: Row[] = [
       ...Array.from({ length: 10_000 }, (_, i) => ({
         id: `a-preserved-${String(i).padStart(4, '0')}`,
@@ -219,7 +224,7 @@ describe("the expiry read moves through its candidate set", () => {
     const { client, reads } = fakeDb(rows);
     const result = await runJobCleanup(client, {});
 
-    // Before the order change this was 0: the whole 10,000-row budget went to the preserved block.
+    // 500 stale rows sit ahead of the preserved block in the order the client asks for, so the run reaches them.
     expect(result.markedExpired).toBe(500);
     // Ten expiry pages, which is the run's bound at the page size, and every page after the first continues from the
     // last row the previous one examined rather than starting over.
@@ -306,9 +311,10 @@ describe("the expiry read moves through its candidate set", () => {
     const { runJobCleanup } = await loadCleanup();
     const now = Date.now();
 
-    // The mixed case. 500 rows qualify through expires_at with no last_seen_at at all, and 10,000 dated rows the
-    // guard preserves. Nulls first puts the unread rows at the head, so a bounded read reaches them on its first
-    // page; with nulls last the whole budget goes to the dated block and the run expires nothing.
+    // The mixed case: 500 rows qualify through expires_at with no last_seen_at at all, and 10,000 dated rows the
+    // guard preserves. It pins that the client asks for nulls first, so the rows with no last_seen_at are read on the
+    // first page rather than left behind the dated block. Like the cell above it drives the fake client and cannot see
+    // the migration's ORDER BY; the ORDER BY pin below and cleanupExpiryOrder.test.ts cover that.
     const rows: Row[] = [
       ...Array.from({ length: 10_000 }, (_, i) => ({
         id: `a-preserved-${String(i).padStart(4, '0')}`,
