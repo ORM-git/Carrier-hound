@@ -115,6 +115,14 @@ import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescri
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
 /**
+ * Guest responses seen by this isolate, for the timing-log sample (23 Dec). Module scope on purpose: a per-request
+ * counter would put every request in the sample. It is a counter rather than a random draw because `Math.random` is
+ * banned across src/ (scripts/test-token-generation-guard.ts) and a diagnostic does not need a random number to pick
+ * one request in twenty - counting cannot cluster, and it keeps the security guard's rule absolute.
+ */
+let guestTimingSampleCount = 0;
+
+/**
  * What the user asked for, in the three shapes a pool reader needs and no reader has to re-derive from an answers
  * object. A timeout fallback has no answers to read a saved role, a saved country or a field from, so those three
  * travel here instead: a fallback may drop what costs time, never what carries meaning.
@@ -1965,7 +1973,12 @@ async function getHandler(
     // is still wanted, and server-side is where a guest path should be measured: the operator needs it, not the visitor.
     // So the same phases and the same measured durations are logged for a sample of guest requests. Sampled because a
     // guest page is the highest-volume request this route answers and the phases do not change between two identical
-    // requests; the flag is the switch, and being in the sample is one request in GUEST_TIMING_SAMPLE_ONE_IN.
+    // requests; the flag is the switch, and being in the sample is one guest response in GUEST_TIMING_SAMPLE_ONE_IN.
+    //
+    // Counted, not drawn: `Math.random` is banned across src/ by scripts/test-token-generation-guard.ts, and rightly -
+    // it is the weak generator that ends up minting a token one day. A timing sample does not need randomness at all:
+    // every twentieth guest response is a better sample than a coin flip anyway, because it cannot cluster. So this
+    // counter is module state, the guard has nothing to reason about, and no allowlist entry is asked for.
     const GUEST_TIMING_SAMPLE_ONE_IN = 20;
     const guestTimingOn = isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
       RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
@@ -1973,7 +1986,8 @@ async function getHandler(
     let guestTimingLogged = false;
     const logGuestPhaseMarks = (builderMs: number) => {
       if (guestTimingLogged || timingReader || !guestTimingOn) return;
-      if (Math.floor(Math.random() * GUEST_TIMING_SAMPLE_ONE_IN) !== 0) return;
+      guestTimingSampleCount += 1;
+      if (guestTimingSampleCount % GUEST_TIMING_SAMPLE_ONE_IN !== 0) return;
       guestTimingLogged = true;
       // The marks a caller used to be able to ask for, on one line, in order, each with its own measured duration. The
       // builder span travels as its own field rather than as a `total` mark, so the line does not repeat it.

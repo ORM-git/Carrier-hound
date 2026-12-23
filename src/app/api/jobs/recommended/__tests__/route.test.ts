@@ -7340,8 +7340,8 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
 // this instrument published those marks to a guest that sent `x-cm-timing: full`, and that was wrong for the reason the
 // coarse total exists: a header the client sets is not a gate, so anyone probing the route could ask for the phase
 // breakdown of the feed's read. The marks are computed either way, so they go to the server log instead, for a sample of
-// guest requests, with the flag as the switch. These cells pin both halves: the response stays one coarse total, and the
-// line that carries the marks exists when it should and not otherwise.
+// guest responses, with the flag as the switch. These cells pin both halves: the response stays one coarse total, and
+// the line that carries the marks exists when it should and not otherwise.
 describe("a guest's phase marks", () => {
   const guest = (cb: string, headers: Record<string, string> = {}) =>
     new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=${cb}`, { headers });
@@ -7357,59 +7357,49 @@ describe("a guest's phase marks", () => {
       const res = await recommendedRoute(guest(`guest-response-${Object.keys(headers).length}`, headers));
       expect(res.status).toBe(200);
       const timing = res.headers.get("server-timing") || "";
-      // The whole gate, in one assertion: whatever the caller sends, a guest response is one coarse number.
       expect(timing, `a guest response carried more than a total: ${timing}`).toMatch(/^total;dur=\d+$/);
     }
   }, 25000);
 
-  it("logs the guest's phases for a sampled request, with the flag on", async () => {
+  it("logs the guest's phases once every twenty guest responses, with the flag on", async () => {
     process.env.RECOMMENDED_STAGE_MARKS = "1";
-    const random = vi.spyOn(Math, "random").mockReturnValue(0);
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      const res = await recommendedRoute(guest("guest-logged"));
-      expect(res.status).toBe(200);
+      for (let i = 0; i < 20; i++) {
+        const res = await recommendedRoute(guest(`guest-logged-${i}`));
+        expect(res.status).toBe(200);
+      }
       const lines = markLines(spy);
-      expect(lines.length, `expected one guest timing line, saw ${spy.mock.calls.length} log lines`).toBe(1);
+      expect(lines.length, `expected one guest timing line in twenty responses, saw ${lines.length}`).toBe(1);
       const marks = lines[0].marks;
-      // The marks the location-shape question needs, on the line instead of in the header: the pool read, its cache
-      // state and the db stage behind it.
       expect(marks, `the pool mark is missing from the guest line: ${marks}`).toContain("pool;dur=");
       expect(marks, `the db mark is missing from the guest line: ${marks}`).toContain("db;dur=");
       expect(marks, `the cache state is missing from the pool mark: ${marks}`).toMatch(/pool;dur=\d+(;desc="cache=(hit|miss|off)")?/);
       if (/poolcache;dur=/.test(marks)) expect(marks).toContain('desc="cache=');
-      // The builder span travels as its own field, so the line does not carry the response's `total` mark.
       expect(marks.startsWith("total;dur="), `the line repeats the total mark: ${marks}`).toBe(false);
       expect(Number.isFinite(lines[0].builderMs)).toBe(true);
     } finally {
-      random.mockRestore();
       spy.mockRestore();
     }
-  }, 25000);
+  }, 60000);
 
-  it("stays quiet when the request is not in the sample, and when the flag is off", async () => {
-    // Not sampled: the same request, one draw later in the sample window.
+  it("stays quiet between samples, and when the flag is off", async () => {
     process.env.RECOMMENDED_STAGE_MARKS = "1";
-    let random = vi.spyOn(Math, "random").mockReturnValue(0.5);
     let spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      await recommendedRoute(guest("guest-unsampled"));
-      expect(markLines(spy).length, "an unsampled guest request must not log its phases").toBe(0);
+      await recommendedRoute(guest("guest-between-samples"));
+      expect(markLines(spy).length, "a guest response between samples must not log its phases").toBe(0);
     } finally {
-      random.mockRestore();
       spy.mockRestore();
     }
-    // Sampled but switched off: the flag is the switch, so nothing is logged however the draw falls.
     process.env.RECOMMENDED_STAGE_MARKS = "0";
-    random = vi.spyOn(Math, "random").mockReturnValue(0);
     spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      await recommendedRoute(guest("guest-flag-off"));
+      for (let i = 0; i < 20; i++) await recommendedRoute(guest(`guest-flag-off-${i}`));
       expect(markLines(spy).length, "the flag off must stop the guest timing line").toBe(0);
     } finally {
-      random.mockRestore();
       spy.mockRestore();
       delete process.env.RECOMMENDED_STAGE_MARKS;
     }
-  }, 25000);
+  }, 60000);
 });
