@@ -403,6 +403,15 @@ export function purgeCandidateQuery(
  * A failed lookup stops the purge rather than letting it through: "we could not tell which rows are saved" is not a
  * reason to delete the ones that are, and the cost of stopping is one run's purge, which the next run repeats.
  */
+/**
+ * Whether a PostgREST row carries the string `id` the purge needs. The Supabase result type is a row-or-error union,
+ * and the purge must not read a row it cannot identify as unsaved: a non-string id is a row that cannot be matched
+ * against saved_jobs, so the caller stops rather than guessing.
+ */
+function hasStringId(row: unknown): row is { id: string } {
+  return typeof row === "object" && row !== null && typeof (row as Record<string, unknown>).id === "string";
+}
+
 export async function excludeSavedJobs(
   supabase: SupabaseClient,
   jobs: ReadonlyArray<{ id: string }>
@@ -1152,14 +1161,22 @@ export async function runJobCleanup(
           console.error(`❌ [Cleanup] Failed to read the purge window for the saved-job check:`, windowRes.error.message);
           failures.push({ stage: "count-purge", message: windowRes.error.message });
         } else if (windowRes.data && windowRes.data.length > 0) {
-          // `windowRes.data` is typed as the PostgREST error-union even when there is no error; the rows carry `id` by
-          // the select above, which is all excludeSavedJobs reads.
-          const guarded = await excludeSavedJobs(supabase, windowRes.data as Array<{ id: string }>);
-          if (guarded.error) {
-            console.error(`❌ [Cleanup] Failed to check saved jobs in the purge window:`, guarded.error.message);
-            failures.push({ stage: "count-purge", message: `saved-job check failed: ${guarded.error.message}` });
+          // `windowRes.data` is the PostgREST row-or-error union, so it is narrowed by inspection rather than cast: a
+          // row whose id is not a string is a row this check cannot match against saved_jobs, and treating it as
+          // unsaved would delete a reader's saved job. That is the fail-open shape this whole patch exists to prevent,
+          // so an unreadable window stops the purge for the run the same way a failed saved_jobs read does.
+          const rows: unknown[] = windowRes.data;
+          if (!rows.every(hasStringId)) {
+            console.error(`❌ [Cleanup] Purge window returned rows without an id; not purging this run.`);
+            failures.push({ stage: "count-purge", message: "purge window rows without an id" });
           } else {
-            purgeSkippedSaved = guarded.skipped;
+            const guarded = await excludeSavedJobs(supabase, rows);
+            if (guarded.error) {
+              console.error(`❌ [Cleanup] Failed to check saved jobs in the purge window:`, guarded.error.message);
+              failures.push({ stage: "count-purge", message: `saved-job check failed: ${guarded.error.message}` });
+            } else {
+              purgeSkippedSaved = guarded.skipped;
+            }
           }
         }
       }
