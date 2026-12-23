@@ -14,6 +14,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
 import { MAX_EXPIRY_ROWS_PER_RUN, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
+import { formatPhaseMark } from './ingest';
 import { SourceConfig } from './types';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -299,6 +300,20 @@ async function runTests() {
     }).allowed === true,
     'Unseen cleanup PERMITTED for complete 6-shard scheduled corpus run'
   );
+
+  // ---------------------------------------------------------------------------
+  // TEST 4d: the per-source phase marks print as a number or as "na", never as a silent 0
+  //
+  // write_ms is a residual (total minus fetch), so it cannot say whether a source's cost was the identity lookup, the
+  // heartbeat touch or what came after. The summary line now carries t_lookup_ms and t_touch_ms for that; a source
+  // that never reached a step must say "na", because a 0 would read as "that step took no time" and merge it with the
+  // sources that really ran one.
+  // ---------------------------------------------------------------------------
+  assert(formatPhaseMark(0) === '0', 'formatPhaseMark: a real zero prints as 0, because that step did run');
+  assert(formatPhaseMark(null) === 'na', 'formatPhaseMark: a step that never ran prints as na, not as 0');
+  assert(formatPhaseMark(undefined) === 'na', 'formatPhaseMark: a missing mark prints as na');
+  assert(formatPhaseMark(1234.6) === '1235', 'formatPhaseMark: a mark prints rounded, in whole ms', formatPhaseMark(1234.6));
+  assert(formatPhaseMark(-5) === '0', 'formatPhaseMark: a negative mark (clock skew) clamps to 0 rather than printing a negative');
 
   // ---------------------------------------------------------------------------
   // TEST 5: Dry-Run Cleanup Execution
