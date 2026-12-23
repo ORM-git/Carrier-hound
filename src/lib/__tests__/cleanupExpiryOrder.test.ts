@@ -13,8 +13,8 @@ import { expiryCursorFilter } from "../../../scripts/cleanup";
  * ascending, nulls first, the head is the least-recently-seen rows, which are the rows the guards do not preserve.
  *
  * The cells run the two function bodies from the migrations against a real Postgres (PGlite), not a re-implementation
- * of the predicate: 20261223a is the order that shipped, 20261223b is the order this change ships, and the first cell
- * asserts the OLD order so the second one has a control. Delete the ORDER BY change from 20261223b and the cells below
+ * of the predicate: 20261223a is the order that shipped, 20261223d is the order this change ships, and the first cell
+ * asserts the OLD order so the second one has a control. Delete the ORDER BY change from 20261223d and the cells below
  * fail with the old sequence in the message.
  */
 
@@ -98,13 +98,13 @@ describe("the expiry read order", () => {
   });
 
   it("reads the least-recently-seen rows first, and the oldest posting last", async () => {
-    const db = await fixture("20261223b_job_expiry_candidates_order_by_last_seen.sql");
+    const db = await fixture("20261223d_job_expiry_candidates_order_by_last_seen.sql");
     expect(await read(db)).toEqual(["e", "a", "d", "c", "b"]);
     await db.close();
   });
 
   it("spends a bounded run on rows that are outside the unseen window", async () => {
-    const db = await fixture("20261223b_job_expiry_candidates_order_by_last_seen.sql");
+    const db = await fixture("20261223d_job_expiry_candidates_order_by_last_seen.sql");
     // Two rows of budget: both are outside the 7-day window (one never seen, one 30 days), so both can leave the set.
     // Under the old order the same two rows were the oldest POSTING (b, a), and b is preserved by the board guard.
     expect(await read(db, 2)).toEqual(["e", "a"]);
@@ -113,7 +113,7 @@ describe("the expiry read order", () => {
 
   it("keeps a null posted_at reachable in both orders", async () => {
     const before = await fixture("20261223a_job_board_seen_and_expiry_candidates.sql");
-    const after = await fixture("20261223b_job_expiry_candidates_order_by_last_seen.sql");
+    const after = await fixture("20261223d_job_expiry_candidates_order_by_last_seen.sql");
     // D qualifies through the unseen rule alone and has no posted_at. It must be read either way: a reorder that made
     // the null tail unreachable would trade one blind spot for another.
     expect(await read(before)).toContain("d");
@@ -123,7 +123,7 @@ describe("the expiry read order", () => {
   });
 
   it("brings a preserved row back into the head once its reason clears, with no cursor and no state", async () => {
-    const db = await fixture("20261223b_job_expiry_candidates_order_by_last_seen.sql");
+    const db = await fixture("20261223d_job_expiry_candidates_order_by_last_seen.sql");
     expect(await read(db)).toEqual(["e", "a", "d", "c", "b"]);
     // B was preserved because its board returned it yesterday. The board stops returning it: last_seen_at goes stale.
     // Nothing else changes, and no state is stored anywhere, so the next run must read it near the head.

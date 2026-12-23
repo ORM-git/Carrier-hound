@@ -727,7 +727,7 @@ export async function runJobCleanup(
   // not clear. See the 23 Dec measurement in docs/job-write-rollout.md.
   //
   // The function's own ORDER BY must match this exactly, or the two paths read one set in two orders: that is
-  // 20261223b_job_expiry_candidates_order_by_last_seen.sql.
+  // 20261223d_job_expiry_candidates_order_by_last_seen.sql.
   //
   // Both paths read the SAME number of rows: one run's budget. The dry run used to read up to 500,000 candidates to
   // describe the whole backlog, and the deep pages were slow enough that one of them hit the database's two-minute
