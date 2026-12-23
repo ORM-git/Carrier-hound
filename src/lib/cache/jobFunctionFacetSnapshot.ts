@@ -51,11 +51,25 @@ export function usableSnapshotRows(value: any): FacetSnapshotCount[] | null {
   if (!Array.isArray(value) || value.length === 0) return null;
   const out: FacetSnapshotCount[] = [];
   for (const entry of value) {
+    // A row with no category or no section is not a malformed row: it is an active job the classifier has not placed,
+    // and public.job_function_facet_counts returns one for every such job (its GROUP BY groups the LEFT JOIN's nulls).
+    // The route already discards exactly these - its map loop starts `if (!row.category || !row.section) continue` - so
+    // skipping them here keeps one discard rule in one place and cannot change a count a reader sees. Rejecting the
+    // whole payload instead is what stopped the first refresh run: 356 rows came back on 0a888121 and every one was
+    // thrown away because a single unclassified job made the payload "unusable" (probe run 51283787735, job
+    // 158417617748).
+    if (!entry || typeof entry !== "object") return null;
+    const category = typeof entry.category === "string" ? entry.category.trim() : "";
+    const section = typeof entry.section === "string" ? entry.section.trim() : "";
+    if (!category || !section) continue;
     const row = asCount(entry);
+    // Everything else still rejects the payload: a count that is not a non-negative number, or a pill that is neither
+    // null nor a string, is a malformation rather than an unclassified job.
     if (!row) return null;
     out.push(row);
   }
-  return out;
+  // A payload that is empty AFTER the discard is still a miss: an empty snapshot would hide every option in the sheet.
+  return out.length ? out : null;
 }
 
 export async function readFacetSnapshot(supabase: any): Promise<FacetSnapshot | null> {
