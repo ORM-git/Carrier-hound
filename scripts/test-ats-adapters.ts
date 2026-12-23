@@ -868,9 +868,9 @@ async function runTests() {
     assert(!bj[1].posted_at && !bj[2].posted_at, 'bamboohr: no detail date means no posted_at, nothing invented', [bj[1].posted_at, bj[2].posted_at]);
     assert(report.reportedTotal === 3 && report.pages.length === 1 && report.pages[0].jobsReturned === 3, 'bamboohr: fetch report carries provider totalCount', report);
 
-    // Reuse and backlog: a stored body is never refetched, and a stored row WITHOUT a usable body is
-    // backlog for the backfill, not a detail request inside the hourly shard. Dropping either rule
-    // puts 38k requests into one day's fires.
+    // Reuse and backlog: a usable stored body is never refetched. A stored row WITHOUT a usable body is now
+    // fetched in this pass when the budget allows (23 Dec 2026) - leaving it to the backfill alone left 16% of
+    // active rows with no body and no queue. The budget, not a ban, is what keeps the request count bounded.
     bambooDetailCalls.length = 0;
     const known = new Map<string, any>([
       ['acme-27', { description: BAMBOO_BODY }],
@@ -881,7 +881,11 @@ async function runTests() {
       { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: false },
       { report: { pages: [], reportedTotal: null }, knownJobs: known }
     );
-    assert(bambooDetailCalls.length === 0, 'bamboohr: stored rows never trigger a detail request (reuse + backlog)', bambooDetailCalls);
+    assert(
+      bambooDetailCalls.length === 2 && bambooDetailCalls.every((u) => /careers\/(32|38)\/detail/.test(u)),
+      'bamboohr: a usable stored body is reused, a stored row without one is fetched',
+      bambooDetailCalls
+    );
     assert(reused.every((j) => !j.description), 'bamboohr: a reused row does not rewrite its stored body');
     // A board larger than the per-board cap fetches up to the cap and defers the rest instead of dying.
     bambooDetailCalls.length = 0;
@@ -1057,8 +1061,13 @@ async function runTests() {
       { id: 'jp', name: 'JPMC (Oracle)', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false },
       { report: { pages: [], reportedTotal: null }, knownJobs: orKnown }
     );
-    assert(oracleDetailCalls.length === 0, 'oracle: stored body and stored snippet both skip the detail request', oracleDetailCalls);
+    // A usable stored body is served from storage. A stored snippet is not a body, so since 23 Dec 2026 it is
+    // fetched in this pass when the budget allows - the old ban is what left 16% of active rows with no body and
+    // no queue. One detail request, for the snippet row, and none for the row that already had a body.
+    assert(oracleDetailCalls.length === 1 && oracleDetailCalls[0].includes('210738307'), 'oracle: a usable stored body is reused, a stored snippet is fetched', oracleDetailCalls);
     assert(orReused.length === 2, 'oracle: reuse path still returns every requisition');
+    const orSnippetRow: any = orReused.find((j: any) => String(j.apply_url || '').includes('210738307'));
+    assert((orSnippetRow?.description || '').length > 400, 'oracle: the stored-snippet row comes back with the detail body, not the list snippet', orSnippetRow?.description?.slice(0, 40));
     oracleExpand = false;
     let orEmpty = false; try { await new OracleCloudAdapter().fetchJobs({ id: 'jp', name: 'J', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false }); } catch { orEmpty = true; }
     assert(orEmpty, 'oracle: empty requisitionList with TotalJobsCount > 0 fails the run (missing expand must not look like 0 jobs)');

@@ -37,7 +37,7 @@ import {
   type DisappearanceCheck,
 } from './ingest';
 import { expiryReadPlan, isFunctionMissingError, probeBoardSeenTable, runJobCleanup } from './cleanup';
-import { DEFAULT_REUSE_WINDOW_HOURS, INGEST_WINDOWS_FILE, reuseWindowHours } from './utils/ingestWindows';
+import { DEFAULT_DETAIL_REUSE_WINDOW_HOURS, INGEST_WINDOWS_FILE, detailReuseWindowHours } from './utils/ingestWindows';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SQL_FILE = path.resolve(here, '..', 'docs', 'proposed', '20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql');
@@ -723,9 +723,17 @@ async function main() {
   {
     assert.ok(fs.existsSync(INGEST_WINDOWS_FILE), 'the shared window file exists where both languages look for it');
     const parsed = JSON.parse(fs.readFileSync(INGEST_WINDOWS_FILE, 'utf8'));
-    assert.strictEqual(reuseWindowHours(), Number(parsed.reuse_window_hours), 'the TypeScript reader returns the file value');
-    assert.ok(reuseWindowHours() < 7 * 24, 'the window is far shorter than the 7-day expiry, so a skipped row is stamped again before it can expire');
-    assert.strictEqual(typeof DEFAULT_REUSE_WINDOW_HOURS, 'number', 'there is a documented fallback');
+    assert.strictEqual(
+      detailReuseWindowHours(),
+      Number(parsed.detail_reuse_window_hours),
+      'the TypeScript reuse reader returns detail_reuse_window_hours, its own key'
+    );
+    assert.ok(
+      detailReuseWindowHours() > Number(parsed.observed_round_hours),
+      'the reuse window is longer than the measured round; at 24 hours against a 60-hour round nothing was ever reused'
+    );
+    assert.ok(detailReuseWindowHours() < 7 * 24, 'and it stays under the 7-day expiry clock');
+    assert.strictEqual(typeof DEFAULT_DETAIL_REUSE_WINDOW_HOURS, 'number', 'there is a documented fallback');
   }
 
   // -----------------------------------------------------------------------------------------------------------------

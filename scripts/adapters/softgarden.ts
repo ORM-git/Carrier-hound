@@ -4,7 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 
 // Softgarden career sites (https://{tenant}.softgarden.io/) are server-rendered Wicket pages. The root redirects to
 // /{lang}/vacancies, which lists every vacancy on one page (the pager is client-side, so one GET per board):
@@ -153,13 +153,16 @@ export class SoftgardenAdapter implements SourceAdapter {
     /** Bodies fetched and rejected for being under the floor: the floor's decision, not the source's silence. */
     let belowFloor = 0;
     if (this.maxDetailFetchesPerBoard > 0) {
-      for (const r of seen.values()) {
+      // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026).
+      const ordered = orderDetailCandidates(Array.from(seen.values()), (r) => detailPriority(ctx?.knownJobs?.get(`${slug}-${r.id}`)));
+      for (const r of ordered) {
         const known = ctx?.knownJobs?.get(`${slug}-${r.id}`);
-        if (known) {
-          if (isStubDescription(known.description)) detailStats.backlog++;
-          else detailStats.reused++;
+        // A usable stored body is the only thing reuse can serve; a stub falls through to the budget check below.
+        if (known && !isStubDescription(known.description)) {
+          detailStats.reused++;
           continue;
         }
+        if (known) detailStats.backlog++;
         if (detailStats.fetched >= this.maxDetailFetchesPerBoard) {
           detailStats.deferred++;
           unfetched++;

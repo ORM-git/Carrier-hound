@@ -12,9 +12,32 @@
  * Run: npx tsx scripts/test-known-jobs-preload.ts
  */
 import assert from 'assert';
-import { loadKnownJobsForSource } from './ingest';
+import { loadKnownJobsForSource, shouldRefreshDetail } from './ingest';
 
 const BODY = 'Responsible for the care and fitting of cabinetry on site. '.repeat(28).slice(0, 1640);
+
+/**
+ * The freshness refresh (23 Dec) withholds about one stored detail in ten from reuse, keyed on
+ * hash(salt:jobId), and the salt is CYCLE_ID || GITHUB_RUN_ID || hour-<n>. CI always sets GITHUB_RUN_ID, so the
+ * salt is a different string on every run: on roughly one run in five, one of this fixture's two rows was withheld,
+ * the map came back with one entry instead of two, and the file failed with `actual: 1, expected: 2` on a head that
+ * passes on a laptop. Nothing about the read order or the fetch order changes the answer - the salt does.
+ *
+ * So the salt is pinned for the assertions about the map, and the withholding itself is asserted separately, by
+ * count, against a salt that withholds exactly one row. Both halves are computed from the real hash rather than
+ * written down, so a change to the percent or the hash fails here instead of silently making the pin a lie.
+ */
+const IDS = ['job-1', 'job-2'];
+
+function saltWithholding(ids: string[], wanted: 0 | 1): string {
+  for (let i = 0; i < 500; i++) {
+    const salt = `preload-test-${i}`;
+    if (ids.filter((id) => shouldRefreshDetail(id, salt)).length === wanted) return salt;
+  }
+  throw new Error(`no salt withholds ${wanted} of this fixture's rows`);
+}
+
+process.env.CYCLE_ID = saltWithholding(IDS, 0);
 
 interface JobRow {
   id: string;
@@ -91,6 +114,24 @@ async function main() {
   );
   assert.strictEqual(legacy.known.size, 2, 'no job_descriptions table: rows still preloaded');
   assert.strictEqual(legacy.known.get('acme-27')!.description, null, 'no job_descriptions table: no body claimed');
+
+  // The promise the cell above depends on: a stored row is either reused or counted as refreshed, never dropped. The
+  // refresh withholds a row from reuse; it does not lose it, and the caller is told how many details it will pay for.
+  const pinnedCycle = process.env.CYCLE_ID;
+  process.env.CYCLE_ID = saltWithholding(IDS, 1);
+  const withholding = await loadKnownJobsForSource(
+    fakeClient(jobs, descs),
+    { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: true } as any,
+    caps
+  );
+  process.env.CYCLE_ID = pinnedCycle;
+  assert.strictEqual(withholding.known.size, 1, 'the refresh withholds one stored detail from reuse');
+  assert.strictEqual(withholding.refreshed, 1, 'and counts it, so the run knows it will pay for that detail');
+  assert.strictEqual(
+    withholding.known.size + withholding.refreshed,
+    jobs.length,
+    'no stored row is lost: every row is either reused or counted as refreshed'
+  );
 
   console.log('known-jobs preload test: all passed');
 }

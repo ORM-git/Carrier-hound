@@ -22,9 +22,13 @@
  *    The pattern is SmartRecruiters': stop starting new details at 60% of the budget and keep
  *    what is already collected.
  *
- * Backlog is deliberately NOT retried here. A stored row with no usable description is left to
- * the dedicated backfill (scripts/backfill-source-descriptions.ts); retrying it inside the hourly
- * shard is how 38k rows would turn into 38k requests inside one day's fires.
+ * Backlog used to be left entirely to the dedicated backfill (scripts/backfill-source-descriptions.ts),
+ * because retrying it inside the hourly shard is how 38k rows would turn into 38k requests inside one day's
+ * fires. That was too absolute in the other direction (23 Dec 2026): 124,309 of 777,623 feed-eligible active
+ * rows have no usable description, 16.0%, and nothing ever put them in a queue, so the rows that most need a
+ * body were the rows no run would ever fetch. The budget is what makes retrying them safe, not the ban: a
+ * run now fetches them AFTER every new job it has, so they only cost requests when the board's budget has
+ * room left, and the dedicated backfill still owns the rest.
  */
 import { FetchContext } from './types';
 
@@ -52,6 +56,36 @@ export function detailBudget(ctx: FetchContext | undefined, startedAt: number): 
   return { deadline: startedAt + budgetMs * 0.6, now };
 }
 
+/**
+ * Which class of work a candidate is, in the order a board should spend its detail budget.
+ *
+ * 0 new: we hold no row for it, so there is nothing to reuse and the body is the only way it lands described.
+ * 1 missing body: we hold the row but not a usable description. Reuse cannot help, so it is real work.
+ * 2 refresh: we hold a usable body and the reuse window offers it; a refetch here is optional by design.
+ */
+export type DetailPriority = 0 | 1 | 2;
+
+export function detailPriority(stored: { description?: string | null } | null | undefined, listStub?: string | null): DetailPriority {
+  if (!stored) return 0;
+  return isStubDescription(stored.description, listStub) ? 1 : 2;
+}
+
+/**
+ * The candidates in the order the budget should be spent: new first, then rows we hold without a usable body,
+ * then the optional refreshes. Stable, so within a class the board's own order is kept and a run's behaviour
+ * is reproducible.
+ *
+ * This exists because the budget is finite and the classes are not equally valuable: a deferred new job is a row
+ * the feed has never seen, a deferred missing-body row is a job a reader cannot judge, and a deferred refresh
+ * costs nothing at all because the stored body is still there.
+ */
+export function orderDetailCandidates<T>(items: T[], priorityOf: (item: T) => DetailPriority): T[] {
+  return items
+    .map((item, index) => ({ item, index, priority: priorityOf(item) }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map((entry) => entry.item);
+}
+
 /** What one board's detail pass did, for the run log. */
 export interface DetailPassStats {
   fetched: number;
@@ -68,7 +102,9 @@ export function logDetailPass(sourceName: string, stats: DetailPassStats): void 
   if (stats.fetched || stats.backlog || stats.deferred) {
     console.log(
       `   ⏱ [Detail Budget] ${sourceName}: ${stats.fetched} fetched, ${stats.reused} reused from storage, ` +
-        `${stats.backlog} backlog left to the backfill, ${stats.deferred} deferred to the next run.`
+        // Not "left to the backfill" any more: a stored row with no usable body is work this pass does when the budget
+        // allows, and the count says how many the board holds, not how many were handed off.
+        `${stats.backlog} stored with no usable body, ${stats.deferred} deferred to the next run.`
     );
   }
 }

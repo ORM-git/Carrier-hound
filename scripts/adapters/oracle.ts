@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -121,15 +121,20 @@ export class OracleCloudAdapter implements SourceAdapter {
     const stats = emptyDetailStats();
     const fullDescriptionById = new Map<string, string>();
     const extractionBodyById = new Map<string, string>();
-    for (const r of all) {
+    // New first, then rows we hold without a usable body, then refreshes: the budget is finite and the classes are
+    // not equally valuable (23 Dec 2026).
+    const ordered = orderDetailCandidates(all, (r) => detailPriority(r && r.Id != null ? ctx?.knownJobs?.get(`${slug}-${String(r.Id)}`) : null));
+    for (const r of ordered) {
       if (!r || r.Id == null || !r.Title) continue;
       const id = String(r.Id);
       const known = ctx?.knownJobs?.get(`${slug}-${id}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check:
+      // it used to be counted as backlog and skipped, which is why nothing ever reached those rows.
+      if (known && !isStubDescription(known.description)) {
+        stats.reused++;
         continue;
       }
+      if (known) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

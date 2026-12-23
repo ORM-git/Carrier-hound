@@ -136,6 +136,12 @@ export interface SourceStats {
   detailFetchedIds?: string[];
   /** Update writes the guard skipped because another run had already refreshed the row after this one fetched it. */
   raceSkipped?: number;
+  /**
+   * Stored details deliberately withheld from reuse on this run, so the adapter fetches them again (about 10% per
+   * visit, chosen by hash(job_id, visit)). They are the price of the reuse window: without a refresh the window serves
+   * the first body we ever stored, and an edited posting is never re-read.
+   */
+  detailRefreshed?: number;
   /** Per compared column, how many rows in this source actually differed. The churn measurement. */
   changedColumns?: Record<string, number>;
   skipped: number;

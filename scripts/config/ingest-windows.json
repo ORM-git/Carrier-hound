@@ -1,4 +1,7 @@
 {
-  "_comment": "One window, two languages. The ingest's TypeScript detail-reuse rule (scripts/utils/ingestWindows.ts) and the Python set-diff skip (scripts/scraper/ingest_windows.py) both read this file, so a detail is fetched once and not twice. Change the number here, not in either language: a second copy is how the two windows drift apart and details get refetched on every run.",
-  "reuse_window_hours": 24
+  "_comment": "Two windows, one file, one reader each. stamp_window_hours is the Python set-diff's skip (scripts/scraper/ingest_windows.py): an unchanged row inside this window is not stamped again, and it must stay well under the 7-day expiry. detail_reuse_window_hours is the TypeScript detail-reuse rule (scripts/utils/ingestWindows.ts): a stored row inside this window may be reused instead of refetching its detail, and it must be longer than the time it takes to come round to a board again. They were one number at 24 hours until 23 Dec 2026, which is shorter than the 60-hour round, so every detail was refetched and none was ever reused. Change numbers here, not in either language: a second copy is how the two drift apart.",
+  "stamp_window_hours": 24,
+  "detail_reuse_window_hours": 132,
+  "observed_round_hours": 60,
+  "_observed_round_basis": "23 Dec 2026, the design review's measurement: 22,770 boards at 763 boards per run and 12 runs a day = 2.49 days, about 60 hours. The invariant test needs detail_reuse_window_hours >= 1.5 x this, and a board the run's deadline skips comes round again at about twice it."
 }

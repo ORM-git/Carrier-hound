@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 import {
   normalizeDate,
   cleanText,
@@ -97,15 +97,21 @@ export class BambooHRAdapter implements SourceAdapter {
     const descriptionById = new Map<string, string>();
     const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
-    for (const j of rawList) {
+    // New jobs first, then rows we hold without a usable body, then the optional refreshes: the budget is finite and
+    // a deferred new job is a row the feed has never seen, while a deferred refresh costs nothing (23 Dec 2026).
+    const ordered = orderDetailCandidates(rawList, (j) => detailPriority(ctx?.knownJobs?.get(`${slug}-${String(j.id || j.jobOpeningId || '')}`)));
+    for (const j of ordered) {
       const jobId = String(j.id || j.jobOpeningId || '');
       if (!jobId) continue;
       const known = ctx?.knownJobs?.get(`${slug}-${jobId}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      // A stored row with a usable body is the only case reuse can serve. A stored row whose body is a stub is work:
+      // it used to be counted as backlog and skipped, which is why 16.0% of the corpus has no description and no run
+      // ever reached it. It falls through to the budget check below, so it is fetched only when there is room.
+      if (known && !isStubDescription(known.description)) {
+        stats.reused++;
         continue;
       }
+      if (known) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;
