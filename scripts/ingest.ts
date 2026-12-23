@@ -2856,9 +2856,14 @@ export function resetBulkUpdateStats(): void {
  * `calls=0` with the flag on is the reading that matters: it means the path was never taken, which is a different
  * failure from a path that ran and fell back, and the two used to look identical.
  */
-export function bulkUpdateSummaryLine(): string {
+export function bulkUpdateSummaryLine(
+  state: { flagOn?: boolean; functionPresent?: boolean } = {},
+): string {
+  const flagOn = state.flagOn ?? ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]);
+  const functionPresent = state.functionPresent ?? hasBulkUpdateFunction;
   return (
-    `🔁 [Bulk Updates] calls=${bulkUpdateStats.calls} rows=${bulkUpdateStats.rows} ` +
+    `🔁 [Bulk Updates] flag=${flagOn} fn=${functionPresent} ` +
+    `calls=${bulkUpdateStats.calls} rows=${bulkUpdateStats.rows} ` +
     `fallbacks=${bulkUpdateStats.fallbacks} deferred=${bulkUpdateStats.deferred}`
   );
 }
