@@ -161,16 +161,23 @@ function main() {
 
   check('the salt follows the run, and a run without a cycle id still gets one', () => {
     const saved = process.env.CYCLE_ID;
+    // GITHUB_RUN_ID is the salt's second source, and CI always sets it. Clearing only CYCLE_ID left the fallback
+    // asserting against a run id in CI and against the hour bucket locally - the cell passed here and failed there
+    // for a reason that had nothing to do with the code.
+    const savedRunId = process.env.GITHUB_RUN_ID;
     try {
       process.env.CYCLE_ID = 'cleanup-42';
       assert.strictEqual(detailRefreshSalt(), 'cleanup-42', 'the cycle id is the salt when it is set');
       delete process.env.CYCLE_ID;
+      delete process.env.GITHUB_RUN_ID;
       const hourly = detailRefreshSalt(1_767_000_000_000);
       assert.match(hourly, /^hour-\d+$/, 'without one, the hour bucket stands in, so runs an hour apart differ');
       assert.notStrictEqual(hourly, detailRefreshSalt(1_767_000_000_000 + 3_600_000), 'and the next hour is a different salt');
     } finally {
       if (saved === undefined) delete process.env.CYCLE_ID;
       else process.env.CYCLE_ID = saved;
+      if (savedRunId === undefined) delete process.env.GITHUB_RUN_ID;
+      else process.env.GITHUB_RUN_ID = savedRunId;
     }
   });
 
