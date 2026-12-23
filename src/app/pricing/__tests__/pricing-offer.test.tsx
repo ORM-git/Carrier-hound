@@ -90,6 +90,54 @@ describe("pricing offer + mobile per-day design", () => {
     });
   };
 
+  /* 23 Dec, fresh signup on the pricing screen: the walk pressed Escape at 1280 and at 390 with the choice sheet open
+     and the sheet stayed open both times, while the code declares Escape as one of its exits. Both cannot be true, so
+     this cell settles it behaviourally rather than by reading the source: open the sheet, dispatch a real Escape
+     keydown on the document, assert the sheet is gone. A keyboard reader has no other exit - the X was removed by the
+     owner on 21 Dec and that stands - so if this cell fails, keyboard users are trapped in a sheet they cannot leave. */
+  describe("Escape closes the choice sheet (23 Dec)", () => {
+    const openChoice = async () => {
+      await act(async () => {
+        vi.advanceTimersByTime(1300);
+      });
+      const sheet = container.querySelector("#cmChoiceSheet")!;
+      expect(sheet.className).toContain("show");
+      return sheet;
+    };
+
+    it("a real Escape keydown on the document closes it", async () => {
+      const sheet = await openChoice();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(sheet.className, "Escape left the sheet open").not.toContain("show");
+    });
+
+    it("closes when the key is dispatched on the sheet's own focused control and bubbles up", async () => {
+      // The walk's case: the sheet is open and the reader's focus is inside it, so the key arrives at the control
+      // first and has to bubble to the document handler. A stopPropagation anywhere on that path would leave the
+      // sheet open with no exit for a keyboard reader.
+      const sheet = await openChoice();
+      const promo = container.querySelector<HTMLButtonElement>("#cmUsePromoBtn")!;
+      promo.focus();
+      await act(async () => {
+        promo.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(sheet.className, "Escape from inside the sheet left it open").not.toContain("show");
+    });
+
+    it("and it stays closed rather than reopening on the next timer", async () => {
+      const sheet = await openChoice();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(sheet.className).not.toContain("show");
+    });
+  });
+
   // Founder's scope, 19 Dec: every eligible Pricing visit opens the drawer, repeats included. It used to open once
   // per tab through a sessionStorage flag, so a reader who closed it and came back never saw it again. The checkout
   // refusal is the part that must not regress, and the third case is the one that catches a fix that simply deletes
