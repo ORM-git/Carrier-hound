@@ -57,15 +57,17 @@ describe("the line above a degraded list", () => {
     expect(text).not.toMatch(/missing/i);
   });
 
-  it("keeps the widened-set sentence for the pool fallback", () => {
-    render(<FeedDegradedNotice reason="pool-timeout-fallback" onRetry={() => {}} />);
+  it("keeps the widened-set sentence for the pool fallback, when the rows say they are wider", () => {
+    // 23 Dec: the sentence is now the rows' claim, not the reason's. This reason can still make it - it is the one that
+    // gives the filters up - but only when the page's own signal says the displayed rows are wider.
+    render(<FeedDegradedNotice reason="pool-timeout-fallback" wider onRetry={() => {}} />);
 
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
     expect(screen.queryByTestId("feed-degraded-deadline")).toBeNull();
   });
 
-  it("says the widened sentence when the server gave no reason", () => {
-    render(<FeedDegradedNotice reason={null} />);
+  it("says the widened sentence when the server gave no reason and the rows are wider", () => {
+    render(<FeedDegradedNotice reason={null} wider />);
 
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
   });
@@ -119,7 +121,7 @@ describe("the line above a page the server narrowed to a time window", () => {
   it("says both things when the cheap wider pool was also narrowed: wider filters AND a shorter window", () => {
     // Restated 20 Dec: this case is the cheap corpus-wide fallback (pool-timeout-fallback), which is the one that
     // really did give the filters up. The plain pool keeps them and says so in its own words - see the cell below.
-    render(<FeedDegradedNotice reason="pool-timeout-fallback" windowDays={7} />);
+    render(<FeedDegradedNotice reason="pool-timeout-fallback" wider windowDays={7} />);
 
     expect(screen.getByTestId("feed-degraded-wider").textContent).toMatch(/wider than your filters/i);
     expect(screen.getByTestId("feed-degraded-window").textContent).toMatch(/last 7 days/i);
@@ -144,5 +146,55 @@ describe("the line above a page the server narrowed to a time window", () => {
     render(<FeedDegradedNotice reason="deadline-fallback" />);
 
     expect(screen.queryByTestId("feed-degraded-window")).toBeNull();
+  });
+});
+
+/* 23 Dec, mobile walk: the notice said "Search is slow right now, so this list is wider than your filters" over 52
+   cards that all matched the Part-time filter the reader had applied. The cause was a missing branch: `service.ts`
+   lists `pool-timeout-fallback` in NOTICE_DEGRADED_REASONS, so that reason raises this notice, and the component had no
+   sentence for it - it fell through to the one branch that claims widening. These cells pin a sentence per reason and
+   the rule that the widening claim belongs to the rows, not to the reason. */
+import { NOTICE_DEGRADED_REASONS } from "@/lib/jobs/service";
+
+describe("every reason that raises the notice has its own sentence (23 Dec)", () => {
+  // One testid per reason. A reason added to NOTICE_DEGRADED_REASONS without a sentence fails the coverage cell below
+  // rather than borrowing the last branch, which is exactly how the false widening claim reached a reader.
+  const OWN_SENTENCE: Record<string, string> = {
+    "deadline-fallback": "feed-degraded-deadline",
+    "pool-timeout": "feed-degraded-pool",
+    "pool-timeout-fallback": "feed-degraded-pool-fallback",
+  };
+
+  it("covers every reason the service says raises the notice", () => {
+    expect(Object.keys(OWN_SENTENCE).sort()).toEqual([...NOTICE_DEGRADED_REASONS].sort());
+  });
+
+  it("the pool-timeout-fallback reason says what happened instead of claiming a wider list", () => {
+    render(<FeedDegradedNotice reason="pool-timeout-fallback" onRetry={() => {}} />);
+    const text = screen.getByTestId("feed-degraded-pool-fallback").textContent || "";
+    expect(text).toMatch(/built from the newest jobs/i);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-retry")).toBeTruthy();
+  });
+
+  it.each([...NOTICE_DEGRADED_REASONS])("reason %s prints its own sentence and no widening claim", (reason) => {
+    render(<FeedDegradedNotice reason={reason} />);
+    expect(screen.getByTestId(OWN_SENTENCE[reason]), `${reason} has no sentence of its own`).toBeTruthy();
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    cleanup();
+  });
+
+  it("an unknown reason does not claim widening when the rows are not wider", () => {
+    render(<FeedDegradedNotice reason="some-future-reason" />);
+    expect(screen.queryByText(/wider than your filters/i)).toBeNull();
+    expect(screen.getByTestId("feed-degraded-generic").textContent).toMatch(/may not be ranked/i);
+  });
+
+  it("claims widening only when the page says the rows are wider", () => {
+    // The page reads this from the rows themselves: a fallback row carries no provenance, which is how the reader's
+    // filters were dropped. The reason that raised the notice is not that signal.
+    render(<FeedDegradedNotice reason="some-future-reason" wider />);
+    expect(screen.getByText(/wider than your filters/i)).toBeTruthy();
+    expect(screen.queryByTestId("feed-degraded-generic")).toBeNull();
   });
 });
