@@ -27,6 +27,9 @@ const DETAIL_PAGE = `<div id="main">
 // A body that came back and is real but short: the floor rejects it, and the contract says that is the floor's
 // decision, not the source's silence - so it is counted in belowFloor and never reads as empty at the source.
 const THIN_PAGE = `<div id="main"><div class="free-text"><p>Kurze Anzeige ohne Details.</p></div></div>`;
+// A page that answers but carries no posting body at all: the shape a refusal is legitimate for, and only when the
+// whole board was asked for.
+const NOBODY_PAGE = `<html><body><p>Diese Anzeige ist nicht mehr verfügbar.</p></body></html>`;
 
 const calls: string[] = [];
 const realFetch = globalThis.fetch;
@@ -43,7 +46,12 @@ globalThis.fetch = (async (input: any) => {
     return new Response("User-agent: *\nDisallow: /api/\nDisallow: /apply/\nDisallow: /apply-choice*\nDisallow: /*/widgets/\n", { status: 200 });
   }
   if (host === "empty") return new Response(listing([]), { status: 200 });
-  if (/\/job\/\d+/.test(u)) return new Response(host === "thin" ? THIN_PAGE : DETAIL_PAGE, { status: 200 });
+  if (/\/job\/\d+/.test(u)) {
+    if (host === "thin") return new Response(THIN_PAGE, { status: 200 });
+    if (host === "nobody") return new Response(NOBODY_PAGE, { status: 200 });
+    if (host === "mixed") return new Response(/\/job\/1/.test(u) ? DETAIL_PAGE : THIN_PAGE, { status: 200 });
+    return new Response(DETAIL_PAGE, { status: 200 });
+  }
   return new Response(listing([
     row(1, "Softwareentwickler (m/w/d) Backend", "26.11.26", ["Düsseldorf", "Köln", "Düsseldorf"]),
     row(2, "Initiativbewerbung", "01.01.26", ["Berlin"]),
@@ -156,12 +164,38 @@ globalThis.fetch = (async (input: any) => {
   // A body that came back under the floor. The old behaviour wrote it as a description and the drain counted the
   // rest as "empty at the source"; the contract splits them: the body is not returned, and it lands in belowFloor.
   calls.length = 0;
-  const thinCtx: any = {};
-  const thinJobs = await new SoftgardenAdapter().fetchJobs({ id: "thin1", name: "Thin GmbH", type: "softgarden" as any, target: "thin", enabled: true }, thinCtx);
-  assert.strictEqual(thinJobs.length, 2, "a thin board still returns its listed postings");
-  assert(thinJobs.every((j) => j.description === null), "a below-floor body is not returned as a description");
-  assert.strictEqual(thinCtx.report.belowFloor, 2, "both fetched bodies are counted as below the floor");
-  assert.strictEqual(thinCtx.report.unfetched, undefined, "and they are not reported as not fetched");
+  const mixedCtx: any = {};
+  const mixedJobs = await new SoftgardenAdapter().fetchJobs({ id: "mixed1", name: "Mixed GmbH", type: "softgarden" as any, target: "mixed", enabled: true }, mixedCtx);
+  assert.strictEqual(mixedJobs.length, 2, "every listed posting is still returned");
+  assert.strictEqual(mixedJobs.find((j) => j.source_job_id === "mixed-3")?.description, null, "a below-floor body is not returned as a description");
+  assert((mixedJobs.find((j) => j.source_job_id === "mixed-1")?.description || "").length > 400, "a body over the floor is returned");
+  assert.strictEqual(mixedCtx.report.belowFloor, 1, "the below-floor body is counted as such");
+  assert.strictEqual(mixedCtx.report.unfetched, undefined, "and it is not reported as not fetched");
+
+  // Contract rule 4, both halves. A board that answered with no body at all CAN be refused - but only when every
+  // posting on it was asked for, because the drain subtracts the board's whole missing count when a refusal lands.
+  calls.length = 0;
+  let refusal: any = null;
+  try {
+    await new SoftgardenAdapter().fetchJobs({ id: "nobody1", name: "Nobody GmbH", type: "softgarden" as any, target: "nobody", enabled: true }, {} as any);
+  } catch (e) {
+    refusal = e;
+  }
+  assert(refusal, "a whole board that answered with no body at all is refused");
+  assert(/no body for any of 2 postings on nobody/.test(String(refusal.message)), `the refusal names the shape: ${refusal?.message}`);
+  assert.strictEqual(refusal.noBodyAtSource, true, "and carries noBodyAtSource for the drain");
+  assert.strictEqual(refusal.challenge, true, "and challenge, so ingest keeps the board in rotation without a failed board");
+
+  // The same board under a cap must NOT refuse: one page out of two is a sample, and a refusal drawn from a sample
+  // would report the board's whole backlog as nothing-at-source.
+  calls.length = 0;
+  const sampled = new SoftgardenAdapter();
+  sampled.maxDetailFetchesPerBoard = 1;
+  const sampledCtx: any = {};
+  const sampledJobs = await sampled.fetchJobs({ id: "nobody2", name: "Nobody GmbH", type: "softgarden" as any, target: "nobody", enabled: true }, sampledCtx);
+  assert.strictEqual(sampledJobs.length, 2, "a sampled board returns its postings instead of refusing");
+  assert.strictEqual(sampledCtx.report.unfetched?.count, 1, "and says which one it did not fetch");
+  assert.strictEqual(sampledCtx.report.unfetched?.reason, "cap", "with the cap as the reason");
 
   globalThis.fetch = realFetch;
   console.log("softgarden adapter test: all passed");
