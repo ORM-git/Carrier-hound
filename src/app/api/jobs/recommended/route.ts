@@ -115,6 +115,14 @@ import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescri
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
 /**
+ * Guest responses seen by this isolate, for the timing-log sample (23 Dec). Module scope on purpose: a per-request
+ * counter would put every request in the sample. It is a counter rather than a random draw because `Math.random` is
+ * banned across src/ (scripts/test-token-generation-guard.ts) and a diagnostic does not need a random number to pick
+ * one request in twenty - counting cannot cluster, and it keeps the security guard's rule absolute.
+ */
+let guestTimingSampleCount = 0;
+
+/**
  * What the user asked for, in the three shapes a pool reader needs and no reader has to re-derive from an answers
  * object. A timeout fallback has no answers to read a saved role, a saved country or a field from, so those three
  * travel here instead: a fallback may drop what costs time, never what carries meaning.
@@ -1763,6 +1771,11 @@ async function getHandler(
     };
 
     timing.begin("db");
+    // The db stage, as a header mark (23 Dec). The route timed this stage only into the request log, so a response
+    // could not say whether its 40ms pool and its 3,400ms pool were the same read: two db clusters that tight are a
+    // cache hit and a cache miss, and the header had no way to show either. Measured through the pool phase, which is
+    // where this route's db time sits; the later hydration read carries its own `hydrate` mark.
+    const dbStageStart = Date.now();
     // Pool-query watchdog (owner report 6 Dec): the personalized pool (relevance pre-filter plus
     // saved-country superset) can run far past any usable wait, and a request that never resolves
     // leaves the feed on skeletons. Over budget, fail loud as a retryable degraded (503) - the
@@ -1954,8 +1967,34 @@ async function getHandler(
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
-    const timingHeaderValue = (builderMs: number) =>
-      timingReader
+    // A guest's phase marks go to the log, not to the response (23 Dec, main). A header the client sets is not a gate:
+    // anyone can send `x-cm-timing: full`, so answering with the marks publishes how the route is built to whoever is
+    // probing where the feed is slow, which is the reason a guest's Server-Timing is one coarse total at all. The number
+    // is still wanted, and server-side is where a guest path should be measured: the operator needs it, not the visitor.
+    // So the same phases and the same measured durations are logged for a sample of guest requests. Sampled because a
+    // guest page is the highest-volume request this route answers and the phases do not change between two identical
+    // requests; the flag is the switch, and being in the sample is one guest response in GUEST_TIMING_SAMPLE_ONE_IN.
+    //
+    // Counted, not drawn: `Math.random` is banned across src/ by scripts/test-token-generation-guard.ts, and rightly -
+    // it is the weak generator that ends up minting a token one day. A timing sample does not need randomness at all:
+    // every twentieth guest response is a better sample than a coin flip anyway, because it cannot cluster. So this
+    // counter is module state, the guard has nothing to reason about, and no allowlist entry is asked for.
+    const GUEST_TIMING_SAMPLE_ONE_IN = 20;
+    const guestTimingOn = isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
+      RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
+    });
+    let guestTimingLogged = false;
+    const logGuestPhaseMarks = (builderMs: number) => {
+      if (guestTimingLogged || timingReader || !guestTimingOn) return;
+      guestTimingSampleCount += 1;
+      if (guestTimingSampleCount % GUEST_TIMING_SAMPLE_ONE_IN !== 0) return;
+      guestTimingLogged = true;
+      // The marks a caller used to be able to ask for, on one line, in order, each with its own measured duration. The
+      // builder span travels as its own field rather than as a `total` mark, so the line does not repeat it.
+      log.info("Guest phase marks", { builderMs: Math.round(builderMs), marks: serverTiming.join(", ") });
+    };
+    const timingHeaderValue = (builderMs: number) => {
+      const value = timingReader
         // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
         // with them - never reached the path they were built to measure: a signed-in request that asked for
         // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
@@ -1963,7 +2002,12 @@ async function getHandler(
         ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
+          // A guest gets the one coarse total, with or without the header. The marks it would have carried are on the
+          // log line above.
           : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
+      logGuestPhaseMarks(builderMs);
+      return value;
+    };
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
     let poolDegraded = false;
@@ -2321,7 +2365,10 @@ async function getHandler(
     // One phase entry, so a cache hit is visible in the route's own timings rather than inferred from a faster number.
     if (poolCacheState !== "off") serverTiming.push(`poolcache;dur=${Date.now() - poolCacheStart};desc="${poolCacheState}"`);
     // Where the pool phase actually went, alongside the per-arm entries readStrictPool pushes.
-    serverTiming.push(`pool;dur=${Date.now() - strictStart}`);
+    // The pool mark carries the cache state that produced it (23 Dec): without it a 40ms pool and a 3,400ms pool read
+    // the same in the header, and "different plan or different cache state" is unanswerable from one response.
+    serverTiming.push(`pool;dur=${Date.now() - strictStart}${poolCacheState !== "off" ? `;desc="cache=${poolCacheState}"` : ""}`);
+    serverTiming.push(`db;dur=${Date.now() - dbStageStart};desc="through-pool"`);
     markPoolShape("pool", poolOutcome);
     poolArmsPartial = poolOutcome.kind === "ok" && Boolean((poolOutcome.result as any)?.armsPartial);
     // Store only a healthy pool. A degraded answer must never be frozen: the removed guest cache learned that the hard

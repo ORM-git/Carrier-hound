@@ -545,7 +545,11 @@ async function readErrorField(res: Response): Promise<string | null> {
  * on 15 Dec. A continuation timeout is not here: that answer continues a list the reader already has, and the notice
  * is a page-level statement about the list itself.
  */
-const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback"]);
+// `pool-timeout-empty` is the shape that actually produces the "Couldn't load jobs" panel - the pool expired and the
+// cheap fallback found nothing either - and it was missing here while `pool-timeout-fallback` was present (23 Dec). A
+// reason this list does not know about is a degraded page that renders no notice: the reader sees an empty feed with no
+// explanation, which is the silence the list exists to prevent.
+const NOTICE_DEGRADED_REASONS = new Set(["deadline-fallback", "pool-timeout", "pool-timeout-fallback", "pool-timeout-empty"]);
 
 function raisesDegradedNotice(reason: unknown): boolean {
   return typeof reason === "string" && NOTICE_DEGRADED_REASONS.has(reason);
