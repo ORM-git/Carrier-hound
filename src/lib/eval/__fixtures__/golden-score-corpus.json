@@ -1,5 +1,5 @@
 {
-  "scoreVersion": 15,
+  "scoreVersion": 16,
   "now": "2026-11-25T00:00:00Z",
   "jobs": [
     {
@@ -422,7 +422,7 @@
     {
       "job": "g01",
       "profile": "data-mid-berlin",
-      "score": 0,
+      "score": 23.166,
       "label": "low",
       "fitScore": 22,
       "fitLabel": "low"
@@ -454,7 +454,7 @@
     {
       "job": "g02",
       "profile": "data-mid-berlin",
-      "score": 0,
+      "score": 19.304999999999996,
       "label": "low",
       "fitScore": 22,
       "fitLabel": "low"
@@ -550,8 +550,8 @@
     {
       "job": "g05",
       "profile": "data-mid-berlin",
-      "score": 55.440000000000005,
-      "label": "good",
+      "score": 48.906,
+      "label": "moderate",
       "fitScore": 80.75,
       "fitLabel": "high"
     },
@@ -582,7 +582,7 @@
     {
       "job": "g06",
       "profile": "data-mid-berlin",
-      "score": 0,
+      "score": 21.450000000000003,
       "label": "low",
       "fitScore": 57,
       "fitLabel": "good"

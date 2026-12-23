@@ -1,4 +1,4 @@
-import { hasOnboardingAnswers, hasResumeSignals, partSharesFor, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers } from "./recommendations";
+import { hasOnboardingAnswers, hasResumeSignals, partSharesFor, scoreJobRecommendation, unstatedSidesFor, type OnboardingAnswers, type ScoreShadow } from "./recommendations";
 import { normalizeUserCountries } from "@/lib/countries";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -101,7 +101,13 @@ export async function loadDisplayScoreAnswers(
  */
 /** Display score is separate from list ordering. Detail reloads must not switch to a different scoring algorithm. */
 /** `now`: the response's reference instant, also passed to scoreInputRevision for the same row. */
-export function sharedRawScore(row: any, answers: OnboardingAnswers | null, _includePaidInputs = true, now: number = Date.now()): number | null {
+export function sharedRawScore(
+  row: any,
+  answers: OnboardingAnswers | null,
+  _includePaidInputs = true,
+  now: number = Date.now(),
+  shadow?: { shadow: ScoreShadow; index: number }
+): number | null {
   if (!answers) return null;
   if (!hasResumeSignals(answers.resumeProfile)) return null;
   // Owner, 15 Dec: the number is the product's claim about fit, and the paywall is the skills list, not the arithmetic.
@@ -113,7 +119,7 @@ export function sharedRawScore(row: any, answers: OnboardingAnswers | null, _inc
   // The ordering key, and the number the parts add up to: the raw resume score, with no display curve on it. It used to
   // carry boostBelow80, which was monotone and so left the ORDER unchanged - but it made the feed sort by a value that
   // no longer appears anywhere, and the rule is that a card prints the number the sort used (owner, 12 Dec).
-  return scoreJobRecommendation(row, answers, now).score;
+  return scoreJobRecommendation(row, answers, now, shadow ? { shadow: shadow.shadow, shadowIndex: shadow.index } : undefined).score;
 }
 
 /**

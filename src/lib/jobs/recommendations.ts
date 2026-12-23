@@ -23,7 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey, skillValuePart } from "./skillKey";
-import { extractSkillsFromJob, type StandardJobScoringInput } from "../matcher/scoring";
+import { extractSkillsFromJob, skillMatchKey, MATCH_SCORE_VERSION, PREVIOUS_MATCH_SCORE_VERSION, type StandardJobScoringInput } from "../matcher/scoring";
 import { statedMinExperienceYears } from "./jobFacts";
 import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
 
@@ -316,6 +316,61 @@ export type UnstatedSide = "job" | "resume" | "plan";
 export interface ScoreOptions {
   /** True when the caller stripped paid inputs (description, skills, salary) before scoring, as the Free lane does. */
   paidInputsStripped?: boolean;
+  /**
+   * Which scorer to run. Absent means the current one (MATCH_SCORE_VERSION). 15 exists so the same row can be scored
+   * by the scorer it replaces as well, for the shadow line below - not for a response path.
+   */
+  scorerVersion?: 15 | 16;
+  /** The request's shadow sample, when this row is one of the rows it sampled. Absent on every other call. */
+  shadow?: ScoreShadow;
+  /** This row's position in the request's rows, which is what the shadow samples on. */
+  shadowIndex?: number;
+}
+
+/** How many rows a request may shadow. Bounded because the shadow is a second scorer run for the rows it touches. */
+export const SHADOW_SAMPLE_CAP = 40;
+
+export interface ScoreShadowSummary { sampled: number; changed: number; meanDelta: number; maxDelta: number }
+
+/**
+ * One request's shadow sample: up to SHADOW_SAMPLE_CAP rows, evenly spread over the request's rows rather than taken
+ * from the head, so the sample describes the page instead of its first card.
+ */
+export interface ScoreShadow {
+  takes(index: number): boolean;
+  record(current: number, previous: number): void;
+  summary(): ScoreShadowSummary;
+}
+
+export function createScoreShadow(total: number, cap: number = SHADOW_SAMPLE_CAP): ScoreShadow {
+  const n = Math.max(0, Math.min(cap, total));
+  const step = n > 0 ? total / n : 1;
+  const chosen = new Set<number>();
+  for (let k = 0; k < n; k++) chosen.add(Math.min(total - 1, Math.floor(k * step)));
+  let sampled = 0;
+  let changed = 0;
+  let sum = 0;
+  let max = 0;
+  return {
+    takes: (index) => Number.isInteger(index) && chosen.has(index),
+    record: (current, previous) => {
+      const delta = Math.abs(current - previous);
+      sampled += 1;
+      sum += delta;
+      if (delta > 0) changed += 1;
+      if (delta > max) max = delta;
+    },
+    summary: () => ({ sampled, changed, meanDelta: sampled > 0 ? sum / sampled : 0, maxDelta: max }),
+  };
+}
+
+/** The one line a request writes about the version pair: the distribution, not just the drift. */
+export function logScoreShadow(summary: ScoreShadowSummary, requestKey: string): string {
+  const line =
+    `[ScoreVersion] request=${requestKey} sampled=${summary.sampled} changed=${summary.changed} ` +
+    `meanDelta=${summary.meanDelta.toFixed(2)} maxDelta=${summary.maxDelta.toFixed(2)}`;
+  console.log(line);
+  return line;
 }
 
 /** One part of the number: points out of its own maximum, whether the job stated enough to measure it, and why. */
@@ -348,8 +403,78 @@ export function jobLevel(job: JobScoringCandidate): { level: number | null; sour
   return level === null ? { level: null, source: null } : { level, source: "title" };
 }
 
+/**
+ * The words that are a level only when they are attached to a role, and the ones that are a different job entirely.
+ *
+ * 7.2 case 5, measured on the live scorer: "Staff Nurse" read as staff/lead, "Account Manager" and "Product Manager"
+ * read as lead, "Executive Assistant to the CEO" read as director, and "Engineer II" / "Engineer III" read as no level
+ * at all. Each is one word doing two jobs. "Staff" is a seniority in engineering and a job in a hospital. "Manager"
+ * runs a team in engineering and is an individual contributor in product and in accounts. "Lead" is a level before a
+ * role and an adjective in "lead generation". "CEO" is a level when it is the job and not the person an assistant
+ * supports. So the level word has to point at a role noun, and a support title is read without its executive clause.
+ */
+const ROLE_NOUNS = new Set([
+  "engineer", "engineering", "developer", "development", "software", "programmer", "scientist", "architect",
+  "designer", "analyst", "consultant", "technician", "sre", "devops", "qa", "data", "ml", "platform", "security",
+  "technical", "technology", "infrastructure", "machine",
+]);
+/** Functions whose manager runs people. "Product" and "account" are absent on purpose (7.2 case 5). */
+const MANAGED_FUNCTIONS = new Set([
+  "engineering", "software", "development", "platform", "infrastructure", "it", "technology", "security",
+  "operations", "sales", "marketing", "finance", "hr", "people", "project", "program", "delivery", "quality",
+  "data", "analytics", "support", "talent",
+]);
+/** Teams a "lead" can lead. "Generation" is absent: a Lead Generation Specialist does not lead anyone (7.2 case 5). */
+const LEAD_TEAMS = new Set([
+  "team", "tech", "technical", "engineering", "development", "design", "sales", "marketing", "data", "qa",
+  "quality", "product", "project", "program", "platform",
+]);
+/** Titles that support someone else: a level word after one of these names that person, not this job. */
+const SUPPORT_TITLE = /\b(assistant|administrator|coordinator|secretary|receptionist)\b/;
+/** The roman and arabic numerals titles use for a level, and the level each one states. */
+const LEVEL_NUMERAL: Record<string, number> = { i: 0, ii: 1, iii: 2, iv: 3, v: 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4 };
+
 /** The level a title states, or null when it states none. No default: an unstated level is unstated. */
 export function levelFromTitle(title?: string | null): number | null {
+  let t = (title || "").toLowerCase().trim();
+  if (!t) return null;
+  // "Executive Assistant to the CEO": the clause names the person this role supports, so its level word is not this
+  // job's level. Dropped before anything is read (7.2 case 5).
+  t = t
+    .replace(/\b(?:to|for|of|supporting)\s+(?:the\s+)?(?:ceo|cfo|cto|coo|cio|president|owner|founder|director|vp|vice president)\b.*$/, "")
+    .trim();
+  const support = SUPPORT_TITLE.test(t);
+  const words = t.replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+
+  if (!support) {
+    if (/\b(director|vp|vice president|chief|cto|ceo|cfo|coo|cio)\b/.test(t) || /\bhead of\b/.test(t)) return 4;
+    if (/\b(principal|architect)\b/.test(t)) return 3;
+  }
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const prev = i > 0 ? words[i - 1] : "";
+    const next = i + 1 < words.length ? words[i + 1] : "";
+    if (w === "manager" || w === "management") {
+      if (MANAGED_FUNCTIONS.has(prev)) return 3;
+    } else if (w === "staff" || w === "lead") {
+      // The role noun can sit a word or two later: "Staff Frontend Engineer" is staff-level, "Staff Nurse" names no
+      // role noun at all and is not a level. "Lead Generation Specialist" names none either, because "specialist" is
+      // not a role noun here: the word that follows "lead" is what it modifies, and it modifies "generation".
+      const soon = words.slice(i + 1, i + 4).some((x) => ROLE_NOUNS.has(x));
+      if (soon || (w === "lead" && LEAD_TEAMS.has(prev))) return 3;
+    }
+  }
+  if (/\b(senior|sr\.?)\b/.test(t)) return 2;
+  if (/\b(junior|jr\.?|intern|internship|entry|graduate|trainee|fresher)\b/.test(t)) return 0;
+  // A numeral states a level only next to a role: "Engineer II" is mid, "Engineer III" is senior, and a bare number in
+  // a title ("Level 2 Support") is not read on its own.
+  const numeral = words.find((w) => w in LEVEL_NUMERAL);
+  if (numeral && words.some((w) => ROLE_NOUNS.has(w))) return LEVEL_NUMERAL[numeral];
+  return null;
+}
+
+/** The level rules as 15 read them: the scorer the current one replaces, kept reachable for the shadow line only. */
+export function levelFromTitleV15(title?: string | null): number | null {
   const t = (title || "").toLowerCase();
   if (!t) return null;
   if (/\b(director|vp|vice president|chief|cto|ceo|cfo|head of|head of engineering)\b/.test(t)) return 4;
@@ -359,15 +484,50 @@ export function levelFromTitle(title?: string | null): number | null {
   return null;
 }
 
-/** The level a resume's own titles imply: the highest level any of its titles states, or null. */
-export function resumeTitleLevel(resume: PreparedResume | null): number | null {
+/** resumeTitleLevel as 15 read it: titles only, no years fallback (7.2 case 4). */
+export function resumeTitleLevelV15(resume: PreparedResume | null): number | null {
   if (!resume || resume.roleTerms.length === 0) return null;
+  let best: number | null = null;
+  for (const term of resume.roleTerms) {
+    const level = levelFromTitleV15(term);
+    if (level !== null && (best === null || level > best)) best = level;
+  }
+  return best;
+}
+
+/**
+ * The level a resume's years imply, when none of its titles states one (7.2 case 4).
+ *
+ * The bands are yearsForLevel's own midpoints (0.5, 3, 6, 9, 13) read backwards, so the two directions cannot disagree
+ * about what a level means. Without this, a reader with 0.5 years and a generic title ("Software Engineer") had no
+ * level at all, the seniority part went unstated for them, and Junior, Senior, Staff and Director postings all scored
+ * the same.
+ */
+export function levelFromYears(years: number): number | null {
+  if (!Number.isFinite(years) || years < 0) return null;
+  if (years < 1.75) return 0;
+  if (years < 4.5) return 1;
+  if (years < 7.5) return 2;
+  if (years < 11) return 3;
+  return 4;
+}
+
+/**
+ * The level a resume implies: the highest level any of its titles states, else the level its years imply.
+ *
+ * 7.2 case 4: with no level word in any title the reader had no level at all, so the seniority part was unstated for
+ * them and Junior, Senior, Staff and Director postings scored the same - the newest simply won. Years are the level a
+ * resume states without saying it. A resume that states neither still has none.
+ */
+export function resumeTitleLevel(resume: PreparedResume | null): number | null {
+  if (!resume) return null;
   let best: number | null = null;
   for (const term of resume.roleTerms) {
     const level = levelFromTitle(term);
     if (level !== null && (best === null || level > best)) best = level;
   }
-  return best;
+  if (best !== null) return best;
+  return resume.years === null ? null : levelFromYears(resume.years);
 }
 
 /** The years a level implies, as the midpoint of its usual band. */
@@ -421,7 +581,7 @@ export function seniorityFraction(gap: number): number {
  * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
  * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
  */
-function evidencedSkillSet(job: JobScoringCandidate): string[] {
+function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16): string[] {
   const clean = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
@@ -433,7 +593,7 @@ function evidencedSkillSet(job: JobScoringCandidate): string[] {
       description,
       skills: job.skills,
       category: job.category,
-    } as StandardJobScoringInput));
+    } as StandardJobScoringInput, { legacyBoundaries: scorerVersion === 15 }));
   } catch {
     // A row shape that throws on read is a row with no evidence, never an error card (same guard as the skills read).
     return [];
@@ -442,7 +602,9 @@ function evidencedSkillSet(job: JobScoringCandidate): string[] {
 
 /** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
  *  title/description. */
-function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+  // 15 compared skillKey only, which is why ReactJS covered none of React (7.2 case 1).
+  const matchKey = scorerVersion === 15 ? skillKey : skillMatchKey;
   if (!resume || resume.skills.length === 0) {
     return notStated("No skills were found in your resume, so skills cannot be compared", "resume");
   }
@@ -467,9 +629,12 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
         "job"
       );
     }
-    const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
+    // Compared by skillMatchKey, so ReactJS and React are one skill here (7.2 case 1). The saved-exclusion filter
+    // keeps reading skillKey: that key is mirrored in SQL, and merging aliases there would hide more jobs than the
+    // reader excluded.
+    const listed = new Set(jobSkills.map((x) => matchKey(x)).filter(Boolean));
     // s.skill already holds the value part, so "Frameworks & Libraries: React" is compared as React here too.
-    const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
+    const resumeKeys = new Set(resume.skills.map((s) => matchKey(s.skill)).filter(Boolean));
     let hit = 0;
     for (const k of listed) if (resumeKeys.has(k)) hit++;
     if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared", "job");
@@ -494,10 +659,10 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   // deriveScoringInputs -> extractSkillsFromJob), and a row that carries its body derives it with that same function. One
   // row, one evidence set, one number, whichever route answered. The listed-skills branch above still wins when the row
   // states its own list, so a row that always agreed is untouched.
-  const evidenced = evidencedSkillSet(job);
+  const evidenced = evidencedSkillSet(job, scorerVersion);
   if (evidenced.length > 0) {
-    const evidencedKeys = new Set(evidenced.map((s) => skillKey(s)).filter(Boolean));
-    const matched = resume.skills.filter((s) => evidencedKeys.has(skillKey(s.skill))).map((s) => s.skill);
+    const evidencedKeys = new Set(evidenced.map((s) => matchKey(s)).filter(Boolean));
+    const matched = resume.skills.filter((s) => evidencedKeys.has(matchKey(s.skill))).map((s) => s.skill);
     // Owner decision, 20 Dec 2026: a part is either stated for every candidate on this job or unstated for every one.
     // It used to split by candidate - a reader whose skills the posting named got a stated 4.375 of 35, while a reader
     // whose skills it did not name got the stripped credit (0.5 of a 45% part, 22.5 points). A positive signal scored
@@ -556,12 +721,12 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
-function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
-  const mine = resumeTitleLevel(resume);
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+  const mine = scorerVersion === 15 ? resumeTitleLevelV15(resume) : resumeTitleLevel(resume);
   if (mine === null) {
     return notStated("Your resume's titles do not state a level", "resume");
   }
-  const theirs = levelFromTitle(job.title);
+  const theirs = scorerVersion === 15 ? levelFromTitleV15(job.title) : levelFromTitle(job.title);
   if (theirs === null) {
     return notStated("This job's title does not state a level", "job");
   }
@@ -1108,7 +1273,25 @@ export function scoreJobRecommendation(
   now: number = Date.now(),
   opts?: ScoreOptions
 ): ScoredJobResult {
-  return scorePrepared(job, prepareAnswers(answers), now, opts);
+  const prepared = prepareAnswers(answers);
+  const result = scorePrepared(job, prepared, now, opts);
+  // The shadow pair, on a bounded sample: only a row the request's shadow took is scored a second time, by the version
+  // this one replaces, on the same prepared answers (no second query, no second response path). The pair goes into the
+  // request's summary line, and an individual line is written only where the two differ. Callers that ask for a
+  // specific version (the shadow itself) never recurse.
+  if (opts?.scorerVersion === undefined && opts?.shadow && opts.shadow.takes(opts.shadowIndex ?? -1)) {
+    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 });
+    opts.shadow.record(result.score, previous.score);
+    if (result.score !== previous.score) logScoreVersionPair(job, result.score, previous.score);
+  }
+  return result;
+}
+
+/** One line per scored row: the number that is shown and the number the previous scorer would show for it. */
+export function logScoreVersionPair(job: { id?: string | null }, current: number, previous: number): string {
+  const line = `[ScoreVersion] v${MATCH_SCORE_VERSION}=${current} v${PREVIOUS_MATCH_SCORE_VERSION}=${previous} job=${job.id ?? "?"}`;
+  console.log(line);
+  return line;
 }
 
 function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number, opts?: ScoreOptions): ScoredJobResult {
@@ -1306,9 +1489,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
   // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
-  const skillsPart = resumeSkillsPart(job, p.resume);
+  const scorerVersion: 15 | 16 = opts?.scorerVersion ?? 16;
+  const skillsPart = resumeSkillsPart(job, p.resume, scorerVersion);
   const experiencePart = resumeExperiencePart(job, p.resume);
-  const seniorityPart = resumeSeniorityPart(job, p.resume);
+  const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
   const industryPart = resumeIndustryPart(job, p.resume);
   for (const part of [skillsPart, experiencePart, seniorityPart, industryPart]) {
     if (part.reason) reasons.push(part.reason);
