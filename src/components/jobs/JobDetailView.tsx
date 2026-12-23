@@ -167,7 +167,7 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
           </div>
         ))}
       </dl>
-      {floored ? <FloorMark testId="mobile-match-score-floor" /> : null}
+      {floored ? <FloorMark testId="mobile-floor-mark" /> : null}
     </section>
   );
 }
@@ -179,7 +179,9 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
  * said MINIMUM and all three phone blocks printed the floored number with nothing saying so). */
 function FloorMark({ testId }: { testId: string }) {
   return (
-    <div data-testid={testId} className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">minimum</div>
+    // 11px rather than the ten the desktop mark uses: the score panel's readability cell refuses the two smallest
+    // sizes (owner, 14 Dec), and the phone blocks are inside the region it checks.
+    <div data-testid={testId} className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">minimum</div>
   );
 }
 
@@ -195,7 +197,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "", fl
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
-      {floored ? <FloorMark testId="mobile-match-score-floor" /> : null}
+      {floored ? <FloorMark testId="mobile-floor-mark" /> : null}
       <dl>
         <div data-testid="match-tile-overall" className="flex items-baseline gap-1 text-[#0F172A]">
           <dd className="flex items-baseline gap-px leading-none">
@@ -1303,7 +1305,7 @@ export default function JobDetailView({
                 <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
               </div>
               <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>
-              {job.matchBreakdown?.floorApplied === true ? <FloorMark testId="mobile-match-score-floor" /> : null}
+              {job.matchBreakdown?.floorApplied === true ? <FloorMark testId="mobile-floor-mark" /> : null}
             </section>
           ) : (
           <MatchScoreTiles

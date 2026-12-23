@@ -42,7 +42,7 @@ const noop = () => {};
 const detail = (job: LiveJob) => (
   <JobDetailView job={job} candidate={candidate} user={null} isPro isSaved={false} onSave={noop} onApply={noop} onBack={noop} />
 );
-const marks = () => document.querySelectorAll('[data-testid="mobile-match-score-floor"]').length;
+const marks = () => document.querySelectorAll('[data-testid="mobile-floor-mark"]').length;
 afterEach(cleanup);
 
 describe("the floor is stated on every phone score block", () => {
@@ -72,7 +72,7 @@ describe("the floor is stated on every phone score block", () => {
       expect(SOURCE.includes(`"${surface}"`), `${surface} is gone; update this guard with the surface that replaced it`).toBe(true);
     }
     // One mark per surface: three occurrences of the mark's testid in the file.
-    const marksInSource = (SOURCE.match(/<FloorMark testId="mobile-match-score-floor" \/>/g) || []).length;
+    const marksInSource = (SOURCE.match(/<FloorMark testId="mobile-floor-mark" \/>/g) || []).length;
     expect(marksInSource, "a phone score block renders the number without the floor mark").toBe(3);
     // And the floor flag reaches each of the two blocks that take it as a prop.
     expect((SOURCE.match(/floored=\{job\.matchBreakdown\?\.floorApplied === true\}/g) || []).length).toBe(2);
