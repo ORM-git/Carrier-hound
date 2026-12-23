@@ -1,3 +1,4 @@
+import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { createClient } from "@supabase/supabase-js";
 
 import { createLogger } from "@/lib/observability/logger";
@@ -48,6 +49,8 @@ export async function processFailedRenewalDunning(payload: DunningEventPayload) 
       .select("id");
 
     const graceGranted = !graceError && Array.isArray(updatedRows) && updatedRows.length > 0;
+    // Entering grace changes entitlement (isPro stays true with a deadline), so the cached copy must go (23 Dec).
+    if (graceGranted) void invalidateFeedPrepool(payload.userId).catch(() => false);
 
     if (!graceGranted) {
       const reason = graceError?.message || "no subscription row matched this user, so no grace period was granted";
