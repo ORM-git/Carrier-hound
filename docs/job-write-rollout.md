@@ -109,30 +109,36 @@ What each step has to show:
 
 One fire is enough for a direction; a day of fires is enough for a number. Neither is a reason to turn the next flag on early: the order is bulk, measure, then board-seen, and the reverse order is the one that can expire live jobs.
 
-## The hoist: measured, no saving
+## The hoist: not yet determined
 
 `jobs_apply_updates` was rewritten on 23 Dec 2026 to resolve the writable-column set once per call instead of once per
 row (migration `20261223b_jobs_apply_updates_hoist_writable_columns.sql`, applied 05:09:5xZ). The projection was a 17 to
-20 percent cut in per-call time. It did not happen.
+20 percent cut in per-call time. Two measurement windows later, the answer is **not yet determined**.
 
 | window | calls | total ms | ms/call |
 | --- | --- | --- | --- |
 | before, fire window (the comparison the projection was made against) | 415 | 59,280.1 | 142.84 |
 | before, every call the statement had made | 979 | 148,172.8 | 151.35 |
-| after, first 105 calls past the baseline | 105 | 15,799.4 | 150.470 |
-| either body, all calls | 1,084 | 163,972.2 | 151.266 |
+| after, window 1 (05:09:55Z to 06:02:23Z) | 105 | 15,799.4 | 150.470 |
+| after, window 2 (06:02:23Z to 06:32:41Z) | 209 | 17,167.7 | 82.142 |
+| either body, all calls at the last read | 1,293 | 181,139.9 | 140.093 |
 
-Against the fire-window figure the new body is 7.630 ms/call worse, +5.34 percent. Against the mean over every
-pre-change call it is -0.06 percent, which is indistinguishable from nothing. `pg_stat_statements` reports `rows` equal
-to `calls` for this statement across its whole life, so each call returns one row and there is no per-row figure to
-normalise by.
+Window 2 is 60.698 ms/call better than the 142.84 figure, -42.49 percent. Window 1 is 7.630 ms/call worse, +5.34
+percent. The two post-change windows are 45 percent apart from each other, so neither is a result: one window that
+says no saving and one that says a large one is no answer, and neither should be quoted as one.
 
-**The record: no saving is visible, and the 17 to 20 percent projection was not met.** Do not describe this change as a
-performance improvement; a later reader will otherwise find it described that way and believe it.
+They are **confounded rather than merely noisy**: the windows were measured under different concurrency. Window 1 ran
+while one ingest shard row was open; window 2 spanned the start of a second cycle, so at least part of it ran with two
+open shard rows in different cycles. `pg_stat_statements` reports `rows` equal to `calls` in both windows (105/105,
+209/209), so the row composition did not change in a way that would explain a 45 percent swing; concurrency is the
+candidate that is left, and it is not proven.
 
-It is kept for a reason that is not milliseconds: resolving the writable-column set once per call is the correct shape
-for the statement, and the per-row `information_schema.columns` read it removes was also the thing that kept the
-table's grant posture invisible during the 23 Dec audit.
+**Do not describe this change as a performance improvement, and do not describe it as having failed.** The number that
+would settle it is a window measured with the same concurrency as the baseline, and nobody has taken one.
+
+It is kept regardless, for a reason that is not milliseconds: resolving the writable-column set once per call is the
+correct shape for the statement, and the per-row `information_schema.columns` read it removes was also the thing that
+kept the table's grant posture invisible during the 23 Dec audit.
 
 ## Two checks before `INGEST_BOARD_SEEN` goes on
 
