@@ -79,6 +79,16 @@ on:
         required: false
         type: string
         default: ''
+      reread:
+        description: 'Diagnostic: N cohort rows re-read since 22 Dec that still hold an uninformative body (dry path only)'
+        required: false
+        type: string
+        default: ''
+      stickiness:
+        description: 'Diagnostic: updated_at bands for cohort rows against control rows (dry path only)'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -98,6 +108,8 @@ jobs:
       control_arg: ${{ steps.decide.outputs.control_arg }}
       sample_arg: ${{ steps.decide.outputs.sample_arg }}
       evidence_arg: ${{ steps.decide.outputs.evidence_arg }}
+      row_arg: ${{ steps.decide.outputs.row_arg }}
+      reread_arg: ${{ steps.decide.outputs.reread_arg }}
     steps:
       - name: Decide dry or write
         id: decide
@@ -109,6 +121,7 @@ jobs:
           SAMPLE: ${{ github.event.inputs.sample }}
           EVIDENCE: ${{ github.event.inputs.evidence }}
           ROW: ${{ github.event.inputs.row }}
+          REREAD: ${{ github.event.inputs.reread }}
         run: |
           set -euo pipefail
           control_arg=""
@@ -156,6 +169,17 @@ jobs:
             row_arg="--row $ROW_TRIMMED"
           fi
           echo "row_arg=$row_arg" >> "$GITHUB_OUTPUT"
+          reread_arg=""
+          REREAD_TRIMMED="${REREAD:-}"
+          REREAD_TRIMMED="${REREAD_TRIMMED// /}"
+          if [ -n "$REREAD_TRIMMED" ]; then
+            if ! printf '%s' "$REREAD_TRIMMED" | grep -Eq '^[0-9]+$'; then
+              echo "reread must be a whole number, got: $REREAD" >&2
+              exit 1
+            fi
+            reread_arg="--reread $REREAD_TRIMMED"
+          fi
+          echo "reread_arg=$reread_arg" >> "$GITHUB_OUTPUT"
           limit_arg=""
           if [ -n "${LIMIT// /}" ]; then
             if ! printf '%s' "$LIMIT" | grep -Eq '^[0-9]+$'; then
@@ -245,11 +269,46 @@ jobs:
           console.log('  population, and the ~18% of those rows that carry their own body already score correctly.');
           NODE
 
+      - name: Stickiness (updated_at bands, cohort against control, read-only)
+        if: ${{ github.event.inputs.stickiness == 'true' }}
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+          const count = async (qs) => {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id&${qs}`,
+              { headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { console.error(`count failed for ${qs}: HTTP ${res.status}`); process.exit(1); }
+            const n = (res.headers.get('content-range') || '').split('/')[1];
+            if (n === undefined || n === '*') { console.error(`no count for ${qs}`); process.exit(1); }
+            return Number(n);
+          };
+          const BANDS = [
+            ['before 1 Dec', 'updated_at=lt.2026-12-01T00:00:00Z'],
+            ['1-8 Dec', 'updated_at=gte.2026-12-01T00:00:00Z&updated_at=lt.2026-12-08T00:00:00Z'],
+            ['8-15 Dec', 'updated_at=gte.2026-12-08T00:00:00Z&updated_at=lt.2026-12-15T00:00:00Z'],
+            ['15-22 Dec', 'updated_at=gte.2026-12-15T00:00:00Z&updated_at=lt.2026-12-22T00:00:00Z'],
+            ['22 Dec or later', 'updated_at=gte.2026-12-22T00:00:00Z'],
+          ];
+          const COHORT = 'status=eq.active&scoring_inputs=is.null&or=(description.is.null,description.eq.)';
+          const CONTROL = 'status=eq.active&scoring_inputs=not.is.null';
+          console.log('updated_at bands: cohort (no stored value, no own body) against control (has a stored value)');
+          console.log('band | cohort | control');
+          for (const [label, qs] of BANDS) {
+            const c = await count(`${COHORT}&${qs}`);
+            const k = await count(`${CONTROL}&${qs}`);
+            console.log(`${label} | ${c} | ${k}`);
+          }
+          NODE
+
       - name: Dry run (no writes)
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.sample_arg }} ${{ needs.plan.outputs.evidence_arg }} ${{ needs.plan.outputs.row_arg }} ${{ needs.plan.outputs.limit_arg }}
+        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.sample_arg }} ${{ needs.plan.outputs.evidence_arg }} ${{ needs.plan.outputs.row_arg }} ${{ needs.plan.outputs.reread_arg }} ${{ needs.plan.outputs.limit_arg }}
 
   write:
     name: Fill scoring_inputs

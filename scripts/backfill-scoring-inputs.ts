@@ -167,6 +167,7 @@ async function main() {
     // Body length, in bands, for every row scanned. A derivation that says nothing is a fact about the text, and the
     // length is the cheapest thing that separates "the posting states nothing" from "we stored a snippet".
     lengthHist: { under60: 0, s60to199: 0, s200to599: 0, s600to1499: 0, s1500plus: 0 } as Record<string, number>,
+    markupBodies: 0,
     // Per source, because "the cohort says nothing" is not actionable and "these four sources say nothing" is: the
     // fetch that produces their bodies is one owner's problem, not a property of the column.
     bySource: {} as Record<string, { scanned: number; substantive: number; saidNothing: number; writable: number }>,
@@ -180,9 +181,23 @@ async function main() {
   // scraper lane has no database access and cannot find these rows through the feed, so the row has to travel.
   const evidenceArg = arg("evidence", null);
   let evidenceLeft = evidenceArg === null ? 0 : Number(evidenceArg) || 0;
+  // Fields: id, source, source_job_id, apply_url, body length, markup present, opening 120 chars, closing 120 chars.
+  // The tail is there because an opening can be clean prose while the body continues into page chrome, and that is a
+  // different defect from a body that is clean end to end.
+  const MARKUP = /<(div|p|span|img|br|ul|li|h[1-6])\b/i;
   const evidence = (r: Row, text: string) =>
     console.log(
-      ["EVIDENCE", r.id, r.source || "(none)", r.source_job_id || "(none)", r.apply_url || "(none)", String(text.length), text.slice(0, 120).replace(/\s+/g, " ")].join("\t")
+      [
+        "EVIDENCE",
+        r.id,
+        r.source || "(none)",
+        r.source_job_id || "(none)",
+        r.apply_url || "(none)",
+        String(text.length),
+        MARKUP.test(text) ? "markup" : "prose",
+        text.slice(0, 120).replace(/\s+/g, " "),
+        text.slice(-120).replace(/\s+/g, " "),
+      ].join("\t")
     );
   // A single named row, printed before the scan and whether or not it is in the cohort.
   const rowArg = arg("row", null);
@@ -208,6 +223,52 @@ async function main() {
       console.log(`named row, stored value present: ${(r as any).scoring_inputs ? "yes" : "no"}`);
       evidence(r, text.trim());
     }
+  }
+
+  const rereadArg = arg("reread", null);
+  if (rereadArg !== null) {
+    const want = Number(rereadArg) || 10;
+    // Cohort rows the ingest has demonstrably touched since 22 Dec and which still hold an uninformative body. If the
+    // guard makes junk permanent, these are the rows that prove it: re-read after the extraction changed, still junk.
+    const { data: touched, error: touchedError } = await supabase
+      .from("jobs")
+      .select("id, title, skills, category, source, source_job_id, apply_url")
+      .eq("status", "active")
+      .is("scoring_inputs", null)
+      .or("description.is.null,description.eq.")
+      .gte("updated_at", "2026-12-22T00:00:00Z")
+      .order("updated_at", { ascending: false })
+      .limit(400);
+    if (touchedError) {
+      console.error("Re-read query failed:", touchedError.message);
+      process.exit(1);
+    }
+    const candidates = (touched || []) as Row[];
+    let shown = 0;
+    for (let i = 0; i < candidates.length && shown < want; i += 100) {
+      const slice = candidates.slice(i, i + 100);
+      const { data: bodies, error: bodyErr } = await supabase
+        .from("job_descriptions")
+        .select("job_id, description_text")
+        .in("job_id", slice.map((r) => r.id));
+      if (bodyErr) {
+        console.error("Re-read body query failed:", bodyErr.message);
+        process.exit(1);
+      }
+      const byId = new Map<string, string>();
+      for (const b of (bodies || []) as { job_id: string; description_text: string | null }[]) byId.set(b.job_id, b.description_text ?? "");
+      for (const r of slice) {
+        if (shown >= want) break;
+        const text = (byId.get(r.id) || "").trim();
+        if (text.length < 60) continue;
+        const inputs = deriveScoringInputs({ title: r.title ?? "", description: text, skills: r.skills ?? [], category: r.category ?? "" });
+        if (!saysNothing(inputs)) continue;
+        shown += 1;
+        evidence(r, text);
+      }
+    }
+    console.log(`\nreread: ${shown} cohort row(s) updated since 2026-12-22 that still hold an uninformative body (of ${candidates.length} candidates)`);
+    return;
   }
 
   while (scanned < limit) {
@@ -268,7 +329,10 @@ async function main() {
       const text = (bodyById.get(row.id) || "").trim();
       const src = row.source || "(none)";
       tally(src).scanned += 1;
-      if (text.length >= 60) tally(src).substantive += 1;
+      if (text.length >= 60) {
+        tally(src).substantive += 1;
+        if (/<(div|p|span|img|br|ul|li|h[1-6])\b/i.test(text)) buckets.markupBodies += 1;
+      }
       buckets.lengthHist[band(text.length)] += 1;
       if (text.length === 0) buckets.noDescription += 1;
       else if (text.length < 60) buckets.shortDescription += 1;
@@ -343,6 +407,7 @@ async function main() {
       `\n  left null (body states no requirement): ${buckets.saidNothing}` +
       `\n  left null (body missing or under 60 chars): ${buckets.leftNull}` +
       `\n  derivable: skills ${buckets.withSkills}, years ${buckets.withYears}, both ${buckets.withBoth}` +
+      `\n  bodies carrying html markup: ${buckets.markupBodies}` +
       `\n  body length: under 60 ${buckets.lengthHist.under60}, 60-199 ${buckets.lengthHist.s60to199},` +
       ` 200-599 ${buckets.lengthHist.s200to599}, 600-1499 ${buckets.lengthHist.s600to1499},` +
       ` 1500+ ${buckets.lengthHist.s1500plus}` +
