@@ -49,6 +49,21 @@ async function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
  * "this taxonomy has nothing in it".
  */
 export async function GET(request: Request) {
+  // Stage marks for the cold read (23 Dec). A cold call costs 9.2-9.8s from a US colo and the only mark it carried was
+  // `cachestore;dur=5` - the write, which is the cheapest thing in it. The RPC and the mapping had no mark at all, so
+  // the expensive step could only be inferred from the total. These three say where a cold read's seconds go, on the
+  // response the reader is waiting for, without changing what the route answers.
+  const startedAt = Date.now();
+  const marks: string[] = [];
+  const mark = (name: string, ms: number, desc?: string) =>
+    marks.push(`${name};dur=${Math.round(ms)}${desc ? `;desc="${desc.replace(/"/g, "'")}"` : ""}`);
+  const withMarks = (response: NextResponse) => {
+    if (marks.length) {
+      const prior = response.headers.get("Server-Timing");
+      response.headers.set("Server-Timing", [prior, ...marks].filter(Boolean).join(", "));
+    }
+    return response;
+  };
   const env = (() => {
     try {
       return getRequestContext().env as Record<string, string | undefined>;
@@ -146,6 +161,7 @@ export async function GET(request: Request) {
   let data: unknown = null;
   let error: { code?: string; message?: string } | null = null;
   let timedOut = false;
+  const rpcStarted = Date.now();
   try {
     const out = await withDeadline(
       Promise.resolve(
@@ -161,11 +177,15 @@ export async function GET(request: Request) {
   } catch (err: any) {
     if (err instanceof FacetsDeadline) timedOut = true;
     else error = { code: "XX000", message: err?.message || String(err) };
+  } finally {
+    mark("facetsrpc", Date.now() - rpcStarted, timedOut ? "timeout" : error ? "error" : "ok");
   }
 
   if (timedOut) {
     // Not cached and not silent: a retry costs the reader two seconds, and the sheet keeps its flat list meanwhile.
-    return NextResponse.json({ ok: false, error: "timeout" }, { status: 503, headers: { "Retry-After": "2" } });
+    // The timeout answer carries the marks too: it is the one response where a reader most needs to know how long the
+    // read actually took before it was cut off.
+    return withMarks(NextResponse.json({ ok: false, error: "timeout" }, { status: 503, headers: { "Retry-After": "2" } }));
   }
 
   if (error) {
@@ -182,6 +202,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 });
   }
 
+  const mapStarted = Date.now();
   type Row = { category: string | null; section: string | null; pill: string | null; jobs: number | string };
   const byCategory = new Map<string, { category: string; jobs: number; sections: Map<string, { section: string; jobs: number; pills: { pill: string; jobs: number }[] }> }>();
   for (const row of (data ?? []) as Row[]) {
@@ -214,6 +235,7 @@ export async function GET(request: Request) {
     })
     .sort((a, b) => b.jobs - a.jobs || a.category.localeCompare(b.category));
 
+  mark("facetsmap", Date.now() - mapStarted, `rows=${((data ?? []) as unknown[]).length}`);
   const response = NextResponse.json(
     { ok: true, categories: out },
     { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } }
@@ -246,12 +268,9 @@ export async function GET(request: Request) {
       console.error("facets cache store refused", { outcome, key: cacheKey.url });
     }
     response.headers.set("x-cm-cache-store", outcome);
-    const prior = response.headers.get("Server-Timing");
-    response.headers.set(
-      "Server-Timing",
-      `${prior ? `${prior}, ` : ""}cachestore;dur=${Date.now() - storeStarted};desc="${outcome.replace(/"/g, "'")}"`,
-    );
+    mark("cachestore", Date.now() - storeStarted, outcome);
   }
 
-  return response;
+  mark("app", Date.now() - startedAt);
+  return withMarks(response);
 }
