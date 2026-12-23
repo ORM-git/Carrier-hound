@@ -94,7 +94,13 @@ export function tokens(titleKey) {
 
 const hasTerm = (toks, term) => toks.some((t) => t === term || (term.includes(".") && t.endsWith(term)));
 
-const allShape = (toks, roleWord) => toks.every((t) => SHAPE_WORDS.has(t) || t === roleWord);
+/** The role-word family for each rule. A title may use any of them; "architect / architecture" is one family. */
+export const ROLE_FAMILY = {
+  architect: new Set(["architect", "architects", "architecture"]),
+  engineer: new Set(["engineer", "engineers"]),
+  director: new Set(["director", "directors"]),
+};
+const allShape = (toks, family) => toks.every((t) => SHAPE_WORDS.has(t) || family.has(t));
 
 /**
  * @param {{titleKey: string, category: string|null, section: string|null}} row current map row
@@ -118,17 +124,17 @@ export function applyTitleRules(row) {
   }
 
   // R3a: "architect" with nothing else says nothing about which kind of architect.
-  if (hasArchitect && (allShape(toks, "architect") || allShape(toks, "architects") || allShape(toks, "architecture"))) {
+  if (hasArchitect && allShape(toks, ROLE_FAMILY.architect)) {
     return { category: null, section: null, fired: "architect-alone" };
   }
 
   // R2: "director" with nothing else names a level, not a function.
-  if (hasDirector && (allShape(toks, "director") || allShape(toks, "directors"))) {
+  if (hasDirector && allShape(toks, ROLE_FAMILY.director)) {
     return { category: null, section: null, fired: "director-alone" };
   }
 
   // R1: "engineer" with nothing else names a level, not a function.
-  if (hasEngineer && (allShape(toks, "engineer") || allShape(toks, "engineers"))) {
+  if (hasEngineer && allShape(toks, ROLE_FAMILY.engineer)) {
     return { category: null, section: null, fired: "engineer-alone" };
   }
 

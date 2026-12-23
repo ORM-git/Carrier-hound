@@ -163,7 +163,7 @@ Measured against public.job_function_title_map (18 Dec build) joined to stamped 
 
 ## architect-alone
 
-29 titles, 168 stamped jobs; category changes 159, section changes 154, no-op 9.
+30 titles, 169 stamped jobs; category changes 160, section changes 155, no-op 9.
 
 50-title sample, largest first:
 
@@ -192,10 +192,11 @@ Measured against public.job_function_title_map (18 Dec build) joined to stamped 
 | head of architecture | Software/Internet/AI / null | null / null | 1 | oldcat-only |
 | intern in architecture | null / null | null / null | 1 | unmapped |
 | principal architect (remote) | Real Estate/Architecture / Architecture | null / null | 1 | over:REA.ARCH |
+| principal architect- architecture | Real Estate/Architecture / Architecture | null / null | 1 | over:REA.ARCH |
 | senior staff architect | Real Estate/Architecture / Architecture | null / null | 1 | over:REA.ARCH |
 | sr architect | Real Estate/Architecture / Architecture | null / null | 1 | over:REA.ARCH |
 | sr./staff architect | Real Estate/Architecture / Architecture | null / null | 1 | over:REA.ARCH |
 | vice president of architecture | null / null | null / null | 1 | unmapped |
 | vp, architecture | Software/Internet/AI / Technical Leadership | null / null | 1 | pill:Engineering Director/VP |
 
-(28 titles carry stamped jobs in total for this rule.)
+(29 titles carry stamped jobs in total for this rule.)

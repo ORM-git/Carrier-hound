@@ -99,6 +99,8 @@ const CASES = [
   ["principal architect", REA, "Architecture", null, null, "architect-alone"],
   ["junior architect", REA, "Architecture", null, null, "architect-alone"],
   ["assistant architect", REA, "Architecture", null, null, "architect-alone"],
+  ["principal architect- architecture", REA, "Architecture", null, null, "architect-alone"],
+  ["vice president of architecture", REA, "Architecture", null, null, "architect-alone"],
 ];
 
 let failed = 0;
