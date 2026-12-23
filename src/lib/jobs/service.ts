@@ -271,6 +271,12 @@ export interface GetJobsResult {
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
+   * Which signed-in pre-scan read the route skipped for want of time (24 Dec): entitlement, prefs, resume. Named
+   * rather than summarised, because the line above the list has to say which part of the answer is missing, and the
+   * page must not claim a score for a resume nobody read.
+   */
+  prescanSkipped?: string[];
+  /**
    * The server narrowed this page to the last N days of postings because the full query hit its statement timeout
    * (`windowed` + `windowDays`, or `x-cm-windowed`). A windowed page is the reader's own filters over a shorter time
    * range - not a wider list - so the page says which range it is showing instead of presenting a shorter list as the
@@ -1252,13 +1258,29 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
       if (res.ok && !bodyUnreadable) {
         rememberSearchSession(params, json);
         trackFeedImpression({ source: "search", params, jobIds: (json.jobs || []).map((j: any) => j?.id).filter(Boolean), totalCount: json.totalCount ?? null });
+        // A partial page is a cut page, and it must say so (24 Dec). The route answers one with 200, the rows it
+        // found, `partial: true` and `partialReason` = budget | deadline | ladder, and marks it x-cm-partial. Nothing
+        // in this client read any of it, so a page that stopped short rendered as an ordinary list: the exact shape
+        // the owner named, something wrong presented as right. Same surface and vocabulary as the degraded answers -
+        // the notice above the rows, with the retry - because it is the same fact about the page.
+        const searchRows = (json.jobs || []).map(normalizeLeanWireRow);
+        const partialReasonName =
+          json.partial === true
+            ? (typeof json.partialReason === "string" && json.partialReason ? json.partialReason : (res.headers?.get?.("x-cm-partial") || null))
+            : null;
+        const searchDegradedReason = typeof json.degraded === "string" ? json.degraded : partialReasonName;
         return {
-          jobs: (json.jobs || []).map(normalizeLeanWireRow),
+          jobs: searchRows,
           ...resolveSearchTotal(json),
           nextCursor: json.nextCursor ?? null,
           hasNextPage: Boolean(json.hasNextPage),
           // Same rule on the search parse path: rows in hand are the answer, and the block is for zero rows.
-          isDegraded: Boolean(json.degraded) && (json.jobs || []).length === 0,
+          isDegraded: (Boolean(json.degraded) || partialReasonName !== null) && searchRows.length === 0,
+          // The notice is for a page that carries rows: it is a statement about the list, and there is no list to
+          // make it above when the answer is empty (the block and its retry are that case).
+          ...(partialReasonName !== null && searchRows.length > 0
+            ? { widerSet: true, degradedReason: searchDegradedReason }
+            : {}),
           // The statement-timeout ladder answers a 200 with the reader's filters narrowed to a posted_at window, and it
           // names the window in the body and the header. A page that does not say so is shorter than the corpus for a
           // reason the reader cannot see (route.ts:1923, x-cm-windowed).
@@ -1266,6 +1288,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             ? { windowedDays: json.windowDays }
             : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
+          // The route's own statement of which pre-scan read it skipped, passed through unchanged so the page can name
+          // it. Absent on a request that read everything, which is every healthy one.
+          ...(Array.isArray(json.prescanSkipped) && json.prescanSkipped.length > 0
+            ? { prescanSkipped: json.prescanSkipped.filter((x: unknown) => typeof x === "string") }
+            : {}),
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };

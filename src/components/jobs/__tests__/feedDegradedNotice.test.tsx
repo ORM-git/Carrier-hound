@@ -146,3 +146,37 @@ describe("the line above a page the server narrowed to a time window", () => {
     expect(screen.queryByTestId("feed-degraded-window")).toBeNull();
   });
 });
+
+// The search route's own cuts (24 Dec). A page whose scan or rung walk ran out of budget answers 200 with rows and
+// `partial: true`; the client read neither field, so the page rendered as a normal list - the shape the owner named,
+// something wrong presented as right. These pin the sentence that page now carries, and that it is not the wider-set
+// sentence, which is false about a page that kept every filter.
+describe("a partial page says it stopped early", () => {
+  it("names the budget cut without claiming the list is wider than the filters", () => {
+    render(<FeedDegradedNotice reason="budget" onRetry={() => {}} />);
+    const text = screen.getByTestId("feed-degraded-partial").textContent || "";
+    expect(text).toMatch(/stopped at the jobs found so far/i);
+    expect(text).not.toMatch(/wider than your filters/i);
+  });
+
+  it("names the ladder cut as more jobs than the page shows", () => {
+    render(<FeedDegradedNotice reason="ladder" onRetry={() => {}} />);
+    const text = screen.getByTestId("feed-degraded-partial").textContent || "";
+    expect(text).toMatch(/may be more jobs than it shows/i);
+  });
+
+  it("keeps the retry, because a stopped page is one the reader can ask for again", () => {
+    const onRetry = vi.fn();
+    render(<FeedDegradedNotice reason="budget" onRetry={onRetry} />);
+    fireEvent.click(screen.getByTestId("feed-degraded-retry"));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the two sentences cover the three cuts", () => {
+  it("a handler deadline shares the budget sentence: it stopped at what it had found", () => {
+    render(<FeedDegradedNotice reason="deadline" onRetry={() => {}} />);
+    const text = screen.getByTestId("feed-degraded-partial").textContent || "";
+    expect(text).toMatch(/stopped at the jobs found so far/i);
+  });
+});

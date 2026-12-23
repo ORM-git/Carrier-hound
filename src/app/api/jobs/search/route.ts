@@ -29,7 +29,7 @@ import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
-  cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+  cutReasonFor, forceDeadlineRequested, PRESCAN_BUDGET_MS, PRESCAN_RESUME_RETRY_MS, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -310,6 +310,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // Owner, 14 Dec: a token was presented and the entitlement read failed - that is "unknown", not Free. The body says
     // so and the card renders the honest state instead of telling a paying reader they are not Pro.
     let entitlementUnknown = false;
+    // Which pre-scan reads were skipped because they ran past the pre-scan budget (24 Dec). Named, never a boolean:
+    // "less personalised" with no detail is the shape the owner objects to, and the page has to be able to say which
+    // part is missing. Empty on a request that read everything.
+    const preScanSkipped: Array<"entitlement" | "prefs" | "resume"> = [];
     let userId: string | null = null;
     // The reader's preferences row, read once here and handed to the answers builder below. It used to be read twice:
     // once for the eligibility filter and currency, then again inside loadDisplayScoreAnswers for the score inputs. Two
@@ -358,21 +362,76 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // The resume read swallows its own failure, exactly as the answers builder did: it sits inside the builder's
           // try/catch today, so a throwing resume read has never been able to drop the reader to the safe preview and
           // must not start doing so now that it runs out here.
-          const resumePromise = step2On
-            ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null)
-            : Promise.resolve(null);
           // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
           // the catch below and marks the entitlement unknown, while one that resolves with an error object is
           // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
-          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlement(user.id),
-            supabaseAdmin
-              .from("user_preferences")
-              .select(prefsSelect)
-              .eq("user_id", user.id)
-              .maybeSingle(),
-            resumePromise,
+          /* The pre-scan budget (24 Dec). These three reads are the fixed per-reader cost of a signed-in page and they
+             had no budget at all: on a slow-database minute they are what carries the request past its deadline, and a
+             request that dies there answers a 503 with nothing on it. 1500ms bounds the group; a read that misses it is
+             skipped with its safe default and NAMED in preScanSkipped, which the body and the header both carry, so the
+             page can say which part of the answer is missing instead of quietly serving a thinner one.
+
+             Per read, the safe default is the one that claims nothing:
+               - entitlement unknown -> not Pro, and the body says entitlementUnknown (the existing honest state);
+               - preferences skipped -> no answers at all, so no score is composed from a row nobody read;
+               - resume skipped -> the answers carry a null resume, so no score is claimed for a profile nobody read.
+             The rate limiter is deliberately outside this: it runs before the handler and is not part of the pre-scan. */
+          const preScanDeadline = Date.now() + PRESCAN_BUDGET_MS;
+          const preScanLeft = () => Math.max(0, preScanDeadline - Date.now());
+          const PRE_SCAN_EXPIRED = Symbol("pre-scan-expired");
+          const underPreScanBudget = async <T,>(
+            name: "entitlement" | "prefs" | "resume",
+            work: () => Promise<T>,
+            budgetMs: number,
+          ): Promise<T | typeof PRE_SCAN_EXPIRED> => {
+            if (budgetMs <= 0) {
+              if (!preScanSkipped.includes(name)) preScanSkipped.push(name);
+              return PRE_SCAN_EXPIRED;
+            }
+            // Boxed so a legitimate `null` from a read cannot be mistaken for the expiry marker.
+            const boxed = await withResponseDeadline<{ value: T } | null>(async () => ({ value: await work() }), budgetMs, () => null);
+            if (boxed === null) {
+              // Named once: the resume's retry re-enters here, and a list that says "resume,resume" is not a report.
+              if (!preScanSkipped.includes(name)) preScanSkipped.push(name);
+              return PRE_SCAN_EXPIRED;
+            }
+            return boxed.value;
+          };
+          const readResume = () => (step2On ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null) : Promise.resolve(null));
+          const [entitlementRaw, prefsRaw, resumeRaw] = await Promise.all([
+            underPreScanBudget("entitlement", () => getServerEntitlement(user.id), preScanLeft()),
+            underPreScanBudget(
+              "prefs",
+              () => supabaseAdmin
+                .from("user_preferences")
+                .select(prefsSelect)
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              preScanLeft(),
+            ),
+            underPreScanBudget("resume", readResume, preScanLeft()),
           ]);
+          // The resume gets exactly one inline retry past the budget: it is the one read whose absence the reader sees on
+          // every card, so it is worth a bounded second attempt. One attempt, never two - then the page says the score is
+          // missing rather than showing a number nobody computed.
+          let resumeValue = resumeRaw;
+          if (resumeRaw === PRE_SCAN_EXPIRED) {
+            const retried = await underPreScanBudget("resume", readResume, PRESCAN_RESUME_RETRY_MS);
+            if (retried !== PRE_SCAN_EXPIRED) {
+              resumeValue = retried;
+              // It came back on the retry: the answer is whole and must not name a skip it recovered from.
+              const at = preScanSkipped.lastIndexOf("resume");
+              if (at >= 0) preScanSkipped.splice(at, 1);
+            }
+          }
+          const entitlement = entitlementRaw === PRE_SCAN_EXPIRED ? undefined : entitlementRaw;
+          const prefsResult = prefsRaw === PRE_SCAN_EXPIRED ? null : prefsRaw;
+          const resumeProfile = resumeValue === PRE_SCAN_EXPIRED ? null : resumeValue;
+          const prefsSkipped = prefsRaw === PRE_SCAN_EXPIRED;
+          if (entitlementRaw === PRE_SCAN_EXPIRED) {
+            // Unknown, not Free: the body already has the honest state for a request that could not confirm the plan.
+            entitlementUnknown = true;
+          }
           isPro = Boolean(entitlement?.isPro);
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
           // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
@@ -381,9 +440,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           prefsUsableForScore = !prefsErr && Boolean(prefs);
           // The resume travels with it, so the builder issues no read of its own. The key is present only when the
           // step-2 gate is on, which is the same condition the builder applies when it reads the profile itself.
+          const resumeSkipped = preScanSkipped.includes("resume");
           preloadedAnswers = prefsUsableForScore
             ? (step2On ? { row: prefsRow, resumeProfile: resumeProfile ?? null } : { row: prefsRow })
-            : undefined;
+            : (prefsSkipped || resumeSkipped)
+              // Skipped, not failed: the builder must not go and do the read itself. That is the unbudgeted await this
+              // budget exists to remove, and measured here it is not hypothetical - with the resume read hanging, the
+              // builder's own read of it took the request to its 6502ms deadline and answered a 503 with nothing on it.
+              // With a null resume and the row we actually have, it composes no score at all: the answer says which part
+              // was skipped and the cards claim nothing.
+              ? { row: prefsUsableForScore ? prefsRow : null, resumeProfile: null }
+              : undefined;
 
           if (prefs) {
             userLocations = Array.isArray(prefs.locations) ? prefs.locations : [];
@@ -810,10 +877,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // resume signals), not a looser "a resume row exists": a parsed-but-empty profile prints no number, so it must not
     // pay for the column.
     const scoreReadsSkills = hasResumeSignals(displayAnswers?.resumeProfile);
+    // Who needs the posting text on this request: the same population the page hydration below serves. Named once so the
+    // select and the hydration cannot disagree about it.
+    const needsDescriptionHydration = isPro || scoreReadsSkills;
     // Read per query rather than once, so the 42703 fallback can swap the Pro list for `*` on the retry.
     const selectColumnsWithSkills = () => {
       const base = isPro && hasServiceKey ? proSelect() : selectColumns;
-      return (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      const withSkills = (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      // The posting text rides on the page query (24 Dec). job_descriptions.job_id is a primary key referencing jobs.id,
+      // so PostgREST returns it as a to-one embedded resource: one round trip instead of two, for the same 25 texts the
+      // score and the card already read. A deployment that rejects the embed is handled below by retrying without it.
+      return needsDescriptionHydration && !descriptionsEmbedUnsupported ? `${withSkills}, job_descriptions(description_text)` : withSkills;
     };
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
@@ -1958,6 +2032,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (starRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = starRetry.value;
       }
+      // A deployment that rejects the embedded resource answers PGRST200 (or names the relationship). That is a fact
+      // about the schema this isolate is talking to, not about this request, so it is remembered and the page read is
+      // retried once without the embed: the route falls back to its separate description read rather than failing.
+      if (queryResult.error && needsDescriptionHydration && !descriptionsEmbedUnsupported && isEmbedUnsupported(queryResult.error)) {
+        log.warn("job_descriptions embed rejected; retrying the page read without it");
+        descriptionsEmbedUnsupported = true;
+        const embedRetry = await withQueryBudget(fetchPageRows(initialCountMode), "embed_retry");
+        if (embedRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = embedRetry.value;
+      }
+
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
@@ -2715,10 +2800,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // column landed (build ac2a81ec61c1), and the two score revisions differed in the description value.
     // Guests and readers with no resume signals still skip it: their payload masks the description and their card
     // prints no number, so the read would be cost without benefit.
-    if ((isPro || scoreReadsSkills) && Array.isArray(rows) && rows.length > 0) {
-      const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
-      for (const r of rows as any[]) {
-        r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+    if (needsDescriptionHydration && Array.isArray(rows) && rows.length > 0) {
+      // The embed answers with `job_descriptions: { description_text }` per row when the page query carried it. Only
+      // when NO row carries the key does the route pay the separate read: a page whose ids all lack a stored text still
+      // answers with the key (null), so this does not mistake "no text stored" for "no embed".
+      const embedded = rows.some((r: any) => r && Object.prototype.hasOwnProperty.call(r, "job_descriptions"));
+      if (embedded) {
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, r.job_descriptions?.description_text ?? undefined);
+        }
+      } else {
+        const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+        }
       }
     }
 
@@ -2992,6 +3087,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       ...(entitlementUnknown ? { entitlementUnknown: true } : {}),
+      // Which pre-scan read was skipped for want of time, named. The page says so above the list and the card claims no
+      // score for a resume nobody read; a boolean here would tell a reader "less personalised" and no more, which is
+      // exactly the unhelpful shape the owner objects to.
+      ...(preScanSkipped.length > 0 ? { prescanSkipped: [...preScanSkipped] } : {}),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
     }, {
@@ -3005,6 +3104,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // complete 200 there, and the only degraded answers we ever caught were the ones a header named. Same fact as
         // `partial` + `partialReason` in the body, in the place the monitors can see it: which cut, and why.
         ...(cutReason ? { "x-cm-partial": cutReason } : {}),
+        // The same fact in the place the monitors read: which pre-scan read was skipped.
+        ...(preScanSkipped.length > 0 ? { "x-cm-prescan": preScanSkipped.join(",") } : {}),
         ...(emptyCut ? { "x-cm-empty": emptyCut } : {}),
         ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
@@ -3034,6 +3135,19 @@ const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
 
 // The ladder's own budget, separate from the page query's: a short page is filled from at most this much extra work,
 // and a slow database stops the widening instead of holding the response. Owner, 13 Dec.
+/**
+ * True when the error says the embedded job_descriptions resource is unknown to PostgREST. Per isolate, because it is a
+ * property of the schema this isolate is talking to: once rejected, every later request skips the embed instead of
+ * paying a failed round trip to learn the same thing.
+ */
+let descriptionsEmbedUnsupported = false;
+
+function isEmbedUnsupported(err: any): boolean {
+  const code = String(err?.code ?? "");
+  const message = String(err?.message ?? "");
+  return code === "PGRST200" || /could not find a relationship|job_descriptions/i.test(message);
+}
+
 const LADDER_BUDGET_MS = 2500;
 
 const isStatementTimeout = (e: any) =>
