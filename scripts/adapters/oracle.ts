@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
   cleanText,
@@ -130,7 +130,7 @@ export class OracleCloudAdapter implements SourceAdapter {
       const known = ctx?.knownJobs?.get(`${slug}-${id}`);
       // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check:
       // it used to be counted as backlog and skipped, which is why nothing ever reached those rows.
-      if (known && !isStubDescription(known.description)) {
+      if (reusableStoredBody(known)) {
         stats.reused++;
         continue;
       }

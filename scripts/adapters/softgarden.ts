@@ -4,7 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
 import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
 // Softgarden career sites (https://{tenant}.softgarden.io/) are server-rendered Wicket pages. The root redirects to
 // /{lang}/vacancies, which lists every vacancy on one page (the pager is client-side, so one GET per board):
@@ -158,7 +158,7 @@ export class SoftgardenAdapter implements SourceAdapter {
       for (const r of ordered) {
         const known = ctx?.knownJobs?.get(`${slug}-${r.id}`);
         // A usable stored body is the only thing reuse can serve; a stub falls through to the budget check below.
-        if (known && !isStubDescription(known.description)) {
+        if (reusableStoredBody(known)) {
           detailStats.reused++;
           continue;
         }

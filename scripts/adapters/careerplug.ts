@@ -3,7 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
 import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -182,7 +182,9 @@ export class CareerPlugAdapter implements SourceAdapter {
       // with no usable description is work for this pass (23 Dec 2026): it used to be counted as backlog and skipped,
       // which is how rows with no body were never fetched by any run.
       const needsDate = !known || !known.posted_at;
-      const needsBody = !!known && isStubDescription(known.description);
+      // `!!known` kept: a new row is work because it has no date (needsDate), not because it has no body, and counting
+      // it as backlog would make the stat mean two different things.
+      const needsBody = !!known && !reusableStoredBody(known);
       if (!needsDate && !needsBody) {
         stats.reused++;
         continue;

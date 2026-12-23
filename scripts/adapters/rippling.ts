@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass, reusableStoredBody } from './descriptionFetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
@@ -249,7 +249,7 @@ export class RipplingAdapter implements SourceAdapter {
       const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
       // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check: it used to be
       // counted as backlog and skipped, which is how rows with no body were never fetched by any run.
-      if (known && !isStubDescription(known.description)) {
+      if (reusableStoredBody(known)) {
         stats.reused++;
         continue;
       }

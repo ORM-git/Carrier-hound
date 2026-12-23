@@ -1850,14 +1850,19 @@ export async function loadKnownJobsForSource(
     }
     // Freshness refresh (23 Dec 2026): about one stored detail in ten is withheld from reuse on each visit, so the
     // adapter fetches that posting again. Without it the reuse window serves the first body we ever stored, forever,
-    // and an edited posting is never re-read. Withheld, not deleted: the row is still this board's row, it is only the
-    // stored body that is not offered.
+    // and an edited posting is never re-read.
+    //
+    // Marked, not dropped (23 Dec, design review): a dropped row is indistinguishable from a posting the feed has never
+    // seen, so it sorted FIRST and spent the budget before a row that has no body at all. The row stays in the map with
+    // `refresh: true`, which makes it un-reusable and sorts it last: the stored body is still there, so re-reading it
+    // is the only work in this pass that can be deferred at no cost.
     const salt = detailRefreshSalt();
     for (const row of rows) {
       if (!row.source_job_id) continue;
-      if (shouldRefreshDetail(row.id, salt)) { refreshed += 1; continue; }
+      const refresh = shouldRefreshDetail(row.id, salt);
+      if (refresh) refreshed += 1;
       const { id, ...rest } = row;
-      known.set(row.source_job_id, { ...rest, description: descriptionByJobId.get(id) ?? null } as KnownJob);
+      known.set(row.source_job_id, { ...rest, description: descriptionByJobId.get(id) ?? null, ...(refresh ? { refresh: true } : {}) } as KnownJob);
     }
   } catch (err) {
     // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.
