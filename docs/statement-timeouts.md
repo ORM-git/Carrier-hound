@@ -171,3 +171,13 @@ ALTER FUNCTION public.claim_search_alert_window(uuid, integer) RESET statement_t
 ALTER FUNCTION public.release_search_alert_window(uuid, timestamptz) RESET statement_timeout;
 ```
 If your pre-apply capture identified custom proconfig settings in your environment, restore those specific captured values.
+
+## The write batch on `jobs` is 12,000 rows, not 5,000 (23 Dec 2026)
+
+Measured while backfilling `derived_skills` for one section:
+
+- **read only**, 10,000 rows, one regex pass: 23s, about 450 rows/s. Term count barely matters - 35 terms and 156 terms both took 23s, because scanning the text is the cost.
+- **read and write**, same work plus the `UPDATE`: 12,000 rows in 54-84s, about 150-220 rows/s. The write roughly triples it.
+- 20,000 rows in one statement did not finish inside a 112s client timeout and had to be dropped back.
+
+So any estimate on this table starts from the write figure. A full-corpus pass is 764,616 rows: at 12,000 per batch that is 64 batches, and at a minute each it is about an hour, not the half hour the read-only number suggests. Batching by `ctid ... where <column> is null limit N` is resumable - a batch that dies leaves the work for the next one, and no row is written twice.
