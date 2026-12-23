@@ -225,7 +225,7 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
     console.log('kill cell: code', killed.code, 'signal', killed.signal, 'hardKilled', killed.hardKilled, 'reason', killed.killReason);
     assert.strictEqual(killed.hardKilled, true, 'a 1ms grace hard-kills the child');
     assert.strictEqual(killed.killed, true, 'and the harness says the child was killed');
-    assert.ok(killed.killReason && /hard-killed|killed by/.test(killed.killReason), 'the reason names the kill', killed.killReason);
+    assert.ok(killed.killReason && /hard-killed|killed by/.test(killed.killReason), `the reason names the kill: ${killed.killReason}`);
     assert.notStrictEqual(killed.code, 6, 'a hard-killed child never reports the handler exit code');
 
     // Cell 3 - the invariant on a run that finishes its work: one source, no boards matched, nothing to write.
