@@ -1,12 +1,14 @@
 /**
  * The enrichment worker: claim queued jobs, get the posting text, ask the model, validate, write only what passed.
  *
- * Runs on a GitHub Actions cron every 30 minutes. Queue state lives in the database (sql/extraction_queue.sql), so a
- * run that stops resumes: claim with a lease, and an expired lease returns the row to pending rather than losing it.
+ * Runs on a GitHub Actions cron every 30 minutes. There is no queue table and no lease: candidates come from
+ * `candidate_extraction_rows(field_group, limit)`, the claim is a row in `job_enrichment` (status, attempts, body_hash,
+ * run_id, unique on (job_id, field_group)), and `job_enrichment_queue` is a read-only VIEW kept only as a fallback for
+ * the case where the function is missing (PGRST202). The view over-offers: it joins on field_group 'job_core' and
+ * cannot see this pass's rows, so it will hand back rows this pass has already finished.
  *
- * Columns are the live ones, read from the database on 22 Dec 2026, not assumed:
- *   job_enrichment_queue - job_id, body_text, missing_count, first_seen_at, plus the claim columns this lane added:
- *                          state, priority, attempts, claimed_at, claimed_by, last_error, reason, updated_at
+ * Columns are the live ones, read from the database, not assumed:
+ *   candidate_extraction_rows(p_field_group, p_limit) - job_id, body_text, missing_count, first_seen_at
  *   job_enrichment       - job_id, field_group, body_hash, prompt_version, model, status, output, evidence, rejected,
  *                          tokens_in, tokens_out, cost_usd, run_id; unique (job_id, field_group)
  *
@@ -24,6 +26,7 @@ import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, SUMMARY_MIN_CHARS, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
+import { TokenPacer, sleep } from '../src/lib/jobs/extraction/pace';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
@@ -33,7 +36,10 @@ const LIMIT = Number(process.env.WORKER_LIMIT || '25');
 const WORKER_ID = `worker-${process.env.WORKER_ID || Date.now()}`;
 // Our own field group: the 'job_core' queue in job_enrichment_queue is a different pass, and staying out of it means
 // neither pass can starve the other.
-const FIELD_GROUP = `job-${EXTRACTION_CONTRACT_VERSION}`;
+// The contract name IS the field group. It already reads 'job-extraction-v1', and prefixing it again wrote
+// 'job-job-extraction-v1' - a group no reader has ever asked for, which is why a run that wrote 9 rows left the coverage
+// count unchanged. Measured 23 Dec 2026: 51 rows under the double prefix, 44 under the correct one.
+const FIELD_GROUP = EXTRACTION_CONTRACT_VERSION;
 const MIN_BODY_CHARS = 600;
 const PAGE_TIMEOUT_MS = 20_000;
 const MAX_ATTEMPTS = 3;
@@ -47,6 +53,7 @@ const MAX_ATTEMPTS = 3;
  */
 const PROVIDER = (process.env.EXTRACT_PROVIDER || 'space').toLowerCase();
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+const pacer = new TokenPacer({ keys: groqKeys() });
 
 /**
  * Built on first use, after the provider guard has run. Constructing it at import time meant a missing Supabase
@@ -205,7 +212,16 @@ function groqKeys(): string[] {
  * row end to end without a database client. Same prompt, same numbered lines, same contract on both.
  */
 async function callModel(text: string): Promise<ModelResponse> {
-  if (PROVIDER === 'groq') return extractViaGroq(text, { keys: groqKeys(), model: GROQ_MODEL });
+  if (PROVIDER === 'groq') {
+    // Paced, not hopeful: the free tier allows 8,000 tokens a minute per key and a row costs ~1,596, so the pacer spends
+    // against that budget and rotates keys before a 429 instead of after one. Measured on run 51230395640, which burned
+    // ~49,000 tokens a minute and lost 10 of 25 rows to the limit.
+    const { key, waitMs, fallbacks } = pacer.next();
+    if (waitMs > 0) await sleep(waitMs);
+    const response = await extractViaGroq(text, { keys: [key, ...fallbacks], model: GROQ_MODEL });
+    pacer.record(key, (response.usage?.prompt_tokens ?? 0) + (response.usage?.completion_tokens ?? 0));
+    return response;
+  }
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
   return extractViaSpace(text, { baseUrl: base, authToken: process.env.EXTRACT_AUTH_TOKEN ?? null });
 }
