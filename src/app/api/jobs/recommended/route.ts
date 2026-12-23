@@ -980,7 +980,6 @@ async function getHandler(
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
       args: jobFunctionArgsForQuery,
-      industryActive: false,
     });
     const jobFunctionRelation = jobFunctionServable.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {

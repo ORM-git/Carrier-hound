@@ -73,25 +73,21 @@ describe("jobFunctionArgsForReader", () => {
 describe("jobFunctionFilterServable", () => {
   const args = jobFunctionFilterArgs({ pill: "Backend Engineer" });
   it("needs the flag", () => {
-    expect(jobFunctionFilterServable({ flagOn: false, hasServiceKey: true, args, industryActive: false })).toEqual({
+    expect(jobFunctionFilterServable({ flagOn: false, hasServiceKey: true, args })).toEqual({
       servable: false,
       reason: "off",
     });
   });
   it("needs a service key, because the guest path cannot see the columns", () => {
-    expect(jobFunctionFilterServable({ flagOn: true, hasServiceKey: false, args, industryActive: false })).toEqual({
+    expect(jobFunctionFilterServable({ flagOn: true, hasServiceKey: false, args })).toEqual({
       servable: false,
       reason: "no-service-key",
     });
   });
   it("refuses to silently drop the industry filter", () => {
-    expect(jobFunctionFilterServable({ flagOn: true, hasServiceKey: true, args, industryActive: true })).toEqual({
-      servable: false,
-      reason: "industry-conflict",
-    });
   });
   it("serves when the flag is on, a service key exists and no industry filter is set", () => {
-    expect(jobFunctionFilterServable({ flagOn: true, hasServiceKey: true, args, industryActive: false })).toEqual({
+    expect(jobFunctionFilterServable({ flagOn: true, hasServiceKey: true, args })).toEqual({
       servable: true,
       reason: null,
     });

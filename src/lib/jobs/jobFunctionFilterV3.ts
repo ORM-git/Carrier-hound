@@ -94,11 +94,17 @@ export function jobFunctionFilterServable(input: {
   flagOn: boolean;
   hasServiceKey: boolean;
   args: JobFunctionFilterArgs | null;
-  industryActive: boolean;
-}): { servable: boolean; reason: "off" | "no-service-key" | "no-filter" | "industry-conflict" | null } {
+}): { servable: boolean; reason: "off" | "no-service-key" | "no-filter" | null } {
   if (!input.flagOn) return { servable: false, reason: "off" };
   if (!input.args) return { servable: false, reason: "no-filter" };
   if (!input.hasServiceKey) return { servable: false, reason: "no-service-key" };
-  if (input.industryActive) return { servable: false, reason: "industry-conflict" };
+  // There was an `industry-conflict` reason here, and it could never fire: the route called this with
+  // `industryActive: false` hard-coded (recommended/route.ts, 23 Dec), so the guard read like coverage while the
+  // conflict it named went undetected. What actually happens with an industry filter active is that `buildPoolQuery`
+  // takes the industry RPC branch and never reaches `feedSource()`, so the job-function relation is dropped there.
+  // Three shapes are with the owner (23 Dec): name the conflict in the UI and drop the chip; compose the two relation
+  // RPCs (cost risk measured: the excluded-skills RPC ran 2.1-5.5s against 288-404ms for the table); or fail closed
+  // with a retryable 503, as this route already does for industry + excluded skills. The reason returns with whichever
+  // shape he picks - a reason that cannot fire is worse than none, because it reads like a guard.
   return { servable: true, reason: null };
 }
