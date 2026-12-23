@@ -947,6 +947,12 @@ async function middlewareImpl(request: NextRequest) {
           for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
           return redirect;
         }
+        if (state === "unknown") {
+          // The read failed, so the gate cannot answer and the page is served (fail open, owner's rule 10 Dec). It is
+          // reported here, at the point the gate already knows the answer is "unknown", so this outcome is counted
+          // separately from a deploy that has no service-role client. Reporting only; the response is unchanged.
+          reportOnboardingGateOpen(request, "read-failed");
+        }
         if (state === "completed") {
           // The resume half of the same gate (owner, 12 Dec: "Resume ko mandatory kardo"). A finished profile with no
           // readable resume is a feed with nothing to score, and the Finish dialog that used to be the only thing
