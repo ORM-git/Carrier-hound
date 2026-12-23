@@ -4226,7 +4226,14 @@ function JobsPageInner() {
       names: emptyStateFilterNames,
       // Category is the one filter a guest or Free reader may change (filterLock.ts); every other group is locked.
       locked: filtersLocked(isPro, planUnknown)
-        ? activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }).filter((label) => label !== "category")
+        ? activeFilterLabels(badgeFilterValues, { yearsOn: yearsFilterReady === true }).filter((label) => {
+            const base = label.trim().toLowerCase();
+            // filterLock.ts names what the lock covers: country, level, job type, work model, date posted, experience,
+            // company, salary, source and the All Filters sheet. Category works, and location is not in that list - the
+            // city box stays usable for a Free reader - so neither may be dropped from the sentence. Naming a locked
+            // group sends the reader to the paywall; dropping an open one is the same wrong sentence from the other side.
+            return base !== "category" && base !== "location";
+          })
         : [],
       // The same rows the Current filters panel labels "(saved)", so the two surfaces name the same set.
       saved: savedFilterRows.map(([label]) => label.replace(/\s*\(saved\)$/i, "").trim().toLowerCase()),

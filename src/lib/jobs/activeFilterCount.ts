@@ -116,9 +116,12 @@ export function emptyStateAdvice(
   const entries = labels
     .filter((label) => Boolean(label && label.trim()))
     .map((label) => {
-      const base = label.trim().toLowerCase();
+      // The label keeps the case it was written with: the sentence is read by a person and the existing cells assert
+      // "location (San Francisco)", not its lowercase. Only the set lookups are case-insensitive.
+      const text = label.trim();
+      const base = text.toLowerCase();
       const name = String(names[base] ?? "").trim();
-      return { base, text: name ? `${base} (${name})` : base };
+      return { base, text: name ? `${text} (${name})` : text };
     });
   const open = entries.filter((e) => !locked.has(e.base) && !saved.has(e.base)).map((e) => e.text);
   const held = [...new Set(entries.filter((e) => saved.has(e.base)).map((e) => e.base))];
