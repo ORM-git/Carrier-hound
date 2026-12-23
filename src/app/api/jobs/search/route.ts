@@ -868,7 +868,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         { status: 503 }
       );
     }
-    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
+    // The relation function is for the PILL and nothing else (main, 23 Dec 2026). A section or category pick is a plain
+    // equality on a column that already has an index whose key order is exactly this route's order -
+    // jobs_active_section_feed_idx (job_function_section, posted_at DESC NULLS LAST, id DESC) and its category twin - so
+    // it can be answered by the table query itself, with PostgREST ordering and limiting against the index.
+    //
+    // Through the relation it could not be: the function returns SETOF public.jobs, every column including the body, and
+    // because it carries SET search_path TO '' Postgres cannot inline it, so the ORDER BY and LIMIT this route applies are
+    // evaluated on the function's whole result. Measured live 23 Dec: jobFunctionSection=Clinical & Regulatory answered 503
+    // at 3.81s (63,443 matching rows materialized and sorted to return 25), Backend Engineering 3.52s, Human Resource
+    // 3.51s - while a name that matches nothing answered 200 in 1.26s. The index was never the problem; carrying the rows was.
+    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
+    const jobFunctionDirect =
+      jobFunctionFilter.servable && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    const jobFunctionRelation = jobFunctionFilter.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
 
     const hasActiveFilter = Boolean(
       industryActive ||
@@ -1067,6 +1080,14 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         .eq("status", "active");
 
       if (yearsBandsExpr) query = query.or(yearsBandsExpr);
+
+      // The section and category predicates on the table itself, for the picks that do not need the title join. `.in()`
+      // rather than an `or=` expression: it is the form the partial index can serve, and the key order of that index is the
+      // order applied at the end of this builder, so the page is 26 rows read rather than the whole matching set carried.
+      if (jobFunctionDirect) {
+        if (jobFunctionDirect.p_section?.length) query = query.in("job_function_section", jobFunctionDirect.p_section);
+        if (jobFunctionDirect.p_category?.length) query = query.in("job_function_category", jobFunctionDirect.p_category);
+      }
 
       // Category filter matching getLiveJobs logic. Read from filterBar so a relaxed rung can clear it; the rung's
       // own resolution is computed here rather than reused from the strict request.
@@ -2287,9 +2308,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const pageNumberWalk = pageNumberAnchor !== null || rungFrom > 0;
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
         let rungsWalked = 0;
+        // An EXACTLY EMPTY strict set is the one case where the rungs are walked cumulatively (main, 23 Dec 2026, from
+        // a live read: six filters set by the reader answered 200 with zero rows and no relaxation named). The walk below
+        // normally drops ONE filter per rung and moves on, which is right for a page that came up short: the page keeps
+        // the strict rows and each rung adds its own. It cannot fill a page that is empty because no SINGLE relaxation
+        // helps - the set is not exhausted there, it is one relaxation short - and the tail that would widen everything is
+        // gated to the keyset sort, so on the match sort such a set ended with nothing at all. So for an empty set each
+        // rung keeps the drops the rungs before it made and adds its own, in the ladder's order, geography still last.
+        const exactEmptyWalk = rows.length === 0 && !cursor && from === 0;
+        // Every planned rung is reachable on an empty set: there is no page to protect and the budget below still bounds
+        // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
+        const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) break;
-          if (rungsWalked >= MAX_RUNGS_PER_PAGE) {
+          if (rungsWalked >= rungCap) {
             // Stopped at the cap with the page still short. The cursor below carries the walk on, and the rows already
             // added carry the relaxed labelling, so the page never passes as a plain full-looking list.
             log.warn("search rung walk capped", { rungsWalked, rows: rows.length, pageSize });
@@ -2300,7 +2332,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // The rung the cursor came from continues from that anchor; a rung reached mid-page starts at its own top.
           // A page-number request's anchor is the strict set's last row, found above.
           const rungAnchor = i === firstRungIndex ? (cursor ?? pageNumberAnchor) : null;
-          filterBar = { ...strictFilterBar, ...cleared[rung] };
+          // Cumulative on an empty set, one filter per rung and never mixed: the rung keeps what the rungs before it gave
+          // way on and adds its own, so a set that needs two relaxations is reached in two labelled steps rather than
+          // never. A short page keeps the one-filter-per-rung shape it was measured on.
+          filterBar = exactEmptyWalk
+            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
+            : { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
             // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
@@ -2347,7 +2384,12 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
-              tierProvenance.set(String(r.id), { tier: i + 1, relaxations: [RUNG_RELAXATION[rung]] });
+              // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
+              // card and the header name all of them rather than the last one.
+              tierProvenance.set(String(r.id), {
+                tier: i + 1,
+                relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
+              });
               ladderAdded++;
             }
             // On to the next rung: one that answered short is narrow, not stingy, and the next one is broader. The
