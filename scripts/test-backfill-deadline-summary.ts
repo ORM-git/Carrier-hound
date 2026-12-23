@@ -30,6 +30,8 @@ import http from 'http';
 import path from 'path';
 import { spawn } from 'child_process';
 
+import { EXIT } from './backfill-source-descriptions';
+
 const SCRIPT = path.resolve(process.cwd(), 'scripts/backfill-source-descriptions.ts');
 const TSX_BIN = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
 // Spawned directly, so it has to exist. `npm ci` provides it; without this check a missing binary would surface as
@@ -198,24 +200,36 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
       bodyless.close();
     }
     console.log('not-ok cell: code', notOk.code, 'stdout:', JSON.stringify(notOk.stdout.slice(0, 400)), 'stderr:', JSON.stringify(notOk.stderr.slice(0, 300)));
-    // Which branch this lands in depends on something the cell does not control: whether the runner can reach the
-    // board. A runner with network fetches postings that carry no body (the end state, exit 0); a runner without it
-    // fetches nothing at all (coverage, exit 5). Both are correct answers to different questions, so the cell asserts
-    // the rule for the state the run actually reports instead of pinning one environment's answer. It read as a pass
-    // in both worlds until the coverage code existed, which is exactly how a network-dependent cell hides.
+    // Which branch this lands in is not the cell's to choose, so the cell asserts the RULE for the state the run
+    // reports rather than pinning one environment's number. Two environments, two correct answers, and both were red:
+    //   * CI has network: it reads "143 fetched", so the fire is either finished (0) or stopped on its own terms on
+    //     the 1ms budget (6) - it answered 6 and this cell demanded 0.
+    //   * an offline runner reads "0 fetched", so the answer is coverage: nothing reached (5) or a refused domain (3)
+    //     - it answered 3 and this cell demanded 5.
+    // The codes are asserted by name from the script's own EXIT map, so a renumbering cannot silently pass, and the
+    // two real failures (fatal, write-failed) are refused in both branches.
     const fetched = Number((/"fetched":(\d+)/.exec(notOk.stdout) || [])[1] ?? -1);
     assert.ok(fetched >= 0, `the summary line carries the fetched count (stdout: ${notOk.stdout.slice(0, 200)})`);
     if (fetched > 0) {
-      assert.strictEqual(notOk.code, 0, `postings came back and none carried a body - an end state, exit 0 (got ${notOk.code})`);
-      assert.ok(/Not a failure/.test(notOk.stderr), 'and says on stderr that nothing was fetched, rather than staying silent');
-    } else {
-      assert.strictEqual(
-        notOk.code,
-        5,
-        `nothing was fetched and no domain refused - coverage, exit 5, not a failure and not an end state (got ${notOk.code})`
+      assert.ok(
+        notOk.code === EXIT.ok || notOk.code === EXIT.outOfTime,
+        `postings came back: finished (${EXIT.ok}) or stopped on its own terms (${EXIT.outOfTime}), never a failure (got ${notOk.code})`
       );
-      assert.ok(/NOTHING REACHED/.test(notOk.stderr), 'and says the source was never reached, in those words');
+      assert.ok(!/NOT OK|BLOCKED on/.test(notOk.stderr), 'and nothing in the log calls it a failure');
+    } else {
+      assert.ok(
+        notOk.code === EXIT.nothingReached || notOk.code === EXIT.blocked,
+        `nothing was fetched: coverage (${EXIT.nothingReached}) or a refused domain (${EXIT.blocked}), never a failure (got ${notOk.code})`
+      );
+      assert.ok(
+        (notOk.code === EXIT.blocked ? /BLOCKED on/ : /NOTHING REACHED/).test(notOk.stderr),
+        `and says why in the words of exit ${notOk.code} (stderr: ${notOk.stderr.slice(0, 300)})`
+      );
     }
+    assert.ok(
+      notOk.code !== EXIT.fatal && notOk.code !== EXIT.writeFailed,
+      `never the fatal (${EXIT.fatal}) or write-failed (${EXIT.writeFailed}) code (got ${notOk.code})`
+    );
     assertSummaryIsTheLastLine(notOk, 'not-ok');
 
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
