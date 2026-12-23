@@ -399,7 +399,10 @@ export default function PricingPage() {
   };
 
   const handleBuyPlan = async (planCode: string) => {
-    phCapture("upgrade_clicked", { plan: planCode });
+    // Which plan was clicked, which plan the page had selected when it was clicked, and where. The click alone cannot
+    // tell a reader who picked annual on the mobile picker and then pressed Buy from one who pressed the monthly card
+    // while monthly was selected: `plan` is the button, `plan_shown` is the page's own state at that instant.
+    phCapture("upgrade_clicked", { plan: planCode, plan_shown: selectedPlan, surface: "pricing" });
     if (!authReady || !recoveryReady) {
       phCapture("payment_click_blocked", { reason: "session_not_ready", plan: planCode });
       toast.error("Please wait a moment while we finish loading your account, then try again.");
