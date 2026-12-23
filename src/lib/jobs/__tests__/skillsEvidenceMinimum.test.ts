@@ -8,10 +8,12 @@ import { scoreJobRecommendation, SKILLS_EVIDENCE_MIN } from "../recommendations"
  * two skills, and a one-skill posting that named a skill the reader had scored 35 of 35. With a satisfied industry
  * part and unstated experience and seniority that is raw 77.72, which printed 85 and "STRONG MATCH" on five
  * unrelated roles in one load - QA Automation, Oracle PL/SQL, AWS DevOps, a TypeScript role and a full-stack role.
- * The rule below is that a list shorter than three is not evidence, so the part is unstated and takes the same half
- * credit every unmeasured part takes.
  *
- * Both halves live in this file so neither can pass alone: one skill must NOT state the part, three must.
+ * The rule changed on 24 Dec, not its purpose. Treating a short list as UNSTATED made a posting that names two skills
+ * score exactly what a posting that names none scores, which is a different defect: the owner's line is that a posting
+ * naming two skills has not said nothing. So SKILLS_EVIDENCE_MIN is now a floor on the DENOMINATOR - the part is
+ * measured on what the list names, against at least three - and a one-skill posting still cannot earn the whole part:
+ * it earns a third of it. A posting that names nothing still earns nothing (7.2 case 3).
  */
 const answers: any = {
   roles: ["Full-Stack Developer", "Backend Engineer"],
@@ -40,26 +42,37 @@ const row = (skills: string[]) => ({
 });
 const score = (skills: string[]) => scoreJobRecommendation(row(skills) as any, answers, Date.now());
 
-describe("the skills part needs at least three listed skills", () => {
-  it("does not state the part for a posting that names one skill the reader has", () => {
+describe("a thin skills list is measured against three, not ignored", () => {
+  it("states the part for a posting that names one skill the reader has, and pays a third of it", () => {
     const one = score(["Playwright"]);
-    expect(one.breakdown.stated.skills).toBe(false);
-    expect(one.breakdown.skillsScore).toBe(0);
-    // And the row scores exactly as if it had listed nothing: the unmeasured half credit, not a full match.
-    const none = score([]);
-    expect(one.score).toBe(none.score);
+    expect(one.breakdown.stated.skills).toBe(true);
+    // 35/3: the denominator is the evidence minimum, so one skill the reader has is a third of the part, not all of it.
+    expect(Math.round(one.breakdown.skillsScore * 100) / 100).toBe(11.67);
   });
 
-  it("does not state the part for two skills, even when both match", () => {
+  it("states two skills, even when both match, at two thirds of the part", () => {
     const two = score(["Playwright", "React"]);
-    expect(two.breakdown.stated.skills).toBe(false);
-    expect(two.score).toBe(score([]).score);
+    expect(two.breakdown.stated.skills).toBe(true);
+    expect(Math.round(two.breakdown.skillsScore * 100) / 100).toBe(23.33);
   });
 
-  it("states the part for three skills, and a full match is a full 35", () => {
+  it("keeps the 21 Dec defect fixed: a thin list never reaches the whole part", () => {
+    // The five unrelated roles above printed 85 because a one-skill match scored 35 of 35. It cannot now: the part is
+    // a third, and the row sits well below a posting that names three skills the reader has.
+    const one = score(["Playwright"]);
     const three = score(["Playwright", "React", "TypeScript"]);
-    expect(three.breakdown.stated.skills).toBe(true);
-    expect(Math.round(three.breakdown.skillsScore)).toBe(35);
+    expect(one.breakdown.skillsScore).toBeLessThan(three.breakdown.skillsScore);
+    expect(one.score).toBeLessThan(three.score);
+    expect(three.breakdown.skillsScore).toBe(35);
+  });
+
+  it("puts a thin list above a posting that names nothing, which still earns nothing", () => {
+    // 7.2 case 3, unchanged: the job's silence is the one case that pays nothing for this part.
+    const none = score([]);
+    expect(none.breakdown.stated.skills).toBe(false);
+    expect(none.breakdown.skillsScore).toBe(0);
+    expect(score(["Playwright"]).score).toBeGreaterThan(none.score);
+    expect(score(["Playwright", "React"]).score).toBeGreaterThan(none.score);
   });
 
   it("still differentiates downward: three skills, none matched, is a stated zero", () => {
