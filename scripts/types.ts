@@ -40,6 +40,7 @@ export type SourceType =
   | 'arbeitnow'
   | 'remoteok'
   | 'weworkremotely'
+  | 'site_adapter'
   | 'custom_rss';
 
 export interface SourceConfig {

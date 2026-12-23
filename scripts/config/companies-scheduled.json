@@ -4179,6 +4179,62 @@
     "enabled": true
   },
   {
+    "id": "site-adapter-adscrey",
+    "name": "Adscrey Growth Marketing Agency",
+    "type": "site_adapter",
+    "target": "adscrey",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-ascenthr",
+    "name": "AscentHR",
+    "type": "site_adapter",
+    "target": "ascenthr",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-capitalnumbers",
+    "name": "Capital Numbers",
+    "type": "site_adapter",
+    "target": "capitalnumbers",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-deque",
+    "name": "Deque Systems",
+    "type": "site_adapter",
+    "target": "deque",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-egearz",
+    "name": "Egearz",
+    "type": "site_adapter",
+    "target": "egearz",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-flextrade",
+    "name": "FlexTrade",
+    "type": "site_adapter",
+    "target": "flextrade",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-magi",
+    "name": "Magi",
+    "type": "site_adapter",
+    "target": "magi",
+    "enabled": true
+  },
+  {
+    "id": "site-adapter-mphatek",
+    "name": "mPHATEK Systems",
+    "type": "site_adapter",
+    "target": "mphatek",
+    "enabled": true
+  },
+  {
     "id": "zoho_recruit-aparajitha",
     "name": "Aparajitha Corporate Services Private Limited",
     "type": "zoho_recruit",

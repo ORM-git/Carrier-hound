@@ -40,6 +40,7 @@ import { SoftgardenAdapter } from './softgarden';
 import { EmbeddedJsonAdapter } from './embeddedjson';
 import { JsonApiAdapter } from './jsonapi';
 import { WpJobsAdapter } from './wpjobs';
+import { SiteAdapterAdapter } from './siteadapter';
 
 const adapterRegistry: Record<string, SourceAdapter> = {
   greenhouse: new GreenhouseAdapter(),
@@ -78,6 +79,7 @@ const adapterRegistry: Record<string, SourceAdapter> = {
   embeddedjson: new EmbeddedJsonAdapter(),
   jsonapi: new JsonApiAdapter(),
   wpjobs: new WpJobsAdapter(),
+  site_adapter: new SiteAdapterAdapter(),
   remotive: new RemotiveAdapter(),
   arbeitnow: new ArbeitnowAdapter(),
   remoteok: new RemoteOKAdapter(),
@@ -89,6 +91,7 @@ export function getAdapter(type: SourceType): SourceAdapter | null {
 }
 
 export {
+  SiteAdapterAdapter,
   JsonLdAdapter,
   HtmlListAdapter,
   CareersPageAdapter,
