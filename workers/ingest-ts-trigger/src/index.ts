@@ -213,6 +213,9 @@ export const ON_GITHUB_SCHEDULER: Record<string, string> = {
   "license-guard.yml": "weekly check that also runs on pull requests",
   "plan-regression.yml": "weekly check that also runs on pull requests",
   "security-scan.yml": "weekly scan that also runs on pull requests",
+  // Read-only and self-contained: a missed fire costs 15 minutes of drift coverage, and the next one compares the
+  // same two commits. It also fails loudly rather than silently, which is the property the fallback exists to give.
+  "deploy-drift.yml": "read-only production-vs-main comparison every 15 minutes; a missed fire costs one interval and the next one covers it",
 };
 
 const NON_FRESH_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
