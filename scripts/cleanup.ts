@@ -1143,13 +1143,18 @@ export async function runJobCleanup(
       purgeBacklog = counted.count;
       // The owner decides the purge off this number, so it has to be the number a live run would delete. A saved job is
       // never purged: take it out of the first window the live run would read, the same way the live path does.
-      if (purgeBacklog > 0) {
+      // Narrowed explicitly: `counted.count` is `number | null`, so the assignment above does not prove this is a number
+      // to the compiler, and a dry run that silently skipped the saved-job subtraction on a null count would report a
+      // purge number the live run cannot reach.
+      if (purgeBacklog !== null && purgeBacklog > 0) {
         const windowRes = await purgeSelect().limit(PURGE_ROWS_PER_RUN);
         if (windowRes.error) {
           console.error(`❌ [Cleanup] Failed to read the purge window for the saved-job check:`, windowRes.error.message);
           failures.push({ stage: "count-purge", message: windowRes.error.message });
         } else if (windowRes.data && windowRes.data.length > 0) {
-          const guarded = await excludeSavedJobs(supabase, windowRes.data);
+          // `windowRes.data` is typed as the PostgREST error-union even when there is no error; the rows carry `id` by
+          // the select above, which is all excludeSavedJobs reads.
+          const guarded = await excludeSavedJobs(supabase, windowRes.data as Array<{ id: string }>);
           if (guarded.error) {
             console.error(`❌ [Cleanup] Failed to check saved jobs in the purge window:`, guarded.error.message);
             failures.push({ stage: "count-purge", message: `saved-job check failed: ${guarded.error.message}` });
