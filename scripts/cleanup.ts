@@ -556,8 +556,9 @@ export function decideExpiry(
     maxPostedDays: number;
     isUsablePostedAt: (postedAt: string, floor: string) => boolean;
     /**
-     * Whether this row's board was read completely. Absent means "treat the read as complete", which is the
-     * behaviour every caller had before the guard existed; a caller that can look at fetch evidence must supply it.
+     * Whether this row's board was read completely. Absent means the pass holds NO read evidence - a failed or skipped
+     * evidence read - and that is now the shielding case, not the permissive one: a date alone never expires a row
+     * (23 Dec). A caller that can look at fetch evidence supplies it.
      */
     readAcceptance?: ReadAcceptanceIndex;
   }
@@ -568,6 +569,19 @@ export function decideExpiry(
   let preservedByBoard = false;
   // 1. Explicit expiration timestamp passed
   if (job.expires_at && job.expires_at < ctx.nowIso) {
+    // A date is not proof of death, and until 23 Dec this branch acted on the date alone: `expires_at` is written as
+    // "last fetch + 7 days" (src/lib/ingest/jobExpiry.ts:24), so on a board the crawl revisits every three weeks it
+    // passes while the board still lists the job, and cleanup's daily cron expired live rows. The read-acceptance
+    // verdict governed only the unseen rule. It governs this one too now, with the same meaning: only a read strong
+    // enough to act on lets a date expire a row, and no evidence at all is `unread`, which shields.
+    const expiryVerdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : "unread";
+    if (!unseenExpiryAllowed(expiryVerdict)) {
+      return {
+        expire: false,
+        reason: `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`,
+        preserved: true,
+      };
+    }
     // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
     // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
     // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
@@ -589,7 +603,7 @@ export function decideExpiry(
   //    forever.
   let shieldedByRead: string | null = null;
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
-    const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'complete';
+    const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'unread';
     if (unseenExpiryAllowed(verdict)) {
       return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
     }
@@ -903,16 +917,20 @@ export async function runJobCleanup(
   /** Rows the unseen rule would have expired but could not, because their board's last read was not complete. */
   const shieldedByReadJobs: any[] = [];
 
-  // Read acceptance: which of these rows' boards were read completely inside the window. Absence from a complete
-  // read is the only thing that authorizes an unseen expiry, so the index is built once per pass from the evidence
-  // the ingest already writes per board fetch. A database without the table, or a failed read, leaves the index
-  // undefined and the pass behaves exactly as it did before the guard existed - loudly, because the alternative is
-  // a cleanup that quietly stops expiring anything and nobody learns why.
+  // Read acceptance: which of these rows' boards were read completely inside the window. A complete recent read is the
+  // only thing that authorizes an expiry now - of an unseen row, and since 23 Dec of a row past its expires_at too - so
+  // the index is built once per pass from the evidence the ingest already writes per board fetch. It is loaded for
+  // EVERY pass, including the dispatched shape that used to skip it, because that shape's rows are exactly the ones the
+  // date rule was expiring unread.
+  //
+  // A failed read leaves the index undefined, and undefined now shields rather than permits: no row is expired on a
+  // date or on an absence this pass. That is loud on purpose - a cleanup that expires nothing is a number the owner can
+  // see, where a cleanup that expires live jobs is one nobody notices until the feed is empty.
   let readAcceptance: ReadAcceptanceIndex | undefined;
-  if (!skipUnseenCheck && expiredJobs && expiredJobs.length > 0) {
+  if (expiredJobs && expiredJobs.length > 0) {
     const reads = await loadBoardReads(supabase, expiredJobs, unseenCutoff);
     if (reads === null) {
-      console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: unseen expiries run without the read-acceptance guard this pass.');
+      console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: NO row is expired on a date or on an absence this pass (23 Dec).');
     } else {
       readAcceptance = buildReadAcceptance(reads);
       console.log(
@@ -939,7 +957,9 @@ export async function runJobCleanup(
         nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt, readAcceptance,
       });
       if (decision.preserved) {
-        const bucket = decision.reason.startsWith('source read not accepted') ? shieldedByReadJobs : preservedBoardJobs;
+        // The 23 Dec gate reports "the source read is not accepted" in its own words; both spellings belong in the same
+        // bucket, or a dry run's shielded count would miss every date-rule row.
+        const bucket = decision.reason.includes('not accepted') ? shieldedByReadJobs : preservedBoardJobs;
         bucket.push({
           id: job.id,
           title: job.title,
