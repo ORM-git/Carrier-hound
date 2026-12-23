@@ -1,3 +1,4 @@
+import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
@@ -415,7 +416,9 @@ export async function handleAccountDeleteRequest(
     try {
       const { data: subData, error: subQueryError } = await supabaseAdmin
         .from("subscriptions")
-        .select("*")
+        // Named, not a star: this read feeds the cancellation below, which uses exactly these three columns. A star
+        // here would silently widen with the table (23 Dec).
+        .select("id, status, metadata")
         .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .limit(100)
@@ -463,6 +466,8 @@ export async function handleAccountDeleteRequest(
               { status: 500 }
             );
           }
+          // The account is going, but a cached Pro entitlement would outlive the cancellation for its TTL (23 Dec).
+          void invalidateFeedPrepool(userId).catch(() => false);
           billingReconciled = true;
         }
       }

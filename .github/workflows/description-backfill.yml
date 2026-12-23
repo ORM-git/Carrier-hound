@@ -2,7 +2,14 @@ name: Job description backfill
 
 # Fills posting bodies for the sources whose adapters need more than the list payload:
 # workable and breezy (one request per board - the feed carries the body behind a param),
-# bamboohr, oracle and paylocity (one request per posting - the body only exists on a detail endpoint).
+# bamboohr, oracle and paylocity (one request per posting - the body only exists on a detail endpoint),
+# and softgarden (one request per posting - the body is on the vacancy page).
+#
+# softgarden is here for one backlog, not for a live feed. Its adapter wrote description: '' on every row by
+# construction until it gained a detail fetch on 23 Dec 2026, so the 1,993 rows it wrote on 22 Dec are
+# body-less BY CONSTRUCTION, not by failure. Its hourly shard now fills 12 postings per board per run and
+# leaves stored stubs to this job, the way every other detail source does. It is the newest entry here and
+# had never fetched a detail in CI, so its fires are sized small on purpose (see the case block below).
 #
 # Safety rules this workflow is built around:
 #   * It NEVER replaces a description that already exists. The script only selects rows with no body at
@@ -83,7 +90,7 @@ jobs:
     # the largest description backlog in the corpus, so the next slow board would have cancelled it at the wall and
     # lost its summary. On 21 Dec four jobs (oracle, careerplug, paylocity, bamboohr) were cut at exactly 120 minutes
     # after writing steadily until then, and none could report what it did. The cadence is 3 hours and max-parallel
-    # is 9, so the matrix is one wave: the worst case is 150 minutes inside a 180-minute gap, and the only thing the
+    # is 10, so the matrix is one wave: the worst case is 150 minutes inside a 180-minute gap, and the only thing the
     # extra 30 minutes costs is runner time on a genuinely hung job. At 150 minutes a fire, eight slots a day cannot
     # all run, which is what the concurrency block is for: a run that arrives while one is in flight waits its turn
     # instead of doubling the fleet.
@@ -91,18 +98,49 @@ jobs:
     strategy:
       # One slow source must not cancel the others; a failure stays visible on its own job.
       fail-fast: false
-      # 9, not 4, and the number matters: there are nine sources, a job is capped at 120 minutes, and the workflow
-      # fires every 6 hours with cancel-in-progress false. At 4 the nine sources run in three waves, so a bad day is
+      # 10, not 4, and the number matters: there are ten sources, a job is capped at 120 minutes, and the workflow
+      # fires every 6 hours with cancel-in-progress false. At 4 the ten sources run in three waves, so a bad day is
       # 3 x 120 = 360 minutes - longer than the 6-hour cadence - and the next fire queues behind it and is dropped
-      # silently. That is the failure this file exists to stop. At 9 the worst case is one wave, 120 minutes, well
+      # silently. That is the failure this file exists to stop. At 10 the worst case is one wave, 120 minutes, well
       # inside the interval. The sources do not contend for the rate floor: the script paces per registrable domain
       # at 1 req/s (2 s for paylocity), and each matrix entry is a different domain.
-      max-parallel: 9
+      max-parallel: 10
       matrix:
         # Detail sources first: they hold the rows with no body at all.
-        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy]
+        source: [oracle, paylocity, bamboohr, careerplug, rippling, successfactors, smartrecruiters, workable, breezy, softgarden]
     steps:
       - uses: actions/checkout@v7
+
+      # `source` selects work; it does not filter the matrix. Before this guard a dispatch with source set made
+      # every matrix job run that one source - ten concurrent passes over the same boards on 23 Dec 2026, at ten
+      # times the per-domain request rate the pacing below is designed for. It is a step rather than a job-level
+      # `if:` because the matrix context is not available at job level (the first attempt at this guard was a
+      # job-level condition that GitHub refused to parse: the workflow ran with zero jobs). A scheduled run has
+      # no inputs.source, so the scheduled path is untouched.
+      - name: Stand down when this job is not the dispatched source
+        id: guard
+        env:
+          DISPATCH_SOURCE: ${{ github.event.inputs.source }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          want="${DISPATCH_SOURCE:-}"
+          if [ -z "$want" ] || [ "$want" = "all" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case ",$want," in
+            *",${{ matrix.source }},"*)
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::dispatch asked for $want; this job is ${{ matrix.source }} - standing down"
+              ;;
+          esac
 
       - uses: actions/setup-node@v4
         with:
@@ -110,6 +148,7 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
+        if: steps.guard.outputs.run == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       # No ingest guard. It waited for a gap that does not exist: ingest.yml runs ~100 minutes of every 120,
@@ -117,9 +156,11 @@ jobs:
       # that works is the per-domain 1 req/s pacing inside the script and its stop-on-429. The jitter below keeps
       # nine jobs from landing at the same instant, which is the only part of the collision a guard could fix.
       - name: Stagger this source's start
+        if: steps.guard.outputs.run == 'true'
         run: sleep $(( RANDOM % 600 ))
 
       - name: Backfill descriptions (${{ matrix.source }})
+        if: steps.guard.outputs.run == 'true'
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || secrets.SUPABASE_SERVICE_KEY }}
@@ -153,10 +194,17 @@ jobs:
             careerplug) DEFAULT_LIMIT=2050 ;;
             paylocity) DEFAULT_LIMIT=1650 ;;
             bamboohr) DEFAULT_LIMIT=1850 ;;
+            # softgarden drains a backlog that exists by construction (see the header), and it is the newest source
+            # here, so the first fires spend little: 600 rows, and 12 details per board - the same per-board cap the
+            # hourly shard uses. 509 boards x 12 is 6,108, so the per-board cap never binds this backlog; the row
+            # limit does, and it is what a fire costs. Raise it once a fire has run clean and the drain rate is known.
+            softgarden) DEFAULT_LIMIT=600; PER_BOARD=12 ;;
             *) DEFAULT_LIMIT=1250 ;;
           esac
           LIMIT="${DISPATCH_LIMIT:-$DEFAULT_LIMIT}"
           ARGS="--source=${SOURCE} --limit=${LIMIT}"
+          # Only a source that says so takes a per-board cap; every other source keeps the script's own default.
+          if [ -n "${PER_BOARD:-}" ]; then ARGS="${ARGS} --per-board=${PER_BOARD}"; fi
           if [ "$MODE" != "apply" ]; then
             ARGS="${ARGS} --dry"
           fi

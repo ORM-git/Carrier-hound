@@ -95,6 +95,18 @@ globalThis.fetch = (async (input: any) => {
   assert(/B[üu]rokraft|Sch[üu]lerhilfe|Nachhilfe/i.test(body as string), `the body is the posting's own text: ${(body as string).slice(0, 120)}`);
   assert.strictEqual(parseSoftgardenDetail("<html><body>nothing here</body></html>"), null, "a page with no body yields null, not an empty string");
 
+  // Most softgarden pages have no <div id="main"> at all - two of the three boards sampled on 23 Dec - so the
+  // free-text path is the common one, not the exception. Slicing at the attribute index left the tag's own text
+  // (`class="free-text">`) at the head of the body; this pins the boundary.
+  const freeTextOnly = parseSoftgardenDetail('<html><body><div class="free-text"><p>' + "x".repeat(120) + "</p></div></body></html>");
+  assert(freeTextOnly !== null && freeTextOnly.startsWith("x"), `a free-text-only page starts at its body text: ${JSON.stringify((freeTextOnly || "").slice(0, 40))}`);
+
+  // The other stored shape: 84 rows carry the fragment followed by a newline instead of a space, because those
+  // tenants put a newline between the tag and the text (abatec, sampled live on 23 Dec). One function produces both,
+  // so both are pinned - a cell that only ever sees a space-shaped page would pass while the newline shape leaked.
+  const newlineShape = parseSoftgardenDetail('<html><body><div class="free-text">\n  <p>' + "y".repeat(120) + "</p></div></body></html>");
+  assert(newlineShape !== null && newlineShape.startsWith("y"), `a newline-shaped page starts at its body text: ${JSON.stringify((newlineShape || "").slice(0, 40))}`);
+
   calls.length = 0;
   const withBody = await new SoftgardenAdapter().fetchJobs({ id: "ok3", name: "Ok GmbH", type: "softgarden" as any, target: "ok-gmbh", enabled: true }, {} as any);
   assert(withBody.length === 2, "the board still returns both postings");

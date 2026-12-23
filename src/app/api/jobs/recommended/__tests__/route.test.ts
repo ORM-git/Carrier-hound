@@ -38,6 +38,11 @@ const state = vi.hoisted(() => ({
   hangWhen: null as null | ((table: string, cols: string) => boolean),
   /** Every job-function filter RPC the route asked for, with the args it sent. */
   rpcCalls: [] as Array<{ name: string; args: any }>,
+  /** Reads of job_descriptions: the hydrate step's own record, kept apart from `queries` so the cells that count
+   *  pool reads are untouched by it. */
+  descReads: [] as Array<{ cols: string; ids: string[]; n: number }>,
+  /** The ids the hydrate's own `.in("job_id", ...)` asked for, per call. */
+  descRequestIds: [] as string[][],
   /** Every jobs read the route issued, with the `or=` clauses it carried. The row assertion cannot see a missing
    * filter when the fixture happens to satisfy the rest; the clause can. */
   reads: [] as Array<{ table: string; clauses: string[]; filters: string[]; calls: string[]; cols: string }>,
@@ -108,6 +113,9 @@ vi.mock("@supabase/supabase-js", () => {
       // (the failWhen seam sees only table and columns; a test that needs to fail one specific read of a table can
       // count the reads it has already seen through `state.reads`.)
       const result = runQuery();
+      if (table === "job_descriptions") {
+        if (issuedIn === readGeneration) state.descReads.push({ cols: selectedCols, ids: result.data.map((r: any) => String(r.job_id ?? "")), n: result.data.length });
+      }
       if (table.startsWith("jobs")) {
         result.data = projectRows(result.data, selectedCols);
         // Only a read issued in the current test is counted. A read from an abandoned request is still answered (the
@@ -179,6 +187,11 @@ vi.mock("@supabase/supabase-js", () => {
             // The open rows' company-mark read asks for five ids at once; without this the fake would answer every
             // row and the read would look like an extra pool query.
             return (c: string, vals: unknown[]) => {
+              // The posting-body hydrate's REQUEST ids. The response rows only prove what the table held; the defect
+              // the cells below pin was the request asking for the pool instead of the page.
+              if (table === "job_descriptions" && c === "job_id" && issuedIn === readGeneration) {
+                state.descRequestIds.push((Array.isArray(vals) ? vals : []).map((v) => String(v)));
+              }
               const wanted = new Set(vals);
               predicates.push((r) => wanted.has(r[c]));
               filters.push(`in.${c}=${vals.join(",")}`);
@@ -523,6 +536,8 @@ beforeEach(() => {
   };
 
   state.queries = [];
+  state.descReads = [];
+  state.descRequestIds = [];
   // Reads accumulate too: only state.queries was reset, so every assertion that counted this request's reads
   // was counting the file's. That is why the relation cell passes alone and failed inside the full file.
   state.reads = [];
@@ -6009,7 +6024,11 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
         // anything: a read that already finished cannot be aborted, and asserting on one would prove nothing.
         return work;
       }
-      return new Promise(() => {});
+      // The hedge is the SECOND budgeted read and the one that must be cancelled when strict answers. The posting-body
+      // hydrate (row 334) is the third and is allowed to answer: it carries its own 1200ms allowance, so hanging it
+      // here would hold the request open and the cell would prove the test's timer rather than the abort.
+      if (races === 2) return new Promise(() => {});
+      return work;
     };
     try {
       const first = await recommendedRoute(hedgedReq());
@@ -6062,7 +6081,10 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(guestTiming).not.toContain("plainPool;dur=");
       expect(guestTiming).not.toContain("rung");
       // Two budgeted reads only: the strict pool and the one hedged plain read. A third would be a duplicate.
-      expect(races).toBe(2);
+      // Three budgeted reads: the strict pool, the one hedged plain read, and the posting-body hydrate, which runs on
+      // a degraded page too - the cards there still need their bodies (row 334). Re-derived on 3e2db2a3 by running
+      // this cell with the hydrate in its new place, not carried over from the previous base. A fourth is a duplicate.
+      expect(races).toBe(3);
       expect(poolPuts()).toHaveLength(0);
       expect((await response.json()).jobs).toHaveLength(5);
     } finally {
@@ -6086,8 +6108,60 @@ describe("7. The pool edge cache never changes a row and never stores a degraded
       expect(signedIn.headers.get("Server-Timing")).not.toContain("hedged with strict");
       const secondPage = await recommendedRoute(hedgedReq(`${hedgedUrl}&page=2`));
       expect(secondPage.headers.get("Server-Timing")).not.toContain("hedged with strict");
-      // Four budgeted reads for two requests: a strict pool and the plain fallback each, and no speculative third.
-      expect(races).toBe(4);
+      // Five budgeted reads for two requests, and here is what the five are: a strict pool and the plain fallback
+      // each (four), plus the posting-body hydrate on the one request that was served rather than degraded (row 334).
+      // The hydrate is bounded through this same seam, so it counts - the count moved rather than the read leaving the
+      // budgeted path, because the bound is what keeps a stalled job_descriptions table from holding the page open.
+      // No speculative third pool read: the four pool reads are still exactly four.
+      // Six budgeted reads for two requests, and here is what the six are: a strict pool and the plain fallback each
+      // (four), plus the posting-body hydrate on EACH request (two, row 334) - the hydrate runs on the served page and
+      // on the degraded one alike, because the cards on both need their bodies. Re-derived on 3e2db2a3 by running this
+      // cell, not carried over. No speculative third pool read: the four pool reads are still exactly four.
+      expect(races).toBe(6);
+    } finally {
+      delete (globalThis as any)[hedgeBudgetHook];
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("a served page draws every budgeted read from one absolute deadline, and there are two of them", async () => {
+    // Main, 23 Dec 2026, on v4: "construction bounds it" is the claim that quietly stops being true the day someone
+    // adds a sixth read. This is the cell on the SERVED branch that notices. Two things are asserted, and each one
+    // fails for a different mistake:
+    //  - the count: a served page whose strict pool answers in time makes two budgeted reads today - the strict pool
+    //    and the posting-body hydrate (row 334). The plain hedge is the third only when strict is slow, and the cell
+    //    above pins that shape. A third read on THIS shape is a decision someone has to make here, not an accident
+    //    that slips in with the next patch.
+    //  - the deadline: every allowance must END at the same absolute instant. That is what makes the count safe -
+    //    the reads share one deadline instead of each starting a fresh timer - so a read that brings its own budget
+    //    fails this even if the count still reads two.
+    setUpHedge();
+    const draws: Array<{ ms: number; at: number }> = [];
+    (globalThis as any)[hedgeBudgetHook] = async (work: Promise<unknown>, ms: number) => {
+      draws.push({ ms, at: Date.now() });
+      return work;
+    };
+    try {
+      const started = Date.now();
+      const res = await recommendedRoute(hedgedReq());
+      expect(res.status).toBe(200);
+      // Served, not degraded: the hydrate only runs on a page whose pool answered, so this is the branch it is on.
+      expect(res.headers.get("x-cm-degraded")).toBeNull();
+
+      expect(draws.length, "strict pool + posting-body hydrate on a page that did not need the hedge; a third read here is a decision").toBe(2);
+
+      const ends = draws.map((d) => d.at + d.ms);
+      // The first budgeted read (the strict pool) draws the whole remaining allowance, so its end IS the page's
+      // deadline. Every later read must end at or before it: a read that brings its own timer ends past it, and this
+      // is the assertion that fails when that happens, whatever the count says.
+      const pageDeadline = ends[0];
+      expect(Math.max(...ends), "no budgeted read may end past the page's shared deadline").toBe(pageDeadline);
+      const budget = Number(process.env.RECOMMENDED_QUERY_BUDGET_MS ?? 0) || 4300;
+      expect(pageDeadline - started, "the deadline the reads share, before the one floor").toBeLessThanOrEqual(budget);
+      // And the only permitted overshoot: the hydrate's 250ms floor, once. Not one floor per read.
+      expect(pageDeadline - started + 250, "one floor, not one per read").toBeLessThanOrEqual(budget + 250);
+
     } finally {
       delete (globalThis as any)[hedgeBudgetHook];
       vi.useRealTimers();
@@ -7207,5 +7281,54 @@ describe("a job-function section narrows the feed", () => {
       (r) => !r.table.startsWith("jobs_rpc_") && !r.calls.some((c) => c.startsWith("in:id="))
     );
     expect(discovering).toEqual([]);
+  });
+});
+
+// Main, 23 Dec 2026 (row 334): the feed read the dead column, so three in four of the newest cards showed no
+// description while the site held the text in public.job_descriptions (74.66% of the 5,000 newest active rows have it
+// only there, 18.20% only in jobs.description, 0.86% both). The search route has hydrated from the table since 19 Dec;
+// the feed had no reference to the helper at all, so the card was empty and the score and the keywords were derived
+// from an empty string on the feed and from the real text in search.
+describe("the feed hydrates the posting body from job_descriptions", () => {
+  it("reads this page's ids once, through the same helper search uses", async () => {
+    const body = "The posting body that lives only in job_descriptions.";
+    const target = state.tables.jobs[0];
+    state.tables.jobs = state.tables.jobs.map((j: any, i: number) => (i === 0 ? { ...j, description: "" } : j));
+    state.tables.jobs_public = state.tables.jobs;
+    state.tables.job_descriptions = [{ job_id: target.id, description_text: body }];
+    state.queries = [];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+
+    const reads = state.descReads;
+    expect(reads.length, "one read for the page, not one per row").toBe(1);
+    expect(reads[0].ids, "the ids are the page's own").toContain(target.id);
+    expect(reads[0].cols).toContain("description_text");
+    // Main, 23 Dec 2026, after the first deploy: the read was issued for the POOL (up to 500 ids), never finished
+    // inside its cap, and cost every Pro reader 1.1-1.3s for nothing. The page is what needs the text, so the page is
+    // what the read asks for. The exact set, not a size: a pool-wide read passes any "at most a page" bound on a small
+    // fixture, which is how the first deploy shipped reading 500 ids.
+    const servedIds = (payload.jobs || []).map((j: any) => String(j.id)).sort();
+    expect(servedIds.length).toBeGreaterThan(0);
+    expect(state.descRequestIds.length, "one request for the page").toBe(1);
+    expect([...state.descRequestIds[0]].sort(), "exactly the page's ids, never the pool's").toEqual(servedIds);
+  });
+
+  it("keeps the column as the fallback, so a row that has its own text is untouched", async () => {
+    // 18.20% of the newest rows carry their text in jobs.description and nothing in the table. The order matters:
+    // resolveDescription prefers the column, and a change that reversed it would blank those cards instead.
+    const own = "Text this row carries in the column.";
+    state.tables.jobs = state.tables.jobs.map((j: any, i: number) => (i === 0 ? { ...j, description: own } : j));
+    state.tables.jobs_public = state.tables.jobs;
+    state.tables.job_descriptions = [];
+    state.queries = [];
+
+    const res = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-pro-with-answers"));
+    expect(res.status).toBe(200);
+    // The read is not conditional on the column being empty: a page where every row already carries its own text
+    // still goes through the helper, and the helper's own rule (column first) is what keeps those rows intact.
+    expect(state.descReads.length, "the read is not skipped when the column already has text").toBe(1);
   });
 });

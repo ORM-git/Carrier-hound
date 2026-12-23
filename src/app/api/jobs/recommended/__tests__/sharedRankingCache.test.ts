@@ -16,6 +16,7 @@ import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { MATCH_SCORE_VERSION } from "@/lib/matcher/scoring";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { isCompanyMarkRead } from "./jobsReadLabel";
+import { RANKING_NAMESPACE, callsIn, keysIn, setsIn } from "./redisCallLog";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -82,7 +83,7 @@ vi.mock("@/lib/cache/redis", () => ({
 // The ranked-list cache's own keys. Scoped rather than "no Redis call at all": the route reads the platform kill
 // switch through the same adapter now, under its own key (cm:flags:overrides:v1), which is a separate contract. What
 // these tests assert is that the RANKING cache makes no call with the flag off - a ranking key here still fails them.
-const rankingCalls = () => state.redisCalls.filter((c) => c.includes("cc:v1:ranking:"));
+const rankingCalls = () => callsIn(state.redisCalls, RANKING_NAMESPACE);
 
 const NOW = new Date("2026-12-01T09:00:00.000Z");
 const job = (id: string, title: string, country: string, daysAgo: number, o: Record<string, unknown> = {}) => ({
@@ -185,7 +186,7 @@ describe("flag on: #978 contract behavior", () => {
 
   it("miss writes a #978 ranked-list value; a hit serves the same response without the pool query", async () => {
     const miss = await call("pageSize=3");
-    const [setCall] = state.redisCalls.filter((c) => c.startsWith("set "));
+    const [setCall] = setsIn(state.redisCalls, RANKING_NAMESPACE);
     // The key now ends with the ranking shape's version: a rung, label, pill or score-revision change misses.
     expect(setCall).toMatch(new RegExp("^set cc:v1:ranking:u-u1:p-[^:]+:pv-[0-9a-f]+:pool-wave-1:sr-" + MATCH_SCORE_VERSION + "\\.f:aud-free:cfg-[0-9a-f]{1,8}$"));
     const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
@@ -209,7 +210,7 @@ describe("flag on: #978 contract behavior", () => {
   it("filter order does not change the key; a changed filter, user or pool version does", async () => {
     await call("pageSize=3&datePosted=7d&remoteOnly=false");
     await call("remoteOnly=false&pageSize=3&datePosted=7d");
-    const keys = () => Array.from(new Set(state.redisCalls.map((c) => c.slice(4))));
+    const keys = () => keysIn(state.redisCalls, RANKING_NAMESPACE);
     expect(keys()).toHaveLength(1);
     await call("pageSize=3&datePosted=30d");
     await call("pageSize=3", "tok-free-2");
@@ -220,7 +221,9 @@ describe("flag on: #978 contract behavior", () => {
 
   it("an expired, foreign or mismatched stored value is a miss, never served", async () => {
     await call("pageSize=3");
-    const key = Array.from(state.redis.keys())[0];
+    // The ranking key, named: the store also holds the feed's prepool entries now, and "the first key" picked one of
+    // those, so the cell corrupted a cache it was not about and passed a hit where it meant to prove a miss (23 Dec).
+    const key = Array.from(state.redis.keys()).find((k) => k.includes(RANKING_NAMESPACE))!;
     const good = JSON.parse(state.redis.get(key)!);
     for (const bad of [{ ...good, scoredAt: "2026-12-01T08:50:00.000Z" }, { ...good, contractVersion: "shared-cache-contract-v0" }, { ...good, revisions: { ...good.revisions, poolVersion: "wave-0" } }, "not json"]) {
       state.redis.set(key, typeof bad === "string" ? bad : JSON.stringify(bad));
@@ -245,14 +248,14 @@ describe("the ladder still bypasses the cache, and the reason is pinned", () => 
   it("never reads or writes the cache while the ladder is on", async () => {
     await call("pageSize=10&datePosted=7d");
     await call("pageSize=10&datePosted=7d");
-    expect(state.redisCalls).toEqual([]);
+    expect(callsIn(state.redisCalls, RANKING_NAMESPACE)).toEqual([]);
     expect(state.jobQueries.filter((q) => q === "pool").length).toBeGreaterThanOrEqual(2);
   });
 
   it("a ladder change still moves the key, so a stale entry can never be served once the bypass is lifted", async () => {
     process.env.TIER_CONTINUATION_ENABLED = "false";
     await call("pageSize=3");
-    const setCall = state.redisCalls.find((c) => c.startsWith("set "))!;
+    const setCall = setsIn(state.redisCalls, RANKING_NAMESPACE)[0]!;
     const stored = JSON.parse(state.redis.get(setCall.slice(4))!);
     expect(stored.revisions.ladderConfigVersion).toMatch(/^[0-9a-f]{1,8}$/);
     expect(setCall).toContain(`cfg-${stored.revisions.ladderConfigVersion}`);
@@ -277,7 +280,7 @@ describe("negative control: no network primitive in the changed module (AST)", (
 
 describe("a zero-row answer is never stored and never served", () => {
   beforeEach(() => Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-1" }));
-  const rankedSets = () => state.redisCalls.filter((c) => c.startsWith("set cc:v1:ranking:"));
+  const rankedSets = () => setsIn(state.redisCalls, RANKING_NAMESPACE);
 
   it("no empty answer writes a ranked-list entry, whatever shape empties it", async () => {
     for (const qs of ["pageSize=3&country_code=ZZ", "pageSize=3&country_code=ZZ&page=2", "pageSize=3&country_code=ZZ&remoteOnly=true"]) {
