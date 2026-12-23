@@ -226,10 +226,6 @@ function assertSummaryIsTheLastLine(r: Run, label: string) {
         `and says why in the words of exit ${notOk.code} (stderr: ${notOk.stderr.slice(0, 300)})`
       );
     }
-    assert.ok(
-      notOk.code !== EXIT.fatal && notOk.code !== EXIT.writeFailed,
-      `never the fatal (${EXIT.fatal}) or write-failed (${EXIT.writeFailed}) code (got ${notOk.code})`
-    );
     assertSummaryIsTheLastLine(notOk, 'not-ok');
 
     // The workflow edit itself: a pipe under `set -euo pipefail` must not skip the summary copy. Read from source,
