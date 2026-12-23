@@ -3,17 +3,22 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { decodeEntitiesDeep } from '../utils/xml-entities';
-import { cleanText, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // An employer's own careers page loads its job list from a plain JSON endpoint (seen when the page was rendered once offline).
 // target = "pagehost/pagepath|apihost/apipath?query". The page is the apply link when an item has no own-domain link.
 // The API host must share the page's registered domain, so this only ever reads the employer's own hosts.
 // One GET per run. Fewer than 3 usable items throws, so a changed endpoint is a failed board, never "0 jobs".
+//
+// The body (23 Dec 2026): these endpoints answer with the posting text in the same object as the title - a "description"
+// string or a "responsibilities"/"job_description" array - and the adapter wrote `description: ''` regardless, so the body
+// was read into memory and dropped. The keys below are read only from the item's own object; a missing one stays empty.
 export const JSONAPI_TARGET_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?\|[a-z0-9-]+(\.[a-z0-9-]+)+(\/[A-Za-z0-9._~%-]+)*\/?(\?[A-Za-z0-9=&_.%-]{1,200})?$/;
 const TITLE_KEYS = ['title', 'jobTitle', 'job_title', 'position', 'designation', 'name'];
 const ID_KEYS = ['id', '_id', 'jobId', 'job_id', 'slug', 'uuid', 'code'];
 const URL_KEYS = ['url', 'absolute_url', 'apply_url', 'applyUrl', 'link', 'href'];
+const DESC_KEYS = ['description', 'job_description', 'jobDescription', 'jobDescriptionHtml', 'descriptionHtml', 'about', 'summary', 'jobSummary', 'overview', 'details', 'roleDescription', 'responsibilities'];
 
 export function registrable(host: string): string {
   const p = host.toLowerCase().split('.');
@@ -47,7 +52,21 @@ function* arrays(o: any, depth = 0): Generator<any[]> {
   }
 }
 
-export interface ApiItem { id: string; title: string; location: string; url: string }
+export interface ApiItem { id: string; title: string; location: string; url: string; description: string }
+
+// The body as the endpoint carries it: a string, or an array of strings joined as paragraphs. `pick` takes the first
+// non-empty string and is right for titles; a posting body made of several parts needs all of them.
+function pickDesc(o: any, keys: string[]): string {
+  for (const k of keys) {
+    const v = o?.[k];
+    if (typeof v === 'string' && v.trim()) return v.trim();
+    if (Array.isArray(v)) {
+      const parts = v.filter((x) => typeof x === 'string' && x.trim()).map((x) => String(x).trim());
+      if (parts.length) return parts.join('\n\n');
+    }
+  }
+  return '';
+}
 
 export function extractApiJobs(json: unknown, pageUrl: string): ApiItem[] {
   const pageReg = registrable(new URL(pageUrl).hostname);
@@ -69,7 +88,7 @@ export function extractApiJobs(json: unknown, pageUrl: string): ApiItem[] {
           if (/^https?:$/.test(p.protocol) && registrable(p.hostname) === pageReg) url = p.toString();
         } catch { /* keep the page */ }
       }
-      items.push({ id, title, location: location(o), url });
+      items.push({ id, title, location: location(o), url, description: pickDesc(o, DESC_KEYS) });
     }
     if (items.length > best.length) best = items;
   }
@@ -97,7 +116,19 @@ export class JsonApiAdapter implements SourceAdapter {
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
     const slug = pageHost.replace(/[^a-z0-9]+/g, '-');
-    return items.map((it) => {
+    return items.map((it) => toApiJob(it, source, pageHost, slug, companyName, nowIso));
+  }
+}
+
+/** One extracted item as the row this adapter writes. Split out so the body mapping is testable without a fetch. */
+export function toApiJob(
+  it: ApiItem,
+  source: SourceConfig,
+  pageHost: string,
+  slug: string,
+  companyName: string,
+  nowIso: string
+): NormalizedJob {
       const title = cleanText(decodeEntitiesDeep(it.title));
       const loc = cleanText(decodeEntitiesDeep(it.location || 'Unspecified'));
       const remote = detectRemote(title, loc);
@@ -116,7 +147,8 @@ export class JsonApiAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(loc, remote),
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),
-        description: '',
+        description: cleanAndTruncateDescription(decodeEntitiesDeep(it.description || '') || undefined, 4000) || '',
+        descriptionFull: cleanDescriptionForExtraction(decodeEntitiesDeep(it.description || '') || '') ?? null,
         apply_url: it.url,
         source_url: it.url,
         salary_text: null,
@@ -132,6 +164,4 @@ export class JsonApiAdapter implements SourceAdapter {
         verified_at: nowIso,
         is_active: true,
       } as NormalizedJob;
-    });
-  }
 }
