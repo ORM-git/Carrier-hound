@@ -23,6 +23,9 @@ export const h = {
   /** Whether the billing read is definitive. false models the unknown state (owner P0 9 Dec). */
   proDefinitive: true,
   apps: [] as any[],
+  /** The tracker read could not answer (the server answer is missing). Distinct from `apps: []`, which is a real empty
+   *  tracker - the page must not describe the two the same way (23 Dec). */
+  trackerReadFailed: false,
   prefs: null as any,
   /** The preferences read itself, when a test needs to hold it open or watch when it is issued. */
   prefsRead: null as null | ((id: string) => Promise<any>),
@@ -50,6 +53,7 @@ export function resetHarness() {
   h.isPro = false;
   h.proDefinitive = true;
   h.apps = [];
+  h.trackerReadFailed = false;
   h.prefs = null;
   h.prefsRead = null;
   h.proRead = null;
@@ -105,6 +109,9 @@ export const trackerMock = async () => {
   return {
     ...actual,
     getTrackedApplications: async () => h.apps,
+    // The read the jobs page uses since 23 Dec: it answers the flag as well as the rows, which is what lets a cell
+    // prove the page tells a failed read apart from an empty tracker.
+    readTrackedApplications: async () => ({ apps: h.apps ?? [], readFailed: Boolean(h.trackerReadFailed) }),
     // Writes stay blocked by default: a test that only reads must not be able to change the tracker by accident. A test
     // that asserts what a SAVE reports sets h.allowTrackerWrites, which is the smallest door that lets the real handler
     // run its own branch.

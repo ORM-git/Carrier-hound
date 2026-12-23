@@ -24,6 +24,7 @@ import {
   addApplicationToTracker,
   deleteApplicationFromTracker,
   getTrackedApplications,
+  readTrackedApplications,
   removeApplicationFromTracker,
   updateApplicationStage,
   quickTrackJob,
@@ -635,6 +636,11 @@ function JobsPageInner() {
   // never a stale hardcoded list).
   const [suggestedSearches, setSuggestedSearches] = useState<SavedFilterPreset[] | null>(null);
   const [trackedApplications, setTrackedApplications] = useState<TrackedApplication[]>([]);
+  // A failed tracker read is not an empty tracker (23 Dec). `readTrackedApplications` has answered this since 18 Dec
+  // (`storage.ts:50-53`), and the tracker page has acted on it since the same day (`TrackerPageInner.tsx:141`); this
+  // page went through `getTrackedApplications`, which returns `apps` only, so the flag was dropped and a read that
+  // could not answer printed "No tracked applications yet" - a claim about the reader's own data.
+  const [trackerReadFailed, setTrackerReadFailed] = useState(false);
   const [resolvedJobsMap, setResolvedJobsMap] = useState<Record<string, LiveJob>>({});
   const [savedJobIds, setSavedJobIds] = useState<string[]>([]);
   const [appliedJobIds, setAppliedJobIds] = useState<string[]>([]);
@@ -1671,11 +1677,11 @@ function JobsPageInner() {
         // (billing, then tracker+prefs) on the first page's path. The tier is awaited below only because it is already
         // in flight by then - see the note there.
         const proRead = getProAccessStatus(u?.id).catch(() => null);
-        const trackerRead: Promise<{ apps: TrackedApplication[]; degraded: boolean }> = u
-          ? getTrackedApplications(u.id)
-              .then((apps) => ({ apps, degraded: false }))
-              .catch(() => ({ apps: [] as TrackedApplication[], degraded: true }))
-          : Promise.resolve({ apps: [] as TrackedApplication[], degraded: false });
+        const trackerRead: Promise<{ apps: TrackedApplication[]; readFailed: boolean }> = u
+          ? readTrackedApplications(u.id)
+              .then((read) => ({ apps: read.apps, readFailed: read.readFailed }))
+              .catch(() => ({ apps: [] as TrackedApplication[], readFailed: true }))
+          : Promise.resolve({ apps: [] as TrackedApplication[], readFailed: false });
         // Preferences are part of the request itself (salary currency, saved filters), so they do gate it - they were
         // just already in flight while the profile read was awaited.
         const prefs: UserPreferences | null = u ? await prefsPromise : null;
@@ -1736,6 +1742,9 @@ function JobsPageInner() {
         if (cancelled) return;
         const apps = trackerResult.apps;
         setTrackedApplications(apps);
+        // Empty AND unreadable is the one case the page must not describe as "nothing yet": rows in hand are shown
+        // either way, so the flag only decides which sentence the empty list gets.
+        setTrackerReadFailed(trackerResult.readFailed && apps.length === 0);
         const savedApps = apps.filter((a) => a.stage === "saved");
         setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
         const appliedApps = apps.filter((a) => a.stage === "applied");
@@ -1801,9 +1810,11 @@ function JobsPageInner() {
     };
 
     const handleTrackerUpdate = () => {
-      getTrackedApplications(user?.id).then((apps) => {
+      readTrackedApplications(user?.id).then((read) => {
+        const apps = read.apps;
         if (!cancelled) {
           setTrackedApplications(apps);
+          setTrackerReadFailed(read.readFailed && apps.length === 0);
           const savedApps = apps.filter((a) => a.stage === "saved");
           setSavedJobIds(savedApps.map((a) => a.jobId || "").filter(Boolean));
           const appliedApps = apps.filter((a) => a.stage === "applied");
@@ -4921,11 +4932,15 @@ function JobsPageInner() {
                         {effectiveViewHiddenJobs
                           ? "No hidden positions"
                           : (activeTab === "saved" || activeTab === "liked")
-                          ? savedCount === 0
+                          ? trackerReadFailed
+                            ? "Couldn't load your saved jobs"
+                            : savedCount === 0
                             ? "No saved jobs yet"
                             : "No saved jobs match your active filters"
                           : activeTab === "applied"
-                          ? appliedCount === 0
+                          ? trackerReadFailed
+                            ? "Couldn't load your tracked applications"
+                            : appliedCount === 0
                             ? "No tracked applications yet"
                             : "No applied jobs match your active filters"
                           : hasActiveFilters
@@ -4938,11 +4953,15 @@ function JobsPageInner() {
                         {effectiveViewHiddenJobs
                           ? "Positions you hide from the feed will appear here so you can unhide them anytime."
                           : (activeTab === "saved" || activeTab === "liked")
-                          ? savedCount === 0
+                          ? trackerReadFailed
+                            ? "We couldn't read your saved jobs just now. Reload the page to try again."
+                            : savedCount === 0
                             ? "Save roles you're interested in by clicking the bookmark/heart icon on any job card to review them later."
                             : "Try clearing or broadening your filters to view all your saved roles."
                           : activeTab === "applied"
-                          ? appliedCount === 0
+                          ? trackerReadFailed
+                            ? "We couldn't read your tracked applications just now. Reload the page to try again."
+                            : appliedCount === 0
                             ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
