@@ -17,7 +17,8 @@ on:
     - cron: '41 21 * * *'
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   probe:

@@ -40,6 +40,9 @@ on:
       # Deploy drift (23 Dec 2026): a production deploy that fails silently is indistinguishable from one that
       # never started, so the check that compares production to main has to be able to shout when it fires.
       - "Deploy Drift Check"
+      # Scheduler probe (23 Dec 2026): throwaway, but a throwaway workflow exempt from alerting is how a throwaway
+      # becomes permanent and unmonitored. cronFailureAlertCoverage also requires every scheduled workflow to be watched.
+      - "Scheduler probe (throwaway)"
     types:
       - completed
 
