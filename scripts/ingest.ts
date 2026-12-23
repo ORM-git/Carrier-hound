@@ -3900,6 +3900,9 @@ async function main() {
       capValue: MAX_RUN_JOBS,
       expectedShards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 6),
       runs: recentRuns,
+      // The caller's own cycle id counts only when it names a COMPLETE cycle (an ingest run judging the rotation it
+      // just closed). A cleanup-only run passes its own synthetic id, which no ingest run can carry - that filter
+      // found nothing on every run and the check reported "received 0 shards" whatever ingest did (23 Dec 2026).
       cycleId: CYCLE_ID,
     });
 
