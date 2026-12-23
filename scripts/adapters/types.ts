@@ -31,6 +31,12 @@ export interface AdapterFetchReport {
 /** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
 export interface KnownJob {
   description: string | null;
+  /**
+   * The posting date the pipeline already holds, so an adapter can tell a row that needs one from a row that has one.
+   * CareerPlug (23 Dec 2026) is the reason: its list carries no date, the posting page's JSON-LD does, and fetching
+   * that page for 19,836 rows that already carry a date would cost more than the whole source is worth per run.
+   */
+  posted_at?: string | null;
   salary_min: number | null;
   salary_max: number | null;
   currency: string | null;
