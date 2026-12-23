@@ -92,7 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           control_arg=""
-          if [ -n "${CONTROL// /}" ]; then
+          # ${CONTROL:-}: this step runs under set -u, and the contract test invokes it with the input unset.
+          CONTROL_TRIMMED="${CONTROL:-}"
+          CONTROL_TRIMMED="${CONTROL_TRIMMED// /}"
+          if [ -n "$CONTROL_TRIMMED" ]; then
             if ! printf '%s' "$CONTROL" | grep -Eq '^[0-9]+$'; then
               echo "control must be a whole number, got: $CONTROL" >&2
               exit 1
