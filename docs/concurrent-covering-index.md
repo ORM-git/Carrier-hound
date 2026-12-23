@@ -4,6 +4,24 @@
 It contains one executable `CREATE INDEX CONCURRENTLY` statement. No live
 schema check or execution is claimed here.
 
+## The jobs-list order set (20261210c, 20261210d, 20261210e)
+
+Three more standalone files follow the same procedure. They serve the public jobs list
+(`src/app/api/jobs/search/route.ts`), which is a different query from the one 20261106n was written for: it orders by
+`posted_at`, not `first_seen_at`, and it is slow today because a bitmap heap scan over every candidate cannot stop
+early. Each file is one statement and each must be applied on its own:
+
+| File | Index | Serves |
+| --- | --- | --- |
+| `20261210c_jobs_list_order_idx.sql` | `(posted_at DESC NULLS LAST, id DESC)` | every sort except `sortBy=match` |
+| `20261210d_jobs_match_order_idx.sql` | `(verified DESC, posted_at DESC NULLS LAST, id DESC)` | the default `sortBy=match` order |
+| `20261210e_jobs_country_order_idx.sql` | `(country_code, posted_at DESC NULLS LAST, id DESC)` | sparse country shapes (the URLs that 503 today) |
+
+`NULLS LAST` is written out because the route orders `posted_at` with `nullsFirst: false` and a DESC btree column
+defaults to the other way. Apply `20261210c` and `20261210e` first if applying only some: they cover the date order and
+the country shapes. `20261210d` covers the verified-first order. Do not drop anything named in 20261106n; that file is
+still unapplied and unrelated.
+
 ## Before applying
 
 An owner must confirm the target and existing jobs schema, backup/recovery
