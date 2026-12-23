@@ -11,6 +11,7 @@ import { matchesPostgrestOr } from "@/lib/jobs/__tests__/postgrestLogicTree";
 import { decodeSnapshot, UNDECIDED_POLICY, CONTRACT_VERSION as SNAPSHOT_CONTRACT } from "@/lib/checklist/rankedSnapshotLifecycle";
 import { __setFeedNoCountForTests } from "@/lib/jobs/feedNoCount";
 import { isCompanyMarkRead } from "./jobsReadLabel";
+import { RANKING_NAMESPACE, callsIn, setsIn } from "./redisCallLog";
 
 // Vitest reuses forked worker processes, so a flag set here is still set for the next file in the same
 // worker. Owner, 14 Dec: the ladder flag is cleared when this file finishes, so the next file in the
@@ -179,12 +180,14 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
   it("1000.1 flag on without RANKING_POOL_VERSION: zero cache reads or writes", async () => {
     process.env.SHARED_RANKING_CACHE_ENABLED = "true";
     await call(); await call();
-    expect(state.redisCalls).toEqual([]);
+    // Named: the RANKING cache must do nothing here. The feed's prepool cache is a different cache and is expected
+    // to be touched on any signed-in request (23 Dec).
+    expect(callsIn(state.redisCalls, RANKING_NAMESPACE)).toEqual([]);
   });
   it("1000.2 with a pool version: first load is a miss (one write), second is a hit with an identical body and one by-id query", async () => {
     Object.assign(process.env, { SHARED_RANKING_CACHE_ENABLED: "true", RANKING_POOL_VERSION: "wave-42" });
     const first = await call();
-    expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
+    expect(setsIn(state.redisCalls, RANKING_NAMESPACE).length).toBe(1);
     state.jobQueries = [];
     const second = await call();
     // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
@@ -199,7 +202,7 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     state.jobQueries = [];
     await call();
     expect(state.jobQueries).toContain("pool");
-    expect(new Set(state.redisCalls.filter((c) => c.startsWith("set ")).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
+    expect(new Set(setsIn(state.redisCalls, RANKING_NAMESPACE).map((c) => c.split(":pool-")[1].split(":")[0]))).toEqual(new Set(["wave-42", "wave-43"]));
     state.jobQueries = [];
     await call();
     // Owner, 16 Dec: a hit reads the cached list by id, then the open card's own mark by id. Neither is a pool query.
@@ -215,7 +218,7 @@ describe("#1000 shared ranked-list cache (SHARED_RANKING_CACHE_ENABLED + RANKING
     process.env.TIER_CONTINUATION_ENABLED = "false";
     state.redisCalls = [];
     expect(JSON.stringify(await call())).toBe(off);
-    expect(state.redisCalls).toEqual([]);
+    expect(callsIn(state.redisCalls, RANKING_NAMESPACE)).toEqual([]);
   });
 });
 
@@ -279,7 +282,7 @@ describe("a degraded answer is never cached", () => {
       expect(degraded.degraded).toBe("pool-timeout");
       expect(degraded.jobs.length).toBeGreaterThan(0);
       // Nothing was frozen for the TTL: the answer came from the fallback, not from the pool.
-      expect(state.redisCalls.filter((c) => c.startsWith("set "))).toEqual([]);
+      expect(setsIn(state.redisCalls, RANKING_NAMESPACE)).toEqual([]);
 
       // And the next request queries the pool again rather than reading a list back - the 1-row-then-25 shape.
       state.jobQueries = [];
@@ -289,7 +292,7 @@ describe("a degraded answer is never cached", () => {
       expect(state.jobQueries).not.toContain("by-id");
 
       // A healthy answer IS cached: the guard is about degradation, not about being shy.
-      expect(state.redisCalls.filter((c) => c.startsWith("set ")).length).toBe(1);
+      expect(setsIn(state.redisCalls, RANKING_NAMESPACE).length).toBe(1);
     } finally {
       delete process.env.RECOMMENDED_QUERY_BUDGET_MS;
     }

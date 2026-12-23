@@ -27,7 +27,7 @@ async function loadCleanup() {
  */
 /**
  * The function cleanup calls when the client has an rpc: public.job_expiry_candidates, with the shape it returns - the
- * candidate rows plus total_count. The predicate is the function's own, from
+ * candidate rows. The predicate is the function's own, from
  * docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql; this is a fake's reading of it, and it has
  * to move when that does.
  */
@@ -51,7 +51,7 @@ function expiryCandidates(rows: Row[], args: any) {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
-  return { data: page.map((r) => ({ ...r, total_count: matched.length })), error: null };
+  return { data: page, error: null };
 }
 
 function fakeDb(pages: Row[][], opts: { rpcRows?: Row[] } = {}) {

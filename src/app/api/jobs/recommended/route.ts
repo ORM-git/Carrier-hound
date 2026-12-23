@@ -26,6 +26,7 @@ import { detectRoleCategory, extractTopKeywords } from "@/lib/jobs/highVolumeEnr
 import { NextResponse } from "next/server";
 import { scoreInputRevision, fnv1aHex, MATCH_SCORE_VERSION, compareByRecommendedRanking } from "@/lib/matcher/scoring";
 import { getRedis } from "@/lib/cache/redis";
+import { readFeedPrepool, writeFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { edgeCacheKey, readEdgePayload, writeEdgePayload } from "@/lib/cache/edgePayloadCache";
 import { applyEligibilityFilter } from "@/lib/jobs/eligibility";
 import { omitsEligibilityPrefilter } from "@/lib/jobs/poolEligibilityOmission";
@@ -109,6 +110,7 @@ import { routeErrorContext } from "@/lib/observability/routeErrorContext";
 import { probeFillsThePage } from "@/lib/jobs/probeChoice";
 import { hedgePoolArms } from "@/lib/jobs/poolArmHedge";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { loadJobDescriptionsMap, resolveDescription } from "@/lib/jobs/jobDescriptions";
 
 const baseLog = createLogger({ context: { route: "/api/jobs/recommended" } });
 
@@ -626,12 +628,25 @@ async function getHandler(
               (error) => { settleMarks[key] = Date.now() - readsStart; throw error; }
             );
           // Set when the resume read did not arrive; it is the only difference the answer reports about that read.
+          // The four reads below are cached together or not at all (23 Dec): they run in parallel, so the group's wall
+          // time is the slowest of them, and caching two of the three would save nothing at all - the uncached one
+          // still sets the wall. Both entries are read here, before the group, and written back below only when the
+          // read that produced them was a real answer.
+          const prepoolRedis = getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) });
+          const [cachedEntitlement, cachedProfile] = await Promise.all([
+            settleWithin(readFeedPrepool<any>("entitlement", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
+            settleWithin(readFeedPrepool<any>("profile", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
+          ]);
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
             // Pro score painted over it). A miss is retried unbudgeted; null means unknown, handled below.
-            marked(resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
-            marked(settleWithin(
+            marked(cachedEntitlement !== null
+              ? Promise.resolve(cachedEntitlement)
+              : resolveFeedEntitlement(() => getServerEntitlementOrNull(user.id), { budgetMs: PREPOOL_READ_BUDGET_MS }), "ent"),
+            marked(cachedProfile && "prefs" in cachedProfile
+              ? Promise.resolve({ data: cachedProfile.prefs ?? null, error: null } as { data: any; error: any })
+              : settleWithin(
               supabaseAdmin
                 .from("user_preferences")
                 // preferred_skills rides along: the builder reads it off this row instead of issuing its own read.
@@ -642,7 +657,9 @@ async function getHandler(
               { data: null, error: null } as { data: any; error: any }
             ), "prefs"),
             isOnboardingStep2EnabledServer(cfEnv)
-              ? marked(settleWithin(
+              ? marked(cachedProfile && "resumeProfile" in cachedProfile
+                ? Promise.resolve(cachedProfile.resumeProfile ?? null)
+                : settleWithin(
                   loadResumeProfileForRanking(supabaseAdmin, user.id, (door, ms) => {
                     if (door === "onboarding") prepoolDoorAMs = ms; else prepoolDoorBMs = ms;
                   }),
@@ -657,6 +674,16 @@ async function getHandler(
           prepoolEntitlementMs = settleMarks.ent ?? null;
           prepoolPrefsMs = settleMarks.prefs ?? null;
           prepoolResumeMs = settleMarks.resume ?? null;
+          // Write back only real answers. `null` from resolveFeedEntitlement means the read failed, not that the reader
+          // is Free, and a budgeted read that missed returns the same shape as "no row" - caching either would turn a
+          // one-off failure into five minutes of the wrong answer.
+          if (cachedEntitlement === null && entitlement !== null) {
+            writeFeedPrepool("entitlement", user.id, entitlement, prepoolRedis).catch(() => false);
+          }
+          const prefsSettledInTime = prepoolPrefsMs !== null && prepoolPrefsMs < PREPOOL_READ_BUDGET_MS;
+          if (cachedProfile === null && prefsSettledInTime && !resumeUnread) {
+            writeFeedPrepool("profile", user.id, { prefs: prefsResult?.data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
+          }
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
           // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing
           // from the pool: a slow pool must cost latency, not the reader's scores. Measured live on a degraded load:
@@ -1763,6 +1790,11 @@ async function getHandler(
     // "Couldn't load more jobs" 5,500 rows in. The floor scales with the request budget like every other stage's.
     const RUNG_READ_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
     const CONTINUATION_QUERY_FLOOR_MS = Math.min(1500, Math.floor(TOTAL_QUERY_BUDGET_MS / 4)); // scales with the test override
+    // The posting-body hydrate (row 334): a primary-key lookup per page, but supabase-js carries no timeout, so it is
+    // bounded like the reads around it. The floor keeps a spent budget from skipping the read outright on a page that
+    // is still being served; the cap keeps a stalled table from spending the page's whole allowance.
+    const DESCRIPTION_READ_FLOOR_MS = 250;
+    const DESCRIPTION_READ_CAP_MS = Math.min(1200, Math.floor(TOTAL_QUERY_BUDGET_MS / 4));
     // Strict pool stops waiting at 4s (QA: a plain call is ~3.6s) so the plain-pool fallback still has
     // budget left; a strict pool at/over this also skips tier widening entirely.
     const DESCRIPTION_SEARCH_BUDGET_MS = 3500;
@@ -2126,10 +2158,10 @@ async function getHandler(
             return res;
           });
       }
-      const readArm = (arm: "country" | "remote") => {
+      const readArm = (arm: "country" | "remote", postedAfter?: string) => {
         const armStart = Date.now();
         serverTiming.push(`${arm}ArmStart;dur=${armStart - strictStart}`);
-        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, undefined, arm, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
+        return Promise.resolve(buildPoolQuery(answers, false, withDescription, undefined, strictFilters, false, postedAfter, arm, poolIntent, false, undefined, false, eligibilityOmitted, eligibilityOverfetch))
           .then((res: any) => {
             // One entry per arm: a serial second call shows as two entries instead of hiding inside one total.
             serverTiming.push(`${arm}Arm;dur=${Date.now() - armStart}`);
@@ -2137,11 +2169,36 @@ async function getHandler(
           });
       };
       const armHedgeMs = Number.isFinite(STRICT_SLOW_MS) ? Math.max(400, Math.min(ARM_HEDGE_MS, STRICT_SLOW_MS - 600)) : ARM_HEDGE_MS;
-      const bothArms = Promise.all([readArm("country"), readArm("remote")]).then(([countryRes, remoteRes]: any[]) => {
-        const error = countryRes?.error || remoteRes?.error;
-        if (error) return { data: null, error };
-        return { data: mergePoolArms([countryRes?.data || [], remoteRes?.data || []], poolRowCount), error: null };
+      // The two arms still start together, so a thin market pays exactly what it paid before. What changed (23 Dec) is what
+      // the page WAITS for: the pool is cut in list order (posted_at DESC, id DESC), so once the country arm has returned a
+      // full pool the remote arm can only contribute rows NEWER than the country arm's oldest row. Reading that bounded arm
+      // returns every row that can still enter the pool, and the reader stops paying 1.5s for an unbounded arm whose rows
+      // would be cut anyway. Measured cost of the wait: the hedge fires at 1,500ms and the page still spends 2.6-3.3s.
+      const countryPromise = readArm("country");
+      // The eager remote read is not awaited on the bounded path, so its rejection has to be observed HERE. Before this
+      // change `Promise.all` observed both rejections; without the catch an unhandled rejection throws in Node 22 by
+      // default, on the route that 503'd tonight (23 Dec, keeper). The catch turns it into the error object the thin path
+      // already handles, so whichever path wins, the failure is reported rather than thrown into nothing.
+      const remotePromise = readArm("remote").catch((err: any) => ({ data: null, error: err }));
+      const bothArms = countryPromise.then(async (countryRes: any) => {
+        const countryRows: any[] = countryRes?.data || [];
+        if (countryRes?.error) return { data: null, error: countryRes.error };
+        if (countryRows.length >= poolRowCount) {
+          const oldest = countryRows[countryRows.length - 1];
+          const boundedStart = Date.now();
+          const boundedRes: any = await readArm("remote", oldest?.posted_at ?? undefined);
+          serverTiming.push(`remoteArmBounded;dur=${Date.now() - strictStart};desc="after=${oldest?.posted_at ?? "null"}"`);
+          if (boundedRes?.error) return { data: null, error: boundedRes.error };
+          void boundedStart;
+          return { data: mergePoolArms([countryRows, boundedRes?.data || []], poolRowCount), error: null };
+        }
+        // A country arm that does not fill the pool is a thin market: the unbounded remote read is the only way to know
+        // whether it has rows at all, and bounding it would silently truncate exactly where a reader notices missing rows.
+        const remoteRes: any = await remotePromise;
+        if (remoteRes?.error) return { data: null, error: remoteRes.error };
+        return { data: mergePoolArms([countryRows, remoteRes?.data || []], poolRowCount), error: null };
       });
+
       // 22 Dec, live: the response waited for the SLOWER arm, so a paying reader got a 503 with zero rows on New York and San
       // Francisco (Pro 3,962ms and 4,134ms, exactly on the strict cap) while a guest got 25 rows on the same cities in the same
       // minute (936ms and 1,099ms). The hedge is its own read of the faster arm, issued only if the primary is still
@@ -3529,7 +3586,14 @@ async function getHandler(
       // last word: hydration is decoration on rows already in hand, so it gets whatever is left of the answer window
       // and the page goes out unhydrated rather than late.
       const hydrateDeadline = cappedBy(Date.now() + HYDRATE_BUDGET_MS);
+      // What hydration is actually asked for, and in how many calls. The slice is otherwise only inferable as total
+      // minus strict minus tier, and the page's row count is not that number: tail rows are excluded from the page
+      // slice, and a refill asks for the rest of the pool rather than for the one row it is replacing.
+      let hydrateIds = 0;
+      let hydrateCalls = 0;
       const hydrate = async (ids: string[]) => {
+        hydrateIds += ids.length;
+        hydrateCalls += 1;
         const outcome = await withQueryBudget(
           supabaseAdmin
             .from("jobs")
@@ -3577,6 +3641,9 @@ async function getHandler(
       // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
       // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
+      // How much that slice was asked to do, which its duration cannot say: 500ms carrying 25 ids in one call is a
+      // different fact from 500ms carrying the page plus a refill of the rest of the pool in two.
+      serverTiming.push(`hydrateids;dur=0;desc="n=${hydrateIds},calls=${hydrateCalls}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
@@ -3790,6 +3857,27 @@ async function getHandler(
         // it visible instead of a screen of placeholders nobody was told about.
         serverTiming.push("lateresume;dur=missed");
       }
+    }
+
+    // Main, 23 Dec 2026: three in four of the newest cards showed no description while the site had the text. The
+    // posting body lives in job_descriptions.description_text for the ats pipeline (74.66% of the 5,000 newest active
+    // rows), and jobs.description is the column the small board sources write; 0.86% carry both. This route read the
+    // column only, so the card showed nothing. The search route has hydrated from the table since 19 Dec and hydrates
+    // the ids on the PAGE (search/route.ts:2649, after its own slice at :2100); this is the same read, for the same
+    // ids. It is deliberately here and not at the pool: the first deploy read the POOL's ids (up to 500 rows), the
+    // bodies are large, and the read could not fit in the cap - measured live as jobdesc;dur=1200 on every request,
+    // the cap firing, the map empty, the page unchanged, and the reader paying 1.1-1.3s for it.
+    if (paginatedJobs.length > 0) {
+      const pageIds = paginatedJobs.map((r: any) => r.id).filter(Boolean);
+      const jobDescStart = Date.now();
+      // Bounded like every other read on this path: supabase-js has no timeout of its own, so a stalled table would
+      // otherwise hold the page open. On a budget the map is empty and the rows keep whatever their column carried.
+      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, pageIds), jobDescBudget, new Map<string, string>());
+      for (const row of paginatedJobs as any[]) {
+        row.description = resolveDescription(row.description, pageDescMap.get(String(row.id)));
+      }
+      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
     }
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {

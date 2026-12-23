@@ -29,7 +29,8 @@ async function loadCleanup() {
 /**
  * The function cleanup calls when the client has an rpc: public.job_expiry_candidates.
  *
- * It answers with the shape the real function returns - the candidate rows plus total_count - and applies the same
+ * It answers with the shape the real function returns - the candidate rows, and no count (the backlog has its own
+ * function since 23 Dec) - and applies the same
  * predicate, so a cell can drive the new read instead of only the query it replaced. The single source for that
  * predicate is the function's own body in docs/proposed/20261222_job_board_seen_and_bulk_updates.NOT_APPLIED.sql;
  * this is a fake's reading of it, and it has to move when that does.
@@ -54,7 +55,7 @@ function expiryCandidatesFromFixture(rows: Row[], args: any) {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
-  return { data: page.map((r) => ({ ...r, total_count: matched.length })), error: null };
+  return { data: page, error: null };
 }
 
 function fakeDb(rows: Row[], opts: { withRpc?: boolean } = {}) {

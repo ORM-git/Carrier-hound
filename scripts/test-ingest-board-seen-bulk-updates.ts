@@ -21,6 +21,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   __setBoardSeenCapabilitiesForTests,
+  bulkUpdateStats,
+  bulkUpdateSummaryLine,
+  resetBulkUpdateStats,
   applyBoardSeen,
   buildBulkUpdateRow,
   buildJobUpdateFields,
@@ -395,6 +398,19 @@ async function main() {
       /create or replace function public\.job_expiry_candidates\(/.test(sql),
       'the function is the one cleanup calls'
     );
+    check(
+      /create or replace function public\.job_expiry_candidate_count\(/.test(sql),
+      'the backlog has its own function'
+    );
+    {
+      // The split itself, checked on the function's own body rather than on the file: the candidates result must not
+      // carry the backlog count any more, because the count is what made one call cost two.
+      const start = sql.indexOf('create or replace function public.job_expiry_candidates(');
+      const end = sql.indexOf('revoke all on function public.job_expiry_candidates(');
+      const body = start >= 0 && end > start ? sql.slice(start, end) : '';
+      check(body.length > 0, 'the candidates function is in the file');
+      check(!/total_count/.test(body), 'the candidates result no longer carries the backlog count');
+    }
     assert.strictEqual(isFunctionMissingError({ code: 'PGRST202' }), true, 'a missing function is recognised as not applied');
     assert.strictEqual(isFunctionMissingError({ message: 'canceling statement due to statement timeout' }), false, 'a timeout is not "not applied"');
   }
@@ -417,7 +433,7 @@ async function main() {
   {
     // A fake that answers every PostgREST read with an empty page, so the only thing that can produce a candidate is
     // the function call itself.
-    const makeCleanupClient = (opts: { rpcError?: any; rpcRows?: any[] }) => {
+    const makeCleanupClient = (opts: { rpcError?: any; rpcRows?: any[]; countResult?: any; countError?: any }) => {
       const rpcCalls: Array<{ name: string; args: any }> = [];
       const chain = (result: any): any => {
         const c: any = {
@@ -445,6 +461,10 @@ async function main() {
           rpcCalls.push({ name, args });
           if (name === 'job_expiry_candidates') {
             return Promise.resolve(opts.rpcError ? { data: null, error: opts.rpcError } : { data: opts.rpcRows ?? [], error: null });
+          }
+          if (name === 'job_expiry_candidate_count') {
+            if (opts.countError) return Promise.resolve({ data: null, error: opts.countError });
+            return Promise.resolve({ data: opts.countResult, error: null });
           }
           return Promise.resolve({ data: null, error: null });
         },
@@ -488,6 +508,7 @@ async function main() {
 
     // (b) A dry run through the function reports its backlog from the same call, and says which path it took.
     const working = makeCleanupClient({
+      countResult: 7,
       rpcRows: [
         {
           id: 'job-1',
@@ -499,17 +520,49 @@ async function main() {
           last_seen_at: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString(),
           posted_at: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(),
           expires_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-          total_count: 7,
         },
       ],
     });
     const dryRun = await runJobCleanup(working as any, { dryRun: true });
     assert.strictEqual(dryRun.expiryReadSource, 'function', 'the dry run names the function path');
-    assert.strictEqual(dryRun.backlogCandidates, 7, 'the backlog is the count the same call returned, not a second count');
+    assert.strictEqual(dryRun.backlogCandidates, 7, 'the backlog comes from job_expiry_candidate_count');
     const call = working.rpcCalls.find((c) => c.name === 'job_expiry_candidates');
-    assert.ok(call, 'the function was called');
+    assert.ok(call, 'the candidates function was called');
     assert.strictEqual(call!.args.p_limit, 10_000, 'bounded by one run, like the read it replaces');
     check(typeof call!.args.p_unseen_cutoff === 'string' && typeof call!.args.p_now === 'string', 'the window is passed as the same instants cleanup computed');
+    const countCall = working.rpcCalls.find((c) => c.name === 'job_expiry_candidate_count');
+    assert.ok(countCall, 'the count function was called');
+    assert.strictEqual('p_limit' in countCall!.args, false, 'the count takes the window and no row limit');
+    assert.strictEqual(countCall!.args.p_unseen_cutoff, call!.args.p_unseen_cutoff, 'both calls get the same window, so they cannot disagree');
+
+    // (c) The case that would have caught the split: a backlog number that is not a number is a failed stage, not a
+    // zero and not a blank line. The candidates call answers normally here; only the count is broken.
+    const noCount = makeCleanupClient({ countResult: undefined });
+    const noCountRun = await runJobCleanup(noCount as any, { dryRun: true });
+    assert.strictEqual(noCountRun.expiryReadSource, 'function', 'the read itself worked');
+    assert.strictEqual(noCountRun.backlogCandidates, null, 'an unreadable count leaves the backlog unknown, not zero');
+    check(
+      noCountRun.failures.some((f) => f.stage === 'count-backlog'),
+      'and the run reports a failed stage rather than printing a blank'
+    );
+
+    // (c2) A count that comes back as JSON null. This is the case a finite check misses: Number(null) is 0, which is
+    // finite, so without the explicit null test the run would print "0 candidate row(s)" and the owner would read it
+    // as a measurement. Absent-returned-as-null is the likeliest shape of this failure, not the least likely.
+    const nullCount = makeCleanupClient({ countResult: null });
+    const nullCountRun = await runJobCleanup(nullCount as any, { dryRun: true });
+    assert.strictEqual(nullCountRun.expiryReadSource, 'function', 'the read itself worked');
+    assert.strictEqual(nullCountRun.backlogCandidates, null, 'a null count leaves the backlog unknown, not zero');
+    check(
+      nullCountRun.failures.some((f) => f.stage === 'count-backlog'),
+      'and a null count is reported as a failed stage'
+    );
+
+    // (d) A count that errors is the same failure, with the database's own message kept.
+    const countError = makeCleanupClient({ countError: { message: 'canceling statement due to statement timeout' } });
+    const countErrorRun = await runJobCleanup(countError as any, { dryRun: true });
+    assert.strictEqual(countErrorRun.backlogCandidates, null, 'an errored count leaves the backlog unknown');
+    check(countErrorRun.failures.some((f) => f.stage === 'count-backlog'), 'and is reported as a failed stage');
   }
 
   // -----------------------------------------------------------------------------------------------------------------
@@ -577,6 +630,43 @@ async function main() {
     await updateExistingJobs(partial, rows, partialStats, false, 0, 25, iso(0));
     assert.strictEqual(partialStats.updated, 1, 'only the returned row counts as written');
     assert.strictEqual(partialStats.raceSkipped, 1, 'the row that was not returned is a lost race');
+    delete process.env.INGEST_BULK_UPDATES;
+  }
+
+  // -----------------------------------------------------------------------------------------------------------------
+  // The run's one line: positive evidence that the bulk path ran, and a fallback that reads differently from silence.
+  // -----------------------------------------------------------------------------------------------------------------
+  {
+    resetBulkUpdateStats();
+    assert.ok(
+      /calls=0 rows=0 fallbacks=0 deferred=0/.test(bulkUpdateSummaryLine()),
+      'a run that never took the path says so, rather than leaving a reader to infer it from silence'
+    );
+
+    process.env.INGEST_BULK_UPDATES = 'true';
+    __setBoardSeenCapabilitiesForTests({ bulkFunction: true });
+    const rows = ['id-a1', 'id-a2'].map((id, i) => ({
+      id,
+      item: { title: `Engineer ${i}`, skills: [] },
+      original: { source_job_id: `a${i + 1}` } as any,
+    }));
+
+    const working = makeClient({ jobs: boardJobs() });
+    await updateExistingJobs(working, rows, emptyStats(), false, 0, 25, iso(0));
+    assert.strictEqual(bulkUpdateStats.calls, 1, 'one call that answered is one call');
+    assert.strictEqual(bulkUpdateStats.rows, 2, 'and it carries its rows');
+    assert.strictEqual(bulkUpdateStats.fallbacks, 0, 'no fallback');
+    assert.ok(/calls=1 rows=2/.test(bulkUpdateSummaryLine()), 'the line carries the numbers a keeper can grep');
+
+    // A path that ran and fell back must not read like a path that never ran: the two used to be the same absence.
+    resetBulkUpdateStats();
+    const failing = makeClient({ jobs: boardJobs(), rpcResult: () => ({ data: null, error: { message: 'function exploded' } }) });
+    await updateExistingJobs(failing, rows, emptyStats(), false, 0, 25, iso(0));
+    assert.strictEqual(bulkUpdateStats.calls, 0, 'a failed call is not counted as a call that answered');
+    assert.strictEqual(bulkUpdateStats.fallbacks, 1, 'it is counted as a fallback');
+    assert.ok(/fallbacks=1/.test(bulkUpdateSummaryLine()), 'and the line says so');
+
+    resetBulkUpdateStats();
     delete process.env.INGEST_BULK_UPDATES;
   }
 

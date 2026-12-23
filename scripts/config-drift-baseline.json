@@ -4,7 +4,7 @@
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
-    "package.json": "8fd7f35e46ae8fa82b22e6f022e5ec9375d5f67588f1338e01a518fb1f3d0a34",
+    "package.json": "d67270608161503158e653832aa107b73426e3f04402d81d10a115d88d86a08f",
     ".github/workflows/board-ingest.yml": "bcf686171a7390e3fdeb115b44364fab05f6bbed7a70b0f00411d3bce38b1976",
     ".github/workflows/capacity-report-cron.yml": "79592676f1e0611debba80ab3e5b641ffab96a85ed7b1d7ba77b6c81bca9bdbf",
     ".github/workflows/claude.yml": "6f230b96abc58e52493db66228469a4daede2056e41c38210047aeedb383a4ec",
@@ -25,7 +25,7 @@
     ".github/workflows/db-health-probe.yml": "36f461556c0f015823252c1e15aff193c623dd51104a4274d565581d72bf7101",
     ".github/workflows/db-reconciliation.yml": "6cdec18a1e349633f34e15243fc5bc522ed71d4d6e097b23888ba8987bf54d3f",
     ".github/workflows/deploy-ingest-ts-trigger.yml": "f81ad80feb4465619ada4a682d5618c281942f8a30ed8612aa9ba1300254c36c",
-    ".github/workflows/description-backfill.yml": "ea9e048b389ef41c521c323d78b59c4ab19515ef88b364a2222c3193d70a5f7a",
+    ".github/workflows/description-backfill.yml": "a1c874f28f0ff373ffb8e5a7eeb8cb1e87db4135d1fb58161a554380bea7d95a",
     ".github/workflows/dunning-dispatch-cron.yml": "ca507782ec4cf1c03386beb9754b9c262e1aec15fe48f0900c92a5ce2234b4f3",
     ".github/workflows/enrich-jobs.yml": "3f6d4f8375656d974daa8b9b61cfca27fc50cb7ce39c2e19a12c554657c4053f",
     ".github/workflows/greenhouse-stripe-recovery.yml": "1bc8a3e51bcfee3ed67657c31de31ec0f4128184f4084fcb9fc580022756035f",
