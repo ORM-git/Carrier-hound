@@ -1,0 +1,52 @@
+name: Job Function Facet Snapshot Refresh
+
+# Rebuilds the single-row job-function facet snapshot (public.job_function_facet_snapshot), the counts the job function
+# sheet shows beside each section and pill. Same pattern and same reasoning as the Radar aggregate refresh: the numbers
+# come from jobs the ingest wrote, so the moment a rebuild is worth paying for is the moment an ingest completes.
+#
+# The trigger is `workflow_run` on the ingest pipelines and nothing else - no cron trigger in this file at all. GitHub's
+# own scheduler stopped delivering for this repo on 11 Dec 2026 (see workers/ingest-ts-trigger/src/index.ts), so a cron
+# here would be a claim that never fires, and the trigger worker only dispatches what FALLBACK_WORKFLOWS names.
+# Ingest-driven is also the correct cadence on its own terms: between two ingest runs the counts do not move.
+
+on:
+  workflow_run:
+    workflows:
+      - "Scaled Job Ingestion & Cleanup Pipeline"
+      - "Python Job Ingestion (every 6 hours)"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: job-function-facets-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh-facets:
+    name: Refresh Job Function Facet Snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Rebuild Facet Snapshot Row
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/refresh-job-function-facets.ts
