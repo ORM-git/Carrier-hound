@@ -87,7 +87,21 @@ async function main() {
 
   let written = 0;
   let scanned = 0;
-  const buckets = { noDescription: 0, shortDescription: 0, fullDescription: 0, withYears: 0, leftNull: 0, saidNothing: 0 };
+  const buckets = {
+    noDescription: 0,
+    shortDescription: 0,
+    fullDescription: 0,
+    withYears: 0,
+    withSkills: 0,
+    withBoth: 0,
+    leftNull: 0,
+    saidNothing: 0,
+    // Body length, in bands, for every row scanned. A derivation that says nothing is a fact about the text, and the
+    // length is the cheapest thing that separates "the posting states nothing" from "we stored a snippet".
+    lengthHist: { under60: 0, s60to199: 0, s200to599: 0, s600to1499: 0, s1500plus: 0 } as Record<string, number>,
+  };
+  const band = (len: number): string =>
+    len < 60 ? "under60" : len < 200 ? "s60to199" : len < 600 ? "s200to599" : len < 1500 ? "s600to1499" : "s1500plus";
   let lastId = "";
 
   while (scanned < limit) {
@@ -146,6 +160,7 @@ async function main() {
     const payload: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }[] = [];
     for (const row of rows) {
       const text = (bodyById.get(row.id) || "").trim();
+      buckets.lengthHist[band(text.length)] += 1;
       if (text.length === 0) buckets.noDescription += 1;
       else if (text.length < 60) buckets.shortDescription += 1;
       else buckets.fullDescription += 1;
@@ -161,6 +176,8 @@ async function main() {
         category: row.category ?? "",
       });
       if (inputs.requiredYearsMin !== null) buckets.withYears += 1;
+      if (inputs.skills.length > 0) buckets.withSkills += 1;
+      if (inputs.skills.length > 0 && inputs.requiredYearsMin !== null) buckets.withBoth += 1;
       // A derivation that states nothing is a claim, and a stored value wins over the row's text - writing it here
       // would freeze the row against the body that arrives later. Same rule the ingest gate applies.
       if (saysNothing(inputs)) {
@@ -204,6 +221,10 @@ async function main() {
       `\n  stated years found:  ${buckets.withYears}` +
       `\n  left null (body states no requirement): ${buckets.saidNothing}` +
       `\n  left null (body missing or under 60 chars): ${buckets.leftNull}` +
+      `\n  derivable: skills ${buckets.withSkills}, years ${buckets.withYears}, both ${buckets.withBoth}` +
+      `\n  body length: under 60 ${buckets.lengthHist.under60}, 60-199 ${buckets.lengthHist.s60to199},` +
+      ` 200-599 ${buckets.lengthHist.s200to599}, 600-1499 ${buckets.lengthHist.s600to1499},` +
+      ` 1500+ ${buckets.lengthHist.s1500plus}` +
       (stoppedByDeadline
         ? `\nstopped at the ${minutes}-minute bound after scanning ${scanned} rows; the next dispatch resumes from here.`
         : "") +
