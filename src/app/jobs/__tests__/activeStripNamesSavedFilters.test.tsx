@@ -20,8 +20,15 @@ vi.mock("@/lib/supabase/client", async () => (await import("./jobsHarness")).sup
 vi.mock("react-toastify", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn(), info: vi.fn() }) }));
 
 import JobsPage from "@/app/jobs/page";
+import type { LiveJob } from "@/lib/jobs/service";
 
-const JOBS = [{ id: "j1", title: "Warehouse Associate", company: "Acme", location: "Bengaluru, India", type: "full-time", remote: false }];
+// A full LiveJob rather than the four fields the assertions read: the harness types the transport as LiveJob[], and a
+// partial row would only pass by casting, which is how a fixture stops resembling what the route really returns.
+const JOBS: LiveJob[] = [{
+  id: "j1", title: "Warehouse Associate", company: "Acme", location: "Bengaluru, India",
+  type: "full-time", remote: false, date: "2026-12-22", salary: "Not disclosed",
+  category: "Logistics", country: "India", directSource: false, applyUrl: "https://example.com/apply",
+}];
 const PREFS = { countryCode: "IN", employmentTypes: ["full-time"], workModels: ["onsite"] };
 
 async function mount(url: string) {
