@@ -4,40 +4,40 @@
   "dists": {
     "fe-senior-remote": {
       "n": 15,
-      "mean": 28.64,
+      "mean": 21.12,
       "p10": 0,
-      "p50": 31.699539473684215,
-      "p90": 64.35000000000001,
+      "p50": 25.245000000000005,
+      "p90": 42.075,
       "labels": {
         "high": 1,
-        "good": 3,
-        "moderate": 3,
-        "low": 8
-      }
-    },
-    "data-mid-berlin": {
-      "n": 15,
-      "mean": 13.05,
-      "p10": 0,
-      "p50": 0,
-      "p90": 48.906,
-      "labels": {
-        "high": 0,
-        "good": 1,
+        "good": 0,
         "moderate": 1,
         "low": 13
       }
     },
-    "entry-any": {
+    "data-mid-berlin": {
       "n": 15,
-      "mean": 15.78,
+      "mean": 8.96,
       "p10": 0,
       "p50": 0,
-      "p90": 58.41000000000001,
+      "p90": 31.977,
       "labels": {
         "high": 0,
-        "good": 2,
+        "good": 0,
         "moderate": 0,
+        "low": 15
+      }
+    },
+    "entry-any": {
+      "n": 15,
+      "mean": 10.28,
+      "p10": 0,
+      "p50": 0,
+      "p90": 36.135000000000005,
+      "labels": {
+        "high": 0,
+        "good": 0,
+        "moderate": 2,
         "low": 13
       }
     },

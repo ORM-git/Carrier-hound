@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scoreJobRecommendation, levelFromTitle, levelFromYears, jobLevel } from "../recommendations";
+import { scoreJobRecommendation, levelFromTitle, levelFromYears, jobLevel, unstatedSidesFor } from "../recommendations";
 import { extractDescriptionSkills, extractSkillsFromJob, skillMatchKey } from "../../matcher/scoring";
 
 /**
@@ -70,6 +70,43 @@ describe("7.2 case 1: skill aliases count in the match score", () => {
   it("keeps distinct technologies distinct: aliasing never merges Java with JavaScript", () => {
     expect(skillMatchKey("Java")).not.toBe(skillMatchKey("JavaScript"));
     expect(skillMatchKey("React")).not.toBe(skillMatchKey("React Native"));
+  });
+});
+
+describe("7.2 case 3: a posting that names no skills never beats one that does", () => {
+  // Measured before the fix, one variable changed on the same job: no skills named 55.44; ten listed and six matched
+  // (most of them) 34.77; six listed and three matched 47.04. Silence out-earned every one of them, because the skills
+  // part was credited at half of the measured mix like a part the job cannot state - but skills is the one part that
+  // compares the resume against the posting's own text, so a posting that names nothing has not passed it.
+  const base = { id: "c3", title: "Backend Engineer", company: "Acme", description: "We build things." };
+  const r = resume(["Python", "Docker", "Kubernetes"], 5);
+
+  it("puts silence below a posting that lists the reader's own skills", () => {
+    const silent = score({ ...base, skills: [] }, r).score;
+    const matched = score({ ...base, skills: ["Python", "Docker", "Kubernetes"] }, r).score;
+    expect(matched).toBeGreaterThan(silent);
+  });
+
+  it("puts silence below a posting where the reader matches most of a long list", () => {
+    const silent = score({ ...base, skills: [] }, r).score;
+    const mostMatched = score({ ...base, skills: ["Python", "Docker", "Kubernetes", "Go", "Rust", "Java"] }, r).score;
+    const twoOfFive = score({ ...base, skills: ["Python", "Docker", "Go", "Rust", "Java"] }, r).score;
+    expect(mostMatched).toBeGreaterThan(silent);
+    expect(twoOfFive).toBeGreaterThan(silent);
+  });
+
+  it("still credits the part when the READER is the side that said nothing", () => {
+    // The rule is about the job's silence, not the reader's: a resume with no skills parsed (or a plan that hid them)
+    // must not be marked down for it, so those rows keep the half credit the mix gives an unmeasured part.
+    const silentJob = { ...base, skills: [] };
+    const withResumeSkills = score(silentJob, r);
+    const withoutResumeSkills = score(silentJob, resume([], 5));
+    // The side that was silent is what the rule turns on, and the breakdown says which side it was.
+    expect(withResumeSkills.breakdown.stated.skills).toBe(false);
+    expect(unstatedSidesFor(withResumeSkills.breakdown).skills).toBe("job");
+    expect(unstatedSidesFor(withoutResumeSkills.breakdown).skills).toBe("resume");
+    expect(withoutResumeSkills.score).toBeGreaterThan(0);
+    expect(withResumeSkills.score).toBeGreaterThan(0);
   });
 });
 

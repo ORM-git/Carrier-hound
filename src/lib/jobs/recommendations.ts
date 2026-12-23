@@ -1530,13 +1530,24 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // are rows where all four parts were stated and satisfied. A job that stays silent about a part is still not marked
   // down for it; it just cannot be called perfect on it.
   const statedPoints = parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0);
-  const unmeasuredWeight = parts.reduce((n, x) => n + (x.part.stated ? 0 : x.weight), 0);
+  // 7.2 case 3 (23 Dec): the skills part earns NOTHING when the JOB is the side that said nothing. It is the one part
+  // that compares the resume against the posting's own text, so a posting that names no skill has not passed that
+  // question - and crediting it at half of the measured mix let silence out-earn a real match: the same job with no
+  // skills scored 55.44 while the same job listing ten skills, six of which the reader has, scored 34.77. Silence on
+  // the other three parts keeps the half credit, because there a missing sentence means no requirement to meet, and a
+  // reader whose own resume did not parse (or whose plan hid the input) keeps it too - the reader is not marked down
+  // for what they did not say.
+  const unmeasuredCredit = parts.reduce((n, x) => {
+    if (x.part.stated) return n;
+    const silentSide = unstated[x.key];
+    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : STRIPPED_PART_CREDIT);
+  }, 0);
   // What we cannot see is credited at half of what we can see, not at half of the maximum. A row whose measurable parts
   // all pass gets 0.5 for the part nobody could measure; a row whose measurable parts all fail gets nothing for it, so a
   // posting that shares nothing with the resume still scores 0 and prints the floor instead of being lifted by silence.
   const measuredMix = statedWeight === 0 ? 0 : statedPoints / statedWeight;
   const totalWeight = parts.reduce((n, x) => n + x.weight, 0);
-  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredWeight * STRIPPED_PART_CREDIT * measuredMix) / totalWeight;
+  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
   // the breakdown because the page-order tie-break reads it.
