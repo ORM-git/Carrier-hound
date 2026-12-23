@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { decideExpiry } from "../../../scripts/cleanup";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildReadAcceptance } from "../../lib/ingestion/readAcceptance";
+import { decideExpiry, purgeIdsToDelete } from "../../../scripts/cleanup";
 
 /**
  * 18 Dec 2026: the open-board protection was `!skipUnseenCheck && last_seen_at >= unseenCutoff`, tying a
@@ -189,5 +192,64 @@ describe("expires_at alone never expires a row (23 Dec)", () => {
       expect(decision.preserved).toBe(true);
       expect(decision.reason).toContain("not accepted");
     }
+  });
+});
+
+/**
+ * 23 Dec 2026: the purge deleted on a date. `last_seen_at` older than 14 days was the whole test, so a board the crawl
+ * revisits every three weeks had rows deleted at 14 days that the board was still listing - and a purge has no undo.
+ * The gate is the unseen rule's proof applied to the harsher decision.
+ */
+describe("the 14-day purge deletes only what a complete read missed (23 Dec)", () => {
+  const purgedRow = { id: "purge-1", source: "greenhouse", source_id: "greenhouse:acme", last_seen_at: "2026-12-01T08:00:00.000Z" };
+  const indexWith = (complete: boolean, completenessReason: string) =>
+    buildReadAcceptance([
+      { source: "greenhouse", board: "acme", complete, completenessReason, finishedAt: "2026-12-20T08:00:00.000Z" },
+    ]);
+
+  it("purges a row at 14 days when its board was read completely and did not list it", () => {
+    const { ids, shielded } = purgeIdsToDelete([purgedRow], indexWith(true, "complete"));
+    expect(ids, "a complete read that missed the row is proof it is gone").toEqual(["purge-1"]);
+    expect(shielded).toBe(0);
+  });
+
+  it("does not purge a row at 14 days when the board's last read was incomplete", () => {
+    for (const reason of ["page_timeout", "page_gap", "capped", "total_unknown"]) {
+      const { ids, shielded } = purgeIdsToDelete([purgedRow], indexWith(false, reason));
+      expect(ids, `an incomplete read (${reason}) proves nothing about the board, so nothing is deleted`).toEqual([]);
+      expect(shielded).toBe(1);
+    }
+  });
+
+  it("purges nothing when the proof read itself failed, and says so", () => {
+    const rows = [purgedRow, { ...purgedRow, id: "purge-2" }, { ...purgedRow, id: "purge-3", source_id: "lever:other" }];
+    const { ids, shielded, verdicts } = purgeIdsToDelete(rows, undefined);
+    expect(ids, "no evidence at all must delete nothing, not everything").toEqual([]);
+    expect(shielded).toBe(3);
+    expect(verdicts.unread).toBe(3);
+  });
+
+  it("a board with no read inside the window is unread, so its rows are held back", () => {
+    // The row's own board has no evidence row at all: the crawl did not visit it. That is the three-week cycle case,
+    // and it is the one that was deleting live jobs.
+    const complete = indexWith(true, "complete");
+    expect(purgeIdsToDelete([purgedRow], complete).ids, "sanity: the index does answer for this board").toEqual(["purge-1"]);
+    const noReadForThisBoard = buildReadAcceptance([
+      { source: "greenhouse", board: "some-other-board", complete: true, completenessReason: "complete", finishedAt: "2026-12-20T08:00:00.000Z" },
+    ]);
+    const held = purgeIdsToDelete([purgedRow], noReadForThisBoard);
+    expect(held.ids, "a board nobody read is not a board whose row is gone").toEqual([]);
+    expect(held.shielded).toBe(1);
+  });
+
+  it("the delete path consumes the gate's ids, not the candidate list", () => {
+    // Source read, not behaviour: the cells above prove the decision, this one pins that the delete loop uses it. A
+    // revert of the wiring would leave every cell above green while the live run deleted the whole candidate page.
+    const source = readFileSync(join(__dirname, "../../../scripts/cleanup.ts"), "utf8");
+    expect(source).toContain("purgeIdsToDelete(purgeJobs, purgeIndex)");
+    expect(source, "the purge select must carry source_id or every row is unattributed").toContain(
+      "'id, title, company, source, source_id, last_seen_at, status'"
+    );
+    expect(source, "a failed proof read is a reported failure, not a silent no-op").toContain('stage: "purge-proof"');
   });
 });
