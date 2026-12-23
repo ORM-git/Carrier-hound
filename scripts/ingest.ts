@@ -2840,13 +2840,42 @@ export function updateSeenAt(item: any, fetchInstant: string | undefined): strin
  * Module state, like jobsWriteGate, and reset once at the start of a run so a second run in one process cannot inherit
  * the first one's numbers.
  */
-export const bulkUpdateStats = { calls: 0, rows: 0, fallbacks: 0, deferred: 0 };
+export const bulkUpdateStats = {
+  calls: 0,
+  rows: 0,
+  fallbacks: 0,
+  deferred: 0,
+  // How the calls were spread across chunk sizes (23 Dec 2026). `rows` alone says how many rows went through and
+  // nothing about how they were batched, so the one question this path exists to answer - rows per call against the
+  // single-row path's cost - could only be reached by reading a log that does not exist while a fire is running.
+  // Five buckets and the extremes answer it from the run's own line.
+  chunks: { one: 0, twoToFive: 0, sixToTen: 0, elevenToTwenty: 0, twentyOneToTwentyFive: 0 },
+  minChunk: 0,
+  maxChunk: 0,
+};
 
 export function resetBulkUpdateStats(): void {
   bulkUpdateStats.calls = 0;
   bulkUpdateStats.rows = 0;
   bulkUpdateStats.fallbacks = 0;
   bulkUpdateStats.deferred = 0;
+  bulkUpdateStats.chunks = { one: 0, twoToFive: 0, sixToTen: 0, elevenToTwenty: 0, twentyOneToTwentyFive: 0 };
+  bulkUpdateStats.minChunk = 0;
+  bulkUpdateStats.maxChunk = 0;
+}
+
+/**
+ * Count one call's chunk into its bucket. Called only where a call actually answered, so the histogram describes the
+ * batches that reached the function rather than the ones that fell back.
+ */
+export function recordBulkChunkSize(size: number): void {
+  if (size <= 1) bulkUpdateStats.chunks.one++;
+  else if (size <= 5) bulkUpdateStats.chunks.twoToFive++;
+  else if (size <= 10) bulkUpdateStats.chunks.sixToTen++;
+  else if (size <= 20) bulkUpdateStats.chunks.elevenToTwenty++;
+  else bulkUpdateStats.chunks.twentyOneToTwentyFive++;
+  if (bulkUpdateStats.minChunk === 0 || size < bulkUpdateStats.minChunk) bulkUpdateStats.minChunk = size;
+  if (size > bulkUpdateStats.maxChunk) bulkUpdateStats.maxChunk = size;
 }
 
 /**
@@ -2863,7 +2892,11 @@ export function bulkUpdateSummaryLine(
   return (
     `🔁 [Bulk Updates] flag=${flagOn} fn=${functionPresent} ` +
     `calls=${bulkUpdateStats.calls} rows=${bulkUpdateStats.rows} ` +
-    `fallbacks=${bulkUpdateStats.fallbacks} deferred=${bulkUpdateStats.deferred}`
+    `fallbacks=${bulkUpdateStats.fallbacks} deferred=${bulkUpdateStats.deferred} ` +
+    `chunks=1:${bulkUpdateStats.chunks.one},2-5:${bulkUpdateStats.chunks.twoToFive},` +
+    `6-10:${bulkUpdateStats.chunks.sixToTen},11-20:${bulkUpdateStats.chunks.elevenToTwenty},` +
+    `21-25:${bulkUpdateStats.chunks.twentyOneToTwentyFive} ` +
+    `min=${bulkUpdateStats.minChunk} max=${bulkUpdateStats.maxChunk}`
   );
 }
 
@@ -2911,6 +2944,7 @@ export async function tryBulkUpdateChunk(
   }
   bulkUpdateStats.calls++;
   bulkUpdateStats.rows += rows.length;
+  recordBulkChunkSize(rows.length);
   const applied = new Set<string>();
   for (const row of data as Array<{ job_id?: string }>) if (row && row.job_id) applied.add(row.job_id);
   for (const row of chunk) {
