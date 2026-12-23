@@ -187,6 +187,36 @@ jobs:
           key: workday-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: workday-state-
 
+      - name: Workday profile for this fire
+        id: workday_profile
+        # Owner rule: big at night, small by day, and skip when the database is busy. The night profile belongs to the
+        # night fire only, and a manual dispatch must never inherit it - so the gate is the event plus the hour, never
+        # the cohort, and never a flag someone can pass.
+        #
+        # Why the hour window is 00-03Z and not exactly 00: fires in this repository arrive late. The 12:20Z slot on
+        # 23 Dec ran at 14:07Z, and source-health's own notes record slots arriving 6-17 hours late. An exact-hour gate
+        # would miss the night fire whenever it slipped, which is most nights. The cost of the window is that an
+        # evening fire delayed by five hours could inherit the night profile - and it would then be running at night
+        # against an idle database, which is the case the profile exists for.
+        #
+        # What the numbers are: 74 Workday boards at 3 attempts a fire is ~25 fires, and the cron fires four times a
+        # day, so a rotation takes ~12 days at the rate actually observed (1-2 completions a fire, because Workday
+        # answers 429). 20 attempts a night against a 9000s budget is ~20 boards in 45-50 minutes of work at the 120s
+        # tenant spacing. Expected, not promised: see the PR body on whether the 429s are per-tenant or per-IP.
+        run: |
+          max_boards=3
+          run_budget=2400
+          hour=""
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            hour=$(date -u +%H)
+            case "$hour" in
+              00|01|02|03) max_boards=20; run_budget=9000 ;;
+            esac
+          fi
+          echo "max_boards=$max_boards" >> "$GITHUB_OUTPUT"
+          echo "run_budget=$run_budget" >> "$GITHUB_OUTPUT"
+          echo "Workday profile: max_boards=$max_boards run_budget=${run_budget}s (event=${{ github.event_name }} hour=${hour:-n/a}Z)"
+
       - name: Run ingestion
         id: run
         env:
@@ -212,10 +242,12 @@ jobs:
           # silently stop being ingested. Raising max_pages is the only thing that brings them back.
           # Cost, stated plainly: 74 Workday boards at 3 per run is 25 runs, and the cron fires 6 times a day
           # ('47 2-23/4'), so a full rotation takes about 4 days instead of 1.
-          WORKDAY_MAX_BOARDS_PER_RUN: '3'
+          # Cap and budget come from the profile step above: 3 boards / 2400s by day, 20 / 9000s for the night
+          # fire. The day numbers are the load decision of 10 Dec and are unchanged; only the night window differs.
+          WORKDAY_MAX_BOARDS_PER_RUN: ${{ steps.workday_profile.outputs.max_boards }}
           WORKDAY_MAX_PAGES_PER_BOARD: '2'
           WORKDAY_TENANT_SPACING_SECONDS: '120'
-          WORKDAY_RUN_BUDGET_SECONDS: '2400'
+          WORKDAY_RUN_BUDGET_SECONDS: ${{ steps.workday_profile.outputs.run_budget }}
         run: |
           mkdir -p reports
           case "$COHORT" in non-workday|workday) ;; *) echo "::error::invalid cohort"; exit 2 ;; esac
