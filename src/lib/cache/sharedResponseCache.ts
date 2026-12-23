@@ -85,14 +85,37 @@ export async function signedInRowsCache(
   req: Request,
   env: (name: string) => string | undefined,
   ctx: { tier: "free" | "pro" | null; eligibilityActive: boolean },
-  opts: { redis?: RedisAdapter; now?: () => number } = {},
+  opts: { redis?: RedisAdapter; now?: () => number; onState?: (state: string) => void } = {},
 ): Promise<SignedInRowsCache> {
-  if (env(SIGNED_IN_CACHE_FLAG) !== "true") return ROWS_PASS;
+  // What the cache did, reported to the caller so the answer can say it (23 Dec). A silent store failure and a working
+  // cache that misses were indistinguishable from outside, which is how a cache that has never served a hit survived a
+  // day of investigation: the only trace was a db mark that looked the same either way.
+  const say = opts.onState ?? (() => {});
+  if (env(SIGNED_IN_CACHE_FLAG) !== "true") {
+    say("skipped-flag-off");
+    return ROWS_PASS;
+  }
   try {
     const dataVersion = env("RANKING_POOL_VERSION");
-    if (!dataVersion || (ctx.tier !== "free" && ctx.tier !== "pro") || ctx.eligibilityActive) return ROWS_PASS;
+    if (!dataVersion) {
+      // The version is the entry's data identity AND half its key: without it there is nothing to key on, so an unset
+      // version is a bypass, not a miss - and it used to look exactly like one.
+      say("skipped-no-data-version");
+      return ROWS_PASS;
+    }
+    if (ctx.tier !== "free" && ctx.tier !== "pro") {
+      say("skipped-guest");
+      return ROWS_PASS;
+    }
+    if (ctx.eligibilityActive) {
+      say("skipped-eligibility");
+      return ROWS_PASS;
+    }
     const query = new URL(req.url).searchParams;
-    if (query.has("id")) return ROWS_PASS;
+    if (query.has("id")) {
+      say("skipped-id");
+      return ROWS_PASS;
+    }
     const now = opts.now ?? Date.now;
     const want = { tier: ctx.tier as Tier, dataVersion, schemaVersion: SEARCH_ROWS_SCHEMA_VERSION };
     const key = buildResponseKey({ route: "/api/jobs/search", query, countryScope: countryScope(query), ...want });
@@ -105,16 +128,32 @@ export async function signedInRowsCache(
     } catch {
       hit = null;
     }
-    if (hit) return { hit, store: async () => {} };
+    if (hit) {
+      say("hit");
+      return { hit, store: async () => {} };
+    }
+    say("miss");
     return {
       hit: null,
       store: async (e) => {
         try {
-          if (isRowsEntrySafe(e)) await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: JSON.stringify(e) }), { exSeconds: MAX_AGE_SECONDS });
-        } catch { /* a failed write never touches the response */ }
+          if (!isRowsEntrySafe(e)) {
+            // A page the cache refuses on purpose (a short page, a per-user field): named, so it does not read as a
+            // write that failed.
+            say("miss-not-stored");
+            return;
+          }
+          await redis.set(key, JSON.stringify({ ...want, storedAt: now(), body: JSON.stringify(e) }), { exSeconds: MAX_AGE_SECONDS });
+          say("miss-stored");
+        } catch {
+          // A failed write never touches the response, but it must not look like a plain miss either (23 Dec): a cache
+          // whose writes are all failing is a different problem from one whose keys never match.
+          say("store-failed");
+        }
       },
     };
   } catch {
+    say("error");
     return ROWS_PASS;
   }
 }

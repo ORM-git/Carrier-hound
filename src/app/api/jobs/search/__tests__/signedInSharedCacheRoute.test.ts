@@ -144,7 +144,7 @@ afterEach(() => vi.resetModules());
 const URL_ = "http://localhost/api/jobs/search?sortBy=newest&pageSize=3";
 const call = async (token?: string, url = URL_) => {
   const res = await searchGET(new Request(url, { headers: token ? { authorization: `Bearer ${token}` } : {} }));
-  return { status: res.status, text: await res.text() };
+  return { status: res.status, text: await res.text(), timing: res.headers.get("server-timing") || "" };
 };
 const on = () => Object.assign(process.env, { [SIGNED_IN_CACHE_FLAG]: "true", RANKING_POOL_VERSION: "wave-1" });
 const rowsKeys = () => Array.from(db.redis.keys()).filter((k) => k.includes("sv-search-rows-v1"));
@@ -247,5 +247,53 @@ describe("Task 10: bypass and failure", () => {
     // Rows-cache calls only: the flag read is a different key and a different contract, and a rows key here still
     // fails this assertion.
     expect([db.rowsGets, db.rowsSets]).toEqual([0, 0]);
+  });
+});
+
+// The mark (23 Dec). A cache that never hits and a cache whose writes all fail were the same observation from outside,
+// which is how this survived a day of signed-in measurements. These cells pin the words, one per state.
+describe("the rows cache says what it did (23 Dec)", () => {
+  const state = (timing: string) => (timing.match(/rowscache;dur=\d+;desc="([^"]*)"/) || [])[1];
+
+  it("says skipped:flag-off when the flag is off, not a bare miss", async () => {
+    process.env.RANKING_POOL_VERSION = "wave-1";
+    delete process.env[SIGNED_IN_CACHE_FLAG];
+    const res = await call(TOKENS.pro);
+    expect(res.status).toBe(200);
+    expect(state(res.timing)).toBe("skipped-flag-off");
+  });
+
+  it("says skipped:no-data-version when the pool version is unset", async () => {
+    on();
+    delete process.env.RANKING_POOL_VERSION;
+    expect(state((await call(TOKENS.pro)).timing)).toBe("skipped-no-data-version");
+  });
+
+  it("says skipped:guest for a request with no session", async () => {
+    on();
+    expect(state((await call()).timing)).toBe("skipped-guest");
+  });
+
+  it("says miss-stored, then hit, and the hit still answers with rows", async () => {
+    on();
+    expect(state((await call(TOKENS.free1)).timing)).toBe("miss-stored");
+    const hit = await call(TOKENS.free2);
+    expect(state(hit.timing)).toBe("hit");
+    expect(hit.status).toBe(200);
+    expect(JSON.parse(hit.text).jobs.length).toBeGreaterThan(0);
+  });
+
+  // The case that started this: every write failing looked exactly like every key missing. The mark has to name it,
+  // and the response must not change because of it.
+  it("says store-failed when the write fails, and the answer is the one the reader would have got anyway", async () => {
+    on();
+    db.fail = true;
+    const failed = await call(TOKENS.pro);
+    db.fail = false;
+    expect(failed.status).toBe(200);
+    expect(state(failed.timing)).toBe("store-failed");
+    const clean = await call(TOKENS.pro);
+    expect(state(clean.timing)).toBe("miss-stored");
+    expect(failed.text).toBe(clean.text);
   });
 });
