@@ -1,0 +1,83 @@
+name: Ingest Watchdog (dispatch a fire only when one is missing)
+
+# Main, 23 Dec 2026: the scheduled layer has dropped a fire outright (the 02:17 fire never ran; the next ingest run was
+# a dispatch at 03:17) and drifted on others (23:00 for a 23:17 slot, 17:32 for a 17:17 slot). This covers what the
+# schedule drops. It does not replace it: ingest.yml's cron is untouched and its fires are left alone.
+#
+# The one rule that matters: it checks before it dispatches, so it can never double-fire. A watchdog that fires on top
+# of a healthy run doubles the ingest load, which is worse than the drift it exists to fix. So it dispatches only when
+# BOTH are true:
+#   * no ingest run is queued or in progress, and
+#   * no ingest run has started in the last 90 minutes.
+#
+# Why 90 minutes: the cron is every two hours at :17 and one fire takes 101-174 minutes, so a healthy pipeline always
+# has a run that started inside the window. The check runs hourly a few minutes past the hour, which lands it after a
+# :17 fire would have started and before the next slot.
+on:
+  schedule:
+    - cron: '2 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report what it would do and dispatch nothing'
+        type: boolean
+        default: false
+
+permissions:
+  actions: write
+  contents: read
+
+# Two watchdogs must never race each other into two dispatches.
+concurrency:
+  group: ingest-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for a missing ingest fire
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check, then dispatch only if nothing is running and nothing started in 90 minutes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+          WINDOW_MINUTES: '90'
+        run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          API="repos/$REPO/actions/workflows/ingest.yml/runs?per_page=5"
+
+          json=$(gh api "$API")
+          if [ -z "$json" ] || [ "$(echo "$json" | jq '.workflow_runs | length')" = "0" ]; then
+            echo "No ingest runs found at all. That is not a missing fire, it is a missing workflow: not dispatching."
+            exit 0
+          fi
+
+          # A run that is queued or in progress is a fire in hand. Never dispatch on top of it, however old it is: a
+          # long fire is a busy pipeline, not a missing one.
+          live=$(echo "$json" | jq -r '[.workflow_runs[] | select(.status == "queued" or .status == "in_progress")] | length')
+          if [ "$live" != "0" ]; then
+            echo "$live ingest run(s) queued or in progress - a fire is already in hand, not dispatching."
+            echo "$json" | jq -r '.workflow_runs[] | select(.status == "queued" or .status == "in_progress") | "  \(.id) \(.status) started \(.created_at)"'
+            exit 0
+          fi
+
+          newest=$(echo "$json" | jq -r '.workflow_runs[0].created_at')
+          newest_id=$(echo "$json" | jq -r '.workflow_runs[0].id')
+          newest_status=$(echo "$json" | jq -r '.workflow_runs[0].conclusion // .workflow_runs[0].status')
+          age_min=$(( ( $(date -u +%s) - $(date -u -d "$newest" +%s) ) / 60 ))
+          echo "newest ingest run: $newest_id started $newest ($age_min min ago), status $newest_status"
+
+          if [ "$age_min" -lt "$WINDOW_MINUTES" ]; then
+            echo "Within $WINDOW_MINUTES minutes - the schedule is keeping up. Not dispatching."
+            exit 0
+          fi
+
+          echo "No ingest run started in the last $age_min minutes and none is running: a fire is missing."
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "DRY RUN: would dispatch ingest.yml on main now. Dispatching nothing."
+            exit 0
+          fi
+          gh workflow run ingest.yml --ref main --repo "$REPO"
+          echo "Dispatched ingest.yml on main. The next watchdog check will see it and stand down."
