@@ -233,8 +233,11 @@ describe("A1 owner matrix per route x audience (all flags ON)", () => {
         // search route the keyed companyGroupId - so the assertion is that one of them is there, not which.
         expect(j.company).toMatch(/qxid Corp$/);
         expect(j.companyId ?? j.company_id ?? j.companyGroupId ?? null).not.toBeNull();
-        if (route === "recommended") expect(j.applyUrl).toMatch(/^https:\/\/jobs\./);
-        else expect(j.applyUrl).toBe("");
+        // 23 Dec 2026: the open row no longer carries the employer's destination on either route. The owner's rule is
+        // that a Free reader's Apply goes to /pricing for every card, so the server must not publish a URL a client
+        // could follow instead - and the check stays positive rather than deleted, so a route that starts sending one
+        // again fails here. Identity, salary and score on the open row are unchanged and asserted above and below.
+        expect(j.applyUrl, `${route} open row carries no employer destination`).toBe("");
       } else {
         expect(j.company).toBe("Verified Employer");
         expect(j.companyId ?? j.company_id ?? null).toBeNull();

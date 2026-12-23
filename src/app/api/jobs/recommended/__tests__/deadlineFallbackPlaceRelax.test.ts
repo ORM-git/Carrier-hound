@@ -199,7 +199,11 @@ describe("the widened rows take the row path unchanged", () => {
     // The count is the rule; which five is the picker's business, and it keeps its own state per category and page,
     // so naming an id here would make this cell depend on what another file in the same worker did first.
     expect(open.every((j: any) => j.company.startsWith("Company "))).toBe(true);
-    expect(open.every((j: any) => j.applyUrl !== "")).toBe(true);
+    // 23 Dec 2026 (owner's rule, main's call): a signed-in Free reader's Apply goes to /pricing on every card, so the
+    // employer's destination no longer travels on an open row - not on the ranked page and not on this widened one. The
+    // row is still opened (identity, salary, score); what it must never carry again is somewhere to send the reader.
+    // Asserted positively in both directions so a future route that starts leaking the destination fails here.
+    expect(open.every((j: any) => j.applyUrl === "")).toBe(true);
     expect(masked[0].company).toBe("Verified Employer");
     expect(masked.every((j: any) => j.applyUrl === "")).toBe(true);
     // A guest-shaped Free reader still has the place withheld from a masked card, even though the place is exactly

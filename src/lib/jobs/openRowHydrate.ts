@@ -7,8 +7,10 @@
  * apply destination. The read is issued only when the page has an open row, and only for those ids - so a masked row
  * is never enriched, and no row that was not already open can gain identity from it.
  *
- * `apply_url` is here because of what its absence produced on live (21 Dec 2026): an open card offered to apply and
- * then answered with the paywall, which is the card asking for money for something it had just offered.
+ * `apply_url` is still selected and no longer published (owner, 23 Dec 2026: a signed-in Free reader's Apply goes to
+ * /pricing on every card, so the route blanks the field on every row it formats). It stays in the select because the
+ * same one-row read carries the company mark, and narrowing the select to prove a field is unused would cost the read
+ * that is actually needed. The card field it maps to is still `applyUrl`; what changed is who may receive it.
  *
  * `openRowHydrate.test.ts` pins this list to the fields the card reads from the row, and to the route's use of it.
  */
