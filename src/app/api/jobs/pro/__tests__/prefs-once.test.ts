@@ -47,7 +47,10 @@ const JOB = {
   currency: "INR",
   salary_period: "year",
   description: "Build things",
-  skills: ["typescript"],
+  // Three skills, not one: below SKILLS_EVIDENCE_MIN the list is not evidence of fit, and since 7.2 case 3 a posting that
+  // names nothing measurable earns nothing on the skills part - this row is here to be an ordinary scoring row, not a
+  // silent one.
+  skills: ["typescript", "node.js", "react"],
   apply_url: "https://example.test/apply",
   remote: false,
   remote_scope: null,

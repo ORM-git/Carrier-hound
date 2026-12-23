@@ -34,7 +34,7 @@ const base = {
   country_code: "US",
   posted_at: "2026-11-20T00:00:00Z",
   description: "React TypeScript",
-  skills: ["React"],
+  skills: ["React", "TypeScript", "Next.js"],
   salary_text: null,
   salary_min: 4000,
   salary_max: 5000,
@@ -44,7 +44,7 @@ const base = {
 // null and "the period alone flips the number" cannot be measured.
 const answers: OnboardingAnswers = {
   roles: ["Frontend Engineer"], minSalary: 50000, salaryCurrency: "USD",
-  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
+  resumeProfile: { jobTitles: ["Frontend Engineer"], skills: ["React", "TypeScript"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 5 },
 };
 // Current rules: yearly 5000 < 50000 -> excluded; monthly 60000 / hourly 10.4M -> pass; null/blank -> implicit
 // (5000 < 25000 -> x12) pass; an explicit but unrecognised period ("weekly") is taken as-is -> excluded.

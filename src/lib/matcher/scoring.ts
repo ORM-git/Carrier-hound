@@ -2,7 +2,7 @@ import { CandidateProfile, WorkExperienceItem } from "../resume/types";
 import { SKILLS_TAXONOMY } from "../resume/parser";
 import { recencyPoints } from "../jobs/recommendations";
 import { extractJobExperience } from "../jobs/jobExperience";
-import { skillValuePart } from "../jobs/skillKey";
+import { skillKey, skillValuePart } from "../jobs/skillKey";
 
 export interface FitDiagnosticsResult {
   score: number; // 0 to 100
@@ -74,6 +74,22 @@ export function getCanonicalSkillId(skill: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * The key two skill names are compared by in the match score: the canonical alias id when the alias table knows the
+ * name, else skillKey.
+ *
+ * 7.2 case 1: the alias table existed and the fit scorer used it, but the recommendation score compared skills with
+ * skillKey alone, so a resume saying ReactJS, NodeJS, Postgres covered none of React, Node.js, PostgreSQL - the same
+ * three skills scored as zero coverage. skillKey itself is untouched on purpose: it is mirrored by a Postgres
+ * translate() and decides the saved-exclusion filter, so merging aliases there would change which jobs an exclusion
+ * hides. Matching reads this key instead.
+ */
+export function skillMatchKey(value: unknown): string {
+  const key = skillKey(value);
+  if (!key) return "";
+  return getCanonicalSkillId(key) ?? key;
 }
 
 export function areSkillsGenuineMatch(skillA: string, skillB: string): boolean {
@@ -262,7 +278,11 @@ export const CATEGORY_LEVEL_WORDS = new Set([
  * Handles missing/short description stubs identically across all surfaces.
  */
 /** Step 2 of extractSkillsFromJob on its own: taxonomy skills evidenced in a substantive (60+ chars) description. */
-export function extractDescriptionSkills(description: string | null | undefined, category?: string | null): string[] {
+export function extractDescriptionSkills(
+  description: string | null | undefined,
+  category?: string | null,
+  opts?: { legacyBoundaries?: boolean }
+): string[] {
   const found: string[] = [];
   const cleanDesc = (description || "").trim();
   if (cleanDesc.length < 60) return found;
@@ -272,13 +292,19 @@ export function extractDescriptionSkills(description: string | null | undefined,
     const lowerSkill = skill.toLowerCase();
     if (CATEGORY_LEVEL_WORDS.has(lowerSkill) || (cat && lowerSkill === cat)) continue;
     const escaped = lowerSkill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`(?:^|[\\s,;/|])${escaped}(?:$|[\\s,;/|])`, "i");
+    // Punctuation is a boundary, not part of the word (7.2 case 6). The old class accepted only whitespace, comma,
+    // semicolon, slash and pipe, so "Python." "(Docker)" "Kubernetes:" and "AWS!" named nothing, the evidence set came
+    // back short, and the skills part scored against a shorter list than the posting actually named. This class excludes
+    // only what would make it a different skill, which keeps C++ and C# whole.
+    const regex = opts?.legacyBoundaries
+      ? new RegExp(`(?:^|[\\s,;/|])${escaped}(?:$|[\\s,;/|])`, "i")
+      : new RegExp(`(?:^|[^a-z0-9+#])${escaped}(?:$|[^a-z0-9+#])`, "i");
     if (regex.test(descLower)) found.push(skill);
   }
   return found;
 }
 
-export function extractSkillsFromJob(job: StandardJobScoringInput): string[] {
+export function extractSkillsFromJob(job: StandardJobScoringInput, opts?: { legacyBoundaries?: boolean }): string[] {
   // Lean list row: the server already evidenced skills from the FULL row (raw skills + description + title). Present-but-empty is honored.
   // Authoritative ONLY for an explicit lean row (lean === true + array present). A full record with an empty/stub description ignores it.
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return job.evidencedSkills.slice();
@@ -303,7 +329,7 @@ export function extractSkillsFromJob(job: StandardJobScoringInput): string[] {
   // 2. Search substantive description for evidenced skills (requires minimum 60 chars)
   const cleanDesc = (job.description || "").trim();
   if (cleanDesc.length >= 60) {
-    extractDescriptionSkills(cleanDesc, job.category).forEach((skill) => evidenced.add(skill));
+    extractDescriptionSkills(cleanDesc, job.category, opts).forEach((skill) => evidenced.add(skill));
   }
 
   // 3. Also check if title explicitly names a specific technology (e.g. "React Developer", "Python Engineer")
@@ -312,7 +338,11 @@ export function extractSkillsFromJob(job: StandardJobScoringInput): string[] {
     if (isCategoryWord(skill)) continue;
     const lowerSkill = skill.toLowerCase();
     const escaped = lowerSkill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(`\\b${escaped}\\b`, "i");
+    // \b cannot close a match on "C++" or "C#" - the last character is not a word character - so a title naming
+    // either named neither (7.2 case 6). Same boundary as the description scan above.
+    const regex = opts?.legacyBoundaries
+      ? new RegExp(`\\b${escaped}\\b`, "i")
+      : new RegExp(`(?:^|[^a-z0-9+#])${escaped}(?:$|[^a-z0-9+#])`, "i");
     if (regex.test(titleText)) {
       evidenced.add(skill);
     }
@@ -802,7 +832,15 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * for every row whose title and the reader's titles disagree on level, so a cached row scored under 14 cannot be
  * reused under 15.
  */
-export const MATCH_SCORE_VERSION = 15;
+/**
+ * 16: 7.2 cases 1, 4, 5 and 6 (23 Dec 2026) - aliases in the match score, a reader's level read from years when no
+ * title states one, level words that point at a role, and skill boundaries that tolerate punctuation and keep C++ and
+ * C# whole. 15 stays reachable (PREVIOUS_MATCH_SCORE_VERSION) so the same row can be scored both ways and the pair
+ * logged; the golden corpus is re-baselined at 16.
+ */
+export const MATCH_SCORE_VERSION = 16;
+/** The scorer the current one replaces. Reachable on purpose: see scoreJobRecommendation's shadow line. */
+export const PREVIOUS_MATCH_SCORE_VERSION = 15;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

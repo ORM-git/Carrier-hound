@@ -23,7 +23,7 @@ import { detectPayPeriod, parseSalary } from "../salary/parser";
 import { convertCurrency } from "../salary/fx";
 import type { CandidateProfile } from "../resume/types";
 import { skillKey, skillValuePart } from "./skillKey";
-import { extractSkillsFromJob, type StandardJobScoringInput } from "../matcher/scoring";
+import { extractSkillsFromJob, skillMatchKey, MATCH_SCORE_VERSION, PREVIOUS_MATCH_SCORE_VERSION, type StandardJobScoringInput } from "../matcher/scoring";
 import { statedMinExperienceYears } from "./jobFacts";
 import { containsStrictDegree, isNonRoleTerm } from "./titleTerms";
 
@@ -316,6 +316,61 @@ export type UnstatedSide = "job" | "resume" | "plan";
 export interface ScoreOptions {
   /** True when the caller stripped paid inputs (description, skills, salary) before scoring, as the Free lane does. */
   paidInputsStripped?: boolean;
+  /**
+   * Which scorer to run. Absent means the current one (MATCH_SCORE_VERSION). 15 exists so the same row can be scored
+   * by the scorer it replaces as well, for the shadow line below - not for a response path.
+   */
+  scorerVersion?: 15 | 16;
+  /** The request's shadow sample, when this row is one of the rows it sampled. Absent on every other call. */
+  shadow?: ScoreShadow;
+  /** This row's position in the request's rows, which is what the shadow samples on. */
+  shadowIndex?: number;
+}
+
+/** How many rows a request may shadow. Bounded because the shadow is a second scorer run for the rows it touches. */
+export const SHADOW_SAMPLE_CAP = 40;
+
+export interface ScoreShadowSummary { sampled: number; changed: number; meanDelta: number; maxDelta: number }
+
+/**
+ * One request's shadow sample: up to SHADOW_SAMPLE_CAP rows, evenly spread over the request's rows rather than taken
+ * from the head, so the sample describes the page instead of its first card.
+ */
+export interface ScoreShadow {
+  takes(index: number): boolean;
+  record(current: number, previous: number): void;
+  summary(): ScoreShadowSummary;
+}
+
+export function createScoreShadow(total: number, cap: number = SHADOW_SAMPLE_CAP): ScoreShadow {
+  const n = Math.max(0, Math.min(cap, total));
+  const step = n > 0 ? total / n : 1;
+  const chosen = new Set<number>();
+  for (let k = 0; k < n; k++) chosen.add(Math.min(total - 1, Math.floor(k * step)));
+  let sampled = 0;
+  let changed = 0;
+  let sum = 0;
+  let max = 0;
+  return {
+    takes: (index) => Number.isInteger(index) && chosen.has(index),
+    record: (current, previous) => {
+      const delta = Math.abs(current - previous);
+      sampled += 1;
+      sum += delta;
+      if (delta > 0) changed += 1;
+      if (delta > max) max = delta;
+    },
+    summary: () => ({ sampled, changed, meanDelta: sampled > 0 ? sum / sampled : 0, maxDelta: max }),
+  };
+}
+
+/** The one line a request writes about the version pair: the distribution, not just the drift. */
+export function logScoreShadow(summary: ScoreShadowSummary, requestKey: string): string {
+  const line =
+    `[ScoreVersion] request=${requestKey} sampled=${summary.sampled} changed=${summary.changed} ` +
+    `meanDelta=${summary.meanDelta.toFixed(2)} maxDelta=${summary.maxDelta.toFixed(2)}`;
+  console.log(line);
+  return line;
 }
 
 /** One part of the number: points out of its own maximum, whether the job stated enough to measure it, and why. */
@@ -348,8 +403,77 @@ export function jobLevel(job: JobScoringCandidate): { level: number | null; sour
   return level === null ? { level: null, source: null } : { level, source: "title" };
 }
 
+/**
+ * The words that are a level only when they are attached to a role, and the ones that are a different job entirely.
+ *
+ * 7.2 case 5, measured on the live scorer: "Staff Nurse" read as staff/lead, "Account Manager" and "Product Manager"
+ * read as lead, "Executive Assistant to the CEO" read as director, and "Engineer II" / "Engineer III" read as no level
+ * at all. Each is one word doing two jobs. "Staff" is a seniority in engineering and a job in a hospital. "Manager"
+ * runs a team in engineering and is an individual contributor in product and in accounts. "Lead" is a level before a
+ * role and an adjective in "lead generation". "CEO" is a level when it is the job and not the person an assistant
+ * supports. So the level word has to point at a role noun, and a support title is read without its executive clause.
+ */
+const ROLE_NOUNS = new Set([
+  "engineer", "engineering", "developer", "development", "software", "programmer", "scientist", "architect",
+  "designer", "analyst", "consultant", "technician", "sre", "devops", "qa", "data", "ml", "platform", "security",
+  "technical", "technology", "infrastructure", "machine",
+]);
+/** Functions whose manager runs people. "Product" and "account" are absent on purpose (7.2 case 5). */
+const MANAGED_FUNCTIONS = new Set([
+  "engineering", "software", "development", "platform", "infrastructure", "it", "technology", "security",
+  "operations", "sales", "marketing", "finance", "hr", "people", "project", "program", "delivery", "quality",
+  "data", "analytics", "support", "talent",
+]);
+/** Teams a "lead" can lead. "Generation" is absent: a Lead Generation Specialist does not lead anyone (7.2 case 5). */
+const LEAD_TEAMS = new Set([
+  "team", "tech", "technical", "engineering", "development", "design", "sales", "marketing", "data", "qa",
+  "quality", "product", "project", "program", "platform",
+]);
+/** Titles that support someone else: a level word after one of these names that person, not this job. */
+const SUPPORT_TITLE = /\b(assistant|administrator|coordinator|secretary|receptionist)\b/;
+/** The roman and arabic numerals titles use for a level, and the level each one states. */
+const LEVEL_NUMERAL: Record<string, number> = { i: 0, ii: 1, iii: 2, iv: 3, v: 4, "1": 0, "2": 1, "3": 2, "4": 3, "5": 4 };
+
 /** The level a title states, or null when it states none. No default: an unstated level is unstated. */
 export function levelFromTitle(title?: string | null): number | null {
+  let t = (title || "").toLowerCase().trim();
+  if (!t) return null;
+  // "Executive Assistant to the CEO": the clause names the person this role supports, so its level word is not this
+  // job's level. Dropped before anything is read (7.2 case 5).
+  t = t
+    .replace(/\b(?:to|for|of|supporting)\s+(?:the\s+)?(?:ceo|cfo|cto|coo|cio|president|owner|founder|director|vp|vice president)\b.*$/, "")
+    .trim();
+  const support = SUPPORT_TITLE.test(t);
+  const words = t.replace(/[^a-z0-9+#.\s-]/g, " ").split(/[\s-]+/).filter(Boolean);
+
+  if (!support) {
+    if (/\b(director|vp|vice president|chief|cto|ceo|cfo|coo|cio)\b/.test(t) || /\bhead of\b/.test(t)) return 4;
+    if (/\b(principal|architect)\b/.test(t)) return 3;
+  }
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const prev = i > 0 ? words[i - 1] : "";
+    if (w === "manager" || w === "management") {
+      if (MANAGED_FUNCTIONS.has(prev)) return 3;
+    } else if (w === "staff" || w === "lead") {
+      // The role noun can sit a word or two later: "Staff Frontend Engineer" is staff-level, "Staff Nurse" names no
+      // role noun at all and is not a level. "Lead Generation Specialist" names none either, because "specialist" is
+      // not a role noun here: the word that follows "lead" is what it modifies, and it modifies "generation".
+      const soon = words.slice(i + 1, i + 4).some((x) => ROLE_NOUNS.has(x));
+      if (soon || (w === "lead" && LEAD_TEAMS.has(prev))) return 3;
+    }
+  }
+  if (/\b(senior|sr\.?)\b/.test(t)) return 2;
+  if (/\b(junior|jr\.?|intern|internship|entry|graduate|trainee|fresher)\b/.test(t)) return 0;
+  // A numeral states a level only next to a role: "Engineer II" is mid, "Engineer III" is senior, and a bare number in
+  // a title ("Level 2 Support") is not read on its own.
+  const numeral = words.find((w) => w in LEVEL_NUMERAL);
+  if (numeral && words.some((w) => ROLE_NOUNS.has(w))) return LEVEL_NUMERAL[numeral];
+  return null;
+}
+
+/** The level rules as 15 read them: the scorer the current one replaces, kept reachable for the shadow line only. */
+export function levelFromTitleV15(title?: string | null): number | null {
   const t = (title || "").toLowerCase();
   if (!t) return null;
   if (/\b(director|vp|vice president|chief|cto|ceo|cfo|head of|head of engineering)\b/.test(t)) return 4;
@@ -359,15 +483,50 @@ export function levelFromTitle(title?: string | null): number | null {
   return null;
 }
 
-/** The level a resume's own titles imply: the highest level any of its titles states, or null. */
-export function resumeTitleLevel(resume: PreparedResume | null): number | null {
+/** resumeTitleLevel as 15 read it: titles only, no years fallback (7.2 case 4). */
+export function resumeTitleLevelV15(resume: PreparedResume | null): number | null {
   if (!resume || resume.roleTerms.length === 0) return null;
+  let best: number | null = null;
+  for (const term of resume.roleTerms) {
+    const level = levelFromTitleV15(term);
+    if (level !== null && (best === null || level > best)) best = level;
+  }
+  return best;
+}
+
+/**
+ * The level a resume's years imply, when none of its titles states one (7.2 case 4).
+ *
+ * The bands are yearsForLevel's own midpoints (0.5, 3, 6, 9, 13) read backwards, so the two directions cannot disagree
+ * about what a level means. Without this, a reader with 0.5 years and a generic title ("Software Engineer") had no
+ * level at all, the seniority part went unstated for them, and Junior, Senior, Staff and Director postings all scored
+ * the same.
+ */
+export function levelFromYears(years: number): number | null {
+  if (!Number.isFinite(years) || years < 0) return null;
+  if (years < 1.75) return 0;
+  if (years < 4.5) return 1;
+  if (years < 7.5) return 2;
+  if (years < 11) return 3;
+  return 4;
+}
+
+/**
+ * The level a resume implies: the highest level any of its titles states, else the level its years imply.
+ *
+ * 7.2 case 4: with no level word in any title the reader had no level at all, so the seniority part was unstated for
+ * them and Junior, Senior, Staff and Director postings scored the same - the newest simply won. Years are the level a
+ * resume states without saying it. A resume that states neither still has none.
+ */
+export function resumeTitleLevel(resume: PreparedResume | null): number | null {
+  if (!resume) return null;
   let best: number | null = null;
   for (const term of resume.roleTerms) {
     const level = levelFromTitle(term);
     if (level !== null && (best === null || level > best)) best = level;
   }
-  return best;
+  if (best !== null) return best;
+  return resume.years === null ? null : levelFromYears(resume.years);
 }
 
 /** The years a level implies, as the midpoint of its usual band. */
@@ -421,7 +580,7 @@ export function seniorityFraction(gap: number): number {
  * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
  * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
  */
-function evidencedSkillSet(job: JobScoringCandidate): string[] {
+function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16): string[] {
   const clean = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
@@ -433,7 +592,7 @@ function evidencedSkillSet(job: JobScoringCandidate): string[] {
       description,
       skills: job.skills,
       category: job.category,
-    } as StandardJobScoringInput));
+    } as StandardJobScoringInput, { legacyBoundaries: scorerVersion === 15 }));
   } catch {
     // A row shape that throws on read is a row with no evidence, never an error card (same guard as the skills read).
     return [];
@@ -442,7 +601,9 @@ function evidencedSkillSet(job: JobScoringCandidate): string[] {
 
 /** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
  *  title/description. */
-function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+  // 15 compared skillKey only, which is why ReactJS covered none of React (7.2 case 1).
+  const matchKey = scorerVersion === 15 ? skillKey : skillMatchKey;
   if (!resume || resume.skills.length === 0) {
     return notStated("No skills were found in your resume, so skills cannot be compared", "resume");
   }
@@ -461,26 +622,40 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
     // Too short a list is not evidence of fit (see SKILLS_EVIDENCE_MIN): a posting that names one skill the reader
     // happens to have would otherwise score the whole part. Unstated, not scaled - the half credit the mix gives an
     // unmeasured part is the honest answer, and it is the same answer for every reader on that posting.
-    if (jobSkills.length < SKILLS_EVIDENCE_MIN) {
-      return notStated(
-        `This job lists only ${jobSkills.length} skill${jobSkills.length === 1 ? "" : "s"}, too few to measure a match`,
-        "job"
-      );
-    }
-    const listed = new Set(jobSkills.map((x) => skillKey(x)).filter(Boolean));
+    // (the cutoff that used to stand here returned notStated for a list shorter than SKILLS_EVIDENCE_MIN, which made
+    // every thin posting score exactly what a silent one scores - see the denominator floor below)
+    // Compared by skillMatchKey, so ReactJS and React are one skill here (7.2 case 1). The saved-exclusion filter
+    // keeps reading skillKey: that key is mirrored in SQL, and merging aliases there would hide more jobs than the
+    // reader excluded.
+    const listed = new Set(jobSkills.map((x) => matchKey(x)).filter(Boolean));
     // s.skill already holds the value part, so "Frameworks & Libraries: React" is compared as React here too.
-    const resumeKeys = new Set(resume.skills.map((s) => skillKey(s.skill)).filter(Boolean));
+    const resumeKeys = new Set(resume.skills.map((s) => matchKey(s.skill)).filter(Boolean));
     let hit = 0;
     for (const k of listed) if (resumeKeys.has(k)) hit++;
     if (listed.size === 0) return notStated("This job lists no skills, so skills cannot be compared", "job");
     // The plain coverage ratio (owner, 15 Dec). The 1.5 boost that used to sit here meant two thirds coverage scored the
     // same as all of it, which is a second plateau at the top of the range - the exact thing this change exists to remove.
-    const points = max * (hit / listed.size);
+    // 7.2 case 3, second pass (owner, 24 Dec): SKILLS_EVIDENCE_MIN is a floor on the DENOMINATOR, not a cutoff on the
+    // list. A posting that names one or two skills has not said nothing - it has said one or two things - so the part
+    // is measured on what it names, against at least three: 1 of 1 earns a third of the part, 2 of 2 earns two thirds,
+    // which is above the zero a posting that names nothing earns and below a posting that names three the reader has.
+    // The cutoff made every thin posting score exactly the silent row (33.17 for 0 listed, 1 of 1, 2 of 2 and 1 of 2
+    // alike), which is the conflation of thin and silent rather than the rule about silence.
+    const thin = listed.size < SKILLS_EVIDENCE_MIN;
+    // 15 is the scorer this one replaces, kept reachable only so the same row can be scored both ways for the shadow
+    // line: it has to reproduce 15, cutoff included, or the shadow compares 16 with something that is not 15.
+    if (thin && scorerVersion === 15) {
+      return notStated(
+        `This job lists only ${listed.size} skill${listed.size === 1 ? "" : "s"}, too few to measure a match`,
+        "job"
+      );
+    }
+    const points = max * (hit / Math.max(listed.size, SKILLS_EVIDENCE_MIN));
     return {
       points,
       stated: true,
       reason: hit > 0
-        ? `Your resume covers ${hit} of this job's ${listed.size} listed skills`
+        ? `Your resume covers ${hit} of this job's ${listed.size} listed skills${thin ? ` (a list this short is measured against ${SKILLS_EVIDENCE_MIN})` : ""}`
         : "None of this job's listed skills appear on your resume",
     };
   }
@@ -494,10 +669,10 @@ function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | nul
   // deriveScoringInputs -> extractSkillsFromJob), and a row that carries its body derives it with that same function. One
   // row, one evidence set, one number, whichever route answered. The listed-skills branch above still wins when the row
   // states its own list, so a row that always agreed is untouched.
-  const evidenced = evidencedSkillSet(job);
+  const evidenced = evidencedSkillSet(job, scorerVersion);
   if (evidenced.length > 0) {
-    const evidencedKeys = new Set(evidenced.map((s) => skillKey(s)).filter(Boolean));
-    const matched = resume.skills.filter((s) => evidencedKeys.has(skillKey(s.skill))).map((s) => s.skill);
+    const evidencedKeys = new Set(evidenced.map((s) => matchKey(s)).filter(Boolean));
+    const matched = resume.skills.filter((s) => evidencedKeys.has(matchKey(s.skill))).map((s) => s.skill);
     // Owner decision, 20 Dec 2026: a part is either stated for every candidate on this job or unstated for every one.
     // It used to split by candidate - a reader whose skills the posting named got a stated 4.375 of 35, while a reader
     // whose skills it did not name got the stripped credit (0.5 of a 45% part, 22.5 points). A positive signal scored
@@ -556,12 +731,12 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
-function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null): ResumePartResult {
-  const mine = resumeTitleLevel(resume);
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+  const mine = scorerVersion === 15 ? resumeTitleLevelV15(resume) : resumeTitleLevel(resume);
   if (mine === null) {
     return notStated("Your resume's titles do not state a level", "resume");
   }
-  const theirs = levelFromTitle(job.title);
+  const theirs = scorerVersion === 15 ? levelFromTitleV15(job.title) : levelFromTitle(job.title);
   if (theirs === null) {
     return notStated("This job's title does not state a level", "job");
   }
@@ -1108,7 +1283,28 @@ export function scoreJobRecommendation(
   now: number = Date.now(),
   opts?: ScoreOptions
 ): ScoredJobResult {
-  return scorePrepared(job, prepareAnswers(answers), now, opts);
+  const prepared = prepareAnswers(answers);
+  const result = scorePrepared(job, prepared, now, opts);
+  // The shadow pair, on a bounded sample: only a row the request's shadow took is scored a second time, by the version
+  // this one replaces, on the same prepared answers (no second query, no second response path). The pair goes into the
+  // request's summary line, and an individual line is written only where the two differ. Callers that ask for a
+  // specific version (the shadow itself) never recurse.
+  if (opts?.scorerVersion === undefined && opts?.shadow && opts.shadow.takes(opts.shadowIndex ?? -1)) {
+    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 });
+    opts.shadow.record(result.score, previous.score);
+    if (result.score !== previous.score) logScoreVersionPair(job, result.score, previous.score);
+  }
+  return result;
+}
+
+/** One line per scored row: the number that is shown and the number the previous scorer would show for it. */
+export function logScoreVersionPair(job: JobScoringCandidate, current: number, previous: number): string {
+  // `JobScoringCandidate` carries its id through its index signature, so a narrower `{ id?: string | null }` here
+  // rejected every real caller (TS2559: no properties in common with a weak type). The candidate is the shape
+  // that actually arrives.
+  const line = `[ScoreVersion] v${MATCH_SCORE_VERSION}=${current} v${PREVIOUS_MATCH_SCORE_VERSION}=${previous} job=${job.id ?? "?"}`;
+  console.log(line);
+  return line;
 }
 
 function scorePrepared(job: JobScoringCandidate, p: PreparedAnswers, now: number, opts?: ScoreOptions): ScoredJobResult {
@@ -1306,9 +1502,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
   // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
-  const skillsPart = resumeSkillsPart(job, p.resume);
+  const scorerVersion: 15 | 16 = opts?.scorerVersion ?? 16;
+  const skillsPart = resumeSkillsPart(job, p.resume, scorerVersion);
   const experiencePart = resumeExperiencePart(job, p.resume);
-  const seniorityPart = resumeSeniorityPart(job, p.resume);
+  const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
   const industryPart = resumeIndustryPart(job, p.resume);
   for (const part of [skillsPart, experiencePart, seniorityPart, industryPart]) {
     if (part.reason) reasons.push(part.reason);
@@ -1344,13 +1541,39 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // are rows where all four parts were stated and satisfied. A job that stays silent about a part is still not marked
   // down for it; it just cannot be called perfect on it.
   const statedPoints = parts.reduce((n, x) => n + (x.part.stated ? x.weight * Math.min(1, x.part.points / x.max) : 0), 0);
-  const unmeasuredWeight = parts.reduce((n, x) => n + (x.part.stated ? 0 : x.weight), 0);
+  // 7.2 case 3 (23 Dec): the skills part earns NOTHING when the JOB is the side that said nothing. It is the one part
+  // that compares the resume against the posting's own text, so a posting that names no skill has not passed that
+  // question - and crediting it at half of the measured mix let silence out-earn a real match: the same job with no
+  // skills scored 55.44 while the same job listing ten skills, six of which the reader has, scored 34.77. Silence on
+  // the other three parts keeps the half credit, because there a missing sentence means no requirement to meet, and a
+  // reader whose own resume did not parse (or whose plan hid the input) keeps it too - the reader is not marked down
+  // for what they did not say.
+  // The credit a part earns when nobody measured it. Seniority is lower on purpose (owner, 24 Dec): an unstated level
+  // must sit below every stated stretch that is meant to beat it. seniorityFraction is 1.0 / 0.6 / 0.5 / 0.4 / 0.3 for a
+  // gap of 0-4, and the 22 Dec note chose those steps so each stays above the silence credit - but at 0.5 that held for
+  // one step and failed for two: silence and a two-level stretch tied, and the tie broke 1.65 points the wrong way on a
+  // thin posting (Senior 58.91 above an unstated Frontend 57.26 for an entry reader). At 0.45, one step 0.6, two 0.5 and
+  // three 0.4 all sit above silence, and a four-level stretch at 0.3 still earns less than a level nobody stated.
+  const SILENCE_CREDIT: Record<"skills" | "experience" | "seniority" | "industry", number> = {
+    skills: STRIPPED_PART_CREDIT,
+    experience: STRIPPED_PART_CREDIT,
+    seniority: 0.45,
+    industry: STRIPPED_PART_CREDIT,
+  };
+  // Both of this file's 24 Dec rules are 16-only, for the same reason as the thin-list cutoff: 15 must reproduce 15.
+  const silenceCredit = (key: "skills" | "experience" | "seniority" | "industry") =>
+    scorerVersion === 15 ? STRIPPED_PART_CREDIT : SILENCE_CREDIT[key];
+  const unmeasuredCredit = parts.reduce((n, x) => {
+    if (x.part.stated) return n;
+    const silentSide = unstated[x.key];
+    return n + x.weight * (x.key === "skills" && silentSide === "job" ? 0 : silenceCredit(x.key));
+  }, 0);
   // What we cannot see is credited at half of what we can see, not at half of the maximum. A row whose measurable parts
   // all pass gets 0.5 for the part nobody could measure; a row whose measurable parts all fail gets nothing for it, so a
   // posting that shares nothing with the resume still scores 0 and prints the floor instead of being lifted by silence.
   const measuredMix = statedWeight === 0 ? 0 : statedPoints / statedWeight;
   const totalWeight = parts.reduce((n, x) => n + x.weight, 0);
-  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredWeight * STRIPPED_PART_CREDIT * measuredMix) / totalWeight;
+  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
   // the breakdown because the page-order tie-break reads it.
@@ -1395,13 +1618,18 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // an unstated part carries the credit the mix already gives it (half the reader's measured mix), which is what lets a
   // bar show credit as credit instead of as a measurement. Beside the breakdown for the same reason as the sides: the
   // key set is pinned.
-  const shareOf = (part: { points: number; stated: boolean }, weight: number, max: number) =>
-    99 * weight * (part.stated ? Math.min(1, part.points / max) : STRIPPED_PART_CREDIT * measuredMix);
+  // 7.2 case 3: the share follows the same credit the number gives the part, including the zero the skills part takes
+  // when the JOB named nothing. Without this the bars and the number disagreed on exactly those rows - a bar showing 52
+  // under a number saying 39 - which is the parity this whole mechanism exists to keep.
+  const unstatedCreditFor = (key: "skills" | "experience" | "seniority" | "industry") =>
+    key === "skills" && unstated.skills === "job" ? 0 : silenceCredit(key) * measuredMix;
+  const shareOf = (key: "skills" | "experience" | "seniority" | "industry", part: { points: number; stated: boolean }, weight: number, max: number) =>
+    99 * weight * (part.stated ? Math.min(1, part.points / max) : unstatedCreditFor(key));
   PART_SHARES.set(breakdown, {
-    skills: shareOf(skillsPart, SCORE_PART_WEIGHTS.skills, SCORE_PART_MAX.skills),
-    experience: shareOf(experiencePart, SCORE_PART_WEIGHTS.experience, SCORE_PART_MAX.experience),
-    seniority: shareOf(seniorityPart, SCORE_PART_WEIGHTS.seniority, SCORE_PART_MAX.seniority),
-    industry: shareOf(industryPart, SCORE_PART_WEIGHTS.industry, SCORE_PART_MAX.industry),
+    skills: shareOf("skills", skillsPart, SCORE_PART_WEIGHTS.skills, SCORE_PART_MAX.skills),
+    experience: shareOf("experience", experiencePart, SCORE_PART_WEIGHTS.experience, SCORE_PART_MAX.experience),
+    seniority: shareOf("seniority", seniorityPart, SCORE_PART_WEIGHTS.seniority, SCORE_PART_MAX.seniority),
+    industry: shareOf("industry", industryPart, SCORE_PART_WEIGHTS.industry, SCORE_PART_MAX.industry),
   });
 
   return { job, score: totalScore, breakdown, reasons };

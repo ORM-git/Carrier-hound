@@ -97,16 +97,21 @@ describe("row 2: a stated match never scores below silence", () => {
     expect(shown(row, react)).toBeGreaterThan(shown(row, vue));
   });
 
-  it("a row below the evidence minimum is silence, and every candidate gets the same credit for it", () => {
-    // The threshold's own consequence, pinned rather than left to the cell above: two skills and no body used to make
-    // this a stated match, and now it is not a match at all - the candidate who shares both skills and the candidate who
-    // shares neither read the same number, because the posting never said enough to tell them apart.
+  it("a row below the evidence minimum is measured against the minimum, so the candidates it does tell apart are told apart", () => {
+    // 24 Dec: the evidence minimum is a floor on the DENOMINATOR, not a cutoff on the list. This cell used to pin the
+    // opposite consequence - two skills made the part unstated, so the candidate who shares both read the same number
+    // as the one who shares neither. A posting that names two skills has said two things, so the reader who has one
+    // of them gets a third of the part and the reader who has neither gets zero, and the part still cannot be full: a
+    // two-skill list can never earn 35.
     const row = { ...corpus.jobs[0], skills: ["React", "TypeScript"], description: "" } as any;
     const reactPart = scoreJobRecommendation(row, react, now).breakdown;
     const vuePart = scoreJobRecommendation(row, vue, now).breakdown;
-    expect(reactPart.stated.skills).toBe(false);
-    expect(vuePart.stated.skills).toBe(false);
-    expect(shown(row, react)).toBe(shown(row, vue));
+    expect(reactPart.stated.skills).toBe(true);
+    expect(vuePart.stated.skills).toBe(true);
+    // One of the two (React, not TypeScript) over a denominator of three: 35 x 1/3.
+    expect(Math.round(reactPart.skillsScore * 100) / 100).toBe(11.67);
+    expect(vuePart.skillsScore).toBe(0);
+    expect(shown(row, react)).toBeGreaterThan(shown(row, vue));
   });
 
   it("a job that evidences nothing gives every candidate the same credit", () => {

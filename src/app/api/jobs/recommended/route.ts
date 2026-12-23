@@ -15,6 +15,7 @@ import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclus
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
+import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
 import { leanProListFields } from "@/lib/jobs/leanList";
 import { poolSelectColumns } from "@/lib/jobs/poolSelect";
 import { countDegradedAnswer } from "@/lib/jobs/degradedCounter";
@@ -1666,7 +1667,11 @@ async function getHandler(
         // arrived in is the read's order, not a relevance order. Score the page rows the same way the wire formatter
         // does and order by that number, so the list agrees with the numbers on its cards. An unscorable row (null)
         // sorts last and keeps its read order rather than vanishing.
-        const withRaw = rows.map((row, index) => ({ row, index, raw: sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt) }));
+        // The version-pair shadow: up to 40 rows of this page, evenly spread, scored by the version this one replaces
+        // as well, and summarised in one line. Bounded so the feed does not pay a second scorer per row.
+        const shadow = createScoreShadow(rows.length);
+        const withRaw = rows.map((row, index) => ({ row, index, raw: sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt, { shadow, index }) }));
+        logScoreShadow(shadow.summary(), "recommended-degraded");
         withRaw.sort((a, b) => {
           if (a.raw !== b.raw) return (b.raw ?? -1) - (a.raw ?? -1);
           const ap = a.row.posted_at ?? "";
@@ -1682,14 +1687,18 @@ async function getHandler(
       // No profile to score with is not a reason to stop applying the page's rule: exact matches still come before
       // broader ones (owner, 13 Dec, "first design ka hi ana chyiye"), and inside a tier the rows keep the order the
       // pool gave them because there is no number to sort by. Only the score needs a profile.
-      return orderPageRows(rows, {
-        rawScoreOf: (row) => (baseDisplayAnswers ? sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt) : null),
+      const shadow = createScoreShadow(rows.length);
+      let shadowIndex = 0;
+      const ordered = orderPageRows(rows, {
+        rawScoreOf: (row) => (baseDisplayAnswers ? sharedRawScore(row, displayAnswersFor(row), isPro, scoredAt, { shadow, index: shadowIndex++ }) : null),
         // Provenance when the ladder ran; otherwise a row outside the strict pool was admitted deliberately (a
         // continuation refill, a tail page) and is the broader tier.
         tierOf: (row) => tierProvenance?.get(row.id)?.tier ?? (strictPoolIds.has(row.id) ? 0 : 1),
         pageTo: to,
         pageSize,
       }).map((entry) => entry.row);
+      logScoreShadow(shadow.summary(), "recommended-page");
+      return ordered;
     };
 
     // A ranked cursor names its own window (22 Dec): the offset is the position, and the `page` beside it is only ever
