@@ -5,7 +5,7 @@
     "severity": "high",
     "source": 1112653,
     "title": "Next.js HTTP request deserialization can lead to DoS when using insecure React Server Components",
-    "reason": "Next.js 14 RSC request-deserialization DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+    "reason": "Next.js 14 RSC request-deserialization DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-q4gf-8mx6-v5v3",
@@ -13,7 +13,7 @@
     "severity": "high",
     "source": 1116376,
     "title": "Next.js has a Denial of Service with Server Components",
-    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-8h8q-6873-q5fj",
@@ -21,7 +21,7 @@
     "severity": "high",
     "source": 1117931,
     "title": "Next.js Vulnerable to Denial of Service with Server Components",
-    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated."
+    "reason": "Next.js Server Components DoS. APPLIES to the Cloudflare build (live App Router edge runtime). Production is the Cloudflare Pages build (CF_PAGES=1 in CI): next.config.mjs omits output:'export' there, so next-on-pages ships src/middleware.ts and 42 edge route handlers; the earlier 'static export / Netlify only' reasoning does not describe production. Accepted only until the Next 16 upgrade PR; not mitigated. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-c4j6-fc7j-m34r",
@@ -29,7 +29,7 @@
     "severity": "high",
     "source": 1118954,
     "title": "Next.js vulnerable to server-side request forgery in applications using WebSocket upgrades",
-    "reason": "Next.js SSRF via WebSocket upgrades on self-hosted Node servers. Not reachable on Cloudflare Pages: no custom Node server, no WebSocket upgrade handler in src (not independently pen-tested). Fixed by the Next 16 upgrade."
+    "reason": "Next.js SSRF via WebSocket upgrades on self-hosted Node servers. Not reachable on Cloudflare Pages: no custom Node server, no WebSocket upgrade handler in src (not independently pen-tested). Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-36qx-fr4f-26g5",
@@ -37,7 +37,7 @@
     "severity": "high",
     "source": 1118962,
     "title": "Next.js has a Middleware / Proxy bypass in Pages Router applications using i18n",
-    "reason": "Next.js Pages Router i18n middleware bypass. Not applicable: there is no src/pages or pages directory and next.config.mjs sets no i18n. Fixed by the Next 16 upgrade."
+    "reason": "Next.js Pages Router i18n middleware bypass. Not applicable: there is no src/pages or pages directory and next.config.mjs sets no i18n. Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-m99w-x7hq-7vfj",
@@ -45,7 +45,7 @@
     "severity": "high",
     "source": 1124172,
     "title": "Next.js: Denial of Service in App Router using Server Actions",
-    "reason": "Next.js Server Actions DoS. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds."
+    "reason": "Next.js Server Actions DoS. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-89xv-2m56-2m9x",
@@ -53,7 +53,7 @@
     "severity": "high",
     "source": 1124185,
     "title": "Next.js: Server-Side Request Forgery in Server Actions on custom servers",
-    "reason": "Next.js SSRF in Server Actions on custom servers. Not reachable today: no 'use server' under src and no custom Node server. Fixed by the Next 16 upgrade."
+    "reason": "Next.js SSRF in Server Actions on custom servers. Not reachable today: no 'use server' under src and no custom Node server. Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-p9j2-gv94-2wf4",
@@ -61,7 +61,7 @@
     "severity": "high",
     "source": 1124193,
     "title": "Next.js: Server-Side Request Forgery in rewrites via attacker-controlled destination hostname",
-    "reason": "Next.js rewrite SSRF via attacker-controlled destination hostname. next.config.mjs declares no rewrites; public/_redirects and netlify.toml proxy rules use fixed destinations. Not reachable today; fixed by the Next 16 upgrade."
+    "reason": "Next.js rewrite SSRF via attacker-controlled destination hostname. next.config.mjs declares no rewrites; public/_redirects and netlify.toml proxy rules use fixed destinations. Not reachable today; fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-p293-qw3h-jr36",
@@ -69,7 +69,7 @@
     "severity": "critical",
     "source": 1193677,
     "title": "Next.js: Unauthenticated Remote Code Execution on windows-hosted servers",
-    "reason": "Next.js RCE on Windows-hosted servers. Not applicable: production runs on Cloudflare Workers (not Windows). Fixed by the Next 16 upgrade."
+    "reason": "Next.js RCE on Windows-hosted servers. Not applicable: production runs on Cloudflare Workers (not Windows). Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-2xp9-vwfh-vxw4",
@@ -77,7 +77,7 @@
     "severity": "critical",
     "source": 1193733,
     "title": "Next.js: Unauthenticated Remote Code Execution in Image Optimization API when AVIF files are used",
-    "reason": "Next.js Image Optimization API RCE (AVIF). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade."
+    "reason": "Next.js Image Optimization API RCE (AVIF). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-2464-fhr4-w9xw",
@@ -85,7 +85,7 @@
     "severity": "critical",
     "source": 1242817,
     "title": "Next.js: Unauthenticated Remote Code Execution in Image Optimization API when SVG files are used",
-    "reason": "Next.js Image Optimization API RCE (SVG). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade."
+    "reason": "Next.js Image Optimization API RCE (SVG). next.config.mjs sets images.unoptimized: true, so the built-in optimizer is not used. Fixed by the Next 16 upgrade. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-p3m5-59mp-jv5r",
@@ -93,7 +93,7 @@
     "severity": "high",
     "source": 1242819,
     "title": "Next.js: Denial of Service in App Router using Server Actions",
-    "reason": "Next.js Server Actions DoS in App Router. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds."
+    "reason": "Next.js Server Actions DoS in App Router. Not reachable today: no 'use server' directive anywhere under src. If one is added before the Next 16 upgrade this entry no longer holds. Migration target next 15.5.28; review by 2027-01-15. NOT accepted as a permanent state."
   },
   {
     "id": "GHSA-6g55-p6wh-862q",
@@ -110,5 +110,100 @@
     "source": 1139510,
     "title": "PostCSS: Path Traversal in Previous Source Map Auto-Loading (sourceMappingURL) leads to Arbitrary .map File Disclosure",
     "reason": "PostCSS build-time path traversal in sourceMappingURL. Used exclusively during build compilation and not exposed to external runtime user input."
+  },
+  {
+    "id": "GHSA-c475-qrg2-pj4r",
+    "package": "basic-ftp",
+    "severity": "high",
+    "source": 1240853,
+    "title": "basic-ftp: Quadratic-time CPU denial of service in Client.list() Unix directory-listing parser (RE_LINE backtracking)",
+    "reason": "Transitive via lighthouse (performance auditing tool), not imported by the app or the workers. Dev-tooling only. Review by 2027-01-15 with the lighthouse 13 upgrade."
+  },
+  {
+    "id": "GHSA-42h4-gpjh-8xhf",
+    "package": "domutils",
+    "severity": "high",
+    "source": 1254456,
+    "title": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()",
+    "reason": "Transitive via critters, which inlines critical CSS at build time over our own markup, not over attacker-supplied HTML at request time. Build-time only. Review by 2027-01-15 with the critters upgrade."
+  },
+  {
+    "id": "GHSA-jmr9-qjv8-65gv",
+    "package": "extract-zip",
+    "severity": "high",
+    "source": 1139346,
+    "title": "extract-zip unvalidated symlink path traversal",
+    "reason": "Transitive via lighthouse -> @puppeteer/browsers, which unzips browser downloads during a local audit. Dev-tooling only; nothing in the deploy path extracts an archive. Review by 2027-01-15 with the lighthouse 13 upgrade."
+  },
+  {
+    "id": "GHSA-7pqw-9j4j-h8q3",
+    "package": "extract-zip",
+    "severity": "high",
+    "source": 1193685,
+    "title": "extract-zip allows arbitrary file writes through symlink archive entries",
+    "reason": "Transitive via lighthouse -> @puppeteer/browsers, which unzips browser downloads during a local audit. Dev-tooling only; nothing in the deploy path extracts an archive. Review by 2027-01-15 with the lighthouse 13 upgrade."
+  },
+  {
+    "id": "GHSA-5j98-mcp5-4vw2",
+    "package": "glob",
+    "severity": "high",
+    "source": 1109842,
+    "title": "glob CLI: Command injection via -c/--cmd executes matches with shell:true",
+    "reason": "The advisory is command injection in the glob CLI via -c/--cmd. The CLI is never invoked, and not with attacker-controlled input; the library form used by @vitest/coverage-v8 does not take that path. Dev-tooling only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-wp8c-jm64-5g84",
+    "package": "parse5",
+    "severity": "high",
+    "source": 1253787,
+    "title": "parse5: denial of service through incorrect low-surrogate pairing",
+    "reason": "Transitive via critters' HTML parser at build time over our own pages. Build-time only. Review by 2027-01-15 with the critters upgrade."
+  },
+  {
+    "id": "GHSA-5gmw-xhrv-c9v3",
+    "package": "tinypool",
+    "severity": "critical",
+    "source": 1241260,
+    "title": "Tinypool: Prototype Pollution gadget in worker options leads to Remote Code Execution",
+    "reason": "Transitive via vitest; the test runner's worker pool. Never in the production bundle: `next build` does not import vitest, and the worker-options path it describes is constructed only by the test runner. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-85c8-ppgw-ccpr",
+    "package": "tinypool",
+    "severity": "critical",
+    "source": 1241261,
+    "title": "Tinypool: Prototype Pollution Gadget to RCE in run() options",
+    "reason": "Transitive via vitest; the test runner's worker pool. Never in the production bundle: `next build` does not import vitest, and the worker-options path it describes is constructed only by the test runner. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-587h-7wmj-h5pm",
+    "package": "vite",
+    "severity": "high",
+    "source": 1242658,
+    "title": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+    "reason": "Dev-server and dev-tooling only (network-exposed dev server; launch-editor on Windows). Production is the Cloudflare Pages build - there is no vite dev server in it. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-p4f5-76q4-ffq7",
+    "package": "vite",
+    "severity": "critical",
+    "source": 1253286,
+    "title": "Vite: Network-exposed development server permits remote code execution",
+    "reason": "Dev-server and dev-tooling only (network-exposed dev server; launch-editor on Windows). Production is the Cloudflare Pages build - there is no vite dev server in it. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-5xrq-8626-4rwp",
+    "package": "vitest",
+    "severity": "critical",
+    "source": 1139528,
+    "title": "When Vitest UI server is listening, arbitrary file can be read and executed",
+    "reason": "The Vitest UI server is never started - CI runs `vitest run`, not the UI - and the mocker path is test-time only. Dev/test-only. Review by 2027-01-15 with the vitest 5 migration."
+  },
+  {
+    "id": "GHSA-67qx-9g9r-35qr",
+    "package": "domutils",
+    "severity": "high",
+    "title": "domutils: Nested feed items multiply media objects in getFeed()",
+    "reason": "domutils 3.2.2 is reachable only through critters (htmlparser2 ^8, css-select ^5), the critical-CSS inliner Next.js runs at build time; it has no runtime surface on the Cloudflare Pages build and the getFeed() path this advisory describes is never called at request time. CVSS is availability-only (AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H): no confidentiality or integrity impact. No in-range fix exists: domutils 4.1.2 is the fixed line, and htmlparser2/css-select only pull ^4 from 12.0.0 / 7.0.0, which critters own ranges (^8.0.2 / ^5.1.0) do not allow, so reaching it needs a critters major. Review by 2027-01-15. NOT accepted as a permanent state."
   }
 ]

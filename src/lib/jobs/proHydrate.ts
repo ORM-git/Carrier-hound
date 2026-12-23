@@ -29,6 +29,9 @@ export interface HydratePageResult<Row> {
   refilled: number;
 }
 
+/** How many refill passes a page may take before it stops asking. A pass that cannot fill the page must not loop. */
+const MAX_REFILL_PASSES = 3;
+
 export async function hydrateProPage<Row>(args: HydratePageArgs<Row>): Promise<HydratePageResult<Row>> {
   const { pageRows, refillRows, hydrate, idOf } = args;
   // The page's own size is the target: it already accounts for the tail rows the route appends, and a short pool means
@@ -66,6 +69,22 @@ export async function hydrateProPage<Row>(args: HydratePageArgs<Row>): Promise<H
 
   await take(pageRows);
   const before = kept.length;
-  if (kept.length < target) await take(refillRows);
+  // The refill asks for the rows the page is short, in rank order, and no more. It used to be handed every row after
+  // the page: replacing one ineligible row meant a second hydration carrying up to the whole remaining pool - 475 ids
+  // on a full 500-row pool - to put one card back. The page is filled from the same rows in the same order either way.
+  // A pass whose rows turn out to be ineligible too can come up short, so the next pass asks again for what is still
+  // missing; the last pass takes whatever is left, which is the old behaviour, so a run of ineligible rows cannot cut
+  // a fillable page short. Bounded, because a refill that can never succeed must not keep asking.
+  let refillPasses = 0;
+  while (kept.length < target) {
+    const short = target - kept.length;
+    const next = refillRows.filter((row) => !seen.has(idOf(row)) && !tried.has(idOf(row)));
+    if (next.length === 0) break;
+    const lastPass = ++refillPasses >= MAX_REFILL_PASSES;
+    const batch = lastPass ? next : next.slice(0, short);
+    const keptBefore = kept.length;
+    await take(batch);
+    if (kept.length === keptBefore && lastPass) break;
+  }
   return { rows: kept, dropped, refilled: kept.length - before };
 }

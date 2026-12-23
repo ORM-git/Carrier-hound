@@ -1,3 +1,4 @@
+import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
@@ -204,6 +205,9 @@ export async function handleSubscriptionCancellation(
       { status: 500 }
     );
   }
+
+  // The feed caches entitlement for 45s; a cancellation must not wait it out (23 Dec).
+  void invalidateFeedPrepool(user.id).catch(() => false);
 
   log.info("Subscription cancelled at cycle end confirmed by Razorpay and updated in DB", {
     userId: user.id,

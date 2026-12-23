@@ -16,6 +16,17 @@ export interface AdapterFetchReport {
    * was spent, so nothing can be wasted.
    */
   detailFetchedIds?: string[];
+  /**
+   * Listing rows this fetch saw and did not consult for a body, with the reason it stopped. Reported so the drain can
+   * print "not fetched" separately from "empty at the source": one means we stopped, the other means there was nothing.
+   */
+  unfetched?: { count: number; reason: 'cap' | 'ceiling' | 'budget' | 'blocked' | 'parse_error' };
+  /**
+   * Postings whose body this fetch obtained and rejected for being under DESCRIPTION_STUB_FLOOR (400 characters). They
+   * are not returned, so they never reach the drain's empty count - the floor made that call, the source did not stay
+   * silent, and the two must not print as the same number.
+   */
+  belowFloor?: number;
 }
 /** What we already hold for one posting, so an adapter can reuse a detail instead of refetching it. */
 export interface KnownJob {
@@ -46,6 +57,45 @@ export interface FetchContext {
   partialListing?: boolean;
 }
 
+/**
+ * What an adapter's return value must mean to the description drain.
+ *
+ * The drain prints one line per source and computes it from what fetchJobs returns
+ * (`scripts/backfill-source-descriptions.ts`) plus the counters the adapter reports: `fetched` is the length of the
+ * returned array, and "came back with no body at the source" starts as the returned postings whose description is
+ * empty. Neither a complete return nor a filtered one makes those numbers honest on its own - what does is the return
+ * staying complete (rule 1) and the counters saying what was and was not fetched (rules 2 and 3). 22 Dec 2026:
+ * softgarden returned every listing row with `description: ''`, 1,446 of them had never been fetched past a
+ * 12-per-board cap, and the drain read a cap as a property of the source.
+ *
+ * 1. Return every posting the listing carried, with a **null** body where this run fetched none - never an empty
+ *    string - and declare the board a partial listing (`ctx.partialListing = true`) when the fetch was a subset of it.
+ *    The return stays complete on purpose, and both halves of that have cost us already. A posting dropped from the
+ *    return is a posting the pipeline stops heartbeating, so the 7-day cleanup expires a row we still hold; and a
+ *    subset returned as if it were the whole listing is how disappearance detection expired 124 live Rippling rows on
+ *    22 Dec as "verified removed from the source" while they were still on their boards. A null body says "not
+ *    consulted this run". It does not say the source has nothing.
+ * 2. Report what you did not fetch as not fetched: `ctx.report.unfetched = { count, reason }`, with reason one of
+ *    'cap', 'ceiling', 'budget', 'blocked', 'parse_error'. The drain prints it as its own number and subtracts it from
+ *    the no-body count, so a reader can tell "we stopped" from "there was nothing" without opening a page.
+ * 3. A body you fetched and rejected is not an empty body. A body under DESCRIPTION_STUB_FLOOR is not returned - the
+ *    drain would write it - and it is not counted as empty at the source either: it goes in `ctx.report.belowFloor`,
+ *    which the drain prints as its own number and subtracts from the no-body count. That was the floor's decision, not
+ *    the source's silence. (Rippling expo: 8 of 16 postings carry a 177-185 character styled placeholder with no text.)
+ * 4. A board you cannot read is not a board with nothing on it, and the refusal is the one exception to rule 1 - but
+ *    it is only available to an adapter that looked at the whole board. Refuse (`throw` with `noBodyAtSource = true`
+ *    and return no rows) only when there was no body for any posting you requested AND you requested the whole board.
+ *    A board sampled under a cap cannot be refused, whatever it returned. The drain subtracts that board's entire
+ *    `missing` from its candidate count when a refusal lands, so a refusal drawn from a sample would report the board's
+ *    whole backlog as nothing-at-source - a fact about our cap written as a fact about the source, and real backlog
+ *    removed from the count. `noBodyAtSource` is a statement about the requests this run made, never a conclusion
+ *    drawn from the return value.
+ * 5. A block is a block. A 403, 429 or challenge on the body endpoint is never an empty description.
+ * 6. A parse failure is a parse failure. A page that came back but yielded nothing where the same template yields
+ *    text elsewhere is a bug to surface, not an empty posting.
+ * 7. List mode is a fetch. When the list payload carries the body, the list read is the fetch, and rules 1-6 apply
+ *    unchanged - including rule 1's null: a list that carries no body for a posting returns null, not ''.
+ */
 export interface SourceAdapter {
   readonly type: string;
   /** Set when fetchJobs can reuse a stored detail; the pipeline then preloads knownJobs for this source. */

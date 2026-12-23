@@ -18,6 +18,9 @@ export const DETAIL_MODE_SOURCES = [
   // why 30,289 active rows still hold the "<title> at <company>" stub and 2,764 hold nothing
   // (measured 20 Dec 2026). The shard keeps handling new postings; this drains the backlog.
   'smartrecruiters',
+  // Softgarden writes bodies now, but its own detail pass is capped per board, so the 509 boards wired on 22 Dec
+  // left their first pass body-less (1,993 rows). This is where those get filled.
+  'softgarden',
 ] as const;
 
 export const LIST_MODE_SOURCES = ['workable', 'breezy'] as const;
