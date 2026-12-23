@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 import {
   cleanText,
   stripSuccessFactorsGradePrefix,
@@ -177,18 +177,23 @@ export class SuccessFactorsAdapter implements SourceAdapter {
     const kept = all.filter((j) => !SF_DUMMY_TITLE.test(j.title));
 
     // One GET per posting for the body. Only postings the pipeline has never seen are fetched here;
-    // a stored row without a body is backlog for the backfill, never retried inside the hourly shard.
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
     const descriptionFullById = new Map<string, string>();
-    for (const j of kept) {
+    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026). A stored row without a body
+    // used to be backlog for the backfill and never retried here, which is why the rows that most need a body were
+    // the ones no run reached; it is now work for this pass when the budget has room.
+    const ordered = orderDetailCandidates(kept, (j) => detailPriority(ctx?.knownJobs?.get(`${slug}-${j.id}`)));
+    for (const j of ordered) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check:
+      // it used to be counted as backlog and skipped, which is why nothing ever reached those rows.
+      if (known && !isStubDescription(known.description)) {
+        stats.reused++;
         continue;
       }
+      if (known) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

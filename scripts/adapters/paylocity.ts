@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
@@ -99,15 +99,19 @@ export class PaylocityAdapter implements SourceAdapter {
     const stats = emptyDetailStats();
     const descriptionById = new Map<number, string>();
     const descriptionFullById = new Map<number, string>();
-    for (const j of jobs) {
+    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026).
+    const ordered = orderDetailCandidates(jobs, (j) => detailPriority(ctx?.knownJobs?.get(`${guid}-${Number(j.JobId)}`)));
+    for (const j of ordered) {
       const jobId = Number(j.JobId);
       if (!jobId) continue;
       const known = ctx?.knownJobs?.get(`${guid}-${jobId}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check:
+      // it used to be counted as backlog and skipped, which is why nothing ever reached those rows.
+      if (known && !isStubDescription(known.description)) {
+        stats.reused++;
         continue;
       }
+      if (known) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

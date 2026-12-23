@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
@@ -243,13 +243,17 @@ export class RipplingAdapter implements SourceAdapter {
     const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
     const employmentTypeById = new Map<string, unknown>();
-    for (const { item } of byId.values()) {
+    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026).
+    const ordered = orderDetailCandidates(Array.from(byId.values()), (e) => detailPriority(ctx?.knownJobs?.get(`${slug}-${e.item.id}`)));
+    for (const { item } of ordered) {
       const known = ctx?.knownJobs?.get(`${slug}-${item.id}`);
-      if (known) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      // A usable stored body is the only thing reuse can serve. A stub falls through to the budget check: it used to be
+      // counted as backlog and skipped, which is how rows with no body were never fetched by any run.
+      if (known && !isStubDescription(known.description)) {
+        stats.reused++;
         continue;
       }
+      if (known) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;

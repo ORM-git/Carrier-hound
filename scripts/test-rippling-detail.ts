@@ -78,7 +78,9 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   assert.ok(calls.includes("https://api.rippling.com/robots.txt"), "api.rippling.com is governed by its own robots.txt");
   assert.ok(!calls.includes("https://rippling.com/robots.txt"), "the marketing site's Disallow: /api must not govern the api host");
 
-  // a stored body is reused, never re-fetched; a stored stub is backlog for the backfill, not a fetch
+  // A stored body is reused and never re-fetched. A stored stub IS fetched now (23 Dec 2026): it used to be counted as
+  // backlog and skipped, which is how 16.0% of the corpus ended up with no description and no run reaching it. The
+  // posting with no stored row at all is fetched first.
   calls.length = 0;
   lastRequestByDomain.clear();
   const known = new Map<string, any>([
@@ -87,8 +89,9 @@ const detailCalls = () => calls.filter((c) => c.includes("/api/ats/v1/board/"));
   ]);
   const reused = await new RipplingAdapter().fetchJobs(src as any, { knownJobs: known } as any);
   assert.strictEqual(reused.length, 3);
-  assert.strictEqual(detailCalls().length, 1, "only the unseen posting is fetched");
-  assert.ok(detailCalls()[0].endsWith("/jobs/j3"));
+  assert.strictEqual(detailCalls().length, 2, "the unseen posting and the stored stub are both fetched; the stored body is not");
+  assert.ok(detailCalls()[0].endsWith("/jobs/j3"), "the unseen posting is fetched first");
+  assert.ok(detailCalls()[1].endsWith("/jobs/j2"), "then the stored row whose body is a stub");
   assert.strictEqual(reused.find((j) => j.source_job_id === "expo-j1")!.description, null, "a stored body is not re-emitted");
   assert.strictEqual(reused.find((j) => j.source_job_id === "expo-j1")!.job_type, null, "a skipped detail does not invent a replacement type");
 

@@ -53,7 +53,9 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "successfa
   assert.strictEqual(detailCalls.length, 3, "one detail request per posting on a board with no stored bodies");
   assert.ok(jobs.every((j) => j.salary_min === null && j.salary_text === null));
   assert.ok(robotsCalls.includes("https://jobs.atos.net/robots.txt") && !robotsCalls.includes("https://atos.net/robots.txt"), "robots.txt is read from the tenant host, not the registrable domain");
-  // a stored body is reused, never re-fetched; a stored stub is backlog for the backfill, not a fetch
+  // A stored body is reused and never re-fetched. A stored stub IS fetched now (23 Dec 2026): it used to be counted as
+  // backlog and skipped, which is how 16.0% of the corpus ended up with no description and no run ever reaching it.
+  // The row with no stored row at all is fetched first, because new work comes before work on stored rows.
   detailCalls.length = 0;
   lastRequestByDomain.clear();
   const known = new Map<string, any>([
@@ -62,8 +64,9 @@ const src = (name: string, target: string) => ({ id: "x", name, type: "successfa
   ]);
   const reuse = await new SuccessFactorsAdapter().fetchJobs(src("Atos", "jobs.atos.net"), { knownJobs: known } as any);
   assert.strictEqual(reuse.length, 3);
-  assert.strictEqual(detailCalls.length, 1, "only the posting with no stored row is fetched");
-  assert.ok(detailCalls[0].includes("1453892733"), "the unseen posting is the one fetched");
+  assert.strictEqual(detailCalls.length, 2, "the unseen posting and the stored stub are both fetched, the stored body is not");
+  assert.ok(detailCalls[0].includes("1453892733"), "the unseen posting is fetched first, before work on stored rows");
+  assert.ok(detailCalls[1].includes("1453973233"), "then the stored row whose body is a stub");
   assert.strictEqual(reuse.find((j) => j.source_job_id === "jobs-atos-net-1453927033")!.description, "", "a stored body is not re-emitted");
 
   const h = await new SuccessFactorsAdapter().fetchJobs(src("Hero MotoCorp", "jobs.heromotocorp.com"));

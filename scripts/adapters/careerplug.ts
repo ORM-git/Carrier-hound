@@ -3,7 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
 import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
-import { detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
 
 // CareerPlug career sites (https://{tenant}.careerplug.com/jobs) are server-rendered HTML lists.
 // target = "{tenant}" (the subdomain). Each row is <a aria-label="{title} in {place}" href="/jobs/{numeric id}"> with a
@@ -174,14 +174,20 @@ export class CareerPlugAdapter implements SourceAdapter {
     const descriptionById = new Map<string, string>();
     const descriptionFullById = new Map<string, string>();
     const postedAtById = new Map<string, string>();
-    for (const j of seen.values()) {
+    // New first, then rows we hold without a usable body, then refreshes (23 Dec 2026).
+    const ordered = orderDetailCandidates(Array.from(seen.values()), (j) => detailPriority(ctx?.knownJobs?.get(`${slug}-${j.id}`)));
+    for (const j of ordered) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
+      // A stored row is skipped only when it carries BOTH the date this adapter needs and a usable body. A stored row
+      // with no usable description is work for this pass (23 Dec 2026): it used to be counted as backlog and skipped,
+      // which is how rows with no body were never fetched by any run.
       const needsDate = !known || !known.posted_at;
-      if (!needsDate) {
-        if (isStubDescription(known.description)) stats.backlog++;
-        else stats.reused++;
+      const needsBody = !!known && isStubDescription(known.description);
+      if (!needsDate && !needsBody) {
+        stats.reused++;
         continue;
       }
+      if (needsBody) stats.backlog++;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;
