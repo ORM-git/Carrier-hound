@@ -106,6 +106,10 @@ export default function AccountMenu({
                   void onSignOut();
                 }}
                 className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-[#DC2626] hover:bg-[#FEF2F2] rounded-lg transition-colors font-medium text-left cursor-pointer"
+                // The Radar globe's design sets `color: inherit` on every button inside its root, which beat this
+                // class there and left Sign Out white on a white panel. The inline colour is the same red, and it
+                // cannot be overridden by an ancestor's element selector.
+                style={{ color: "#DC2626" }}
               >
                 <LogOut className="w-4 h-4" />
                 <span>Sign Out</span>
