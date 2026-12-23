@@ -118,6 +118,12 @@ jobs:
         # and RLS is the only gate on them. A ratchet against a committed baseline, about a second.
         run: npx tsx scripts/test-sql-table-rls-policy.ts
 
+      - name: Database Table RLS Check
+        # The catalog-side counterpart: reads the committed schema dump, so it sees tables that no migration ever
+        # created - the class that caused the 23 Dec exposure. Offline and about a second. The live mode
+        # (--live with DATABASE_URL) reports row estimates and anon grants, and is for an audit, not for CI.
+        run: npx tsx scripts/test-db-table-rls.ts
+
       - name: Config Drift Check
         run: npx tsx scripts/check-config-drift.ts
 
