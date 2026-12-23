@@ -86,12 +86,68 @@ export async function readFacetSnapshot(supabase: any): Promise<FacetSnapshot | 
 }
 
 /** Never writes an empty snapshot or one over the size cap. Returns true when the row was written. */
+/**
+ * How much of the previous row's row count a new write must keep (23 Dec).
+ *
+ * A well-formed payload that has quietly lost rows is the failure nobody notices: every row validates, the write
+ * succeeds, the sheet stays fast and complete-looking, and sections disappear until the next refresh. So a write that
+ * shrinks the row count below this fraction of the row it would replace is REFUSED - and refused loudly, by returning
+ * false so the refresh job exits 1, because a silent refusal leaves the old row in place and reads exactly like a
+ * successful run.
+ *
+ * Two cases this deliberately does not cover, stated rather than implied:
+ * - The FIRST write has no previous row to compare against, so the guard does not apply. "No previous row" is not
+ *   "below the threshold" and must never be read as a refusal.
+ * - Real shrinkage (a big expiry sweep, a vocabulary change) is NOT distinguished from a bad payload. When the corpus
+ *   genuinely shrinks, set FACET_SNAPSHOT_MIN_ROW_RATIO lower for that run (0 accepts any non-empty payload) rather
+ *   than deleting the guard: the guard is what makes a silent partial write impossible, and a guard that can be removed
+ *   in a hurry is one that gets removed in a hurry.
+ */
+const DEFAULT_MIN_ROW_RATIO = 0.8;
+
+function minRowRatio(): number {
+  const raw = Number(process.env.FACET_SNAPSHOT_MIN_ROW_RATIO);
+  if (!Number.isFinite(raw) || raw < 0) return DEFAULT_MIN_ROW_RATIO;
+  return raw > 1 ? 1 : raw;
+}
+
+/** The row count currently stored, or null when there is no row (or it cannot be read). */
+async function previousRowCount(supabase: any): Promise<number | null> {
+  try {
+    const { data, error } = await supabase.from(FACET_SNAPSHOT_TABLE).select("row_count").eq("id", 1).maybeSingle();
+    if (error || !data) return null;
+    const count = Number(data.row_count);
+    return Number.isFinite(count) && count > 0 ? count : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function writeFacetSnapshot(supabase: any, payload: unknown): Promise<boolean> {
   try {
     const rows = usableSnapshotRows(payload);
     if (!rows) return false;
     const bytes = new TextEncoder().encode(JSON.stringify(rows)).length; // UTF-8 bytes, what the table CHECK counts
     if (bytes > MAX_PAYLOAD_BYTES) return false;
+    // The shrink guard (23 Dec). Compared against the row this write would replace, never against a constant: the
+    // vocabulary grows and shrinks legitimately, and a fixed floor would either refuse real growth or accept real loss.
+    const previous = await previousRowCount(supabase);
+    const ratio = minRowRatio();
+    // A deliberate bypass must leave a trace (23 Dec). The override exists because real shrinkage is real, but a guard
+    // that can be switched off silently is a guard nobody can trust: this line names the ratio in use, the count it
+    // replaced and the count it let through, in the run's own output rather than in a comment.
+    if (process.env.FACET_SNAPSHOT_MIN_ROW_RATIO !== undefined && process.env.FACET_SNAPSHOT_MIN_ROW_RATIO !== "") {
+      console.log(
+        `job-function facet snapshot: shrink guard OVERRIDDEN for this run - ratio=${ratio}, stored=${previous ?? "none"}, incoming=${rows.length}`,
+      );
+    }
+    if (previous !== null && rows.length < previous * ratio) {
+      console.error(
+        `job-function facet snapshot refused: ${rows.length} rows is below ${Math.round(ratio * 100)}% of the stored ${previous}` +
+          ` (set FACET_SNAPSHOT_MIN_ROW_RATIO to accept a real shrink)`,
+      );
+      return false;
+    }
     const { error } = await supabase.from(FACET_SNAPSHOT_TABLE).upsert(
       [{ id: 1, rows, row_count: rows.length, payload_bytes: bytes, computed_at: new Date().toISOString() }],
       { onConflict: "id" },

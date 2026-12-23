@@ -178,13 +178,21 @@ export async function GET(request: Request) {
         // Bounded far below the old facets deadline: this is one row, and a slow snapshot is not a reason to make a
         // reader wait. A miss falls back to the definition, which is a complete answer.
         const out = await withDeadline(
-          Promise.resolve((supabaseForSnapshot as any).from("job_function_facet_snapshot").select("rows").eq("id", 1).maybeSingle()),
+          // computed_at rides along (23 Dec) so the mark can say how old the counts are: a snapshot that is present but
+          // hours stale looks exactly like a fresh one from the outside, and the refresh that was meant to update it is
+          // the thing that would have failed silently.
+          Promise.resolve((supabaseForSnapshot as any).from("job_function_facet_snapshot").select("rows, computed_at").eq("id", 1).maybeSingle()),
           SNAPSHOT_READ_BUDGET_MS,
         );
         const rows = out?.data?.rows;
         if (Array.isArray(rows) && rows.length) {
           counts = rows as FacetCountRow[];
-          snapshotState = "hit";
+          // `hit,rows=356,age=3m`: the row's size and age in the header, so the gate on turning this path on can be
+          // checked from a single live read instead of a database session - and so every future refresh is checkable
+          // the same way.
+          const computedAt = Date.parse(String(out?.data?.computed_at ?? ""));
+          const age = Number.isFinite(computedAt) ? `${Math.max(0, Math.round((Date.now() - computedAt) / 60000))}m` : "unknown";
+          snapshotState = `hit,rows=${rows.length},age=${age}`;
         }
       } catch {
         snapshotState = "missing";
