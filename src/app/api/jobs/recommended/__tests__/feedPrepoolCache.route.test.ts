@@ -18,6 +18,13 @@ const state = vi.hoisted(() => ({
   expiresAt: new Map<string, number>(),
   redisCalls: [] as string[],
   redisThrows: false,
+  // The limiter cells (23 Dec): the check is a Supabase RPC and used to be awaited before anything else.
+  rpcCalls: 0,
+  rateAllowed: true,
+  rpcBeforeFirstTableRead: -1,
+  rpcPending: false,
+  tableReadWhileRpcPending: false,
+  rpcDelayMs: 40,
   // The adapter the factory hands back. False is the shape a deployment with no Redis credentials gets: every read a
   // miss, every write discarded, and no error anywhere - the state the live check could not distinguish from a bug.
   redisEnabled: true,
@@ -30,6 +37,8 @@ vi.mock("@supabase/supabase-js", () => {
     let range: [number, number] | null = null;
     const run = () => {
       state.tableReads.push(table);
+      if (state.rpcBeforeFirstTableRead < 0) state.rpcBeforeFirstTableRead = state.rpcCalls;
+      if (state.rpcPending) state.tableReadWhileRpcPending = true;
       let data = (state.tables[table] || []).filter((r) => preds.every((p) => p(r)));
       data.sort((a, b) => {
         for (const o of orders) {
@@ -53,7 +62,18 @@ vi.mock("@supabase/supabase-js", () => {
         if (prop === "order") return (col: string, o?: { ascending?: boolean }) => (orders.push({ col, asc: o?.ascending !== false }), b);
         if (prop === "range") return (f: number, t: number) => ((range = [f, t]), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data?.[0] ?? null, error: null });
-        if (prop === "rpc") return () => Promise.resolve({ data: null, error: null });
+        if (prop === "rpc") return (name: string) => {
+          if (name === "check_rate_limit") {
+            state.rpcCalls += 1;
+            return Promise.resolve({
+              data: state.rateAllowed
+                ? { allowed: true, retry_after: 0, current_count: 1 }
+                : { allowed: false, retry_after: 7, current_count: 999 },
+              error: null,
+            });
+          }
+          return Promise.resolve({ data: null, error: null });
+        };
         return () => b;
       },
     });
@@ -63,6 +83,22 @@ vi.mock("@supabase/supabase-js", () => {
   const client = {
     auth: { getUser: async (t: string) => (users[t] ? { data: { user: { id: users[t], email: `${users[t]}@example.com`, user_metadata: {} } }, error: null } : { data: { user: null }, error: { message: "invalid" } }) },
     from,
+    // The rate limiter calls the client directly, not a table builder: `check_rate_limit` is an RPC.
+    rpc: async (name: string) => {
+      if (name === "check_rate_limit") {
+        state.rpcCalls += 1;
+        state.rpcPending = true;
+        if (state.rpcDelayMs > 0) await new Promise((r) => setTimeout(r, state.rpcDelayMs));
+        state.rpcPending = false;
+        return {
+          data: state.rateAllowed
+            ? { allowed: true, retry_after: 0, current_count: 1 }
+            : { allowed: false, retry_after: 7, current_count: 999 },
+          error: null,
+        };
+      }
+      return { data: null, error: null };
+    },
   };
   return { createClient: () => client };
 });
@@ -141,6 +177,12 @@ beforeEach(() => {
   state.redisCalls = [];
   state.redisThrows = false;
   state.redisEnabled = true;
+  state.rpcCalls = 0;
+  state.rateAllowed = true;
+  state.rpcBeforeFirstTableRead = -1;
+  state.rpcPending = false;
+  state.tableReadWhileRpcPending = false;
+  state.rpcDelayMs = 40;
   state.tables = {
     jobs: JOBS,
     jobs_public: JOBS,
@@ -287,5 +329,37 @@ describe("the feed's prepool cache", () => {
       "cm:prepool:ent:v1:u1",
       "cm:prepool:profile:v1:u1",
     ]);
+  }, 30000);
+
+  // The overlap (23 Dec). The check is a Supabase RPC, so awaited first it added its whole round trip to the critical
+  // path - five guest shapes where serialized equalled db plus ratelimit exactly. These cells pin the three things that
+  // must not change: it starts before the first read, it runs once, and a refused caller is still refused.
+  it("starts the rate-limit check before the first table read, not after it", async () => {
+    process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "false";
+    try {
+      const res = await call("tok-a");
+      expect(res.status).toBe(200);
+      expect(state.rpcCalls).toBe(1);
+      // The check had already been issued when the first read ran, and it was still in flight while that read was
+      // issued: that is the overlap, stated as an order rather than as a duration a slow machine could make flaky.
+      // On the serial version this is false - the handler could not reach a read until the check had answered.
+      expect(state.rpcBeforeFirstTableRead).toBe(1);
+      expect(state.tableReadWhileRpcPending).toBe(true);
+    } finally {
+      process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "true";
+    }
+  }, 30000);
+
+  it("still refuses a limited caller, with the same answer", async () => {
+    process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "false";
+    state.rateAllowed = false;
+    try {
+      const res = await call("tok-a");
+      expect(res.status).toBe(429);
+      expect(res.body.retryAfter).toBe(7);
+      expect(res.timing).toMatch(/ratelimit;dur=\d+/);
+    } finally {
+      process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "true";
+    }
   }, 30000);
 });
