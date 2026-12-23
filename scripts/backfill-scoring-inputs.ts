@@ -59,6 +59,65 @@ function rowsPerMinute(rows: number, startedAt: number): number {
   return minutes <= 0 ? rows : Math.round(rows / minutes);
 }
 
+/**
+ * Control: re-derive a row that ALREADY carries a stored value and compare.
+ *
+ * The dry run says what the cohort's bodies derive to; it cannot say whether the derivation is the thing that is
+ * empty or the text is. This does: take rows the ingest already derived (so their stored value is the ingest's own
+ * answer), re-derive from the body this script reads, and count the matches. A match proves the function, the text
+ * source and the call shape are all sound on this data, and moves the question to the cohort's text. A mismatch on
+ * every row proves the opposite, and the backfill is the wrong instrument.
+ */
+async function control(supabase: ReturnType<typeof createClient>, n: number) {
+  const { data, error } = await supabase
+    .from("jobs")
+    .select("id, title, skills, category, scoring_inputs")
+    .eq("status", "active")
+    .not("scoring_inputs", "is", null)
+    .order("id", { ascending: true })
+    .limit(n);
+  if (error) {
+    console.error("Control read failed:", error.message);
+    process.exit(1);
+  }
+  const rows = (data || []) as (Row & { scoring_inputs: any })[];
+  const bodyById = new Map<string, string>();
+  const { data: bodyRows, error: bodyError } = await supabase
+    .from("job_descriptions")
+    .select("job_id, description_text")
+    .in("job_id", rows.map((r) => r.id));
+  if (bodyError) {
+    console.error("Control body read failed:", bodyError.message);
+    process.exit(1);
+  }
+  for (const b of (bodyRows || []) as { job_id: string; description_text: string | null }[]) {
+    bodyById.set(b.job_id, b.description_text ?? "");
+  }
+  let matched = 0;
+  let sameFrom = 0;
+  for (const row of rows) {
+    const stored = row.scoring_inputs || {};
+    const text = (bodyById.get(row.id) || "").trim();
+    const derived = deriveScoringInputs({
+      title: row.title ?? "",
+      description: text,
+      skills: row.skills ?? [],
+      category: row.category ?? "",
+    });
+    const ok =
+      JSON.stringify([...(stored.skills || [])].sort()) === JSON.stringify([...derived.skills].sort()) &&
+      (stored.requiredYearsMin ?? null) === derived.requiredYearsMin;
+    if (ok) matched += 1;
+    if (typeof stored.from === "number" && stored.from === derived.from) sameFrom += 1;
+    console.log(
+      `${ok ? "MATCH   " : "MISMATCH"} ${row.id} body ${text.length} chars | stored skills ${(stored.skills || []).length} years ${stored.requiredYearsMin ?? "null"} from ${typeof stored.from === "number" ? stored.from : "absent"} | re-derived skills ${derived.skills.length} years ${derived.requiredYearsMin ?? "null"} from ${derived.from}`
+    );
+  }
+  console.log(
+    `\ncontrol: ${matched} of ${rows.length} stored values re-derived identically; ${sameFrom} of ${rows.length} carry the same \`from\` body length`
+  );
+}
+
 async function main() {
   const dryRun = arg("dry-run") === "true";
   // No cap unless one is asked for. The old default of 100,000 was a silent ceiling: an unbounded run stopped there
@@ -81,6 +140,12 @@ async function main() {
     process.exit(1);
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
+
+  const controlArg = arg("control", null);
+  if (controlArg !== null) {
+    await control(supabase, Number(controlArg) || 20);
+    return;
+  }
 
   // Parallel row updates: PostgREST has no bulk update with per-row values, so this is one request per row.
   const UPDATE_CONCURRENCY = 8;

@@ -59,6 +59,11 @@ on:
         required: false
         type: string
         default: ''
+      control:
+        description: 'Diagnostic: re-derive N rows that already carry a stored value and compare (dry path only)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -75,6 +80,7 @@ jobs:
     outputs:
       mode: ${{ steps.decide.outputs.mode }}
       limit_arg: ${{ steps.decide.outputs.limit_arg }}
+      control_arg: ${{ steps.decide.outputs.control_arg }}
     steps:
       - name: Decide dry or write
         id: decide
@@ -82,8 +88,18 @@ jobs:
           DRY_RUN: ${{ github.event.inputs.dry_run }}
           CONFIRM: ${{ github.event.inputs.confirm }}
           LIMIT: ${{ github.event.inputs.limit }}
+          CONTROL: ${{ github.event.inputs.control }}
         run: |
           set -euo pipefail
+          control_arg=""
+          if [ -n "${CONTROL// /}" ]; then
+            if ! printf '%s' "$CONTROL" | grep -Eq '^[0-9]+$'; then
+              echo "control must be a whole number, got: $CONTROL" >&2
+              exit 1
+            fi
+            control_arg="--control $CONTROL"
+          fi
+          echo "control_arg=$control_arg" >> "$GITHUB_OUTPUT"
           limit_arg=""
           if [ -n "${LIMIT// /}" ]; then
             if ! printf '%s' "$LIMIT" | grep -Eq '^[0-9]+$'; then
@@ -177,7 +193,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.limit_arg }}
+        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.limit_arg }}
 
   write:
     name: Fill scoring_inputs
