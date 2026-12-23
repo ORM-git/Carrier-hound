@@ -1288,7 +1288,10 @@ export function scoreJobRecommendation(
 }
 
 /** One line per scored row: the number that is shown and the number the previous scorer would show for it. */
-export function logScoreVersionPair(job: { id?: string | null }, current: number, previous: number): string {
+export function logScoreVersionPair(job: JobScoringCandidate, current: number, previous: number): string {
+  // `JobScoringCandidate` carries its id through its index signature, so a narrower `{ id?: string | null }` here
+  // rejected every real caller (TS2559: no properties in common with a weak type). The candidate is the shape
+  // that actually arrives.
   const line = `[ScoreVersion] v${MATCH_SCORE_VERSION}=${current} v${PREVIOUS_MATCH_SCORE_VERSION}=${previous} job=${job.id ?? "?"}`;
   console.log(line);
   return line;
