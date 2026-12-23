@@ -61,6 +61,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
 | `.github/workflows/category-backfill.yml` | Category backfill (manual, dry-run by default) |
 | `.github/workflows/job-function-facets-refresh.yml` | Job-function facet snapshot refresh: rewrites the single cached row the job-functions route serves behind the static-taxonomy flag, so its schedule and its write are pinned |
+| `.github/workflows/job-function-taxonomy-guard.yml` | The pull-request guard on the curated job-function vocabulary: it fails a PR that drops a function the live corpus carries, which is the moment a deny is introduced and the moment someone can fix it |
 | `.github/workflows/company-industry-backfill.yml` | Company industry backfill (manual, dry-run by default) |
 | `.github/workflows/company-logo-repair.yml` | Company Logo Repair (gated) |
 | `.github/workflows/db-health-probe.yml` | Read-only DB Health Probe |
