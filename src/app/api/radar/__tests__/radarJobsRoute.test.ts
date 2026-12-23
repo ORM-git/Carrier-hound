@@ -102,6 +102,28 @@ beforeEach(() => {
   process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key";
 });
 
+describe("a city named by its other spelling", () => {
+  it("answers the Bengaluru pin for ?city=bangalore instead of UNKNOWN_CITY", async () => {
+    // Live, 23 Dec 2026: 400 UNKNOWN_CITY here while ?city=bengaluru answered 200. The registry resolves 'bangalore'
+    // as an alias of blr; only this route's lookup ignored aliases.
+    const res = await call("city=bangalore");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.jobs.length).toBe(1);
+  });
+
+  it("refuses an alias two cities claim, and says which", async () => {
+    const res = await call("city=gurgaon");
+    expect(res.status).toBe(400);
+    const body = await res.json();
+    expect(body.code).toBe("AMBIGUOUS_CITY");
+    // Both claimants are named, in the message and in the field, so a caller never has to guess which two it was.
+    const serialized = JSON.stringify(body).toLowerCase();
+    expect(serialized).toContain("gurugram");
+    expect(serialized).toMatch(/delhi[ -]?ncr/);
+  });
+});
+
 describe("the service key is required, not assumed", () => {
   it("names SUPABASE_SERVICE_ROLE_KEY instead of falling back to the anon key", async () => {
     sentry.reported.length = 0;
