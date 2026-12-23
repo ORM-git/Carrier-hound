@@ -129,5 +129,5 @@ begin
 end;
 $function$;
 
-REVOKE ALL ON FUNCTION public.jobs_apply_updates(jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.jobs_apply_updates(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.jobs_apply_updates(jsonb) TO service_role;
