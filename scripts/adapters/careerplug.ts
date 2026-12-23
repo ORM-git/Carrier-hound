@@ -133,8 +133,13 @@ export class CareerPlugAdapter implements SourceAdapter {
   readonly type = 'careerplug';
   /** Detail fetches are one request per posting, so reuse whatever the pipeline already stored. */
   readonly preloadsKnownJobs = true;
-  /** Bounded per board; every CareerPlug tenant shares the 2s careerplug.com pacing lock. */
-  maxDetailFetchesPerBoard = 50;
+  /**
+   * Bounded per board, not per run: every CareerPlug tenant shares the 2s careerplug.com pacing lock, so a per-run cap
+   * of the whole null backlog (6,027 rows on 23 Dec) would starve the list reads, while 12 per board spreads the same
+   * work over visits and keeps each board's list read on time. A board with more than 12 rows needing a date drains
+   * over two passes.
+   */
+  maxDetailFetchesPerBoard = 12;
 
   async fetchJobs(source: SourceConfig, ctx?: FetchContext): Promise<NormalizedJob[]> {
     const startedAt = (ctx?.now ?? Date.now)();
@@ -156,8 +161,14 @@ export class CareerPlugAdapter implements SourceAdapter {
     if (ctx) ctx.report = { pages, reportedTotal: null };
     if (seen.size === 0) return [];
 
-    // One GET per posting for the body. Only postings the pipeline has never seen are fetched here; a
-    // stored row without a body is backlog for the backfill, never retried inside the hourly shard.
+    // One GET per posting that needs one. The list carries no date, so a posting's datePosted is only on its own page -
+    // but fetching that page for a row that already holds a date would cost 19,836 requests to learn nothing (measured
+    // 23 Dec 2026: 2,099 rows inside 45 days, 17,737 past it, 6,027 with a null date). So the fetch is for a posting
+    // the pipeline has never seen, or a stored row with no posted_at. Everything else is reused without a request.
+    //
+    // The same page carries the body, so a row fetched for its date gets its description too - the write path is
+    // fill-only, so that cannot overwrite a body we already have. A stored row that has a date and no body is the
+    // description backfill's job, never this shard's: it is counted as backlog and left alone.
     const budget = detailBudget(ctx, startedAt);
     const stats = emptyDetailStats();
     const descriptionById = new Map<string, string>();
@@ -165,7 +176,8 @@ export class CareerPlugAdapter implements SourceAdapter {
     const postedAtById = new Map<string, string>();
     for (const j of seen.values()) {
       const known = ctx?.knownJobs?.get(`${slug}-${j.id}`);
-      if (known) {
+      const needsDate = !known || !known.posted_at;
+      if (!needsDate) {
         if (isStubDescription(known.description)) stats.backlog++;
         else stats.reused++;
         continue;

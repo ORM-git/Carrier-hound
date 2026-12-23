@@ -69,6 +69,33 @@ globalThis.fetch = (async (input: any) => {
   assert.strictEqual(small[1].posted_at, null, "a JobPosting with no datePosted leaves posted_at null");
   assert.strictEqual(ctx.report.pages.length, 1, "a short page is the last page");
 
+  // The date is what decides a detail fetch now, not whether the row is known. Three cases, in order.
+  // 1. A stored row that already holds a date is not fetched: 19,836 rows on 23 Dec were in this state, and fetching
+  //    their pages to learn a date we hold would be the most expensive way to learn nothing.
+  const datedMark = calls.length;
+  const dated = new Map([["small-100", { description: "x".repeat(600), posted_at: "2019-09-27T20:02:12.000Z", salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }]]);
+  const skipCtx: any = { knownJobs: dated };
+  const skipped = await ad.fetchJobs({ id: "cp-dated", name: "Small Co", type: "careerplug" as any, target: "small", enabled: true }, skipCtx);
+  assert(!calls.slice(datedMark).some((c) => c.endsWith("/jobs/100")), "a row that already has a posted_at costs no detail fetch");
+  assert(calls.slice(datedMark).some((c) => c.endsWith("/jobs/101")), "a row with no date is fetched even though it is stored");
+  assert.strictEqual(skipped.find((j) => j.source_job_id === "small-100")?.posted_at, null, "and the dated row is returned without a new date, which the fill-only write ignores");
+
+  // 2. A stored row whose date is null IS fetched, and the date comes back from the page.
+  const nullMark = calls.length;
+  const nullDated = new Map([["small-100", { description: "x".repeat(600), posted_at: null, salary_min: null, salary_max: null, currency: null, salary_period: null, salary_text: null }]]);
+  const fillCtx: any = { knownJobs: nullDated };
+  const filled = await ad.fetchJobs({ id: "cp-null", name: "Small Co", type: "careerplug" as any, target: "small", enabled: true }, fillCtx);
+  assert(calls.slice(nullMark).some((c) => c.endsWith("/jobs/100")), "a null posted_at is filled by a detail fetch");
+  assert.strictEqual(filled.find((j) => j.source_job_id === "small-100")?.posted_at, "2026-12-11T14:19:35.000Z", "and the date lands on the row");
+
+  // 3. The per-board cap bounds it: 12 fetches, not one per posting.
+  const capMark = calls.length;
+  const capped = new CareerPlugAdapter();
+  assert.strictEqual(capped.maxDetailFetchesPerBoard, 12, "the null backfill is capped per board");
+  await capped.fetchJobs({ id: "cp-cap", name: "Big Co", type: "careerplug" as any, target: "big-co", enabled: true }, {} as any);
+  const cappedFetches = calls.slice(capMark).filter((c) => /\/jobs\/\d+$/.test(c)).length;
+  assert(cappedFetches > 0 && cappedFetches <= 12, `the per-board cap is the ceiling on a 240-posting board (got ${cappedFetches}); the detail deadline can stop it sooner, which is the other bound working`);
+
   const big = await ad.fetchJobs({ id: "cp-big", name: "Big Co", type: "careerplug" as any, target: "big-co", enabled: true });
   assert.strictEqual(big.length, CAREERPLUG_MAX_PAGES * 30, "capped at the page limit");
   assert(calls.filter((c) => c.includes("big-co") && !c.endsWith("/robots.txt")).every((c) => c.includes("/jobs")), "only /jobs paths are requested");

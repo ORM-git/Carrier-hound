@@ -1784,7 +1784,7 @@ export async function loadKnownJobsForSource(
     // per run, every run. This is a fix, not a refactor.
     const preload = supabase
       .from('jobs')
-      .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text')
+      .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text, posted_at')
       .eq('source_id', buildSourceId(source.type, source.target));
     // Board seen inside the window: its active rows are current even though their stamps are not (see
     // KnownJobPreloadCapabilities.boardSeenReuse). Otherwise the old rule stands, unchanged.
