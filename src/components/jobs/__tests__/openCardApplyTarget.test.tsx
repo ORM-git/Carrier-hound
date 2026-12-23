@@ -46,20 +46,15 @@ function card(job: LiveJob, onLocked = vi.fn()) {
   return onLocked;
 }
 
-// Live, 21 Dec 2026: the deadline answer carries apply_url on the five rows it opens (#3076), but the card answered
-// every non-Pro Apply with the paywall - so an open card offered to apply and then asked for money, and the reader's
-// only way on was the detail page they cannot open.
-it('a non-Pro card whose row carries its own destination applies from the card', () => {
+// Owner, 23 Dec 2026, from a screenshot of the signed-in Free feed: "tapping Apply on any job card must go to /pricing.
+// Every card in the list." That reverses the 21 Dec rule below this line, which let the five rows the server opens
+// apply straight from the card: the card now never draws an employer destination for a reader who has not paid, whatever
+// the row carries. The job id still travels, so the paywall returns the reader to the same job.
+it('a non-Pro card applies through the paywall even when its row carries its own destination', () => {
   const onLocked = card(openRow);
-  const links = screen.getAllByTestId('card-open-apply');
-  expect(links.length).toBeGreaterThan(0);
-  for (const link of links) {
-    expect(link.getAttribute('href')).toBe('https://employer.test/jobs/1');
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel') || '').toContain('noopener');
-  }
-  fireEvent.click(links[0]);
-  expect(onLocked).not.toHaveBeenCalled();
+  expect(screen.queryAllByTestId('card-open-apply').length).toBe(0);
+  fireEvent.click(screen.getAllByText('Apply')[0]);
+  expect(onLocked).toHaveBeenCalledWith(expect.anything(), 'open-1');
 });
 
 it('a masked card carrying a destination still renders no link and keeps the locked action', () => {

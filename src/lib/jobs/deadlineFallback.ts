@@ -658,10 +658,12 @@ export async function cheapDegradedResponse(
       country: displayCountry(row.country_code, row.country),
       type: wireJobType(row.job_type),
       directSource: Boolean(row.verified ?? true),
-      // An open card carries the employer's own destination; a masked one carries none, so the field is not a hole a
-      // reader can read a masked card's apply link out of.
-      applyUrl: isOpen ? (row.apply_url || "") : "",
-      applyDestination: classifyApplyDestination(isOpen ? (row.apply_url || "") : ""),
+      // Owner, 23 Dec 2026: a signed-in Free reader's Apply goes to /pricing on every card, so this answer publishes no
+      // employer destination at all - not on the five rows it opens, not on the masked ones, and not on a page built by
+      // the deadline. The row still opens (salary, place and employer are above); the id still travels, so the paywall
+      // returns the reader to the same job. Blank on every row, so there is no half of the page to leak from.
+      applyUrl: "",
+      applyDestination: classifyApplyDestination(""),
       description: "",
       skills: [],
       postedAt: row.posted_at || row.created_at,

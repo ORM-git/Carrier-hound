@@ -3781,7 +3781,6 @@ async function getHandler(
     const openRowLogoById = new Map<string, string>();
     // The same read carries the open row's apply destination (21 Dec): without it the card offered to apply and then
     // answered with the paywall. Read for the row already decided open, and for that row only.
-    const openRowApplyUrlById = new Map<string, string>();
     if (openRowIds.length > 0) {
       // The deadline carries the read floor so the attempt is not skipped outright when the pool has spent the tier
       // budget; the cap is what actually bounds the wait, and it is the small number above.
@@ -3799,8 +3798,6 @@ async function getHandler(
         for (const readRow of (logoOutcome.result?.data as any[]) || []) {
           const mark = readRow?.companies?.logo_url;
           if (typeof mark === "string" && mark.trim()) openRowLogoById.set(String(readRow.id), mark.trim());
-          const applyUrl = readRow?.apply_url;
-          if (typeof applyUrl === "string" && applyUrl.trim()) openRowApplyUrlById.set(String(readRow.id), applyUrl.trim());
         }
       }
     }
@@ -4034,10 +4031,13 @@ async function getHandler(
         // Safe to drop the old `row.companies?.logo_url` fallback only because this branch runs for the one open Free
         // row and nobody else: every other reader takes the Pro branch or the masked branch, so a later change to the
         // gate that let another reader in here would have to bring its own mark with it.
-        // The employer's own apply destination, from the same one-row read. Blank when the row carries none, which
-        // leaves the card's locked button in place rather than inventing a target.
-        applyUrl: openRowApplyUrlById.get(String(row.id)) ?? "",
-        applyDestination: classifyApplyDestination(openRowApplyUrlById.get(String(row.id)) ?? ""),
+        // Owner, 23 Dec 2026: a signed-in Free reader's Apply goes to /pricing on every card, so this payload must not
+        // carry an employer destination for them at all - not on the five rows the server opens, and not for a reader
+        // who builds the request by hand. The id still travels, so the paywall returns the reader to the same job. The
+        // column stays in the open-row read (OPEN_ROW_HYDRATE_COLUMNS) because the same read carries the company mark;
+        // what changed is that this branch no longer publishes it. Blank, never a placeholder.
+        applyUrl: "",
+        applyDestination: classifyApplyDestination(""),
         companyLogoUrl: openRowLogoById.get(String(row.id)) ?? null,
         logoUrl: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,
         logo_url: openRowLogoById.get(String(row.id)) ?? row.logo_url ?? null,

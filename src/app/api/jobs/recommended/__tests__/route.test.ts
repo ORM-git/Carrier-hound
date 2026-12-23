@@ -4541,10 +4541,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     }
     // The open card is the row the server chose to print. It names its employer and keeps every withheld field withheld.
     expect(openRows[0].company).not.toBe("Verified Employer");
-    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts). The masked half is
-    // asserted above, in the toMatchObject that still expects applyUrl ""; this cell is the open half, and it asserts a
-    // destination exists rather than the fixture's exact URL.
-    expect(openRows[0].applyUrl).toMatch(/^https:\/\//);
+    // Owner, 23 Dec 2026: a signed-in Free reader's Apply goes to /pricing on every card, so the payload carries no
+    // employer destination for them at all - the 21 Dec rule that the open row kept its own URL is reversed here on
+    // purpose. The row still opens (its employer, place and pay are asserted above); what it no longer carries is a
+    // place to apply. The masked half's applyUrl "" assertion above now covers the whole page.
+    expect(openRows[0].applyUrl).toBe("");
     expect(openRows[0].description).toBe("");
     expect(openRows[0].skills).toEqual([]);
   });
@@ -4768,11 +4769,11 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(open, "five open cards on page 1").toHaveLength(Math.min(OPEN_ROWS_PER_CATEGORY, body.jobs.length));
     for (const job of open) expect(job.company).not.toBe("Verified Employer");
     expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => j.company === "Verified Employer")).toBe(true);
-    // 21 Dec: an open row now carries the employer's own apply destination (openRowHydrate.ts); every masked row still
-    // carries none. Two assertions rather than one page-wide "no applyUrl anywhere", so the open half cannot go missing
-    // and the masked half cannot start leaking.
-    expect(open.every((j: any) => /^https?:\/\//.test(j.applyUrl || ""))).toBe(true);
-    expect(body.jobs.filter((j: any) => j.comp_masked !== false).every((j: any) => !j.applyUrl)).toBe(true);
+    // Owner, 23 Dec 2026: no apply destination reaches a Free reader anywhere on the page - not on the five open rows
+    // and not on the masked ones. The open half is still open (its employer is asserted above); the difference is that
+    // the card sends the reader to /pricing with the job id instead of to the employer. One rule for the whole page,
+    // which is what the owner asked for, and it cannot leak from either half.
+    expect(body.jobs.every((j: any) => !j.applyUrl), "no apply destination anywhere on a Free page").toBe(true);
   }, 20000);
 
   it("a hydration read that never settles is cut off at its budget and the page is served", async () => {
@@ -5145,8 +5146,9 @@ describe("the five open cards belong to the category the reader asked for", () =
         expect(job.company).not.toBe("Verified Employer");
         expect(job.location).not.toBe("");
         expect(job.salary_display ?? job.salary).toBeTruthy();
-        // 21 Dec: open rows carry their own apply destination; the masked loop below still asserts applyUrl "".
-        expect(job.applyUrl).toMatch(/^https:\/\//);
+        // Owner, 23 Dec 2026: no apply destination reaches a Free reader, open row or not. The card sends them to
+        // /pricing with the job id, so there is nothing here for the card to link to.
+        expect(job.applyUrl).toBe("");
       }
       // Everything after the fifth is masked, and the real values are not in the payload at all - not hidden by CSS,
       // absent. That is the rule from 5 Dec and this is where it is checked.
@@ -6465,6 +6467,14 @@ it("the consolidated prepool read answers byte for byte what the separate reads 
     const off = await recommendedRoute(req("http://localhost/api/jobs/recommended?page=1&pageSize=5", "tok-free-with-answers"));
     expect(off.status).toBe(200);
     const offText = await off.text();
+    // 23 Dec 2026: the golden below moved with the free-apply rule (an open Free row no longer publishes the employer's
+    // destination), so this cell states that new expectation positively rather than only through the byte comparison -
+    // a payload that started carrying an apply URL again would still differ from the golden, but a reader of this file
+    // should be able to see why without diffing a 6KB string.
+    const offBody = JSON.parse(offText);
+    const openOff = (offBody.jobs || []).filter((j: any) => j.comp_masked === false);
+    expect(openOff.length).toBeGreaterThan(0);
+    expect(openOff.every((j: any) => j.applyUrl === "")).toBe(true);
     if (!process.env.PREPOOL_GOLDEN_WRITE) expect(offText).toBe(golden.step2Off);
 
     process.env.NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED = "true";

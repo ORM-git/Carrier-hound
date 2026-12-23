@@ -208,17 +208,13 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
       expect(j.location, `${j.id} lost its place`).toMatch(/^City \d+, India$/);
       expect(String(j.salary ?? ""), `${j.id} lost its pay`).toMatch(/\d/);
     }
-    // And each open card carries its own apply destination, not just a field in a type: the five open cards are real
-    // cards, and without this their apply affordance fell through to the detail page instead of the employer's site.
-    // Its own destination, checked row by row, so this holds whatever order the read served.
+    // Owner, 23 Dec 2026: a signed-in Free reader's Apply goes to /pricing on every card, so this answer carries no
+    // employer destination anywhere - the five open rows included. This reverses the 21 Dec rule these two loops were
+    // written for, on his word, and the check is now the same for the whole page so no half can leak: no URL, and no
+    // destination drawn from one. The rows are still open, which the loop above pins.
     for (const j of open) {
-      const n = j.id.split("-")[1];
-      expect(j.applyUrl, `${j.id} carries another row's destination`).toBe(`https://employer${n}.example/jobs/${n}`);
-    }
-    // And the destination is the row's own host, not just "something is there": the card draws its affordance from
-    // applyDestination, so a URL with an empty classification would still leave the card with nothing to draw.
-    for (const j of open) {
-      expect(j.applyDestination?.domain, `no destination for ${j.applyUrl}`).toBe(new URL(j.applyUrl).hostname);
+      expect(j.applyUrl, `${j.id} must not carry an employer destination`).toBe("");
+      expect(j.applyDestination?.domain ?? null, `${j.id} must not draw an apply destination`).toBeNull();
     }
     // The select asked for it, which the row assertion above cannot prove: the fake client returns whole rows
     // whatever the column list says, so a select without apply_url would still hand the mapping a value.
