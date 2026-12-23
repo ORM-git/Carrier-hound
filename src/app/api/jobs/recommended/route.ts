@@ -2264,13 +2264,16 @@ async function getHandler(
       // seam the whole suite would carry.
       return hedgePoolArms({
         primary: bothArms,
-        readFastArm: () => readArm("remote"),
+        // Both arms, already in flight. The hedge takes whichever answers first once the delay expires rather than
+        // reading a named arm again (23 Dec): a fixed arm made the hedge wait for the arm that was slow in that colo and
+        // then serve its rows alone, dropping a country arm that may already have answered.
+        arms: [countryPromise, remotePromise],
         // mergePoolArms takes ARMS (row[][]) and the hedge hands back one arm's flat rows, so it goes in as a single arm.
         // 22 Dec: passing the flat list made it iterate a row object and throw "(arm || []) is not iterable", which
         // rejected the race and turned the hedge - the fix for a slow pool - into a 500.
         merge: (rows) => mergePoolArms([rows], poolRowCount),
         delayMs: armHedgeMs,
-        onHedge: (rows) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="rows=${rows}"`),
+        onHedge: (rows, arm) => serverTiming.push(`armshedge;dur=${Date.now() - strictStart};desc="arm=${arm === 0 ? "country" : "remote"},rows=${rows}"`),
       });
     };
     // The pool is a SHARED object: the same 1,000 rows for every reader whose filters, saved country set and answers
