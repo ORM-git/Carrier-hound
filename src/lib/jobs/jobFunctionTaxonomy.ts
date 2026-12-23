@@ -1,0 +1,109 @@
+/**
+ * The job-function vocabulary, and the counts that decorate it (23 Dec).
+ *
+ * The vocabulary is a DEFINITION: 19 categories, 85 sections, 288 pills, captured from the picker on 18 Dec and kept in
+ * `data/jobright-job-function-taxonomy.json`. It is not derived from the corpus - a job carries one of these values
+ * because the classifier assigned it - so it does not belong in a query, and serving it costs nothing.
+ *
+ * The counts ARE derived: how many live jobs sit under each section and pill. They change as jobs are posted and expire,
+ * they are the reason the sheet can hide a dead end, and computing them is a count over the whole jobs table - measured
+ * live 23 Dec at 9.2-9.8s on a cold colo, which is what a reader paid before this module existed.
+ *
+ * So the two are separated: this file serves the definition, and a snapshot row (refreshed on a schedule, read once per
+ * cold colo) supplies the counts. When the snapshot is absent the tree is served without counts rather than with wrong
+ * ones, and the sheet shows the full curated list - the pre-existing behaviour, minus the nine seconds.
+ */
+import taxonomyFile from "../../../data/jobright-job-function-taxonomy.json";
+
+export type TaxonomyPill = { pill: string; jobs?: number };
+export type TaxonomySection = { section: string; jobs?: number; pills: TaxonomyPill[] };
+export type TaxonomyCategory = { category: string; jobs?: number; sections: TaxonomySection[] };
+
+/** One row of the counts snapshot, exactly the shape `job_function_facet_counts` returns. */
+export type FacetCountRow = { category: string | null; section: string | null; pill: string | null; jobs: number | string };
+
+type TaxonomyFile = { source?: string; captured?: string; taxonomy?: Record<string, Record<string, string[]>> };
+
+/** Where the vocabulary came from and when it was captured, so a reader of the payload can tell how old it is. */
+export const TAXONOMY_PROVENANCE = (() => {
+  const file = taxonomyFile as TaxonomyFile;
+  return { source: file.source ?? "unknown", captured: file.captured ?? "unknown" };
+})();
+
+/** The curated tree with no counts: every category, every section, every pill. */
+export function curatedTree(): TaxonomyCategory[] {
+  const file = taxonomyFile as TaxonomyFile;
+  const taxonomy = file.taxonomy ?? {};
+  return Object.entries(taxonomy).map(([category, sections]) => ({
+    category,
+    sections: Object.entries(sections).map(([section, pills]) => ({
+      section,
+      pills: (pills ?? []).map((pill) => ({ pill })),
+    })),
+  }));
+}
+
+/**
+ * The curated tree with counts attached.
+ *
+ * A section or pill with no jobs behind it is dropped, which is the rule the sheet already follows: a filter value that
+ * matches nothing is a dead end, and offering one is worse than offering fewer. A category keeps its place only while it
+ * has at least one section left.
+ *
+ * Counts that the tree does not know about are ignored rather than added: the vocabulary is the definition, and a row
+ * carrying a category the definition does not contain is a classifier bug, not a new option to show.
+ */
+export function mergeCounts(base: TaxonomyCategory[], rows: FacetCountRow[]): TaxonomyCategory[] {
+  const byCategory = new Map<string, Map<string, { sectionJobs: number; pills: Map<string, number> }>>();
+  for (const row of rows) {
+    if (!row?.category || !row.section) continue;
+    const jobs = Number(row.jobs) || 0;
+    let sections = byCategory.get(row.category);
+    if (!sections) {
+      sections = new Map();
+      byCategory.set(row.category, sections);
+    }
+    let entry = sections.get(row.section);
+    if (!entry) {
+      entry = { sectionJobs: 0, pills: new Map() };
+      sections.set(row.section, entry);
+    }
+    if (row.pill) entry.pills.set(row.pill, jobs);
+    else entry.sectionJobs = Math.max(entry.sectionJobs, jobs);
+  }
+
+  const merged: TaxonomyCategory[] = [];
+  for (const category of base) {
+    const sections = byCategory.get(category.category);
+    if (!sections) continue;
+    const keptSections: TaxonomySection[] = [];
+    for (const section of category.sections) {
+      const counts = sections.get(section.section);
+      if (!counts) continue;
+      const pills = section.pills
+        .map((pill) => ({ pill: pill.pill, jobs: counts.pills.get(pill.pill) ?? 0 }))
+        .filter((pill) => pill.jobs > 0);
+      const sectionJobs = counts.sectionJobs;
+      if (sectionJobs <= 0 && pills.length === 0) continue;
+      keptSections.push({ section: section.section, jobs: sectionJobs, pills });
+    }
+    if (!keptSections.length) continue;
+    merged.push({
+      category: category.category,
+      jobs: keptSections.reduce((sum, section) => sum + (section.jobs ?? 0), 0),
+      sections: keptSections.sort((a, b) => (b.jobs ?? 0) - (a.jobs ?? 0) || a.section.localeCompare(b.section)),
+    });
+  }
+  return merged.sort((a, b) => (b.jobs ?? 0) - (a.jobs ?? 0) || a.category.localeCompare(b.category));
+}
+
+/** Every category and section name the definition contains, for validating a caller's filter against the definition. */
+export function knownNames(base: TaxonomyCategory[]): { categories: Set<string>; sections: Set<string> } {
+  const categories = new Set<string>();
+  const sections = new Set<string>();
+  for (const category of base) {
+    categories.add(category.category);
+    for (const section of category.sections) sections.add(section.section);
+  }
+  return { categories, sections };
+}

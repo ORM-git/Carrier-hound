@@ -8,8 +8,24 @@ import {
   parseJobFunctionNames,
 } from "@/lib/jobs/jobFunctionFilterV3";
 import { FACETS_DEADLINE_MS } from "@/lib/jobs/jobFunctionFacetsDeadline";
+import { curatedTree, knownNames, mergeCounts, TAXONOMY_PROVENANCE, type FacetCountRow } from "@/lib/jobs/jobFunctionTaxonomy";
 
 export const runtime = "edge";
+
+/** One row read; a snapshot that cannot answer in this long is treated as absent rather than making the reader wait. */
+const SNAPSHOT_READ_BUDGET_MS = 2500;
+
+/**
+ * The flag that takes the corpus count off the reader path (23 Dec).
+ *
+ * OFF is today: a cold colo runs `job_function_facet_counts`, a GROUP BY over the whole jobs table, and pays 9.2-9.8s
+ * for a payload that is 19 categories and the same for every reader.
+ * ON is the definition from the repo plus a counts snapshot row: one small read, no scan, and a complete answer when the
+ * snapshot is missing. Default off so this lands as a switch rather than a surprise, and so the flip is a decision with
+ * the before-and-after in hand.
+ */
+const JOB_FUNCTION_TAXONOMY_STATIC = "JOB_FUNCTION_TAXONOMY_STATIC";
+const taxonomyStaticEnabled = (value: string | undefined) => String(value ?? "").trim().toLowerCase() === "true";
 
 // The deadline lives in a lib module: a route file may only export the route's own fields, and this failed the
 // production build when it was exported from here (22 Dec).
@@ -147,6 +163,72 @@ export async function GET(request: Request) {
     } catch {
       // A cache that cannot be read is not a reason to reject a filter: fall through to the read.
     }
+  }
+
+  if (taxonomyStaticEnabled(getRuntimeEnv(JOB_FUNCTION_TAXONOMY_STATIC, env))) {
+    // The reader path becomes the definition plus a counts snapshot. No scan, no RPC, and a complete answer when the
+    // snapshot is missing - which is the whole point: 9.2-9.8s of GROUP BY for 19 categories that never change per reader.
+    const supabaseForSnapshot = getSupabaseAdminClient(env);
+    const base = curatedTree();
+    const snapshotStarted = Date.now();
+    let counts: FacetCountRow[] | null = null;
+    let snapshotState = "missing";
+    if (supabaseForSnapshot) {
+      try {
+        // Bounded far below the old facets deadline: this is one row, and a slow snapshot is not a reason to make a
+        // reader wait. A miss falls back to the definition, which is a complete answer.
+        const out = await withDeadline(
+          Promise.resolve((supabaseForSnapshot as any).from("job_function_facet_snapshot").select("rows").eq("id", 1).maybeSingle()),
+          SNAPSHOT_READ_BUDGET_MS,
+        );
+        const rows = out?.data?.rows;
+        if (Array.isArray(rows) && rows.length) {
+          counts = rows as FacetCountRow[];
+          snapshotState = "hit";
+        }
+      } catch {
+        snapshotState = "missing";
+      }
+    }
+    mark("facetsnapshot", Date.now() - snapshotStarted, snapshotState);
+
+    // Names are validated against the DEFINITION: a category with no jobs this hour is still a real category, and
+    // telling a caller its name is unknown would be a lie that changes hourly.
+    if (p_category.length || p_section.length) {
+      const known = knownNames(base);
+      if (p_category.some((n) => !known.categories.has(n)) || p_section.some((n) => !known.sections.has(n))) {
+        return withMarks(NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 }));
+      }
+    }
+
+    const tree = counts ? mergeCounts(base, counts) : base;
+    const filtered = (p_category.length || p_section.length)
+      ? tree
+          .filter((c) => !p_category.length || p_category.includes(c.category))
+          .map((c) => {
+            const sections = c.sections.filter((sec) => !p_section.length || p_section.includes(sec.section));
+            return { ...c, sections, jobs: sections.reduce((sum, sec) => sum + (sec.jobs ?? 0), 0) };
+          })
+          .filter((c) => c.sections.length > 0)
+      : tree;
+
+    if ((p_category.length || p_section.length) && filtered.length === 0) {
+      return withMarks(NextResponse.json({ ok: false, error: "unknown-job-function" }, { status: 422 }));
+    }
+
+    const staticResponse = NextResponse.json(
+      {
+        ok: true,
+        categories: filtered,
+        // Where the vocabulary came from, and whether the numbers in this answer are real: a sheet with no numbers can
+        // tell "the snapshot is missing" from "the taxonomy is genuinely empty".
+        taxonomy: TAXONOMY_PROVENANCE,
+        counts: counts ? "snapshot" : "none",
+      },
+      { headers: { "Cache-Control": "public, s-maxage=600, stale-while-revalidate=300" } },
+    );
+    mark("app", Date.now() - startedAt);
+    return withMarks(staticResponse);
   }
 
   // The credentials come from THIS request's context, not from process.env: a Pages secret is not in process.env in
