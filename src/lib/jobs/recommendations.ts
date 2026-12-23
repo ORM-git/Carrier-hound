@@ -1592,13 +1592,18 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // an unstated part carries the credit the mix already gives it (half the reader's measured mix), which is what lets a
   // bar show credit as credit instead of as a measurement. Beside the breakdown for the same reason as the sides: the
   // key set is pinned.
-  const shareOf = (part: { points: number; stated: boolean }, weight: number, max: number) =>
-    99 * weight * (part.stated ? Math.min(1, part.points / max) : STRIPPED_PART_CREDIT * measuredMix);
+  // 7.2 case 3: the share follows the same credit the number gives the part, including the zero the skills part takes
+  // when the JOB named nothing. Without this the bars and the number disagreed on exactly those rows - a bar showing 52
+  // under a number saying 39 - which is the parity this whole mechanism exists to keep.
+  const unstatedCreditFor = (key: "skills" | "experience" | "seniority" | "industry") =>
+    key === "skills" && unstated.skills === "job" ? 0 : STRIPPED_PART_CREDIT * measuredMix;
+  const shareOf = (key: "skills" | "experience" | "seniority" | "industry", part: { points: number; stated: boolean }, weight: number, max: number) =>
+    99 * weight * (part.stated ? Math.min(1, part.points / max) : unstatedCreditFor(key));
   PART_SHARES.set(breakdown, {
-    skills: shareOf(skillsPart, SCORE_PART_WEIGHTS.skills, SCORE_PART_MAX.skills),
-    experience: shareOf(experiencePart, SCORE_PART_WEIGHTS.experience, SCORE_PART_MAX.experience),
-    seniority: shareOf(seniorityPart, SCORE_PART_WEIGHTS.seniority, SCORE_PART_MAX.seniority),
-    industry: shareOf(industryPart, SCORE_PART_WEIGHTS.industry, SCORE_PART_MAX.industry),
+    skills: shareOf("skills", skillsPart, SCORE_PART_WEIGHTS.skills, SCORE_PART_MAX.skills),
+    experience: shareOf("experience", experiencePart, SCORE_PART_WEIGHTS.experience, SCORE_PART_MAX.experience),
+    seniority: shareOf("seniority", seniorityPart, SCORE_PART_WEIGHTS.seniority, SCORE_PART_MAX.seniority),
+    industry: shareOf("industry", industryPart, SCORE_PART_WEIGHTS.industry, SCORE_PART_MAX.industry),
   });
 
   return { job, score: totalScore, breakdown, reasons };

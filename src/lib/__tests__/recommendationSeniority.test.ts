@@ -14,7 +14,7 @@ const mid: OnboardingAnswers = {
 // reads the years a job states rather than the midpoint of its level, so a row with no years leaves that part unstated
 // and a reader whose titles state no level leaves the seniority part unstated - with only skills and field left, every
 // row tied at the top and this file stopped measuring seniority at all.
-const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", category: "engineering", skills: ["React"], description: "React. 5+ years of experience.", posted_at: new Date().toISOString() });
+const job = (id: string, title: string) => ({ id, title, remote: true, location: "Remote", job_type: "full-time", category: "engineering", skills: ["React", "TypeScript", "Next.js"], description: "React. 5+ years of experience.", posted_at: new Date().toISOString() });
 
 describe("seniority factor for mid-level preference", () => {
   it("derives the factor from title keywords", () => {

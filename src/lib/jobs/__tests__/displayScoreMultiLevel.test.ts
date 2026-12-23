@@ -10,7 +10,7 @@ import { scoreJobRecommendation } from "../recommendations";
 import { ZERO_MATCH_DISPLAY, displaySumScore, remapMatchScore } from "@/lib/matcher/scoring";
 
 const NOW = new Date("2026-11-26T00:00:00Z").getTime();
-const row = (title: string) => ({ id: "j", title, remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", posted_at: "2026-11-20T00:00:00Z", description: "Build UIs", skills: ["react"] });
+const row = (title: string) => ({ id: "j", title, remote: true, remote_scope: "worldwide", job_type: "full-time", country_code: "US", location: "Remote", posted_at: "2026-11-20T00:00:00Z", description: "Build UIs", skills: ["react", "typescript", "next.js"] });
 const prefs = (level: string) => ({ roles: ["Frontend Engineer"], experience_level: level, remote_preference: "remote", locations: ["United States"], employment_types: ["full-time"] });
 const db = (data: any) => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data, error: null }) }) }) }) });
 

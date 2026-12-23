@@ -248,6 +248,27 @@
       "skills": [],
       "description": "",
       "posted_at": "2026-12-12T00:00:00Z"
+    },
+    {
+      "id": "g16",
+      "title": "Senior Frontend Engineer",
+      "company": "Acme",
+      "location": "Remote",
+      "remote": true,
+      "remote_scope": "worldwide",
+      "remote_eligibility": null,
+      "job_type": "full-time",
+      "category": "software",
+      "country_code": "US",
+      "posted_at": "2026-11-20T00:00:00Z",
+      "description": "React TypeScript GraphQL design systems testing",
+      "skills": [
+        "React",
+        "TypeScript",
+        "GraphQL",
+        "Jest"
+      ],
+      "salary_text": "$150k - $180k"
     }
   ],
   "profiles": [
@@ -889,6 +910,38 @@
       "score": 0,
       "label": "low",
       "fitScore": 12,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g16",
+      "profile": "fe-senior-remote",
+      "score": 73.63125000000002,
+      "label": "good",
+      "fitScore": 97.5,
+      "fitLabel": "high"
+    },
+    {
+      "job": "g16",
+      "profile": "data-mid-berlin",
+      "score": 12.474000000000002,
+      "label": "low",
+      "fitScore": 22,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g16",
+      "profile": "entry-any",
+      "score": 11.526428571428571,
+      "label": "low",
+      "fitScore": 5,
+      "fitLabel": "low"
+    },
+    {
+      "job": "g16",
+      "profile": "empty-profile",
+      "score": 0,
+      "label": "low",
+      "fitScore": 5,
       "fitLabel": "low"
     }
   ]
