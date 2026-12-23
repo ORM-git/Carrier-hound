@@ -189,3 +189,29 @@ export function rungLabels(relaxations: readonly string[] | null | undefined): s
  * stray export fails the Next route-type check ("does not match the required types of a Next.js Route").
  */
 export const MAX_RUNGS_PER_PAGE = 3;
+
+/**
+ * The rungs that answer WHAT the work is, as opposed to WHERE it is.
+ *
+ * The split exists to choose the divider's words, not to cap the walk. Main, 23 Dec 2026, from a live read: a reader
+ * filtering Hospitality, Intern, Part-time, remote and past 24 hours was served a full-time SENIOR data manager under a
+ * divider reading "More jobs outside Hospitality". The category had given way and so had the level and the job type -
+ * three answers to three questions the reader had asked, replaced by three it had not - and the row could not say so,
+ * because cumulative clearing had already spent all three on one read.
+ *
+ * WHY NOTHING ENFORCES A PER-PAGE CAP (main, 23 Dec 2026, withdrawing the rule that would have). With one rung per row
+ * and the rung named on the row, a page may carry several of these rungs and no row can be "outside part-time" and
+ * "outside hospitality" and "at other levels" at once. A reader who scrolls past page one meets page two relaxed on a
+ * different dimension, each row saying what it gave up. A per-page cap would buy nothing the row's own label does not
+ * already say, and it would cost pagination complexity: a page boundary per rung, and a continuation page that
+ * re-serves rows because a rung reached mid-walk reads from its own top (measured on this tree before the cap was
+ * withdrawn - page two came back with the strict row page one had already served).
+ *
+ * The vocabulary stays because the divider's words are chosen with it: what the work is, and where it is.
+ */
+export const LADDER_WHAT_RUNGS: readonly LadderRung[] = ["job_type", "seniority", "category"];
+
+/** True for a rung in the "what" group above: what the work is, rather than where it is. */
+export function isWhatRung(rung: LadderRung): boolean {
+  return LADDER_WHAT_RUNGS.includes(rung);
+}

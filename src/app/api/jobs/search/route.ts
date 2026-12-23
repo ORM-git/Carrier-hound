@@ -2308,17 +2308,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         const pageNumberWalk = pageNumberAnchor !== null || rungFrom > 0;
         const ladderDeadline = Date.now() + LADDER_BUDGET_MS;
         let rungsWalked = 0;
-        // An EXACTLY EMPTY strict set is the one case where the rungs are walked cumulatively (main, 23 Dec 2026, from
-        // a live read: six filters set by the reader answered 200 with zero rows and no relaxation named). The walk below
-        // normally drops ONE filter per rung and moves on, which is right for a page that came up short: the page keeps
-        // the strict rows and each rung adds its own. It cannot fill a page that is empty because no SINGLE relaxation
-        // helps - the set is not exhausted there, it is one relaxation short - and the tail that would widen everything is
-        // gated to the keyset sort, so on the match sort such a set ended with nothing at all. So for an empty set each
-        // rung keeps the drops the rungs before it made and adds its own, in the ladder's order, geography still last.
-        const exactEmptyWalk = rows.length === 0 && !cursor && from === 0;
-        // Every planned rung is reachable on an empty set: there is no page to protect and the budget below still bounds
-        // the walk, so the cap that stops a short page from walking past the reader's filters twice does not apply.
-        const rungCap = exactEmptyWalk ? rungs.length : MAX_RUNGS_PER_PAGE;
+        // An EXACTLY EMPTY strict set reaches every planned rung (main, 23 Dec 2026): there is no page to protect and
+        // the budget below still bounds the walk, so the cap that stops a short page from walking past the reader's
+        // filters twice does not apply. What an empty set does NOT get is a cumulative walk. It had one for a few hours
+        // on 23 Dec, and the live read that asked for it is also what condemned it: a reader filtering Hospitality,
+        // Intern, Part-time, remote and past 24 hours was served a full-time SENIOR data manager under a divider
+        // reading "More jobs outside Hospitality" - three of the reader's filters had given way and the page named one.
+        // So each rung clears exactly one filter, and a page may relax at most one of the reader's "what" rungs
+        // (job type, level, category). An empty set whose nearest rows need two of them answers empty: the honest empty
+        // state, with the chips that produced it, rather than a page answering a different question.
+        const emptyStrictSet = rows.length === 0 && !cursor && from === 0;
+        const rungCap = emptyStrictSet ? rungs.length : MAX_RUNGS_PER_PAGE;
         for (let i = firstRungIndex; i < rungs.length && rows.length < pageSize; i++) {
           if (Date.now() > ladderDeadline) break;
           if (rungsWalked >= rungCap) {
@@ -2335,9 +2335,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // Cumulative on an empty set, one filter per rung and never mixed: the rung keeps what the rungs before it gave
           // way on and adds its own, so a set that needs two relaxations is reached in two labelled steps rather than
           // never. A short page keeps the one-filter-per-rung shape it was measured on.
-          filterBar = exactEmptyWalk
-            ? rungs.slice(0, i + 1).reduce((acc, r) => ({ ...acc, ...cleared[r] }), { ...strictFilterBar })
-            : { ...strictFilterBar, ...cleared[rung] };
+          // One filter per rung, never the rungs before it as well (main, 23 Dec 2026): cumulative clearing is what
+          // served the senior data manager to an intern. A row's provenance names the one filter it gave way on.
+          filterBar = { ...strictFilterBar, ...cleared[rung] };
           try {
             const need = pageSize - rows.length;
             // An eligibility read is filtered after the query, so a rung that fetches exactly the rows it needs comes
@@ -2384,11 +2384,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             for (const r of usable.slice(0, need)) {
               have.add(String(r.id));
               rows.push(r);
-              // A row from a cumulative step stands on every filter that gave way to reach it, in ladder order, so the
-              // card and the header name all of them rather than the last one.
+              // The one filter this row gave way on. Never a list: a row that misses two of the reader's filters is a
+              // different question, and the divider can only name what the row actually missed.
               tierProvenance.set(String(r.id), {
                 tier: i + 1,
-                relaxations: exactEmptyWalk ? rungs.slice(0, i + 1).map((r) => RUNG_RELAXATION[r]) : [RUNG_RELAXATION[rung]],
+                relaxations: [RUNG_RELAXATION[rung]],
               });
               ladderAdded++;
             }
