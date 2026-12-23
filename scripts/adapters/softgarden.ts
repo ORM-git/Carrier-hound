@@ -200,6 +200,21 @@ export class SoftgardenAdapter implements SourceAdapter {
       if (belowFloor > 0) ctx.report.belowFloor = belowFloor;
       if (detailFetchedIds.length > 0) ctx.report.detailFetchedIds = detailFetchedIds;
     }
+    // Contract rule 4, and the condition is the whole of it: a refusal is only honest when the WHOLE board was
+    // requested. With a cap in play, "no body for any posting" would be a conclusion drawn from a sample, and the
+    // drain subtracts the board's entire missing count when a refusal lands - a fact about our cap written as a fact
+    // about the source. So this fires only when every listed posting was asked for and none answered with a body.
+    if (this.maxDetailFetchesPerBoard > 0 && seen.size > 0 && detailStats.fetched === seen.size && bodies.size === 0) {
+      const err = new Error(
+        `softgarden: no body for any of ${seen.size} postings on ${slug}` +
+          (belowFloor > 0 ? ` (${belowFloor} of them carried text under the ${DESCRIPTION_STUB_FLOOR}-character floor)` : '')
+      ) as Error & { challenge?: boolean; noBodyAtSource?: boolean };
+      // Both flags, as rippling sets them: `challenge` keeps the board in rotation without counting a failed board in
+      // ingest, and `noBodyAtSource` is the finer state the drain records as a refusal rather than as progress.
+      err.challenge = true;
+      err.noBodyAtSource = true;
+      throw err;
+    }
 
     const companyName = source.name.trim();
     const nowIso = new Date().toISOString();
