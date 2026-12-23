@@ -190,13 +190,25 @@ describe("recordIngestRun", () => {
   it("a preload that works leaves the source untouched", async () => {
     const mod = await load();
     mod.__setSourceIdColumnForTests(true);
-    const rows = [{ source_job_id: "a1", description: "x" }];
-    const ok = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }) }) }) }) };
-    const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
-    const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
-    const known = await mod.preloadKnownJobs(ok as any, source, stats as any);
-    expect(known.size).toBe(1);
-    expect(stats.warnings).toBeUndefined();
+    // The refresh salt is pinned: the preload withholds about one stored detail in ten from reuse, and the salt is the
+    // run's own identity, so CI (GITHUB_RUN_ID set) and a laptop (unset) put the same job id on different sides of that
+    // coin. Without this the cell says 1 locally and 0 on CI, on the same bytes. "unit-test" keeps a1.
+    const prevCycle = process.env.CYCLE_ID;
+    const prevRun = process.env.GITHUB_RUN_ID;
+    process.env.CYCLE_ID = "unit-test";
+    delete process.env.GITHUB_RUN_ID;
+    try {
+      const rows = [{ source_job_id: "a1", description: "x" }];
+      const ok = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }) }) }) }) };
+      const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+      const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
+      const known = await mod.preloadKnownJobs(ok as any, source, stats as any);
+      expect(known.size).toBe(1);
+      expect(stats.warnings).toBeUndefined();
+    } finally {
+      if (prevCycle === undefined) delete process.env.CYCLE_ID; else process.env.CYCLE_ID = prevCycle;
+      if (prevRun === undefined) delete process.env.GITHUB_RUN_ID; else process.env.GITHUB_RUN_ID = prevRun;
+    }
   });
 
   it("the fetch context production builds runs the preload for an adapter that opts in", async () => {
