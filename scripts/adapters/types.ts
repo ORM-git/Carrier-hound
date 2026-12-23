@@ -32,6 +32,14 @@ export interface AdapterFetchReport {
 export interface KnownJob {
   description: string | null;
   /**
+   * This row's stored body is being re-read on purpose on this visit (the freshness refresh), so it must be fetched
+   * and must not be reused - and it goes LAST, behind every new row and every stored row with no usable body (23 Dec).
+   * The mark is in memory only: it is set by the preload and never written to a table, so nothing about the schema
+   * changes. Before it existed the preload dropped these rows from the map, which made a refresh indistinguishable
+   * from a posting the feed had never seen and let it jump the queue ahead of a row with no body at all.
+   */
+  refresh?: boolean;
+  /**
    * The posting date the pipeline already holds, so an adapter can tell a row that needs one from a row that has one.
    * CareerPlug (23 Dec 2026) is the reason: its list carries no date, the posting page's JSON-LD does, and fetching
    * that page for 19,836 rows that already carry a date would cost more than the whole source is worth per run.

@@ -1068,6 +1068,27 @@ async function runTests() {
     assert(orReused.length === 2, 'oracle: reuse path still returns every requisition');
     const orSnippetRow: any = orReused.find((j: any) => String(j.apply_url || '').includes('210738307'));
     assert((orSnippetRow?.description || '').length > 400, 'oracle: the stored-snippet row comes back with the detail body, not the list snippet', orSnippetRow?.description?.slice(0, 40));
+    // The design review's ordering (23 Dec): a refresh row is marked, kept in the map, and fetched - but LAST, behind a
+    // stored row with no usable body. Dropped from the map instead, it sorted as a new posting and took the budget
+    // ahead of rows with no body at all.
+    oracleDetailCalls.length = 0;
+    const orRefresh = new Map<string, any>([
+      ['jpmc-cx_1001-210630654', { description: (orj[0].description as string), refresh: true }],
+      ['jpmc-cx_1001-210738307', { description: OR_ROWS[1].ShortDescriptionStr }],
+    ]);
+    const orOrdered = await new OracleCloudAdapter().fetchJobs(
+      { id: 'jp', name: 'JPMC (Oracle)', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false },
+      { report: { pages: [], reportedTotal: null }, knownJobs: orRefresh }
+    );
+    assert(oracleDetailCalls.length === 2, 'oracle: the stored stub and the marked refresh are both fetched', oracleDetailCalls);
+    assert(
+      oracleDetailCalls[0].includes('210738307') && oracleDetailCalls[1].includes('210630654'),
+      'oracle: the row with no usable body is fetched before the marked refresh',
+      oracleDetailCalls
+    );
+    const orRefreshedRow: any = orOrdered.find((j: any) => String(j.apply_url || '').includes('210630654'));
+    assert((orRefreshedRow?.description || '').length > 400, 'oracle: a marked refresh row is re-read and its stored body replaced', orRefreshedRow?.description?.slice(0, 40));
+    oracleDetailCalls.length = 0;
     oracleExpand = false;
     let orEmpty = false; try { await new OracleCloudAdapter().fetchJobs({ id: 'jp', name: 'J', type: 'oracle' as any, target: 'jpmc.fa.oraclecloud.com:CX_1001', enabled: false }); } catch { orEmpty = true; }
     assert(orEmpty, 'oracle: empty requisitionList with TotalJobsCount > 0 fails the run (missing expand must not look like 0 jobs)');

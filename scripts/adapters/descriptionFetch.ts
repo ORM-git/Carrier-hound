@@ -65,9 +65,27 @@ export function detailBudget(ctx: FetchContext | undefined, startedAt: number): 
  */
 export type DetailPriority = 0 | 1 | 2;
 
-export function detailPriority(stored: { description?: string | null } | null | undefined, listStub?: string | null): DetailPriority {
+export function detailPriority(
+  stored: { description?: string | null; refresh?: boolean } | null | undefined,
+  listStub?: string | null
+): DetailPriority {
   if (!stored) return 0;
+  // A row marked for refresh has a usable stored body by construction, so it lands in class 2 with the other optional
+  // work - but it is FETCHED, not reused, which is why the mark and the reuse test are one rule and not two (23 Dec).
+  if (stored.refresh) return 2;
   return isStubDescription(stored.description, listStub) ? 1 : 2;
+}
+
+/**
+ * Whether a stored row's body can be served as it is. The one place that decides it, so a refresh row and a stub row
+ * cannot be treated as reusable in one adapter and as work in another: a refresh row is fetched by design, a stub is
+ * fetched because it is not a description, and only a stored row with a usable body and no refresh mark is reused.
+ */
+export function reusableStoredBody(
+  stored: { description?: string | null; refresh?: boolean } | null | undefined,
+  listStub?: string | null
+): boolean {
+  return !!stored && !stored.refresh && !isStubDescription(stored.description, listStub);
 }
 
 /**

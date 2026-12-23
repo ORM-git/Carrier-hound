@@ -211,6 +211,31 @@ describe("recordIngestRun", () => {
     }
   });
 
+  it("a row marked for refresh stays in the known map, marked, instead of disappearing", async () => {
+    const mod = await load();
+    mod.__setSourceIdColumnForTests(true);
+    // The salt decides which rows are re-read on this visit. "test-cycle" marks a1 (checked against the hash rule), so
+    // this cell is about the mark surviving the preload, not about which row the coin picks.
+    const prevCycle = process.env.CYCLE_ID;
+    const prevRun = process.env.GITHUB_RUN_ID;
+    process.env.CYCLE_ID = "test-cycle";
+    delete process.env.GITHUB_RUN_ID;
+    try {
+      const rows = [{ id: "j1", source_job_id: "a1", description: null }];
+      const ok = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }) }) }) }) };
+      const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
+      const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
+      const known = await mod.preloadKnownJobs(ok as any, source, stats as any);
+      // Dropped from the map, a refresh row was indistinguishable from a posting the feed had never seen - and sorted
+      // first, spending the budget ahead of a row with no body at all (23 Dec, design review).
+      expect(known.size).toBe(1);
+      expect(known.get("a1")?.refresh).toBe(true);
+    } finally {
+      if (prevCycle === undefined) delete process.env.CYCLE_ID; else process.env.CYCLE_ID = prevCycle;
+      if (prevRun === undefined) delete process.env.GITHUB_RUN_ID; else process.env.GITHUB_RUN_ID = prevRun;
+    }
+  });
+
   it("the fetch context production builds runs the preload for an adapter that opts in", async () => {
     // The seam: this drives the function the call site calls, so deleting the preload from it fails
     // here instead of leaving a test green on a path production never takes.

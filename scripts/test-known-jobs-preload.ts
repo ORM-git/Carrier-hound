@@ -37,6 +37,16 @@ function saltWithholding(ids: string[], wanted: 0 | 1): string {
   throw new Error(`no salt withholds ${wanted} of this fixture's rows`);
 }
 
+/** A salt that selects exactly `id`, so the marking cell knows which row it is looking at. */
+function saltMarking(ids: string[], id: string): string {
+  for (let i = 0; i < 500; i++) {
+    const salt = `preload-mark-${i}`;
+    const selected = ids.filter((x) => shouldRefreshDetail(x, salt));
+    if (selected.length === 1 && selected[0] === id) return salt;
+  }
+  throw new Error(`no salt selects only ${id}`);
+}
+
 process.env.CYCLE_ID = saltWithholding(IDS, 0);
 
 interface JobRow {
@@ -115,23 +125,28 @@ async function main() {
   assert.strictEqual(legacy.known.size, 2, 'no job_descriptions table: rows still preloaded');
   assert.strictEqual(legacy.known.get('acme-27')!.description, null, 'no job_descriptions table: no body claimed');
 
-  // The promise the cell above depends on: a stored row is either reused or counted as refreshed, never dropped. The
-  // refresh withholds a row from reuse; it does not lose it, and the caller is told how many details it will pay for.
+  // The promise the cells above depend on, under the 24 Dec contract: a refresh row is MARKED and fetched last, not
+  // dropped. So the map still holds every stored row, exactly the rows the salt selects carry `refresh: true`, and the
+  // count the run reports is the same number it reported when the row was withheld - the caller still knows how many
+  // details it will pay for, and now it can also see which ones.
   const pinnedCycle = process.env.CYCLE_ID;
-  process.env.CYCLE_ID = saltWithholding(IDS, 1);
-  const withholding = await loadKnownJobsForSource(
+  // job-1 is the row with a stored body, so marking it is what proves the mark is not a deletion.
+  const refreshSalt = saltMarking(IDS, 'job-1');
+  process.env.CYCLE_ID = refreshSalt;
+  const markedRun = await loadKnownJobsForSource(
     fakeClient(jobs, descs),
     { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: true } as any,
     caps
   );
   process.env.CYCLE_ID = pinnedCycle;
-  assert.strictEqual(withholding.known.size, 1, 'the refresh withholds one stored detail from reuse');
-  assert.strictEqual(withholding.refreshed, 1, 'and counts it, so the run knows it will pay for that detail');
-  assert.strictEqual(
-    withholding.known.size + withholding.refreshed,
-    jobs.length,
-    'no stored row is lost: every row is either reused or counted as refreshed'
-  );
+  const marked = [...markedRun.known.entries()].filter(([, v]) => (v as { refresh?: boolean }).refresh === true);
+  assert.strictEqual(markedRun.known.size, jobs.length, 'a refresh row is marked, not dropped: every stored row is still in the map');
+  assert.strictEqual(markedRun.refreshed, 1, 'and it is counted, so the run knows it will pay for that detail');
+  assert.strictEqual(marked.length, 1, 'exactly the row the salt selects carries the mark');
+  assert.strictEqual(marked[0][0], 'acme-27', 'the marked row is the row the salt selects');
+  assert.strictEqual(marked[0][1].description, BODY, 'the marked row still carries its stored body: marking is not deletion');
+  const unmarked = [...markedRun.known.entries()].filter(([, v]) => (v as { refresh?: boolean }).refresh !== true);
+  assert.strictEqual(unmarked.length, 1, 'and the other row is still reusable, unmarked');
 
   console.log('known-jobs preload test: all passed');
 }

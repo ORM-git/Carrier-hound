@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates } from './descriptionFetch';
+import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import {
   normalizeDate,
   cleanText,
@@ -107,7 +107,7 @@ export class BambooHRAdapter implements SourceAdapter {
       // A stored row with a usable body is the only case reuse can serve. A stored row whose body is a stub is work:
       // it used to be counted as backlog and skipped, which is why 16.0% of the corpus has no description and no run
       // ever reached it. It falls through to the budget check below, so it is fetched only when there is room.
-      if (known && !isStubDescription(known.description)) {
+      if (reusableStoredBody(known)) {
         stats.reused++;
         continue;
       }
