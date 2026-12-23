@@ -111,7 +111,14 @@ beforeEach(() => {
     [TOKENS.pro]: { id: "pro-1", email: "p@example.com", user_metadata: {} },
   };
   db.tables = {
-    jobs: [job(1, "Backend Engineer", ["go", "postgres"]), job(2, "Product Designer", ["figma"]), job(3, "Data Engineer", ["python", "spark"])],
+    // Three skills each, because SKILLS_EVIDENCE_MIN is 3: a posting that names two is not measurable, the skills
+    // part goes unstated, and since 7.2 case 3 a job-silent skills part earns no credit - so every reader of this
+    // fixture scored the same 35 floor and the per-user recompute this suite is about had nothing to recompute.
+    jobs: [
+      job(1, "Backend Engineer", ["go", "postgres", "docker"]),
+      job(2, "Product Designer", ["figma", "sketch", "prototyping"]),
+      job(3, "Data Engineer", ["python", "spark", "airflow"]),
+    ],
     jobs_public: [],
     subscriptions: [{ user_id: "pro-1", status: "active", plan_id: "monthly", current_period_end: new Date(NOW + 10 * 864e5).toISOString(), grace_period_end: null, created_at: iso(24) }],
     user_preferences: [
