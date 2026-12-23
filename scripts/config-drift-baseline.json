@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-26",
+  "generated": "2026-12-27",
   "files": {
     "netlify.toml": "b42bd3338db5ee53b7531363eb910a12e39cd8e870db199506387598ccbfe4fc",
     "next.config.mjs": "4daf340763d4dd2c4c6a54d7b19931ee452bcd4bf256a05cad8f191feca1ac56",
@@ -33,7 +33,7 @@
     ".github/workflows/license-guard.yml": "b7cd53a3d9b77c0fe947c04fd91c37595c27cf642476ef18d13e1cd18d7a948a",
     ".github/workflows/oracle-descriptions-backfill.yml": "dc1d28baae6d15e4343be98c43042f8d0c73c687ccb7473a3061235f6d2d0020",
     ".github/workflows/postgrest-fixture-record.yml": "a32acd3efbc01bb019aa25543cbd63cc5269278de110b0fb71c3b46544ad89fc",
-    ".github/workflows/python-ingest.yml": "1ec0bafcd4a10cb8fbe4c797a9a4a42bba4e968994f3715762364cb0a8b19249",
+    ".github/workflows/python-ingest.yml": "baae82be11f904e3e6726e9c42848465f8b5e902f53878ee1317898799f152ba",
     ".github/workflows/radar-refresh-cron.yml": "1787ea2dfeaf1a2c5492a1cbe247646300c22ce57391a2a98280676987f1c077",
     ".github/workflows/source-health-cron.yml": "51968cdde436ae57bdddfd1a658668b30bed73823db28220c58d0967f40af7e0",
     ".github/workflows/work-auth-backfill.yml": "6480baa1fb33b2363e56250be6770fe9cb730a52ef82c4a745929216fbc37939",
@@ -43,9 +43,9 @@
     ".github/workflows/enrich-worker.yml": "62dba94a5e64d4174d065378d1d6c7135713bd535e26597c6b4503321eeb2bc8",
     ".github/workflows/check-resume-reparse-parity.yml": "54cdc798de8c257a1ac918b1857b602e99b55424f769d37ecef31703c070c1b0",
     ".github/workflows/payments-pack-pr.yml": "d9c764ecc33223e8342f4058d67d429ebb08bec79139807b4dc4a92c287331fd",
+    ".github/workflows/deploy-drift.yml": "eecdf25349f184e7c4818db9bc29418e27053f20cca97b3edf3f4c89ed1c875d",
     ".github/workflows/job-function-facets-refresh.yml": "dfcd05bd7141dd33fe8577aaec6aef78b88596a22e97e1b73475f5b288a2c891",
     ".github/workflows/job-function-taxonomy-guard.yml": "198d9bf97b2eef7da67b702e4fbdfb53fcc481edc7abbf016b35dc46687de88e",
-    ".github/workflows/deploy-drift.yml": "eecdf25349f184e7c4818db9bc29418e27053f20cca97b3edf3f4c89ed1c875d",
     ".github/workflows/scheduler-probe.yml": "fdb5962317f3b9a1fd60d5fbcba09323615b931f401d1ad8967fbd90b0dac5fd"
   }
 }
