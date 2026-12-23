@@ -58,6 +58,12 @@
   padding: 3px 6px;
   margin-left: 6px;
 }
+.radar-asof {
+  font-style: normal;
+  font-size: 10px;
+  color: #8a8a8a;
+  margin-left: 6px;
+}
 .radar-view-switch {
   position: absolute;
   left: 12px;
@@ -206,7 +212,11 @@
   z-index: 28;
   color: #222;
   box-shadow: 0 8px 35px #0003;
-  padding: 12px;
+  /* Bottom padding deep enough that the fade below lands in empty space once scrolled to the end. */
+  padding: 12px 12px 22px;
+  /* A row at the scroll boundary fades instead of being sliced in half. */
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 20px), transparent 100%);
 }
 .radar-city-list h2 {
   font-size: 16px;
