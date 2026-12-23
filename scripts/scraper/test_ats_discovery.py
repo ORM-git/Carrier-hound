@@ -259,6 +259,26 @@ def test_rule_order_disagreement_is_unknown_never_allowed(body, path):
     assert state == "unknown" and "RFC 9309" in why
 
 
+def test_keka_tenant_robots_never_reads_as_blocked():
+    """A keka tenant serves `Disallow: /` with `Allow: /careers` and `Allow: /careers/`, and the adapter fetches
+    https://{tenant}.keka.com/careers/api/jobs/default/active. Two things must stay true, because a 23 Dec 2026
+    enumeration recorded all 41 of these tenants as `blocked:disallow: /` and held their boards for three days:
+    the careers path is never denied, and under RFC 9309 longest match the Allow wins outright (8 and 9 characters
+    against the 1-character Disallow). The two parsers disagree about /careers, so the honest state is unknown -
+    and unknown is not blocked. An enumeration that writes "blocked" from this body is reading the Disallow line
+    alone. The path the crawler actually reads robots from is the registrable domain (keka.com, not in
+    ROBOTS_OWN_HOSTS), which does not disallow /careers at all; this body is the tenant host's."""
+    body = "User-agent: *\nDisallow: /\nAllow: /careers\nAllow: /careers/"
+    for path in ("/careers", "/careers/api/jobs/default/active"):
+        state, why = disc.evaluate_robots({"status": 200, "body": body}, "https://tenant.keka.com" + path, UA, "unknown")
+        assert state != "deny", (path, why)
+        rp, group, problem = disc._parse_robots({"status": 200, "body": body}, UA)
+        assert problem is None and group is not None
+        assert disc._longest_match_allows(group, "https://tenant.keka.com" + path) is True, path
+    state, why = disc.evaluate_robots({"status": 200, "body": body}, "https://tenant.keka.com/", UA, "unknown")
+    assert state == "deny" and "disallows /" in why
+
+
 def test_partial_or_repeated_user_agent_groups_are_unknown():
     assert ev("User-agent: bot\nAllow: /\n") == "unknown"                    # "bot" is only a substring of "cmbot"
     assert ev("User-agent: CMBot\nAllow: /\n\nUser-agent: cmbot\nDisallow: /careers\n") == "unknown"
