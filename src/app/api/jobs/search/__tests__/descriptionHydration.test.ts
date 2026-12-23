@@ -7,7 +7,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi, afterAll } from "vites
 
 afterAll(() => { delete process.env.TIER_CONTINUATION_ENABLED; });
 
-const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any> }));
+const state = vi.hoisted(() => ({ tables: {} as Record<string, any[]>, users: {} as Record<string, any>, jobDescReads: 0, lastSelect: "" }));
 
 // Same entitlement stub the pro route's own tests use (src/app/api/jobs/pro/__tests__), so there is one story about
 // how a Pro reader is faked in this codebase rather than a second one invented here.
@@ -18,12 +18,15 @@ vi.mock("@supabase/supabase-js", () => {
   function from(table: string) {
     const filters: Array<(r: any) => boolean> = [];
     const run = () => {
+      // The round trip this file is about (24 Dec): every run of job_descriptions is one PostgREST call.
+      if (table === "job_descriptions") state.jobDescReads += 1;
       const data = (state.tables[table] || []).filter((r) => filters.every((f) => f(r)));
       return { data, count: data.length, error: null };
     };
     const b: any = new Proxy({}, {
       get(_t, prop) {
         if (prop === "then") return (res: any, rej: any) => Promise.resolve(run()).then(res, rej);
+        if (prop === "select") return (cols: any) => { state.lastSelect = typeof cols === "string" ? cols : ""; return b; };
         if (prop === "eq") return (c: string, v: unknown) => (filters.push((r) => r[c] === v), b);
         if (prop === "in") return (c: string, v: unknown[]) => (filters.push((r) => v.includes(r[c])), b);
         if (prop === "maybeSingle" || prop === "single") return async () => ({ data: run().data[0] ?? null, error: null });
@@ -68,6 +71,8 @@ beforeAll(async () => {
 }, 60000);
 
 beforeEach(() => {
+  state.jobDescReads = 0;
+  state.lastSelect = "";
   entitlementMock.mockReset();
   entitlementMock.mockResolvedValue({ isPro: true });
   process.env.TIER_CONTINUATION_ENABLED = "false";
@@ -130,5 +135,36 @@ describe("the search route reads the posting body from job_descriptions", () => 
     const res = await search(new Request(`http://localhost/api/jobs/search?q=controls%20engineer`, { headers: { Authorization: "Bearer tok-free" } }));
     const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
     expect(row.description).toBe("");
+  });
+});
+
+// The round trip (24 Dec). The page already asks the database for 25 jobs; the posting text for those same 25 rows was
+// a second call. job_descriptions.job_id is a primary key referencing jobs.id, so PostgREST can return it with the page,
+// and these cells pin that the route asks for it and stops paying for it - while still paying when the embed is absent.
+describe("the posting text rides on the page query instead of a second round trip", () => {
+  const withEmbed = () => ({ ...job, job_descriptions: { description_text: BODY } });
+
+  it("asks the page query for the embedded text", async () => {
+    state.tables.jobs = [withEmbed()];
+    await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    expect(state.lastSelect).toContain("job_descriptions(description_text)");
+  });
+
+  it("pays no second round trip when the page carried the text", async () => {
+    state.tables.jobs = [withEmbed()];
+    const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    expect(res.status).toBe(200);
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row.experience).toBe("5+ yrs");
+    expect(state.jobDescReads).toBe(0);
+  });
+
+  it("still reads the text when the page did not carry it, so an older shape cannot serve a blank posting", async () => {
+    state.tables.jobs = [job];
+    const res = await search(req(`http://localhost/api/jobs/search?q=controls%20engineer`));
+    expect(res.status).toBe(200);
+    const row = ((await res.json()).jobs || []).find((j: any) => j.id === JOB_ID);
+    expect(row.experience).toBe("5+ yrs");
+    expect(state.jobDescReads).toBe(1);
   });
 });
