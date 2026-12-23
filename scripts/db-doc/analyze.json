@@ -1,0 +1,179 @@
+{
+ "captured_at": "2026-12-11T03:53:00Z",
+ "experiments": {
+  "with the CTE, as the view is written": {
+   "nodes": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Index Only Scan"
+   ],
+   "top_cost": 67630.45,
+   "sort_above": [
+    "Sort"
+   ],
+   "jobs": [
+    {
+     "type": "Index Only Scan",
+     "index": "jobs_active_country_type_posted_idx",
+     "cost": 28466.68,
+     "est": 604071
+    }
+   ]
+  },
+  "CTE marked NOT MATERIALIZED": {
+   "nodes": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Index Only Scan"
+   ],
+   "top_cost": 67630.45,
+   "sort_above": [
+    "Sort"
+   ],
+   "jobs": [
+    {
+     "type": "Index Only Scan",
+     "index": "jobs_active_country_type_posted_idx",
+     "cost": 28466.68,
+     "est": 604071
+    }
+   ]
+  },
+  "no CTE, paid check as a scalar subselect": {
+   "nodes": [
+    "Limit",
+    "Index Only Scan"
+   ],
+   "top_cost": 82.48,
+   "sort_above": [],
+   "jobs": [
+    {
+     "type": "Index Only Scan",
+     "index": "jobs_feed_covering_idx",
+     "cost": 49565,
+     "est": 604071
+    }
+   ]
+  }
+ },
+ "measurements": {
+  "signed-in pool (route, service key)": {
+   "plan": "Limit",
+   "nodes": [
+    "Limit",
+    "Index Scan"
+   ],
+   "exec_ms": 466.34,
+   "jobs_type": "Index Scan",
+   "jobs_index": "jobs_active_posted_at_id_idx",
+   "actual_rows": 1000,
+   "removed": 0,
+   "node_ms": 465.994,
+   "hit": 616,
+   "read": 1402
+  },
+  "guest feed (browser branch, jobs_public)": {
+   "plan": "Limit",
+   "nodes": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ],
+   "exec_ms": 10585.817,
+   "jobs_type": "Seq Scan",
+   "jobs_index": null,
+   "actual_rows": 631789,
+   "removed": 30850,
+   "node_ms": 10020.431,
+   "hit": 112444,
+   "read": 552620
+  },
+  "guest feed with is_active added (PR #1684)": {
+   "plan": "Limit",
+   "nodes": [
+    "Limit",
+    "Sort",
+    "Subquery Scan",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan",
+    "Result",
+    "Limit",
+    "Result",
+    "Sort",
+    "Seq Scan"
+   ],
+   "exec_ms": 17488.522,
+   "jobs_type": "Seq Scan",
+   "jobs_index": null,
+   "actual_rows": 631767,
+   "removed": 30879,
+   "node_ms": 16878.224,
+   "hit": 84503,
+   "read": 580567
+  }
+ },
+ "rowsets": {
+  "signed_in_only": 0,
+  "guest_only": 0,
+  "view_rows": 632755,
+  "route_rows": 632755,
+  "active_but_not_active": 0
+ }
+}

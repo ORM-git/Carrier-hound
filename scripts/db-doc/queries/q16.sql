@@ -1,0 +1,1 @@
+SELECT name, setting, unit FROM pg_settings WHERE name IN ('statement_timeout','work_mem','shared_buffers','effective_cache_size','maintenance_work_mem','max_parallel_workers_per_gather','random_page_cost','default_statistics_target','autovacuum_naptime','max_connections','idle_in_transaction_session_timeout','lock_timeout');
