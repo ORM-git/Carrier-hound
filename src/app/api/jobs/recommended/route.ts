@@ -62,7 +62,6 @@ import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/l
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, capJobsPerCompanyPage, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
-import { guestPhaseMarks } from "@/lib/jobs/guestTimingMarks";
 import { OnboardingAnswers, rankJobsByRecommendation, hasOnboardingAnswers, hasResumeSignals, buildRelevancePrefilter, rankContinuation } from "@/lib/jobs/recommendations";
 import { createLogger } from "@/lib/observability/logger";
 import { COUNTRY_EQUALITY_FLAG, countryEqualityOnly, displayCountry, explicitCountryConstraint, explicitCountryExclusion, normalizeUserCountries, savedCountriesCountryExclusion, savedCountriesOrClause, savedCountriesSplitArms } from "@/lib/countries";
@@ -1960,9 +1959,28 @@ async function getHandler(
     // From the handler's first line to the builder: everything the request spent before the pool work starts, which
     // is where a session read and any client construction live. Real elapsed, measured at both ends.
     markStage("prebuilder", handlerStart);
-    // Which phase marks an anonymous request may see, and why (23 Dec): see src/lib/jobs/guestTimingMarks.ts.
-    const timingHeaderValue = (builderMs: number) =>
-      timingReader
+    // A guest's phase marks go to the log, not to the response (23 Dec, main). A header the client sets is not a gate:
+    // anyone can send `x-cm-timing: full`, so answering with the marks publishes how the route is built to whoever is
+    // probing where the feed is slow, which is the reason a guest's Server-Timing is one coarse total at all. The number
+    // is still wanted, and server-side is where a guest path should be measured: the operator needs it, not the visitor.
+    // So the same phases and the same measured durations are logged for a sample of guest requests. Sampled because a
+    // guest page is the highest-volume request this route answers and the phases do not change between two identical
+    // requests; the flag is the switch, and being in the sample is one request in GUEST_TIMING_SAMPLE_ONE_IN.
+    const GUEST_TIMING_SAMPLE_ONE_IN = 20;
+    const guestTimingOn = isFlagEnabled("RECOMMENDED_STAGE_MARKS", {
+      RECOMMENDED_STAGE_MARKS: getRuntimeEnv("RECOMMENDED_STAGE_MARKS", cfEnv),
+    });
+    let guestTimingLogged = false;
+    const logGuestPhaseMarks = (builderMs: number) => {
+      if (guestTimingLogged || timingReader || !guestTimingOn) return;
+      if (Math.floor(Math.random() * GUEST_TIMING_SAMPLE_ONE_IN) !== 0) return;
+      guestTimingLogged = true;
+      // The marks a caller used to be able to ask for, on one line, in order, each with its own measured duration. The
+      // builder span travels as its own field rather than as a `total` mark, so the line does not repeat it.
+      log.info("Guest phase marks", { builderMs: Math.round(builderMs), marks: serverTiming.join(", ") });
+    };
+    const timingHeaderValue = (builderMs: number) => {
+      const value = timingReader
         // A resolved reader got server timing and the builder and nothing else, so the stage marks - and the pool shape
         // with them - never reached the path they were built to measure: a signed-in request that asked for
         // `x-cm-timing: full` was answered without a `poolshape` mark. The marks stay opt-in (header and flag, the same
@@ -1970,7 +1988,12 @@ async function getHandler(
         ? [...serverTiming, `builder;dur=${Math.round(builderMs)}`, ...(stageMarksOn ? stageMarks : []), ...timingReasons].join(", ")
         : stageMarksOn
           ? [`total;dur=${Math.round(builderMs)}`, ...serverTiming, ...stageMarks, ...timingReasons].join(", ")
-          : [`total;dur=${Math.round(builderMs)}`, ...guestPhaseMarks(serverTiming), ...timingReasons].join(", ");
+          // A guest gets the one coarse total, with or without the header. The marks it would have carried are on the
+          // log line above.
+          : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
+      logGuestPhaseMarks(builderMs);
+      return value;
+    };
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
     let poolDegraded = false;

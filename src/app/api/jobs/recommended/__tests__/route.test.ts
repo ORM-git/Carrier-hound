@@ -7333,42 +7333,83 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
   });
 });
 
-// What a guest may see in Server-Timing (23 Dec).
+// Where a guest's phase marks go (23 Dec).
 // ---------------------------------------------------------------------------------------------------
 // A guest response carried `total;dur` and nothing else, so a slow page on a named location could not be attributed to
-// an arm, a cache state or the deadline: the San Francisco re-take could only say "one read was slow". These cells pin
-// the narrow set that is now published to an anonymous request - the pool marks, which describe the feed's read and
-// nothing about the person - and pin that the reader-only split stays behind the resolved-reader gate.
-describe("the phase marks a guest may see", () => {
-  it("publishes only allow-listed marks to an anonymous request, and publishes the feed's own", async () => {
-    const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=guest-marks"));
-    expect(res.status).toBe(200);
-    const timing = res.headers.get("server-timing") || "";
-    const { GUEST_PHASE_MARKS, timingMarkName } = await import("@/lib/jobs/guestTimingMarks");
-    const names = timing.split(",").map((entry) => timingMarkName(entry)).filter(Boolean);
-    // A SUBSET check, not an absence check (23 Dec). The first version asserted that six reader-only names were missing,
-    // and a guest request never generates any of them - so it passed with the gate reverted. Under that mutation the
-    // header leaked prepool, score, compose, rankcap and jobdesc, none of which it was looking for. Every name that does
-    // appear must be allow-listed, which fails both when the gate is reverted and when a new mark is published without
-    // being added to the list.
-    const unexpected = names.filter((name) => !GUEST_PHASE_MARKS.has(name));
-    expect(unexpected, `marks published to a guest but not allow-listed: ${unexpected.join(", ")} in ${timing}`).toEqual([]);
-    // And the marks the feed question depends on are actually there: the subset check alone would pass on `total` only,
-    // which is exactly what the reverted gate published.
-    expect(names, `the pool mark is missing from a guest header: ${timing}`).toContain("pool");
-    expect(names, `the db mark is missing from a guest header: ${timing}`).toContain("db");
-    // The other direction: an unlisted mark is DROPPED by the filter rather than leaked, so the guard for it is the
-    // list itself. Pinned here so a change that publishes wholesale cannot pass as a change that publishes a list.
-    const { guestPhaseMarks } = await import("@/lib/jobs/guestTimingMarks");
-    expect(guestPhaseMarks(["newphase;dur=1", "pool;dur=2;desc=\"cache=hit\""])).toEqual(["pool;dur=2;desc=\"cache=hit\""]);
+// an arm, a cache state or the deadline: the San Francisco re-take could only say "one read was slow". The first cut of
+// this instrument published those marks to a guest that sent `x-cm-timing: full`, and that was wrong for the reason the
+// coarse total exists: a header the client sets is not a gate, so anyone probing the route could ask for the phase
+// breakdown of the feed's read. The marks are computed either way, so they go to the server log instead, for a sample of
+// guest requests, with the flag as the switch. These cells pin both halves: the response stays one coarse total, and the
+// line that carries the marks exists when it should and not otherwise.
+describe("a guest's phase marks", () => {
+  const guest = (cb: string, headers: Record<string, string> = {}) =>
+    new Request(`http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=${cb}`, { headers });
+  const markLines = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("Guest phase marks"))
+      .map((line) => JSON.parse(line) as { msg: string; builderMs: number; marks: string });
+
+  it("never puts the marks in a guest response, with the header or without it", async () => {
+    const headerStates: Array<Record<string, string>> = [{}, { "x-cm-timing": "full" }];
+    for (const headers of headerStates) {
+      const res = await recommendedRoute(guest(`guest-response-${Object.keys(headers).length}`, headers));
+      expect(res.status).toBe(200);
+      const timing = res.headers.get("server-timing") || "";
+      // The whole gate, in one assertion: whatever the caller sends, a guest response is one coarse number.
+      expect(timing, `a guest response carried more than a total: ${timing}`).toMatch(/^total;dur=\d+$/);
+    }
   }, 25000);
 
-  it("says in the pool mark whether a cache answered it", async () => {
-    const res = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?page=1&pageSize=5&_cb=guest-poolcache"));
-    const timing = res.headers.get("server-timing") || "";
-    // Without the state a 40ms pool and a 3,400ms pool read the same in the header, which is what made "a different
-    // plan or a different cache state" unanswerable from one response.
-    expect(timing, `the pool mark carries no cache state: ${timing}`).toMatch(/pool;dur=\d+(;desc="cache=(hit|miss|off)")?/);
-    if (/poolcache;dur=/.test(timing)) expect(timing).toContain('desc="cache=');
+  it("logs the guest's phases for a sampled request, with the flag on", async () => {
+    process.env.RECOMMENDED_STAGE_MARKS = "1";
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const res = await recommendedRoute(guest("guest-logged"));
+      expect(res.status).toBe(200);
+      const lines = markLines(spy);
+      expect(lines.length, `expected one guest timing line, saw ${spy.mock.calls.length} log lines`).toBe(1);
+      const marks = lines[0].marks;
+      // The marks the location-shape question needs, on the line instead of in the header: the pool read, its cache
+      // state and the db stage behind it.
+      expect(marks, `the pool mark is missing from the guest line: ${marks}`).toContain("pool;dur=");
+      expect(marks, `the db mark is missing from the guest line: ${marks}`).toContain("db;dur=");
+      expect(marks, `the cache state is missing from the pool mark: ${marks}`).toMatch(/pool;dur=\d+(;desc="cache=(hit|miss|off)")?/);
+      if (/poolcache;dur=/.test(marks)) expect(marks).toContain('desc="cache=');
+      // The builder span travels as its own field, so the line does not carry the response's `total` mark.
+      expect(marks.startsWith("total;dur="), `the line repeats the total mark: ${marks}`).toBe(false);
+      expect(Number.isFinite(lines[0].builderMs)).toBe(true);
+    } finally {
+      random.mockRestore();
+      spy.mockRestore();
+    }
+  }, 25000);
+
+  it("stays quiet when the request is not in the sample, and when the flag is off", async () => {
+    // Not sampled: the same request, one draw later in the sample window.
+    process.env.RECOMMENDED_STAGE_MARKS = "1";
+    let random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+    let spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await recommendedRoute(guest("guest-unsampled"));
+      expect(markLines(spy).length, "an unsampled guest request must not log its phases").toBe(0);
+    } finally {
+      random.mockRestore();
+      spy.mockRestore();
+    }
+    // Sampled but switched off: the flag is the switch, so nothing is logged however the draw falls.
+    process.env.RECOMMENDED_STAGE_MARKS = "0";
+    random = vi.spyOn(Math, "random").mockReturnValue(0);
+    spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await recommendedRoute(guest("guest-flag-off"));
+      expect(markLines(spy).length, "the flag off must stop the guest timing line").toBe(0);
+    } finally {
+      random.mockRestore();
+      spy.mockRestore();
+      delete process.env.RECOMMENDED_STAGE_MARKS;
+    }
   }, 25000);
 });
