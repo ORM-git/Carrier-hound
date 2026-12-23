@@ -78,6 +78,27 @@ export const SEARCH_LADDER_FLOOR_MS = 2400;
 export const SEARCH_POST_BUDGET_RESERVE_MS = SEARCH_LADDER_FLOOR_MS;
 export const SEARCH_WINDOWED_RESERVE_MS = SEARCH_SEND_RESERVE_MS + SEARCH_POST_BUDGET_RESERVE_MS;
 
+/**
+ * The signed-in pre-scan's own budget (24 Dec): entitlement, the preferences row and the resume profile, the three reads
+ * that run before the search itself and that had no budget of their own.
+ *
+ * They are what makes a signed-in page slow in the first place - the fixed per-reader cost measured at 1853-2704ms - and
+ * on a slow-database minute they are what pushes the request past its deadline, where the whole page is lost to a 503
+ * that has nothing to show. 1500 bounds the group: inside it, a read that has not come back is skipped, its safe default
+ * is used, and the answer names which one was skipped so the page can say so.
+ *
+ * The resume gets one retry outside this number (see PRESCAN_RESUME_RETRY_MS), because a missing resume costs the reader
+ * every score on the page. So the pre-scan's worst case is 1500 + 500, not 1500.
+ */
+export const PRESCAN_BUDGET_MS = 1500;
+
+/**
+ * One inline retry for the resume read alone, past the pre-scan budget. It is the one pre-scan read whose absence the
+ * reader sees on every card, so it is worth a bounded second attempt rather than being given up on at the first miss.
+ * The retry never runs twice: one attempt, then the page says the score is missing.
+ */
+export const PRESCAN_RESUME_RETRY_MS = 500;
+
 /** Below this a windowed scan cannot do useful work, so a nearly-expired request keeps a floor and lets the wrapper answer. */
 export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
 

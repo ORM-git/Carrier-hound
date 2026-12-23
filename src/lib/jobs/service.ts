@@ -271,6 +271,12 @@ export interface GetJobsResult {
   /** Why the server degraded this answer (`x-cm-degraded`), so the notice can say which fallback it is. */
   degradedReason?: string | null;
   /**
+   * Which signed-in pre-scan read the route skipped for want of time (24 Dec): entitlement, prefs, resume. Named
+   * rather than summarised, because the line above the list has to say which part of the answer is missing, and the
+   * page must not claim a score for a resume nobody read.
+   */
+  prescanSkipped?: string[];
+  /**
    * The server narrowed this page to the last N days of postings because the full query hit its statement timeout
    * (`windowed` + `windowDays`, or `x-cm-windowed`). A windowed page is the reader's own filters over a shorter time
    * range - not a wider list - so the page says which range it is showing instead of presenting a shorter list as the
@@ -1282,6 +1288,11 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
             ? { windowedDays: json.windowDays }
             : (() => { const w = Number(res.headers?.get?.("x-cm-windowed")); return w > 0 ? { windowedDays: w } : {}; })()),
           appliedEligibility: json.appliedEligibility || null,
+          // The route's own statement of which pre-scan read it skipped, passed through unchanged so the page can name
+          // it. Absent on a request that read everything, which is every healthy one.
+          ...(Array.isArray(json.prescanSkipped) && json.prescanSkipped.length > 0
+            ? { prescanSkipped: json.prescanSkipped.filter((x: unknown) => typeof x === "string") }
+            : {}),
           ...(json.belowFloorAvailable ? { belowFloorAvailable: true } : {}),
           ...(json.degraded ? { error: "degraded" } : {}),
         };

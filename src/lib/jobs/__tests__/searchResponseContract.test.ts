@@ -180,3 +180,23 @@ describe("a partial search answer raises the notice above the rows it did find",
     expect(res.widerSet).toBeFalsy();
   });
 });
+
+// The pre-scan budget's own mark (24 Dec): the route names the read it skipped, and the page can only say so if the
+// client carries the names through unchanged. A summarised boolean here would reach the reader as "less personalised".
+describe("a pre-scan skip is carried to the page by name", () => {
+  it("passes the skipped reads through as the route named them", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: rows(25), totalCount: null, hasNextPage: false, nextCursor: null, prescanSkipped: ["resume"] }, 200)
+    ) as any;
+    const res = await searchCall();
+    expect(res.prescanSkipped).toEqual(["resume"]);
+  });
+
+  it("an answer that skipped nothing carries no list at all", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: rows(25), totalCount: null, hasNextPage: false, nextCursor: null }, 200)
+    ) as any;
+    const res = await searchCall();
+    expect(res.prescanSkipped).toBeUndefined();
+  });
+});
