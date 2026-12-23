@@ -12,6 +12,13 @@
 --
 -- `rows` is exactly the output of public.job_function_facet_counts(null, null): category, section, pill, jobs.
 
+-- ROLLBACK (commented, never executed):
+--   drop table if exists public.job_function_facet_snapshot;
+-- Dropping the table is the whole rollback: it is a cache, nothing references it, and an absent row means the route
+-- serves the curated tree without counts. Turning JOB_FUNCTION_TAXONOMY_STATIC off is the other half and is a flag
+-- change, not a schema one.
+-- =============================================================================
+
 create table if not exists public.job_function_facet_snapshot (
   id smallint primary key default 1,
   rows jsonb not null,

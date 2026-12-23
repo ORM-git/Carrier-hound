@@ -60,6 +60,7 @@ same patch fails the config drift step. The workflow rows are not a list anyone 
 | `.github/workflows/backfill-scoring-inputs.yml` | Backfill scoring inputs |
 | `.github/workflows/category-ai-dry-run.yml` | AI category dry run (manual, writes nothing) |
 | `.github/workflows/category-backfill.yml` | Category backfill (manual, dry-run by default) |
+| `.github/workflows/job-function-facets-refresh.yml` | Job-function facet snapshot refresh: rewrites the single cached row the job-functions route serves behind the static-taxonomy flag, so its schedule and its write are pinned |
 | `.github/workflows/company-industry-backfill.yml` | Company industry backfill (manual, dry-run by default) |
 | `.github/workflows/company-logo-repair.yml` | Company Logo Repair (gated) |
 | `.github/workflows/db-health-probe.yml` | Read-only DB Health Probe |
