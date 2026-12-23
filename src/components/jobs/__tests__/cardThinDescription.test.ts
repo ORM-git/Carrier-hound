@@ -25,19 +25,19 @@ describe("thin description flag", () => {
 
   it("survives the lean pro list transform, and the body still does not go to the client", () => {
     const row = routeRow({ thinDescription: !String("").trim() });
-    const served = { ...row, ...leanProListFields(row) };
+    const served = { ...row, ...leanProListFields(row) } as Record<string, any>;
     expect(served.thinDescription).toBe(true);
     expect(served.description).toBe("");
   });
 
   it("is false, not absent, when the row has a body", () => {
     const row = routeRow({ description: "A real body, long enough to matter.", thinDescription: !String("A real body, long enough to matter.").trim() });
-    const served = { ...row, ...leanProListFields(row) };
+    const served = { ...row, ...leanProListFields(row) } as Record<string, any>;
     expect(served.thinDescription).toBe(false);
   });
 
   it("stays absent for a row nobody checked - absent is not a claim", () => {
-    const served = { ...routeRow({ description: "A real body" }), ...leanProListFields(routeRow({})) };
+    const served = { ...routeRow({ description: "A real body" }), ...leanProListFields(routeRow({})) } as Record<string, any>;
     expect(served.thinDescription).toBeUndefined();
   });
 });
