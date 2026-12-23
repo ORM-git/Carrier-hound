@@ -860,14 +860,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
       args: jobFunctionArgsForQuery,
-      industryActive,
     });
-    if (jobFunctionFlagOn && jobFunctionArgs && jobFunctionFilter.reason === "industry-conflict") {
-      return NextResponse.json(
-        { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
-        { status: 503 }
-      );
-    }
+    // The industry-conflict branch that stood here is gone with the reason it tested: `jobFunctionFilterServable` no
+    // longer produces it (23 Dec), so the comparison against it was against a value its return type does not have.
     // The relation function is for the PILL and nothing else (main, 23 Dec 2026). A section or category pick is a plain
     // equality on a column that already has an index whose key order is exactly this route's order -
     // jobs_active_section_feed_idx (job_function_section, posted_at DESC NULLS LAST, id DESC) and its category twin - so
