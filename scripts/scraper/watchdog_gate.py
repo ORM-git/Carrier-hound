@@ -31,9 +31,22 @@ from datetime import datetime, timezone
 from typing import Any, Tuple, List, Dict, Optional
 
 
+# This window is a MANUAL DEDUPE window, not a cadence, and the distinction is the whole point (23 Dec).
+#
+# The gate answers one question: "did someone already run this recently enough that this dispatch is a repeat?" That is
+# a question about DISPATCHES. A scheduled fire is never a repeat of itself, and it arrives exactly one cadence interval
+# after the last success - so an elapsed-time threshold can never be satisfied by a scheduled fire. When the constant
+# below still read 240 while the cron had moved to every 6 hours, the gate only let scheduled fires through because its
+# number was stale; had it been corrected to the honest 405, every scheduled fire would have read as redundant and
+# ingestion would have stopped while every run reported green. So the window is named for what it is, and main()
+# refuses to apply it to a schedule event at all.
+DEFAULT_MANUAL_DEDUPE_MINUTES = 285
+DEFAULT_MANUAL_DEDUPE_SECONDS = DEFAULT_MANUAL_DEDUPE_MINUTES * 60  # 285 min = 17,100s
+
+# Kept because the existing tests and callers import them; the names above are the ones to read.
 DEFAULT_CADENCE_MINUTES = 240
 DEFAULT_OVERDUE_GRACE_MINUTES = 45
-DEFAULT_OVERDUE_THRESHOLD_SECONDS = (DEFAULT_CADENCE_MINUTES + DEFAULT_OVERDUE_GRACE_MINUTES) * 60  # 285 min = 17,100s
+DEFAULT_OVERDUE_THRESHOLD_SECONDS = DEFAULT_MANUAL_DEDUPE_SECONDS
 DEFAULT_ATTEMPT_COOLDOWN_SECONDS = 45 * 60  # 45 minutes = 2,700s
 
 
@@ -374,6 +387,15 @@ def main() -> int:
             # annotation puts the reason on the run page where a person reads it.
             print(f"::warning title=Ingest skipped::{reason.replace(chr(10), ' ')[:900]}")
 
+    # A scheduled fire is never suppressed, whatever the elapsed time says (23 Dec). Stated here as well as in the
+    # workflow, because the workflow's `if:` and this guard are two independent ways to lose an ingest silently.
+    event = os.environ.get("EVENT", "").strip().lower()
+    if event == "schedule":
+        all_c = ["non-workday", "workday"] if target_cohort == "both" else [target_cohort]
+        write_output(False, "Scheduled fire; the admission gate never suppresses it.", all_c)
+        print("[Watchdog Admission Gate] scheduled fire. skip=false")
+        return 0
+
     if not is_watchdog:
         all_c = ["non-workday", "workday"] if target_cohort == "both" else [target_cohort]
         write_output(False, "Not a watchdog catch-up run; admission granted.", all_c)
@@ -381,10 +403,17 @@ def main() -> int:
         return 0
 
     try:
-        cadence_min = parse_bounded_timing(os.environ.get("CADENCE_MINUTES"), DEFAULT_CADENCE_MINUTES, "CADENCE_MINUTES", 15, 1440)
-        grace_min = parse_bounded_timing(os.environ.get("OVERDUE_GRACE_MINUTES"), DEFAULT_OVERDUE_GRACE_MINUTES, "OVERDUE_GRACE_MINUTES", 0, 360)
+        # One number, named for the question it answers. The old pair (CADENCE + GRACE) is still read as a fallback so an
+        # older workflow keeps working, but it is not a cadence and is not derived from one.
+        dedupe_raw = os.environ.get("MANUAL_DEDUPE_MINUTES")
+        if dedupe_raw:
+            dedupe_min = parse_bounded_timing(dedupe_raw, DEFAULT_MANUAL_DEDUPE_MINUTES, "MANUAL_DEDUPE_MINUTES", 15, 1440)
+        else:
+            cadence_min = parse_bounded_timing(os.environ.get("CADENCE_MINUTES"), DEFAULT_CADENCE_MINUTES, "CADENCE_MINUTES", 15, 1440)
+            grace_min = parse_bounded_timing(os.environ.get("OVERDUE_GRACE_MINUTES"), DEFAULT_OVERDUE_GRACE_MINUTES, "OVERDUE_GRACE_MINUTES", 0, 360)
+            dedupe_min = cadence_min + grace_min
         attempt_cooldown_min = parse_bounded_timing(os.environ.get("ATTEMPT_COOLDOWN_MINUTES"), 45, "ATTEMPT_COOLDOWN_MINUTES", 5, 360)
-        overdue_threshold_seconds = (cadence_min + grace_min) * 60
+        overdue_threshold_seconds = dedupe_min * 60
         attempt_cooldown_seconds = attempt_cooldown_min * 60
     except GateVerificationError as e:
         err_msg = f"Fail-closed: {e}"

@@ -57,6 +57,33 @@ class TestWatchdogGate(unittest.TestCase):
         with self.assertRaises(GateVerificationError):
             parse_bounded_timing("2000", 240, "CADENCE", 15, 1440)
 
+    def test_scheduled_fire_is_never_suppressed(self):
+        # 23 Dec: the gate skipped a dispatch 232 minutes after a success because its window was 285. That arithmetic is
+        # fine for a dispatch and fatal for a scheduled fire: a scheduled fire arrives one whole cadence interval after
+        # the last success, so with an honest constant (405 against a 6-hourly cron) every scheduled fire would read as
+        # redundant, be skipped, and report success. Ingestion would stop and every run would look green. The guard is
+        # therefore the event type, not the clock.
+        with tempfile.NamedTemporaryFile(mode="r+", delete=False) as tf:
+            tf_path = tf.name
+        try:
+            with patch.dict(os.environ, {
+                "EVENT": "schedule",
+                "IS_WATCHDOG": "true",
+                "GITHUB_OUTPUT": tf_path,
+                "TARGET_COHORT": "both",
+                # No token and no repository: if the guard were missing, main() would fail closed with exit 1 and the
+                # test would fail on the code rather than on the reason string.
+            }):
+                code = main()
+            self.assertEqual(code, 0)
+            with open(tf_path, "r", encoding="utf-8") as f:
+                content = f.read()
+            self.assertIn("skip=false", content)
+            self.assertIn('admitted_cohorts=["non-workday", "workday"]', content)
+        finally:
+            if os.path.exists(tf_path):
+                os.remove(tf_path)
+
     def test_non_watchdog_run_always_admitted(self):
         now = datetime(2026, 11, 24, 5, 0, 0, tzinfo=timezone.utc)
         skip, reason, cohorts = evaluate_watchdog_admission(
