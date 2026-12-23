@@ -16,17 +16,30 @@ name: Backfill scoring inputs
 # later edit can flip to make the write path reachable without the typed confirm.
 #
 # The rest of the safety rules are unchanged:
-#   * MANUAL DISPATCH ONLY. No schedule, no push, no pull_request trigger.
+#   * MANUAL DISPATCH ONLY. No schedule, no push, no pull_request trigger. The write path is dispatched by
+#     hand, every two hours, into the window described below.
 #   * The write path refuses to start while an ingest is mid-run (read public.ingest_runs; refuse if a
-#     run is marked running, and also refuse if the check itself cannot be read).
+#     run is marked running and started inside the stale bound, and also refuse if the check itself
+#     cannot be read). The dry path is not gated: it reads only, so an ingest alongside it contends for
+#     nothing, and a guard that blocks measurement keeps the gap invisible.
 #   * Only rows whose scoring_inputs IS NULL are ever written. A row with no body, or a body under 60
 #     characters, is left NULL on purpose: a stored value wins over the row text, so an empty derivation
 #     written today would freeze that row at "no requirement stated" after its body arrived.
 #   * The script is resumable by id; a second dispatch continues instead of starting over.
 #   * Reverting is deleting this file. No schema change, no env var, no cron elsewhere.
 #
-# Cost: one PostgREST UPDATE per derivable row at concurrency 8, plus body reads in chunks of 100.
-# 90 minutes covers a full pass at the measured rate; whatever is left waits for the next dispatch.
+# THE WINDOW, and why every bound here is 15 minutes. Ingest fires every two hours at :17 (cron
+# '17 0-23/2 * * *', 120-minute job timeout) and takes about 100 minutes, so it owns the database for
+# roughly 100 minutes of every 120 and the backfill's window is the ~20 minutes after it finishes.
+# The write job therefore runs the script with --minutes 15: checkout, npm ci, the guard and the
+# after-state come to about 2 minutes, so the job is done by roughly 17 minutes past the hour it starts,
+# three minutes before the next ingest fires. A run that reaches the bound stops between pages, prints
+# where it stopped, and the next dispatch resumes from the same id. The bound is in this file rather
+# than a dispatch input on purpose: a bound a dispatcher can forget is not a bound.
+#
+# Cost: one PostgREST UPDATE per derivable row at concurrency 8, plus body reads in chunks of 100. The
+# script prints its measured rows/min at the end of every run; that number, not an estimate, is what a
+# future bound should be sized from.
 
 on:
   workflow_dispatch:
@@ -130,6 +143,36 @@ jobs:
           console.log('A dry run does not care: it reads only, so an ingest alongside it changes nothing.');
           NODE
 
+      - name: Cohort size (read-only)
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+          // Exact counts, not estimates: this is the number the run is measured against before and after.
+          const count = async (qs) => {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id&${qs}`,
+              { headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { console.error(`count failed for ${qs}: HTTP ${res.status}`); process.exit(1); }
+            const range = res.headers.get('content-range') || '';
+            const n = range.split('/')[1];
+            if (n === undefined || n === '*') { console.error(`no count in content-range for ${qs}: ${range}`); process.exit(1); }
+            return Number(n);
+          };
+          const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` : 'n/a');
+          const active = await count('status=eq.active');
+          const nulls = await count('status=eq.active&scoring_inputs=is.null');
+          const cohort = await count('status=eq.active&scoring_inputs=is.null&or=(description.is.null,description.eq.)');
+          console.log('Cohort');
+          console.log(`  active rows (status=active):    ${active}`);
+          console.log(`  scoring_inputs null:            ${nulls}  (${pct(nulls, active)} of active)`);
+          console.log(`  cohort (null and no own body):  ${cohort}  (${pct(cohort, active)} of active)`);
+          console.log('  The cohort is the population this workflow fills; the null count above it is the larger');
+          console.log('  population, and the ~18% of those rows that carry their own body already score correctly.');
+          NODE
+
       - name: Dry run (no writes)
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -141,7 +184,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.mode == 'write'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 15 minutes of script plus about 2 minutes of setup and after-state. The 90-minute timeout this used to carry
+    # was sized for a full unbounded pass, which is exactly the shape that cannot fit the window.
+    timeout-minutes: 30
     steps:
       - name: Re-check the typed confirm
         env:
@@ -163,6 +208,34 @@ jobs:
 
       - name: Install Dependencies
         run: npm ci
+
+      - name: Cohort before
+        id: before
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module - <<'NODE'
+          const { appendFileSync } = await import('node:fs');
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+          const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
+          const count = async (qs) => {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id&${qs}`,
+              { headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { console.error(`count failed for ${qs}: HTTP ${res.status}`); process.exit(1); }
+            const range = res.headers.get('content-range') || '';
+            const n = range.split('/')[1];
+            if (n === undefined || n === '*') { console.error(`no count in content-range for ${qs}: ${range}`); process.exit(1); }
+            return Number(n);
+          };
+          const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` : 'n/a');
+          const active = await count('status=eq.active');
+          const cohort = await count('status=eq.active&scoring_inputs=is.null&or=(description.is.null,description.eq.)');
+          console.log('Before-state');
+          console.log(`  active rows (status=active):    ${active}`);
+          console.log(`  cohort still to fill:           ${cohort}  (${pct(cohort, active)} of active)`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `cohort=${cohort}\nactive=${active}\n`);
+          NODE
 
       - name: Refuse to start while an ingest is running
         env:
@@ -241,13 +314,16 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts ${{ needs.plan.outputs.limit_arg }}
+        # --minutes is the hard bound (see THE WINDOW above); --limit is an optional extra cap. The script prints its
+        # measured rows/min, so the next bound is sized from a measurement rather than from this comment.
+        run: npx tsx scripts/backfill-scoring-inputs.ts --minutes 15 ${{ needs.plan.outputs.limit_arg }}
 
       - name: Report the after-state
         if: always()
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          COHORT_BEFORE: ${{ steps.before.outputs.cohort }}
         run: |
           node --input-type=module - <<'NODE'
           const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -255,12 +331,33 @@ jobs:
           const count = async (filter) => {
             const res = await fetch(`${url}/rest/v1/jobs?select=id&${filter}`,
               { headers: { apikey: key, Authorization: `Bearer ${key}`, Prefer: 'count=exact', Range: '0-0' } });
+            if (!res.ok) { console.error(`count failed for ${filter}: HTTP ${res.status}`); process.exit(1); }
             const range = res.headers.get('content-range') || '';
-            return range.split('/')[1] ?? 'unknown';
+            const n = range.split('/')[1];
+            if (n === undefined || n === '*') { console.error(`no count in content-range for ${filter}: ${range}`); process.exit(1); }
+            return Number(n);
           };
-          const active = await count('is_active=is.true');
-          const nulls = await count('is_active=is.true&scoring_inputs=is.null');
+          const pct = (a, b) => (b > 0 ? `${((a / b) * 100).toFixed(2)}%` : 'n/a');
+          // Same filters the run uses. The old version counted is_active=is.true, which is a different population from
+          // the cohort's status='active' (the two columns disagree on real rows), so its before and after numbers did
+          // not describe the rows being filled.
+          const active = await count('status=eq.active');
+          const nulls = await count('status=eq.active&scoring_inputs=is.null');
+          const cohort = await count('status=eq.active&scoring_inputs=is.null&or=(description.is.null,description.eq.)');
+          const before = Number(process.env.COHORT_BEFORE || '');
           console.log('After-state');
-          console.log(`  active rows:            ${active}`);
-          console.log(`  scoring_inputs null:    ${nulls}`);
+          console.log(`  active rows (status=active):    ${active}`);
+          console.log(`  scoring_inputs null:            ${nulls}`);
+          console.log(`  cohort still to fill:           ${cohort}`);
+          if (Number.isFinite(before) && before > 0) {
+            const filled = before - cohort;
+            console.log(`  cohort before this run:         ${before}`);
+            console.log(`  filled by this run:             ${filled}`);
+            console.log(`  share of the cohort with stored inputs now: ${pct(filled, before)}`);
+          } else {
+            console.log('  cohort before this run:         unknown (the before step did not report)');
+          }
+          console.log('');
+          console.log('Scores move with no deploy: this backfill writes the columns a score reads, so any movement in a');
+          console.log('scoring measurement taken after this run is this data, not a code change.');
           NODE

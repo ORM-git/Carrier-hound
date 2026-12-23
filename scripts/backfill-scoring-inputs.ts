@@ -21,8 +21,13 @@
  *
  * Usage:
  *   tsx scripts/backfill-scoring-inputs.ts --dry-run --limit 500
+ *   tsx scripts/backfill-scoring-inputs.ts --minutes 15        # bounded run, resumable
  *   tsx scripts/backfill-scoring-inputs.ts --limit 5000 --batch 200
- *   tsx scripts/backfill-scoring-inputs.ts            # every active row still missing the value
+ *   tsx scripts/backfill-scoring-inputs.ts            # every row in the cohort
+ *
+ * Two independent bounds, because they answer different questions. --limit caps rows scanned; --minutes caps wall
+ * clock. A row cap is a guess at throughput that goes stale the moment the database is busy; --minutes is the only
+ * bound that holds when it is not.
  *
  * Env: NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL), SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY).
  */
@@ -48,10 +53,26 @@ function arg(name: string, fallback: string | null = null): string | null {
   return next && !next.startsWith("--") ? next : "true";
 }
 
+/** Measured throughput, printed so the next person sizes a bound from a number instead of a guess. */
+function rowsPerMinute(rows: number, startedAt: number): number {
+  const minutes = (Date.now() - startedAt) / 60_000;
+  return minutes <= 0 ? rows : Math.round(rows / minutes);
+}
+
 async function main() {
   const dryRun = arg("dry-run") === "true";
-  const limit = Number(arg("limit", "100000"));
+  // No cap unless one is asked for. The old default of 100,000 was a silent ceiling: an unbounded run stopped there
+  // and printed a total that read as "the cohort is done" when 250k rows were still behind it.
+  const limitArg = arg("limit", null);
+  const limit = limitArg === null ? Number.POSITIVE_INFINITY : Number(limitArg);
+  // The wall-clock bound. Ingest owns the database for ~100 minutes of every 120 (cron 17 0-23/2, 120-minute job
+  // timeout), so this script's only window is the ~20 minutes after an ingest finishes. A run that hits this bound
+  // stops cleanly between pages and the next dispatch resumes from the same id.
+  const minutesArg = arg("minutes", null);
+  const minutes = minutesArg === null ? Number.POSITIVE_INFINITY : Number(minutesArg);
   const batch = Math.max(1, Math.min(500, Number(arg("batch", "200"))));
+  const startedAt = Date.now();
+  let stoppedByDeadline = false;
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
@@ -70,12 +91,26 @@ async function main() {
   let lastId = "";
 
   while (scanned < limit) {
+    // Checked between pages, so the overrun is one page of reads and at most one page of updates (~8 concurrent
+    // PostgREST requests), never a whole pass.
+    if (Date.now() - startedAt > minutes * 60_000) {
+      stoppedByDeadline = true;
+      break;
+    }
     const pageSize = Math.min(batch, limit - scanned);
     let query = supabase
       .from("jobs")
       .select("id, title, skills, category")
       .is("scoring_inputs", null)
       .eq("status", "active")
+      // The cohort, not the population. A row that carries its own body in jobs.description already scores from real
+      // text without a stored value, so filling it is work nobody is waiting for - and the run has a 20-minute window
+      // in which to do the work that matters. Measured 23 Dec on the 5,000 newest active rows: 74.66% keep the body
+      // only in job_descriptions, 18.20% only in jobs.description, 0.86% in both. This filter drops the 18.20%.
+      //
+      // Whitespace-only descriptions pass this filter (PostgREST cannot btrim) and are then filled like any other
+      // row. That is the harmless direction: the value is derived from the real body, not from the whitespace.
+      .or("description.is.null,description.eq.")
       .order("id", { ascending: true })
       .limit(pageSize);
     // The first page has no lower bound: id > '' is not a uuid and Postgres rejects it.
@@ -168,7 +203,12 @@ async function main() {
       `\n  substantive text:    ${buckets.fullDescription}` +
       `\n  stated years found:  ${buckets.withYears}` +
       `\n  left null (body states no requirement): ${buckets.saidNothing}` +
-      `\n  left null (body missing or under 60 chars): ${buckets.leftNull}`
+      `\n  left null (body missing or under 60 chars): ${buckets.leftNull}` +
+      (stoppedByDeadline
+        ? `\nstopped at the ${minutes}-minute bound after scanning ${scanned} rows; the next dispatch resumes from here.`
+        : "") +
+      `\nelapsed ${Math.round((Date.now() - startedAt) / 1000)}s at ${rowsPerMinute(scanned, startedAt)} rows/min scanned` +
+      (dryRun ? "" : `, ${rowsPerMinute(written, startedAt)} rows/min written`)
   );
 }
 
