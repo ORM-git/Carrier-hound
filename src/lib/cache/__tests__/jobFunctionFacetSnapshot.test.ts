@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   FACET_SNAPSHOT_TABLE,
   readFacetSnapshot,
@@ -7,7 +7,7 @@ import {
 } from "@/lib/cache/jobFunctionFacetSnapshot";
 
 /** The smallest stand-in for the service-role client: one table, one row, and a record of what was written. */
-function fakeSupabase(opts: { row?: any; readError?: any; writeError?: any } = {}) {
+function fakeSupabase(opts: { row?: any; readError?: any; writeError?: any; storedRowCount?: number | null } = {}) {
   const written: any[] = [];
   const client: any = {
     from: (table: string) => {
@@ -15,7 +15,10 @@ function fakeSupabase(opts: { row?: any; readError?: any; writeError?: any } = {
       const q: any = {
         select: () => q,
         eq: () => q,
-        maybeSingle: async () => ({ data: opts.row ?? null, error: opts.readError ?? null }),
+        maybeSingle: async () => ({
+          data: opts.row ?? (opts.storedRowCount === undefined || opts.storedRowCount === null ? null : { row_count: opts.storedRowCount }),
+          error: opts.readError ?? null,
+        }),
         upsert: async (rows: any[]) => {
           written.push(rows[0]);
           return { error: opts.writeError ?? null };
@@ -115,6 +118,73 @@ describe("the job-function facet snapshot row", () => {
     const huge = Array.from({ length: 4000 }, (_, i) => ({ category: `Category ${i}`, section: `Section ${"x".repeat(40)} ${i}`, pill: `Pill ${"y".repeat(40)} ${i}`, jobs: i }));
     expect(await writeFacetSnapshot(client, huge)).toBe(false);
     expect(written).toHaveLength(0);
+  });
+
+  it("refuses a well-formed payload that has lost rows against the stored row, and says so loudly (23 Dec)", async () => {
+    // The failure nobody notices: every row validates, so the write would succeed and the sheet would quietly lose
+    // sections until the next refresh. 200 rows against a stored 356 is well below the 80% floor.
+    const rows = Array.from({ length: 200 }, (_, i) => ({ category: `Category ${i}`, section: `Section ${i}`, pill: null, jobs: i + 1 }));
+    const { client, written } = fakeSupabase({ storedRowCount: 356 });
+    const errors: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((msg: any) => { errors.push(String(msg)); });
+    try {
+      expect(await writeFacetSnapshot(client, rows)).toBe(false);
+      // Loud, not silent: the refresh job exits 1 on a false, and the reason names both numbers.
+      expect(errors.join(" ")).toContain("200 rows");
+      expect(errors.join(" ")).toContain("356");
+      expect(written).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("accepts a payload that keeps the row count, and the first write when there is no row to compare", async () => {
+    const rows = Array.from({ length: 356 }, (_, i) => ({ category: `Category ${i}`, section: `Section ${i}`, pill: null, jobs: i + 1 }));
+    // 285 clears the 80% floor of 356 (284.8), so real growth and small drift both pass.
+    const keep = rows.slice(0, 285);
+    const stored = fakeSupabase({ storedRowCount: 356 });
+    expect(await writeFacetSnapshot(stored.client, keep)).toBe(true);
+    expect(stored.written).toHaveLength(1);
+    // No previous row is not "below the threshold": the first write must land.
+    const first = fakeSupabase();
+    expect(await writeFacetSnapshot(first.client, rows)).toBe(true);
+    expect(first.written).toHaveLength(1);
+  });
+
+  it("lets a real shrink through when the ratio is lowered for that run", async () => {
+    // Real shrinkage is not distinguished from a bad payload, so the lever is the ratio. 0 accepts any non-empty payload.
+    const rows = Array.from({ length: 100 }, (_, i) => ({ category: `Category ${i}`, section: `Section ${i}`, pill: null, jobs: i + 1 }));
+    const { client, written } = fakeSupabase({ storedRowCount: 356 });
+    const previous = process.env.FACET_SNAPSHOT_MIN_ROW_RATIO;
+    process.env.FACET_SNAPSHOT_MIN_ROW_RATIO = "0";
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg: any) => { logged.push(String(msg)); });
+    try {
+      expect(await writeFacetSnapshot(client, rows)).toBe(true);
+      expect(written).toHaveLength(1);
+      // An override that leaves no trace is how a guard stops meaning anything: the run says so, with the numbers.
+      const said = logged.join(" ");
+      expect(said).toContain("OVERRIDDEN");
+      expect(said).toContain("ratio=0");
+      expect(said).toContain("stored=356");
+      expect(said).toContain("incoming=100");
+    } finally {
+      logSpy.mockRestore();
+      if (previous === undefined) delete process.env.FACET_SNAPSHOT_MIN_ROW_RATIO;
+      else process.env.FACET_SNAPSHOT_MIN_ROW_RATIO = previous;
+    }
+  });
+
+  it("does not announce an override when the ratio is the default", async () => {
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, "log").mockImplementation((msg: any) => { logged.push(String(msg)); });
+    try {
+      const { client } = fakeSupabase({ storedRowCount: 3 });
+      expect(await writeFacetSnapshot(client, goodRows)).toBe(true);
+      expect(logged.join(" ")).not.toContain("OVERRIDDEN");
+    } finally {
+      logSpy.mockRestore();
+    }
   });
 
   it("reports a failed write instead of claiming the row was stored", async () => {

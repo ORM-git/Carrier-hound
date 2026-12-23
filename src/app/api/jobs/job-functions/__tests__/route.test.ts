@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   filterArgs: false,
   // The counts snapshot (23 Dec): the static path reads one row and never scans.
   snapshotRows: null as null | any[],
+  snapshotComputedAt: null as null | string,
   snapshotError: null as any,
   snapshotReads: 0,
 }));
@@ -32,7 +33,7 @@ vi.mock("@supabase/supabase-js", () => ({
               if (table !== "job_function_facet_snapshot") return { data: null, error: null };
               h.snapshotReads += 1;
               if (h.snapshotError) return { data: null, error: h.snapshotError };
-              return { data: h.snapshotRows ? { rows: h.snapshotRows } : null, error: null };
+              return { data: h.snapshotRows ? { rows: h.snapshotRows, computed_at: h.snapshotComputedAt } : null, error: null };
             },
           }),
         }),
@@ -502,6 +503,29 @@ describe("the static taxonomy path (23 Dec)", () => {
     // Field by field, in the order the reader receives them: a category, section or pill in a different place is a
     // different sheet even when the numbers agree.
     expect(snapshot).toEqual(live);
+  }, 30000);
+
+  // The gate has to be checkable from outside (23 Dec): a row that is present but stale looks identical to a fresh one
+  // in the body, and the refresh that should have replaced it is the thing that fails silently. The mark says both the
+  // size and the age, so one live read answers "is the snapshot real and current" without a database session.
+  it("says in the header how many rows the snapshot carries and how old it is", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    h.snapshotRows = [
+      { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
+      { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 },
+    ];
+    h.snapshotComputedAt = new Date(Date.now() - 3 * 60 * 1000).toISOString();
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions?mark=snapshot"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("server-timing") || "";
+    expect(timing).toContain("facetsnapshot");
+    expect(timing).toMatch(/rows=2/);
+    expect(timing).toMatch(/age=(3|4)m/);
+    // And a missing row says so, rather than claiming a hit with no numbers behind it.
+    h.snapshotRows = null;
+    const missing = await GET(new Request("http://localhost/api/jobs/job-functions?mark=missing"));
+    expect(missing.headers.get("server-timing") || "").toContain("facetsnapshot");
+    expect(missing.headers.get("server-timing") || "").toContain("missing");
   }, 30000);
 
   it("validates a filter name against the definition, not against this hour's counts", async () => {
