@@ -47,7 +47,18 @@ export interface DateWithProvenance {
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_NAIVE_DATETIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?$/;
-const EXPLICIT_OFFSET = /(Z|[+-]\d{2}:?\d{2})$/i;
+const EXPLICIT_OFFSET = /(Z|[+-]\d{1,2}:?\d{2})$/i;
+
+/**
+ * A trailing numeric offset whose hour has one digit ("+5:30") names the same instant as "+05:30", and every parser
+ * here wants two. V8 reads "+05:30" and rejects or ignores "+5:30", which is how `Jan 15, 2026 10:30 GMT+5:30` came
+ * out as 10:30Z - the wall clock read as UTC, five and a half hours wrong, with the zone silently dropped. Padding the
+ * token before anything looks at it keeps the string's own zone the one that answers.
+ */
+const TRAILING_OFFSET = /([+-])(\d{1,2}):?(\d{2})$/;
+export function padTrailingOffset(input: string): string {
+  return input.replace(TRAILING_OFFSET, (_m, sign: string, hour: string, minute: string) => `${sign}${hour.padStart(2, "0")}:${minute}`);
+}
 
 /**
  * Row 168: the named zones a board actually prints, and the offset each one names.
@@ -175,8 +186,9 @@ export function normalizeDateWithProvenance(
     return { iso: new Date(input).toISOString(), tzProvenance: "exact-instant" };
   }
   const s = input.trim();
-  if (EXPLICIT_OFFSET.test(s)) {
-    const iso = toIso(Date.parse(s));
+  const offsetPadded = padTrailingOffset(s);
+  if (EXPLICIT_OFFSET.test(offsetPadded)) {
+    const iso = toIso(Date.parse(offsetPadded));
     return iso ? { iso, tzProvenance: "explicit-offset" } : { iso: null, tzProvenance: "invalid" };
   }
   // Row 168: a string that names its zone in words ("... 10:30 IST") names an exact instant just as
