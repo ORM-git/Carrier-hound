@@ -224,12 +224,36 @@ describe("Task 10: tier isolation (guest, free, pro never share)", () => {
 });
 
 describe("Task 10: bypass and failure", () => {
-  it("eligibility filtering active (user country list) bypasses the cache", async () => {
+  // 24 Dec: an eligibility-active reader used to be refused the cache outright, which excluded most signed-in readers.
+  // The reader-derived scope now goes into the key instead, so the reader is cached and two readers with different saved
+  // countries cannot collide on one entry. The bypass survives only where there is no scope to key on.
+  it("eligibility filtering active (user country list) is cached under a scoped key, not bypassed", async () => {
     db.tables.user_preferences[0] = prefs("free-1", ["Backend Engineer"], ["go"], { locations: ["India"], eligibility_filter: true });
     on();
-    const before = [db.gets, db.sets];
+    const before = db.gets;
     await call(TOKENS.free1, `${URL_}&eligibility=on`);
-    expect([db.gets, db.sets]).toEqual(before);
+    expect(db.gets).toBeGreaterThan(before);
+    // The scope is in the key, so the entry cannot be reached by a reader whose saved countries differ.
+    const keys = rowsKeys();
+    expect(keys.length).toBeGreaterThan(0);
+    // The scope segment is in every rows key this request wrote: percent-encoded canonical JSON, the same signature the
+    // query half uses.
+    expect(keys.every((k: string) => k.includes("s-%5B"))).toBe(true);
+  });
+
+  it("two readers with different saved countries do not share one cache key", async () => {
+    const keysFor = async (locations: string[]) => {
+      db.tables.user_preferences[0] = prefs("free-1", ["Backend Engineer"], ["go"], { locations, eligibility_filter: true });
+      db.redis.clear();
+      await call(TOKENS.free1, `${URL_}&eligibility=on`);
+      return rowsKeys();
+    };
+    on();
+    const india = await keysFor(["India"]);
+    const usa = await keysFor(["United States"]);
+    expect(india.length).toBeGreaterThan(0);
+    expect(usa.length).toBeGreaterThan(0);
+    expect(india[0]).not.toBe(usa[0]);
   });
 
   it("cache get/set failure: normal path, same body as OFF", async () => {

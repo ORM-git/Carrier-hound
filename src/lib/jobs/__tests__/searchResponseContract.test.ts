@@ -126,3 +126,77 @@ describe("a 200 whose body cannot be read is a failed read of that response", ()
     expect(res.jobs).toHaveLength(25);
   });
 });
+
+// The search route's own cuts (24 Dec). A page that stopped short answers 200 with the rows it found, `partial: true`
+// and `partialReason` = budget | deadline | ladder, and marks it x-cm-partial. This client read none of it, so a cut
+// page rendered as an ordinary list - something wrong presented as right. These pin the path from that answer to the
+// notice: the flag that raises it, and the reason that chooses its sentence.
+describe("a partial search answer raises the notice above the rows it did find", () => {
+  const searchAnswer = (body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+    (globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: rows(25), totalCount: null, hasNextPage: true, nextCursor: null, ...body }, 200, headers)
+    ) as any);
+
+  it("budget: the rows render, and the answer is marked partial with the route's own reason", async () => {
+    searchAnswer({ partial: true, partialReason: "budget" });
+    const res = await searchCall();
+    expect(res.jobs).toHaveLength(25);
+    expect(res.widerSet).toBe(true);
+    expect(res.degradedReason).toBe("budget");
+    // Rows in hand are the answer: a partial page is a list with a line above it, never the failure block.
+    expect(res.isDegraded).toBe(false);
+    expect(res.error).toBeUndefined();
+  });
+
+  it("ladder: a reason that arrives only on x-cm-partial still raises the notice", async () => {
+    searchAnswer({ partial: true }, { "x-cm-partial": "ladder" });
+    const res = await searchCall();
+    expect(res.widerSet).toBe(true);
+    expect(res.degradedReason).toBe("ladder");
+  });
+
+  it("deadline: a cut on the handler clock is marked too", async () => {
+    searchAnswer({ partial: true, partialReason: "deadline" });
+    const res = await searchCall();
+    expect(res.widerSet).toBe(true);
+    expect(res.degradedReason).toBe("deadline");
+  });
+
+  it("an ordinary answer carries no notice, and says no reason", async () => {
+    searchAnswer({});
+    const res = await searchCall();
+    expect(res.jobs).toHaveLength(25);
+    expect(res.widerSet).toBeFalsy();
+    expect(res.degradedReason).toBeUndefined();
+  });
+
+  it("a partial answer with nothing found is the retry card, not a line above an empty list", async () => {
+    (globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: [], totalCount: null, hasNextPage: false, nextCursor: null, partial: true, partialReason: "budget" }, 200)
+    ) as any);
+    const res = await searchCall();
+    expect(res.jobs).toHaveLength(0);
+    expect(res.isDegraded).toBe(true);
+    expect(res.widerSet).toBeFalsy();
+  });
+});
+
+// The pre-scan budget's own mark (24 Dec): the route names the read it skipped, and the page can only say so if the
+// client carries the names through unchanged. A summarised boolean here would reach the reader as "less personalised".
+describe("a pre-scan skip is carried to the page by name", () => {
+  it("passes the skipped reads through as the route named them", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: rows(25), totalCount: null, hasNextPage: false, nextCursor: null, prescanSkipped: ["resume"] }, 200)
+    ) as any;
+    const res = await searchCall();
+    expect(res.prescanSkipped).toEqual(["resume"]);
+  });
+
+  it("an answer that skipped nothing carries no list at all", async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ jobs: rows(25), totalCount: null, hasNextPage: false, nextCursor: null }, 200)
+    ) as any;
+    const res = await searchCall();
+    expect(res.prescanSkipped).toBeUndefined();
+  });
+});

@@ -76,6 +76,13 @@ describe("rows 45/74 recommended route timing wrapper (offline)", () => {
     // Server-Timing split (15 Dec). That is an argument, not a wrapper: the call is still the handler run inside
     // measureRouteBudget, which is what this pins. Matched loosely on the argument list only, so adding or removing
     // what the handler is handed does not read as the wrapper being removed.
-    expect(search).toMatch(/measureRouteBudget\("\/api\/jobs\/search", \(\) => getHandler\(req[,)]/);
+    // Since the stored-page re-entry (24 Dec) the callback is an async arrow that runs the handler once and, when the
+    // answer says it re-entered, again with the stored rows. The wrapper is unchanged; the arrow's shape is not the
+    // claim. What this pins is that the handler still runs INSIDE measureRouteBudget for this route.
+    const budgetAt = search.indexOf('measureRouteBudget("/api/jobs/search"');
+    expect(budgetAt).toBeGreaterThan(-1);
+    expect(search.slice(budgetAt, budgetAt + 400)).toMatch(/runHandler\(|getHandler\(req/);
+    // and the alias still runs the real handler, so the assertion above cannot pass on a renamed empty stub.
+    expect(search).toMatch(/const runHandler = \([^)]*\) =>\s*getHandler\(req,/);
   });
 });

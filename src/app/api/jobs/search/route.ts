@@ -6,6 +6,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
+import { filterSignature } from "@/lib/checklist/sharedCacheContract";
 import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -29,7 +30,7 @@ import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
-  cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+  cutReasonFor, forceDeadlineRequested, PRESCAN_BUDGET_MS, PRESCAN_RESUME_RETRY_MS, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -163,9 +164,22 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number;
+  /**
+   * The stored page to serve instead of scanning (24 Dec, option 3). Set only by the re-entry in handleSearch: the rows
+   * go through the ordinary cache-hit branch below, which skips the scan and lets the ordinary tail compute every
+   * per-user field for the reader reading this page. A stored page can therefore never carry the storing reader's score,
+   * mask or salary - the only code that computes those is the tail, and it runs for whoever is reading.
+   */
+  storedRows?: any;
+  /** Where a handler that wants the stored page leaves it for the re-entry. Null on a re-entered call. */
+  reentryBox?: { stored: any; stale?: (() => Promise<any>) | null } | null;
+} = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
+  // This answer is a stored page served because the live read did not come back. It is the only thing that decides the
+  // partial reason at the tail, so it is set from the one fact that knows: the re-entry passed stored rows in.
+  const staleServed = Boolean(opts.storedRows);
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
@@ -310,6 +324,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // Owner, 14 Dec: a token was presented and the entitlement read failed - that is "unknown", not Free. The body says
     // so and the card renders the honest state instead of telling a paying reader they are not Pro.
     let entitlementUnknown = false;
+    // Which pre-scan reads were skipped because they ran past the pre-scan budget (24 Dec). Named, never a boolean:
+    // "less personalised" with no detail is the shape the owner objects to, and the page has to be able to say which
+    // part is missing. Empty on a request that read everything.
+    const preScanSkipped: Array<"entitlement" | "prefs" | "resume"> = [];
     let userId: string | null = null;
     // The reader's preferences row, read once here and handed to the answers builder below. It used to be read twice:
     // once for the eligibility filter and currency, then again inside loadDisplayScoreAnswers for the score inputs. Two
@@ -358,21 +376,76 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           // The resume read swallows its own failure, exactly as the answers builder did: it sits inside the builder's
           // try/catch today, so a throwing resume read has never been able to drop the reader to the safe preview and
           // must not start doing so now that it runs out here.
-          const resumePromise = step2On
-            ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null)
-            : Promise.resolve(null);
           // The preferences read is deliberately NOT settled on its own. Today a preferences read that rejects reaches
           // the catch below and marks the entitlement unknown, while one that resolves with an error object is
           // swallowed; running it inside this Promise.all keeps both of those behaviours exactly as they are.
-          const [entitlement, prefsResult, resumeProfile] = await Promise.all([
-            getServerEntitlement(user.id),
-            supabaseAdmin
-              .from("user_preferences")
-              .select(prefsSelect)
-              .eq("user_id", user.id)
-              .maybeSingle(),
-            resumePromise,
+          /* The pre-scan budget (24 Dec). These three reads are the fixed per-reader cost of a signed-in page and they
+             had no budget at all: on a slow-database minute they are what carries the request past its deadline, and a
+             request that dies there answers a 503 with nothing on it. 1500ms bounds the group; a read that misses it is
+             skipped with its safe default and NAMED in preScanSkipped, which the body and the header both carry, so the
+             page can say which part of the answer is missing instead of quietly serving a thinner one.
+
+             Per read, the safe default is the one that claims nothing:
+               - entitlement unknown -> not Pro, and the body says entitlementUnknown (the existing honest state);
+               - preferences skipped -> no answers at all, so no score is composed from a row nobody read;
+               - resume skipped -> the answers carry a null resume, so no score is claimed for a profile nobody read.
+             The rate limiter is deliberately outside this: it runs before the handler and is not part of the pre-scan. */
+          const preScanDeadline = Date.now() + PRESCAN_BUDGET_MS;
+          const preScanLeft = () => Math.max(0, preScanDeadline - Date.now());
+          const PRE_SCAN_EXPIRED = Symbol("pre-scan-expired");
+          const underPreScanBudget = async <T,>(
+            name: "entitlement" | "prefs" | "resume",
+            work: () => Promise<T>,
+            budgetMs: number,
+          ): Promise<T | typeof PRE_SCAN_EXPIRED> => {
+            if (budgetMs <= 0) {
+              if (!preScanSkipped.includes(name)) preScanSkipped.push(name);
+              return PRE_SCAN_EXPIRED;
+            }
+            // Boxed so a legitimate `null` from a read cannot be mistaken for the expiry marker.
+            const boxed = await withResponseDeadline<{ value: T } | null>(async () => ({ value: await work() }), budgetMs, () => null);
+            if (boxed === null) {
+              // Named once: the resume's retry re-enters here, and a list that says "resume,resume" is not a report.
+              if (!preScanSkipped.includes(name)) preScanSkipped.push(name);
+              return PRE_SCAN_EXPIRED;
+            }
+            return boxed.value;
+          };
+          const readResume = () => (step2On ? loadResumeProfileForRanking(supabaseAdmin, user.id).catch(() => null) : Promise.resolve(null));
+          const [entitlementRaw, prefsRaw, resumeRaw] = await Promise.all([
+            underPreScanBudget("entitlement", () => getServerEntitlement(user.id), preScanLeft()),
+            underPreScanBudget(
+              "prefs",
+              () => supabaseAdmin
+                .from("user_preferences")
+                .select(prefsSelect)
+                .eq("user_id", user.id)
+                .maybeSingle(),
+              preScanLeft(),
+            ),
+            underPreScanBudget("resume", readResume, preScanLeft()),
           ]);
+          // The resume gets exactly one inline retry past the budget: it is the one read whose absence the reader sees on
+          // every card, so it is worth a bounded second attempt. One attempt, never two - then the page says the score is
+          // missing rather than showing a number nobody computed.
+          let resumeValue = resumeRaw;
+          if (resumeRaw === PRE_SCAN_EXPIRED) {
+            const retried = await underPreScanBudget("resume", readResume, PRESCAN_RESUME_RETRY_MS);
+            if (retried !== PRE_SCAN_EXPIRED) {
+              resumeValue = retried;
+              // It came back on the retry: the answer is whole and must not name a skip it recovered from.
+              const at = preScanSkipped.lastIndexOf("resume");
+              if (at >= 0) preScanSkipped.splice(at, 1);
+            }
+          }
+          const entitlement = entitlementRaw === PRE_SCAN_EXPIRED ? undefined : entitlementRaw;
+          const prefsResult = prefsRaw === PRE_SCAN_EXPIRED ? null : prefsRaw;
+          const resumeProfile = resumeValue === PRE_SCAN_EXPIRED ? null : resumeValue;
+          const prefsSkipped = prefsRaw === PRE_SCAN_EXPIRED;
+          if (entitlementRaw === PRE_SCAN_EXPIRED) {
+            // Unknown, not Free: the body already has the honest state for a request that could not confirm the plan.
+            entitlementUnknown = true;
+          }
           isPro = Boolean(entitlement?.isPro);
           const { data: prefs, error: prefsErr } = (prefsResult ?? {}) as { data: any; error: any };
           // Hand it over only when the read actually succeeded. A failed read must keep today's behaviour, where the
@@ -381,9 +454,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           prefsUsableForScore = !prefsErr && Boolean(prefs);
           // The resume travels with it, so the builder issues no read of its own. The key is present only when the
           // step-2 gate is on, which is the same condition the builder applies when it reads the profile itself.
+          const resumeSkipped = preScanSkipped.includes("resume");
           preloadedAnswers = prefsUsableForScore
             ? (step2On ? { row: prefsRow, resumeProfile: resumeProfile ?? null } : { row: prefsRow })
-            : undefined;
+            : (prefsSkipped || resumeSkipped)
+              // Skipped, not failed: the builder must not go and do the read itself. That is the unbudgeted await this
+              // budget exists to remove, and measured here it is not hypothetical - with the resume read hanging, the
+              // builder's own read of it took the request to its 6502ms deadline and answered a 503 with nothing on it.
+              // With a null resume and the row we actually have, it composes no score at all: the answer says which part
+              // was skipped and the cards claim nothing.
+              ? { row: prefsUsableForScore ? prefsRow : null, resumeProfile: null }
+              : undefined;
 
           if (prefs) {
             userLocations = Array.isArray(prefs.locations) ? prefs.locations : [];
@@ -810,10 +891,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // resume signals), not a looser "a resume row exists": a parsed-but-empty profile prints no number, so it must not
     // pay for the column.
     const scoreReadsSkills = hasResumeSignals(displayAnswers?.resumeProfile);
+    // Who needs the posting text on this request: the same population the page hydration below serves. Named once so the
+    // select and the hydration cannot disagree about it.
+    const needsDescriptionHydration = isPro || scoreReadsSkills;
     // Read per query rather than once, so the 42703 fallback can swap the Pro list for `*` on the retry.
     const selectColumnsWithSkills = () => {
       const base = isPro && hasServiceKey ? proSelect() : selectColumns;
-      return (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      const withSkills = (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      // The posting text rides on the page query (24 Dec). job_descriptions.job_id is a primary key referencing jobs.id,
+      // so PostgREST returns it as a to-one embedded resource: one round trip instead of two, for the same 25 texts the
+      // score and the card already read. A deployment that rejects the embed is handled below by retrying without it.
+      return needsDescriptionHydration && !descriptionsEmbedUnsupported ? `${withSkills}, job_descriptions(description_text)` : withSkills;
     };
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
@@ -1430,20 +1518,82 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // so `skipped:session` reached the wire as `skippedsession` on the first run. A cache whose writes all fail and a cache whose keys never match both used to read as "miss" from the
     // outside, and nothing on the wire could tell them apart.
     const rowsCacheStarted = Date.now();
+    // The reader-derived half of the cache key (24 Dec). The URL carries the filters the reader chose on the bar; it does
+    // not carry the scope the route derived from their saved row - the eligibility countries, the saved salary floor's
+    // currency, whether preferred skills are ranking. Two readers with different saved countries must not share an entry,
+    // and the old rule (refuse to cache at all when eligibility is active) excluded most signed-in readers instead of
+    // keying them apart. Canonical and opaque, built by the same signature the query half uses.
+    let cacheScope: string | null = null;
+    try {
+      cacheScope = filterSignature({
+        elig: isEligibilityFilterActive ? "on" : "",
+        countries: isEligibilityFilterActive ? [...normalizedUserCountries.codes].sort() : [],
+        floorCurrency: salaryMinParam
+          ? resolveFloorCurrency({
+              requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
+              saved: userSalaryCurrencyRaw,
+              countryCode: userCountryCode,
+            })
+          : "",
+        skills: preferredSkillsRankingOn(cfEnv) ? "on" : "",
+      });
+    } catch {
+      // No scope, no key: the cache is bypassed, exactly as it was before the scope existed.
+      cacheScope = null;
+    }
+    const noCache: Awaited<ReturnType<typeof signedInRowsCache>> = { hit: null, store: async () => {}, stale: async () => null, enabled: false };
     let rowsCache: Awaited<ReturnType<typeof signedInRowsCache>>;
-    if (sessionServed !== null) {
+    if (opts.storedRows) {
+      // The re-entry's stored page arrives as a hit: the branch below skips the scan and the tail does the rest.
+      dbTiming.rowsCacheState = "stale-served";
+      rowsCache = { hit: opts.storedRows, store: async () => {}, stale: async () => null, enabled: false };
+    } else if (sessionServed !== null) {
       dbTiming.rowsCacheState = "skipped-session";
-      rowsCache = { hit: null, store: async () => {} };
+      rowsCache = noCache;
     } else if (needsSkillsForExclusion) {
-      rowsCache = { hit: null, store: async () => {} };
+      rowsCache = noCache;
       dbTiming.rowsCacheState = "skipped-exclusion";
     } else {
       rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
         tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
-        eligibilityActive: isEligibilityFilterActive,
+        scope: cacheScope,
       }, { onState: (state) => { dbTiming.rowsCacheState = state; } });
     }
     dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - rowsCacheStarted);
+    // The outer handler-deadline race answers from outside this function, so it can only serve a stored page if it can
+    // reach one: the reader is published here, as soon as the key exists. It is the same closure the in-handler timeout
+    // path uses, so both answers read the same entry and neither invents its own key.
+    if (opts.reentryBox) opts.reentryBox.stale = rowsCache.enabled ? rowsCache.stale : null;
+
+    /* What to answer when the live read does not come back (24 Dec, option 3). Three cases, in this order:
+         1. the rows cache is in play and holds a page inside the stale window: leave it in the box and answer with the
+            re-entry marker, so handleSearch runs this handler again with those rows. That second pass is the only way
+            to serve a stored page through the ordinary tail, and it is why a stored page cannot carry another reader's
+            per-user fields: the tail computes them for whoever is reading;
+         2. the cache is in play and holds nothing: a 200 that carries no rows and says the search could not run, never
+            an empty list, which would read as "nothing matched";
+         3. the cache is not in play (flag off): null, and the caller answers exactly the 503 it answers today. */
+    const timedOutPage = (reason: "budget" | "deadline" = "budget") => NextResponse.json({
+      ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      totalCount: null, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+      page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+      partial: true, partialReason: "unavailable",
+    }, { headers: {
+      "x-cm-partial": "unavailable",
+      // The monitors keep the reason the read gave up, so a 200 here does not hide a timeout from the sweeps.
+      "x-cm-degraded": reason === "deadline" ? "handler-deadline" : "query-timeout",
+    } });
+    const onTimeoutAnswer = async (): Promise<Response | null> => {
+      if (!rowsCache.enabled) return null;
+      const stored = await rowsCache.stale();
+      if (stored && opts.reentryBox) {
+        opts.reentryBox.stored = stored;
+        return new Response(null, { status: 599, headers: { "x-cm-stale-reenter": "1" } });
+      }
+      if (stored) return timedOutPage();
+      return timedOutPage();
+    };
+
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -1580,6 +1730,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             break;
           }
           log.warn("search window budget expired; serving the degraded body instead of waiting");
+          { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
           return NextResponse.json(
             { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
             // The header every other 503 on this route carries (17 Dec): without it the page sees a failure it has
@@ -1702,6 +1853,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               const ladderOutcome = narrowed.kind === "timeout" ? "timeout" : (narrowed.value?.error ? "error" : "empty");
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body", { ladderOutcome });
               debugMark(opts.debug, `ladder_${ladderOutcome}`);
+              { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
                 // x-cm-ladder names the branch: absent means the ladder never ran, "timeout" means its one narrowed
@@ -1736,11 +1888,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             handlerDeadlineAt,
           });
           debugMark(opts.debug, "handler_deadline");
+          {
+            const timedOut = await onTimeoutAnswer();
+            if (timedOut) return timedOut;
+          }
           return handlerDeadlineResponse(Date.now() - handlerStartedAt);
         }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
+            { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
             return NextResponse.json(
               { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
               { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
@@ -1936,7 +2093,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           if (timer !== undefined) clearTimeout(timer);
         }
       };
-      const degradedTimeoutPage = () => {
+      const degradedTimeoutPage = async () => {
+        const timedOut = await onTimeoutAnswer();
+        if (timedOut) return timedOut;
         log.warn("search query exceeded its budget", { budgetMs: queryBudgetMs });
         return NextResponse.json(
           { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -1958,6 +2117,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (starRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = starRetry.value;
       }
+      // A deployment that rejects the embedded resource answers PGRST200 (or names the relationship). That is a fact
+      // about the schema this isolate is talking to, not about this request, so it is remembered and the page read is
+      // retried once without the embed: the route falls back to its separate description read rather than failing.
+      if (queryResult.error && needsDescriptionHydration && !descriptionsEmbedUnsupported && isEmbedUnsupported(queryResult.error)) {
+        log.warn("job_descriptions embed rejected; retrying the page read without it");
+        descriptionsEmbedUnsupported = true;
+        const embedRetry = await withQueryBudget(fetchPageRows(initialCountMode), "embed_retry");
+        if (embedRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = embedRetry.value;
+      }
+
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
@@ -2715,10 +2885,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // column landed (build ac2a81ec61c1), and the two score revisions differed in the description value.
     // Guests and readers with no resume signals still skip it: their payload masks the description and their card
     // prints no number, so the read would be cost without benefit.
-    if ((isPro || scoreReadsSkills) && Array.isArray(rows) && rows.length > 0) {
-      const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
-      for (const r of rows as any[]) {
-        r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+    if (needsDescriptionHydration && Array.isArray(rows) && rows.length > 0) {
+      // The embed answers with `job_descriptions: { description_text }` per row when the page query carried it. Only
+      // when NO row carries the key does the route pay the separate read: a page whose ids all lack a stored text still
+      // answers with the key (null), so this does not mistake "no text stored" for "no embed".
+      const embedded = rows.some((r: any) => r && Object.prototype.hasOwnProperty.call(r, "job_descriptions"));
+      if (embedded) {
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, r.job_descriptions?.description_text ?? undefined);
+        }
+      } else {
+        const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+        }
       }
     }
 
@@ -2959,7 +3139,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // its own flag and its own cell, and a flag without a cell is not a fix.
     const ladderCutPage = ladderBudgetDropped;
     // One value for why this page is short, computed once and read by both the body and the header.
-    const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
+    // A stored page served because the read did not come back says exactly that, and says nothing about a cut it did not
+    // make: its rows are a complete page as of when they were stored, and the client's sentence for this reason is the
+    // one about the search being slow, not about a widened list.
+    const cutReason: string | null = staleServed ? "stale" : cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
     // An EMPTY page is the one shape a reader reads as "there is nothing", so it has to say which path produced it.
     // `partial` already names a cut on a page that carries rows; a monitor sweeping headers for a bad window sees
     // `x-cm-empty` on the page where the distinction actually matters. Null on a genuine end of results, which is the
@@ -2992,6 +3175,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       pageSize,
       isPro: Boolean(isPro && hasServiceKey),
       ...(entitlementUnknown ? { entitlementUnknown: true } : {}),
+      // Which pre-scan read was skipped for want of time, named. The page says so above the list and the card claims no
+      // score for a resume nobody read; a boolean here would tell a reader "less personalised" and no more, which is
+      // exactly the unhelpful shape the owner objects to.
+      ...(preScanSkipped.length > 0 ? { prescanSkipped: [...preScanSkipped] } : {}),
       appliedEligibility,
       ...(sessionOpened ? { session: sessionOpened } : sessionServed !== null ? { session: { page: sessionServed } } : {}),
     }, {
@@ -3005,6 +3192,8 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         // complete 200 there, and the only degraded answers we ever caught were the ones a header named. Same fact as
         // `partial` + `partialReason` in the body, in the place the monitors can see it: which cut, and why.
         ...(cutReason ? { "x-cm-partial": cutReason } : {}),
+        // The same fact in the place the monitors read: which pre-scan read was skipped.
+        ...(preScanSkipped.length > 0 ? { "x-cm-prescan": preScanSkipped.join(",") } : {}),
         ...(emptyCut ? { "x-cm-empty": emptyCut } : {}),
         ...(servedRelaxations.length > 0 ? { "x-cm-relaxed": servedRelaxations.join(",") } : {}),
       },
@@ -3034,6 +3223,19 @@ const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
 
 // The ladder's own budget, separate from the page query's: a short page is filled from at most this much extra work,
 // and a slow database stops the widening instead of holding the response. Owner, 13 Dec.
+/**
+ * True when the error says the embedded job_descriptions resource is unknown to PostgREST. Per isolate, because it is a
+ * property of the schema this isolate is talking to: once rejected, every later request skips the embed instead of
+ * paying a failed round trip to learn the same thing.
+ */
+let descriptionsEmbedUnsupported = false;
+
+function isEmbedUnsupported(err: any): boolean {
+  const code = String(err?.code ?? "");
+  const message = String(err?.message ?? "");
+  return code === "PGRST200" || /could not find a relationship|job_descriptions/i.test(message);
+}
+
 const LADDER_BUDGET_MS = 2500;
 
 const isStatementTimeout = (e: any) =>
@@ -3299,8 +3501,23 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // detached read keeps the isolate working after the response exists, and the reader waits for the flush. Measured on
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
+  /* The stored-page re-entry (24 Dec, option 3). When the live read does not come back, the handler answers with a
+     marker instead of a 503 and leaves the stored page in this box; the handler then runs a second time with those rows,
+     which takes the ordinary cache-hit branch and the ordinary per-user tail. A second pass is what makes the stored
+     page's score, mask, salary and saved state the reading reader's own by construction, not by remembering to recompute
+     them. The re-entered call cannot ask for another re-entry: its cache is disabled, so `enabled` is false and the
+     timeout path answers the stored page or the "could not run" page directly. */
+  const reentryBox: { stored: any; stale?: (() => Promise<any>) | null } = { stored: null, stale: null };
+  const runHandler = (extra: { storedRows?: any; reentryBox?: { stored: any } | null }) =>
+    getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, ...extra });
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
+    measureRouteBudget("/api/jobs/search", async () => {
+      const first = await runHandler({ reentryBox });
+      if (first.headers.get("x-cm-stale-reenter") === "1" && reentryBox.stored) {
+        return runHandler({ storedRows: reentryBox.stored });
+      }
+      return first;
+    })
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -3326,6 +3543,17 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
       handlerDeadlineAt,
       elapsedMs: Date.now() - startedAt,
     });
+    // The handler's own bound is a live read that did not come back, which is exactly the case a stored page answers
+    // (24 Dec). The entry is the one the handler published on the box, so this answer and the in-handler timeout answer
+    // read the same key; the re-entered call then runs the ordinary tail and computes this reader's own fields.
+    if (reentryBox.stale) {
+      try {
+        const stored = await reentryBox.stale();
+        if (stored) return await runHandler({ storedRows: stored });
+      } catch {
+        // A cache that cannot answer is not a reason to change the answer: the deadline response below stands.
+      }
+    }
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
