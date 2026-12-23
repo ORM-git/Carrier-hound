@@ -3346,6 +3346,13 @@
     "enabled": true
   },
   {
+    "id": "keka-arkahub",
+    "name": "Arkahub",
+    "type": "keka",
+    "target": "arkahub",
+    "enabled": true
+  },
+  {
     "id": "keka-assetplus",
     "name": "AssetPlus",
     "type": "keka",
@@ -3388,6 +3395,13 @@
     "enabled": true
   },
   {
+    "id": "keka-axio",
+    "name": "axio",
+    "type": "keka",
+    "target": "axio",
+    "enabled": true
+  },
+  {
     "id": "keka-babyorgano",
     "name": "BabyOrgano",
     "type": "keka",
@@ -3406,6 +3420,13 @@
     "name": "Basilic Fly Studio",
     "type": "keka",
     "target": "basilicflystudio",
+    "enabled": true
+  },
+  {
+    "id": "keka-beacon",
+    "name": "Beacon.li",
+    "type": "keka",
+    "target": "beacon",
     "enabled": true
   },
   {
@@ -3430,6 +3451,13 @@
     "enabled": true
   },
   {
+    "id": "keka-bhive",
+    "name": "BHIVE",
+    "type": "keka",
+    "target": "bhive",
+    "enabled": true
+  },
+  {
     "id": "keka-bitespeed",
     "name": "BiteSpeed",
     "type": "keka",
@@ -3437,10 +3465,24 @@
     "enabled": true
   },
   {
+    "id": "keka-bizlog",
+    "name": "Bizlog",
+    "type": "keka",
+    "target": "bizlog",
+    "enabled": true
+  },
+  {
     "id": "keka-blitznow",
     "name": "Blitz",
     "type": "keka",
     "target": "blitznow",
+    "enabled": true
+  },
+  {
+    "id": "keka-blox",
+    "name": "Blox.xyz",
+    "type": "keka",
+    "target": "blox",
     "enabled": true
   },
   {
@@ -3476,6 +3518,13 @@
     "name": "Buddy4Study",
     "type": "keka",
     "target": "buddy4study",
+    "enabled": true
+  },
+  {
+    "id": "keka-burgersingh",
+    "name": "Burger Singh",
+    "type": "keka",
+    "target": "burgersingh",
     "enabled": true
   },
   {
@@ -3535,10 +3584,38 @@
     "enabled": true
   },
   {
+    "id": "keka-drpaws",
+    "name": "Dr. Paws",
+    "type": "keka",
+    "target": "drpaws",
+    "enabled": true
+  },
+  {
+    "id": "keka-etrnlenergy",
+    "name": "e-TRNL Energy",
+    "type": "keka",
+    "target": "etrnlenergy",
+    "enabled": true
+  },
+  {
     "id": "keka-ekacare",
     "name": "Eka Care",
     "type": "keka",
     "target": "ekacare",
+    "enabled": true
+  },
+  {
+    "id": "keka-elmedlifesciences",
+    "name": "ELMED Life Sciences",
+    "type": "keka",
+    "target": "elmedlifesciences",
+    "enabled": true
+  },
+  {
+    "id": "keka-exponentenergy",
+    "name": "Exponent Energy",
+    "type": "keka",
+    "target": "exponentenergy",
     "enabled": true
   },
   {
@@ -3553,6 +3630,160 @@
     "name": "Ambee",
     "type": "keka",
     "target": "getambee",
+    "enabled": true
+  },
+  {
+    "id": "keka-fynd",
+    "name": "Fynd",
+    "type": "keka",
+    "target": "fynd",
+    "enabled": true
+  },
+  {
+    "id": "keka-grunerrenewable",
+    "name": "Gruner Renewable Energy",
+    "type": "keka",
+    "target": "grunerrenewable",
+    "enabled": true
+  },
+  {
+    "id": "keka-haber",
+    "name": "Haber",
+    "type": "keka",
+    "target": "haber",
+    "enabled": true
+  },
+  {
+    "id": "keka-inamo",
+    "name": "Inamo",
+    "type": "keka",
+    "target": "inamo",
+    "enabled": true
+  },
+  {
+    "id": "keka-jodo",
+    "name": "Jodo",
+    "type": "keka",
+    "target": "jodo",
+    "enabled": true
+  },
+  {
+    "id": "keka-knabfinance",
+    "name": "KNAB Finance",
+    "type": "keka",
+    "target": "knabfinance",
+    "enabled": true
+  },
+  {
+    "id": "keka-meolaa",
+    "name": "Meolaa",
+    "type": "keka",
+    "target": "meolaa",
+    "enabled": true
+  },
+  {
+    "id": "keka-moneyboxx",
+    "name": "Moneyboxx",
+    "type": "keka",
+    "target": "moneyboxx",
+    "enabled": true
+  },
+  {
+    "id": "keka-nuuk",
+    "name": "Nuuk",
+    "type": "keka",
+    "target": "nuuk",
+    "enabled": true
+  },
+  {
+    "id": "keka-onesource",
+    "name": "OneSource",
+    "type": "keka",
+    "target": "onesource",
+    "enabled": true
+  },
+  {
+    "id": "keka-onmove",
+    "name": "Onmove",
+    "type": "keka",
+    "target": "onmove",
+    "enabled": true
+  },
+  {
+    "id": "keka-ozi",
+    "name": "OZi",
+    "type": "keka",
+    "target": "ozi",
+    "enabled": true
+  },
+  {
+    "id": "keka-plenome",
+    "name": "Plenome",
+    "type": "keka",
+    "target": "plenome",
+    "enabled": true
+  },
+  {
+    "id": "keka-rforrabbit",
+    "name": "R For Rabbit",
+    "type": "keka",
+    "target": "rforrabbit",
+    "enabled": true
+  },
+  {
+    "id": "keka-ria",
+    "name": "Ria Insurance",
+    "type": "keka",
+    "target": "ria",
+    "enabled": true
+  },
+  {
+    "id": "keka-rigi",
+    "name": "Rigi",
+    "type": "keka",
+    "target": "rigi",
+    "enabled": true
+  },
+  {
+    "id": "keka-subkocoffee",
+    "name": "Subko Coffee",
+    "type": "keka",
+    "target": "subkocoffee",
+    "enabled": true
+  },
+  {
+    "id": "keka-superplum",
+    "name": "Superplum",
+    "type": "keka",
+    "target": "superplum",
+    "enabled": true
+  },
+  {
+    "id": "keka-tap",
+    "name": "Tap Health",
+    "type": "keka",
+    "target": "tap",
+    "enabled": true
+  },
+  {
+    "id": "keka-thehouseofrare",
+    "name": "THE HOUSE OF RARE",
+    "type": "keka",
+    "target": "thehouseofrare",
+    "enabled": true
+  },
+  {
+    "id": "keka-thesouledstore",
+    "name": "The Souled Store",
+    "type": "keka",
+    "target": "thesouledstore",
+    "enabled": true
+  },
+  {
+    "id": "keka-truemeds",
+    "name": "Truemeds",
+    "type": "keka",
+    "target": "truemeds",
     "enabled": true
   },
   {
@@ -3885,10 +4116,31 @@
     "enabled": true
   },
   {
+    "id": "keka-way2news",
+    "name": "Way2News",
+    "type": "keka",
+    "target": "way2news",
+    "enabled": true
+  },
+  {
     "id": "keka-weaddo",
     "name": "Weaddo",
     "type": "keka",
     "target": "weaddo",
+    "enabled": true
+  },
+  {
+    "id": "keka-workindia",
+    "name": "WorkIndia",
+    "type": "keka",
+    "target": "workindia",
+    "enabled": true
+  },
+  {
+    "id": "keka-xeno",
+    "name": "Xeno",
+    "type": "keka",
+    "target": "xeno",
     "enabled": true
   },
   {
@@ -3899,10 +4151,24 @@
     "enabled": true
   },
   {
+    "id": "keka-zilo",
+    "name": "Zilo",
+    "type": "keka",
+    "target": "zilo",
+    "enabled": true
+  },
+  {
     "id": "keka-zluri",
     "name": "Zluri",
     "type": "keka",
     "target": "zluri",
+    "enabled": true
+  },
+  {
+    "id": "keka-zolo",
+    "name": "Zolo",
+    "type": "keka",
+    "target": "zolo",
     "enabled": true
   },
   {
