@@ -288,72 +288,91 @@ async function runTests() {
   );
 
   // ---------------------------------------------------------------------------
-  // TEST 4c: a cleanup-only run's own cycle id cannot make the check vacuous
+  // TEST 4c: the check judges the newest COMPLETE cycle, not the caller's own id
   //
-  // 23 Dec 2026: the cleanup job passes its own synthetic cycle id ("cleanup-dry-<run>-<attempt>"), no ingest run can
-  // carry it, so filtering the ingest runs by it found nothing and the check reported "expected 12 shards, received 0"
-  // on every run - global unseen expiration had been off since it was written. The check now judges the newest ingest
-  // cycle the runs carry when the caller's id is not one of them, and these cells stop that from regressing: a
-  // synthetic id must neither block a healthy cycle nor pass a broken one.
+  // 23 Dec 2026, two defects found together. (1) The cleanup job passes its own synthetic cycle id
+  // ("cleanup-dry-<run>-<attempt>"), which no ingest run can carry, so filtering the ingest runs by it found nothing
+  // and the check reported "expected 12 shards, received 0" on every run - global unseen expiration had been off
+  // since it was written. (2) A cycle is one rotation of shards across twelve fires (the shard sequence over twenty
+  // fires is 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 10, ...), so the newest cycle is almost always mid-rotation and
+  // judging it would block forever behind a more honest message. The check judges the newest cycle that reported
+  // every shard, and blocks only when there is none, or when the newest one is older than the window.
   // ---------------------------------------------------------------------------
-  const newestCycleRuns = Array.from({ length: 12 }, (_, shard_id) => ({
-    status: 'success',
-    coverage: { cycle_id: '50998691425-1', shard_id, expected_shards: 12 },
-  }));
-  const brokenCycleRuns = newestCycleRuns.map((r) => (r.coverage.shard_id === 7 ? { ...r, status: 'failed' } : r));
-
-  assert(
-    safetyCycleId('cleanup-dry-51221857820-1', newestCycleRuns) === '50998691425-1',
-    'safetyCycleId: a synthetic cleanup cycle id resolves to the newest ingest cycle the runs carry'
-  );
-  assert(
-    safetyCycleId('50998691425-1', newestCycleRuns) === '50998691425-1',
-    'safetyCycleId: an ingest run judges its own cycle'
-  );
-  assert(
-    safetyCycleId('cleanup-dry-1-1', []) === null,
-    'safetyCycleId: no runs at all means no cycle, not a made-up one'
-  );
-  assert(
-    shouldPerformUnseenCleanup({
-      isScheduled: true,
-      isSeed: false,
-      sourceFilter: null,
-      capArgPresent: false,
-      capValue: 50000,
-      expectedShards: 12,
-      runs: newestCycleRuns,
-      cycleId: safetyCycleId('cleanup-dry-51221857820-1', newestCycleRuns),
-    }).allowed === true,
-    'Unseen cleanup PERMITTED for a complete 12-shard cycle even though the caller passed a cleanup-only cycle id'
-  );
-  const brokenVerdict = shouldPerformUnseenCleanup({
+  const nowMs = Date.parse('2026-12-23T04:00:00Z');
+  const hoursAgo = (h: number) => new Date(nowMs - h * 3600 * 1000).toISOString();
+  const cycleRuns = (cycleId: string, opts: { finishedAt?: string; failShard?: number; shards?: number } = {}) =>
+    Array.from({ length: opts.shards ?? 12 }, (_, shard_id) => ({
+      status: opts.failShard === shard_id ? 'failed' : 'success',
+      finished_at: opts.finishedAt ?? hoursAgo(2),
+      coverage: { cycle_id: cycleId, shard_id, expected_shards: 12 },
+    }));
+  const inFlightRuns = cycleRuns('51200000001-1', { shards: 5, finishedAt: hoursAgo(0.5) });
+  const baseSafety = {
     isScheduled: true,
     isSeed: false,
     sourceFilter: null,
     capArgPresent: false,
     capValue: 50000,
     expectedShards: 12,
-    runs: brokenCycleRuns,
-    cycleId: safetyCycleId('cleanup-dry-51221857820-1', brokenCycleRuns),
-  });
-  assert(
-    brokenVerdict.allowed === false && /shard\(s\): 7\b/.test(brokenVerdict.reason),
-    'Unseen cleanup still BLOCKED, naming the one failed shard, when a cleanup-only run asks about a broken cycle',
-    brokenVerdict.reason
-  );
+    nowMs,
+  };
 
   assert(
-    shouldPerformUnseenCleanup({
-      isScheduled: true,
-      isSeed: false,
-      sourceFilter: null,
-      capArgPresent: false,
-      capValue: 50000,
-      runs: fullRuns,
-      cycleId: 'cycle-clean',
-    }).allowed === true,
-    'Unseen cleanup PERMITTED for complete 6-shard scheduled corpus run'
+    safetyCycleId([...inFlightRuns, ...cycleRuns('51190000000-1', { finishedAt: hoursAgo(6) })], 12) === '51190000000-1',
+    'safetyCycleId: the newest COMPLETE cycle, skipping the in-flight cycle above it'
+  );
+  assert(
+    safetyCycleId(inFlightRuns, 12) === null,
+    'safetyCycleId: a mid-rotation cycle is not complete, so there is no cycle to judge'
+  );
+
+  const recentVerdict = shouldPerformUnseenCleanup({
+    ...baseSafety,
+    runs: [...inFlightRuns, ...cycleRuns('51190000000-1', { finishedAt: hoursAgo(6) })],
+    cycleId: 'cleanup-dry-51221857820-1',
+  });
+  assert(
+    recentVerdict.allowed === true && /51190000000-1/.test(recentVerdict.reason) && /6\.0h ago/.test(recentVerdict.reason),
+    'Unseen cleanup PERMITTED on a recent complete cycle, naming the cycle it judged and its age',
+    recentVerdict.reason
+  );
+
+  const staleVerdict = shouldPerformUnseenCleanup({
+    ...baseSafety,
+    runs: [...inFlightRuns, ...cycleRuns('51150000000-1', { finishedAt: hoursAgo(40) })],
+    cycleId: 'cleanup-dry-51221857820-1',
+  });
+  assert(
+    staleVerdict.allowed === false &&
+      /Stale complete cycle/.test(staleVerdict.reason) &&
+      /51150000000-1/.test(staleVerdict.reason) &&
+      /40\.0h ago/.test(staleVerdict.reason),
+    'Unseen cleanup BLOCKED when the newest complete cycle is past the window, naming the cycle and its age',
+    staleVerdict.reason
+  );
+
+  const noneVerdict = shouldPerformUnseenCleanup({
+    ...baseSafety,
+    runs: [...inFlightRuns, ...cycleRuns('51140000000-1', { finishedAt: hoursAgo(9), failShard: 7 })],
+    cycleId: 'cleanup-dry-51221857820-1',
+  });
+  assert(
+    noneVerdict.allowed === false &&
+      /No complete cycle/.test(noneVerdict.reason) &&
+      /shard\(s\): 7 not successful/.test(noneVerdict.reason),
+    'Unseen cleanup BLOCKED when no cycle is complete, naming the shard that did not succeed',
+    noneVerdict.reason
+  );
+
+  const ownCycleVerdict = shouldPerformUnseenCleanup({
+    ...baseSafety,
+    runs: cycleRuns('51200000009-1', { finishedAt: hoursAgo(0.2) }),
+    cycleId: '51200000009-1',
+  });
+  assert(
+    ownCycleVerdict.allowed === true,
+    'Unseen cleanup PERMITTED for an ingest run judging the rotation it just closed',
+    ownCycleVerdict.reason
   );
 
   // ---------------------------------------------------------------------------

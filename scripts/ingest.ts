@@ -77,7 +77,7 @@ import {
   describeAiEnrichment,
   type AiEnrichmentRunner,
 } from '../src/lib/ingest/aiEnrichment';
-import { cleanupExitCode, runJobCleanup, safetyCycleId, shouldPerformUnseenCleanup } from './cleanup';
+import { cleanupExitCode, runJobCleanup, shouldPerformUnseenCleanup } from './cleanup';
 import {
   IngestionRunSummary,
   NormalizedJob,
@@ -3900,10 +3900,10 @@ async function main() {
       capValue: MAX_RUN_JOBS,
       expectedShards: TOTAL_SHARDS ?? (isScheduledRun ? 12 : 6),
       runs: recentRuns,
-      // The caller's own cycle id counts only when the ingest runs actually carry it. A cleanup-only run passes its
-      // own synthetic id, and filtering the ingest runs by that found nothing on every run - the check then reported
-      // "received 0 shards" whatever ingest did (23 Dec 2026).
-      cycleId: safetyCycleId(CYCLE_ID, recentRuns),
+      // The caller's own cycle id counts only when it names a COMPLETE cycle (an ingest run judging the rotation it
+      // just closed). A cleanup-only run passes its own synthetic id, which no ingest run can carry - that filter
+      // found nothing on every run and the check reported "received 0 shards" whatever ingest did (23 Dec 2026).
+      cycleId: CYCLE_ID,
     });
 
     const skipUnseen = !safetyCheck.allowed;

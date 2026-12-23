@@ -19,6 +19,10 @@ export interface UnseenCleanupSafetyCheckParams {
   expectedShards?: number;
   runs?: readonly any[];
   cycleId?: string | null;
+  /** How old the newest complete cycle may be, in hours. Defaults to SAFETY_CYCLE_MAX_AGE_HOURS. */
+  maxCycleAgeHours?: number;
+  /** Injectable clock, in ms, so a test can age a cycle without waiting. */
+  nowMs?: number;
 }
 
 /**
@@ -26,32 +30,99 @@ export interface UnseenCleanupSafetyCheckParams {
  * Per reviewer rules: Only do global unseen cleanup for a complete scheduled corpus
  * run (all 6 shards, no source filter, no cap, scheduled mode). Otherwise skip unseen cleanup.
  */
-/**
- * Which cycle the safety check should judge, given the id the caller carries and the runs it just read.
+/** How old the newest complete cycle may be before the check stops trusting it, in hours.
  *
- * The caller's id is that run's own --cycle-id. For an ingest run that is the ingest cycle, and judging it is right.
- * For a cleanup-only run it is the cleanup's own synthetic id ("cleanup-dry-<run>-<attempt>"), which no ingest run can
- * ever carry: filtering the ingest runs by it returns nothing, the shard map is empty, and the check reports
- * "expected 12 shards, received 0 (missing 0..11)" on every run whatever ingest actually did. That made global unseen
- * expiration vacuous from the day it was written - found 23 Dec 2026 on cleanup run 51221857820, whose log said
- * "received 0" while the previous cycle's shards were sitting in the table.
+ *  Measured, not guessed (23 Dec 2026): a cycle is one full shard rotation, and the scheduled layer runs one rotating
+ *  shard per fire. The shard sequence over the last twenty fires is 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 10, 9, 8, 7,
+ *  6, 5, 4 - descending, no repeats inside a rotation. Twelve fires at the cron's two-hour spacing is about 24 hours
+ *  (shard 10 at 22 Dec 01:17Z and shard 10 again at 23 Dec 01:17Z are 24.0h apart), so the newest complete cycle is
+ *  between zero and roughly a day old at any moment. A twelve-hour window would therefore block about half of all runs
+ *  on a perfectly healthy pipeline - the off-switch-with-a-log-line this rule exists to avoid. 26h covers one rotation
+ *  plus the slack of a missed fire; older than that is a pipeline that has genuinely stopped finishing rotations, and
+ *  blocking there is the point. */
+export const SAFETY_CYCLE_MAX_AGE_HOURS = 26;
+
+/** One ingest cycle: the rows that share a cycle id, and the shard rows they carry. */
+export interface SafetyCycle {
+  cycleId: string;
+  shards: Map<number, any>;
+  /** Newest finished_at (else started_at) in the cycle, in ms, or null when no row carried a time. */
+  finishedAt: number | null;
+}
+
+/** Group the runs the check was given into the cycles they belong to, newest cycle first.
  *
- * So: judge the caller's cycle when the runs actually carry it, otherwise judge the newest cycle they carry. Null only
- * when no run carries a cycle id at all, which is the one case where "no cycle to judge" is the truth.
- */
-export function safetyCycleId(
-  callerCycleId: string | null | undefined,
-  runs: Array<{ per_source_counts?: unknown; coverage?: unknown }> | null | undefined
-): string | null {
-  const ids: string[] = [];
+ *  Runs arrive newest-first (the caller reads them ordered by finished_at desc), so insertion order is cycle age order.
+ *  A cycle id spans fires: `buildRunCoverage` keeps the previous fire's cycle id while the rotation still has shards
+ *  the cycle has not covered (sourceHealth.ts records the same fact - eleven runs over 21 hours carrying one id), so a
+ *  cycle is a rotation of twelve fires, not a single one. */
+export function safetyCycles(runs: readonly any[] | null | undefined): SafetyCycle[] {
+  const cycles = new Map<string, SafetyCycle>();
   for (const r of runs ?? []) {
-    const id = extractRunCoverage(r as never)?.cycle_id;
-    if (typeof id === "string" && id.length > 0) ids.push(id);
+    const cov = extractRunCoverage(r as never);
+    const id = typeof cov?.cycle_id === "string" && cov.cycle_id.length > 0 ? cov.cycle_id : null;
+    if (!id) continue;
+    let cycle = cycles.get(id);
+    if (!cycle) {
+      cycle = { cycleId: id, shards: new Map(), finishedAt: null };
+      cycles.set(id, cycle);
+    }
+    const shardIds = new Set<number>();
+    if (typeof cov?.shard_id === "number" && Number.isSafeInteger(cov.shard_id)) shardIds.add(cov.shard_id);
+    const covered = Array.isArray(cov?.covered_shards) ? cov!.covered_shards! : [];
+    for (const shard of covered) {
+      if (typeof shard === "number" && Number.isSafeInteger(shard)) shardIds.add(shard);
+    }
+    for (const shard of shardIds) {
+      const existing = cycle.shards.get(shard);
+      // A shard that succeeded answers for the shard, whatever a later re-run of it did.
+      if (!existing || r.status === "success") cycle.shards.set(shard, r);
+    }
+    const stamp = Date.parse(String((r as any)?.finished_at || (r as any)?.started_at || ""));
+    if (Number.isFinite(stamp) && (cycle.finishedAt === null || stamp > cycle.finishedAt)) cycle.finishedAt = stamp;
   }
-  if (callerCycleId && ids.includes(callerCycleId)) return callerCycleId;
-  // The caller's runs arrive newest-first (the cleanup reads them ordered by finished_at desc), so the first id is the
-  // newest cycle.
-  return ids[0] ?? null;
+  return [...cycles.values()];
+}
+
+/** Why a cycle does not count as complete, in the terms a person reading the log needs: which shards are missing and
+ *  which reported something other than success. */
+export function describeCycleGap(cycle: SafetyCycle, expectedShards: number): string {
+  const missing: number[] = [];
+  const notSuccessful: number[] = [];
+  for (let shard = 0; shard < expectedShards; shard++) {
+    const row = cycle.shards.get(shard);
+    if (!row) missing.push(shard);
+    else if (row.status !== "success") notSuccessful.push(shard);
+  }
+  const parts: string[] = [];
+  if (missing.length > 0) parts.push(`missing shard(s): ${missing.join(", ")}`);
+  if (notSuccessful.length > 0) parts.push(`shard(s): ${notSuccessful.join(", ")} not successful`);
+  return parts.length > 0 ? parts.join("; ") : "all shards reported";
+}
+
+/** A cycle is complete when every expected shard reported, and every one of them succeeded. */
+export function isCompleteCycle(cycle: SafetyCycle, expectedShards: number): boolean {
+  for (let shard = 0; shard < expectedShards; shard++) {
+    const row = cycle.shards.get(shard);
+    if (!row || row.status !== "success") return false;
+  }
+  return true;
+}
+
+/** The newest cycle that reported every expected shard successfully, or null when no cycle in the runs is complete. */
+export function newestCompleteCycle(
+  runs: readonly any[] | null | undefined,
+  expectedShards = 12
+): SafetyCycle | null {
+  return safetyCycles(runs).find((c) => isCompleteCycle(c, expectedShards)) ?? null;
+}
+
+/** The id of the newest complete cycle. The id-only form, for callers that do not need the age. */
+export function safetyCycleId(
+  runs: readonly any[] | null | undefined,
+  expectedShards = 12
+): string | null {
+  return newestCompleteCycle(runs, expectedShards)?.cycleId ?? null;
 }
 
 export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParams): {
@@ -76,59 +147,59 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
     return { allowed: false, reason: `Partial manual run: low job cap active (${params.capValue} < 50000).` };
   }
 
-  // 4. All 6 shards complete and successful
+  // 4. The newest COMPLETE cycle, and only when it is recent enough to trust.
+  //
+  // A cycle is one rotation of shards across fires, so the newest cycle is nearly always mid-rotation and therefore
+  // incomplete. Blocking on that is an off switch with a log line: the check would never pass. So the check judges the
+  // newest cycle that did report every shard, and blocks only when there is no such cycle, or when the newest one is
+  // older than the window - a pipeline that has stopped finishing rotations, not a cycle in flight.
   const expectedShards = params.expectedShards ?? 6;
   if (!params.runs || params.runs.length === 0) {
     return { allowed: false, reason: "Incomplete run: no ingest_runs recorded for cycle." };
   }
 
-  // Filter runs for the given cycleId if specified
-  const cycleRuns = params.cycleId
-    ? params.runs.filter((r) => {
-        const cov = extractRunCoverage(r);
-        return cov?.cycle_id === params.cycleId;
-      })
-    : params.runs;
-
-  const shardMap = new Map<number, any>();
-  for (const r of cycleRuns) {
-    const cov = extractRunCoverage(r);
-    const sId = typeof cov?.shard_id === "number" ? cov.shard_id : 0;
-    const existing = shardMap.get(sId);
-    if (!existing || r.status === "success") {
-      shardMap.set(sId, r);
-    }
+  const cycles = safetyCycles(params.runs);
+  if (cycles.length === 0) {
+    return { allowed: false, reason: "No cycle to judge: no ingest run carried a cycle id." };
   }
 
-  const missingShards: number[] = [];
-  for (let s = 0; s < expectedShards; s++) {
-    if (!shardMap.has(s)) {
-      missingShards.push(s);
-    }
-  }
-  if (missingShards.length > 0) {
+  // The caller's own cycle counts when it is complete (an ingest run judging the rotation it just closed), otherwise
+  // the newest complete cycle the runs carry does. A cleanup-only run's synthetic id is never a complete cycle, which
+  // is what made this check vacuous from the day it was written.
+  const preferred = params.cycleId
+    ? cycles.find((c) => c.cycleId === params.cycleId && isCompleteCycle(c, expectedShards))
+    : undefined;
+  const complete = preferred ?? cycles.find((c) => isCompleteCycle(c, expectedShards));
+
+  if (!complete) {
+    const newest = cycles[0];
+    // Name the newest cycle's gap, and separately the newest cycle that had a shard report something other than
+    // success: the newest cycle is usually just mid-rotation, and "missing 5..11" would hide a failed shard two
+    // cycles back that a person needs to see.
+    const failed = cycles.find((c) => [...c.shards.values()].some((row) => row.status !== "success"));
+    const failedNote =
+      failed && failed.cycleId !== newest.cycleId
+        ? `; newest with a non-success shard ${failed.cycleId}: ${describeCycleGap(failed, expectedShards)}`
+        : "";
     return {
       allowed: false,
-      reason: `Incomplete scheduled run: expected ${expectedShards} shards, received ${shardMap.size} (missing shard(s): ${missingShards.join(", ")}).`,
+      reason: `No complete cycle: none of the ${cycles.length} cycle(s) read reported all ${expectedShards} shards successfully (newest ${newest.cycleId}: ${describeCycleGap(newest, expectedShards)}${failedNote}).`,
     };
   }
 
-  const nonSuccessShards: number[] = [];
-  shardMap.forEach((r, sId) => {
-    if (r.status !== "success") {
-      nonSuccessShards.push(sId);
-    }
-  });
-  if (nonSuccessShards.length > 0) {
+  const maxAgeHours = params.maxCycleAgeHours ?? SAFETY_CYCLE_MAX_AGE_HOURS;
+  const nowMs = params.nowMs ?? Date.now();
+  const ageHours = complete.finishedAt === null ? null : (nowMs - complete.finishedAt) / 3_600_000;
+  if (ageHours !== null && ageHours > maxAgeHours) {
     return {
       allowed: false,
-      reason: `Incomplete scheduled run: non-success or failing shard(s): ${nonSuccessShards.join(", ")}.`,
+      reason: `Stale complete cycle: newest complete cycle ${complete.cycleId} finished ${ageHours.toFixed(1)}h ago, past the ${maxAgeHours}h window.`,
     };
   }
 
   return {
     allowed: true,
-    reason: `Complete scheduled corpus run verified (${expectedShards}/${expectedShards} shards successful).`,
+    reason: `Complete scheduled corpus run verified: cycle ${complete.cycleId}, ${expectedShards}/${expectedShards} shards successful${ageHours === null ? "" : `, finished ${ageHours.toFixed(1)}h ago`}.`,
   };
 }
 
