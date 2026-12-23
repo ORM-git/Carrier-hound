@@ -18,6 +18,9 @@ const state = vi.hoisted(() => ({
   expiresAt: new Map<string, number>(),
   redisCalls: [] as string[],
   redisThrows: false,
+  // The adapter the factory hands back. False is the shape a deployment with no Redis credentials gets: every read a
+  // miss, every write discarded, and no error anywhere - the state the live check could not distinguish from a bug.
+  redisEnabled: true,
 }));
 
 vi.mock("@supabase/supabase-js", () => {
@@ -90,7 +93,7 @@ vi.mock("@/lib/cache/redis", () => ({
       return state.redis.delete(k);
     },
     incr: async () => null,
-    isEnabled: () => true,
+    isEnabled: () => state.redisEnabled,
   }),
 }));
 
@@ -111,7 +114,8 @@ const prepoolReads = () => state.tableReads.filter((t) => PREPOOL_TABLES.include
 let GET: (r: Request) => Promise<Response>;
 const call = async (token = "tok-a") => {
   const res = await GET(new Request("http://localhost/api/jobs/recommended?pageSize=3", { headers: { Authorization: `Bearer ${token}` } }));
-  return { status: res.status, viewer: res.headers.get("x-cm-viewer"), body: await res.json() };
+  const timing = res.headers.get("server-timing") ?? res.headers.get("Server-Timing") ?? "";
+  return { status: res.status, viewer: res.headers.get("x-cm-viewer"), timing, body: await res.json() };
 };
 
 const subscription = (userId: string, status: string) => ({
@@ -136,6 +140,7 @@ beforeEach(() => {
   state.expiresAt.clear();
   state.redisCalls = [];
   state.redisThrows = false;
+  state.redisEnabled = true;
   state.tables = {
     jobs: JOBS,
     jobs_public: JOBS,
@@ -239,6 +244,46 @@ describe("the feed's prepool cache", () => {
   it("the feed path writes exactly the two prepool keys, and no others in this namespace", async () => {
     await call("tok-a");
     expect(keysIn(state.redisCalls, PREPOOL_NAMESPACE).sort()).toEqual([
+      "cm:prepool:ent:v1:u1",
+      "cm:prepool:profile:v1:u1",
+    ]);
+  }, 30000);
+
+  // The marks the live check needed and did not have (23 Dec). Four signed-in reads showed the prepool cache inert, and
+  // nothing in the response could say whether that was a miss, a no-op adapter, or a write that never landed. These
+  // cells pin the three answers separately, because from outside they look identical.
+  it("marks the lookup miss on the first request and hit on the second", async () => {
+    const first = await call("tok-a");
+    expect(first.status).toBe(200);
+    expect(first.timing).toMatch(/prepoolcache;dur=\d+;desc="miss"/);
+    const second = await call("tok-a");
+    expect(second.status).toBe(200);
+    expect(second.timing).toMatch(/prepoolcache;dur=\d+;desc="hit"/);
+  }, 30000);
+
+  it("names the adapter the factory returned, and writes nothing to a no-op one", async () => {
+    const enabled = await call("tok-a");
+    expect(enabled.timing).toContain('prepoolstore;desc="upstash"');
+    state.redisEnabled = false;
+    state.redis.clear();
+    state.redisCalls = [];
+    state.tableReads = [];
+    const disabled = await call("tok-a");
+    // Fail-open: no Redis is a slower feed, never a failed one.
+    expect(disabled.status).toBe(200);
+    expect(disabled.timing).toContain('prepoolstore;desc="noop"');
+    expect(disabled.timing).toMatch(/prepoolcache;dur=\d+;desc="miss"/);
+    expect(prepoolReads().length).toBeGreaterThan(0);
+    expect(keysIn(state.redisCalls, PREPOOL_NAMESPACE)).toEqual([]);
+  }, 30000);
+
+  it("has stored both entries by the time the response is returned", async () => {
+    const res = await call("tok-a");
+    expect(res.status).toBe(200);
+    // Awaited, not fired and forgotten. An unawaited write can be terminated when the response ends, which is exactly
+    // how a correct cache reads as a permanent miss. Asserted on the store rather than on the call list, so a write
+    // that is issued and never lands fails here.
+    expect([...state.redis.keys()].filter((k) => k.startsWith("cm:prepool:")).sort()).toEqual([
       "cm:prepool:ent:v1:u1",
       "cm:prepool:profile:v1:u1",
     ]);
