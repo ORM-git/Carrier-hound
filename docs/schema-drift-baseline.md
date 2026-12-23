@@ -178,3 +178,26 @@ table: user_preferences | 20261008_phase4_user_preferences_and_onboarding.sql
 table: web_vitals | 20261105b_web_vitals.sql
 table: webhook_events | 20261019_webhook_events.sql
 ```
+
+## The 20261223 series: ledger name to main name
+
+`schema_migrations` is the ledger of what was applied; `supabase/migrations/` is the tree. For the 20261223 files they do
+not line up, and one of them lines up in a way that would mislead a name-based reconciliation. Read this table before
+recording or trusting a 20261223 row.
+
+| ledger (`schema_migrations`) | tree (`supabase/migrations/`) | state |
+| --- | --- | --- |
+| `20261223b_jobs_apply_updates_hoist_writable_columns.sql` (05:10:08.073Z, sha256 `161481533a10…`) | same name | recorded, and the recorded checksum is the hash of the file as it stands |
+| `20261223c_lock_down_anon_exposure.sql` (05:26:25.522Z, 4,100 B, sha256 `123dda918016…`) | `20261223f_lock_down_anon_exposure.sql` (5,313 B, sha256 `01d7c3a6aafc…`) | applied. Renamed on merge, and the content changed: the tree's copy wraps the backup-table and bookkeeping-table statements in `to_regclass` guards because none of those five tables has a migration. Same effect on this database; on a fresh rebuild the tree's copy is a no-op where the applied text would error |
+| none | `20261223c_job_function_facet_snapshot.sql` (3,155 B, sha256 `79e130a289ed…`) | applied 23 Dec 14:07Z from a 2,708-byte copy (sha256 `c304b0fa6635…`) that differs from the tree only by an added rollback comment block. No ledger row yet |
+| none | `20261223a_job_board_seen_and_expiry_candidates.sql` (6,036 B) | applied in behaviour (`job_board_seen`, `job_expiry_candidates` both present), no ledger row |
+| none | `20261223d_job_expiry_candidates_order_by_last_seen.sql` (5,142 B) | **not applied**: `pg_proc.prosrc` still orders by `posted_at asc nulls last` |
+| none | `20261223e_payment_orders_user_id_set_null.sql` (3,889 B) | applied in behaviour (column nullable, FK `confdeltype = 'n'`), no ledger row |
+
+**The trap:** the ledger's `20261223c` names the lock-down, and the tree's `20261223c` is the facet snapshot. A
+name-based reconciliation reads "c is applied" and is right about the facet snapshot for the wrong reason, while showing
+the lock-down as unapplied when it is live. The two rows cannot both be represented by name; the ledger keeps the name it
+was written under and the checksum it actually ran, and this table carries the mapping.
+
+Rule for any backfill of these rows: record what is verified present, and use a null checksum unless the hash comes from
+the text that actually ran. A hash that describes a file nobody executed is the same lie as a missing row.
