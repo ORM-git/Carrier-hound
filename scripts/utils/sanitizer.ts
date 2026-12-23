@@ -18,21 +18,9 @@ function stripScriptAndStyleBlocks(html: string): string {
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
 }
 
-/**
- * Strips HTML tags and unescapes common HTML entities into clean plain text.
- */
-export function stripHtml(input: string | null | undefined): string {
-  if (!input) return '';
-  let text = stripScriptAndStyleBlocks(input);
-
-  // Replace block elements and <br> with newlines
-  text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
-
-  // Strip all other HTML tags
-  text = text.replace(/<[^>]+>/g, ' ');
-
-  // Decode common HTML entities
-  text = text
+/** The entities these pages actually carry, decoded in one place so stripHtml can use them twice. */
+function decodeEntities(text: string): string {
+  return text
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
@@ -43,6 +31,30 @@ export function stripHtml(input: string | null | undefined): string {
     .replace(/&#x2F;/gi, '/')
     .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)))
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+/**
+ * Strips HTML tags and unescapes common HTML entities into clean plain text.
+ *
+ * The order matters more than it looks. Some providers hand us their HTML escaped - greenhouse's board API returns
+ * `&lt;div class=&quot;content-intro&quot;&gt;` rather than a real tag - and stripping before decoding found nothing
+ * to strip, so the decode then turned the escaped tags into visible markup inside the stored body. Six bodies in
+ * job_descriptions opened with `<div class="...">` for exactly that reason (23 Dec 2026). So: strip script and style
+ * blocks, decode, strip them AGAIN (a decoded `&lt;script&gt;` is a real script block now), then strip tags.
+ */
+export function stripHtml(input: string | null | undefined): string {
+  if (!input) return '';
+  let text = stripScriptAndStyleBlocks(input);
+  text = stripScriptAndStyleBlocks(decodeEntities(text));
+
+  // Replace block elements and <br> with newlines
+  text = text.replace(/<(?:br|\/p|\/div|\/li|h[1-6]|\/h[1-6])\s*\/?>/gi, '\n');
+
+  // Strip all other HTML tags
+  text = text.replace(/<[^>]+>/g, ' ');
+
+  // Decode again: entities that arrived inside an attribute or a text node are visible only after the tags are gone.
+  text = decodeEntities(text);
 
   // Normalize consecutive whitespace and carriage returns
   text = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
