@@ -1,3 +1,4 @@
+import { invalidateFeedPrepool } from "@/lib/jobs/feedPrepoolCache";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { getRazorpayKeyMode } from "@/lib/billing/mode";
@@ -614,6 +615,18 @@ export async function POST(req: Request) {
         );
       }
 
+      // The grant has landed, so the feed's cached entitlement must not outlive it (23 Dec). The reader is looked up
+      // here rather than carried from the pre-grant check, which sits in a narrower scope. Fire and forget: a cache
+      // that cannot be reached costs at most the 45s TTL, never the grant.
+      {
+        const { data: grantedSub } = await supabaseAdmin
+          .from("subscriptions")
+          .select("user_id")
+          .eq("subscription_id", cleanSubId)
+          .maybeSingle();
+        if (grantedSub?.user_id) void invalidateFeedPrepool(grantedSub.user_id).catch(() => false);
+      }
+
       // Record receipt in webhook_events
       const { error: dedupeWriteErr } = await supabaseAdmin
         .from("webhook_events")
@@ -813,6 +826,18 @@ export async function POST(req: Request) {
           },
           { status: statusCode }
         );
+      }
+
+      // The grant has landed, so the feed's cached entitlement must not outlive it (23 Dec). The reader is looked up
+      // here rather than carried from the pre-grant check, which sits in a narrower scope. Fire and forget: a cache
+      // that cannot be reached costs at most the 45s TTL, never the grant.
+      {
+        const { data: grantedSub } = await supabaseAdmin
+          .from("subscriptions")
+          .select("user_id")
+          .eq("subscription_id", cleanSubId)
+          .maybeSingle();
+        if (grantedSub?.user_id) void invalidateFeedPrepool(grantedSub.user_id).catch(() => false);
       }
 
       // Record receipt in webhook_events
