@@ -13,7 +13,7 @@ import {
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
-import { reuseWindowMs } from './utils/ingestWindows';
+import { detailReuseWindowMs } from './utils/ingestWindows';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -1752,6 +1752,38 @@ export async function fetchWithTimeout<T>(fetchFn: () => Promise<T>, timeoutMs: 
 // The client is a parameter, not a module global: it is created inside main(), so a bare reference here
 // compiled to a ReferenceError at runtime and the surrounding catch turned it into a warning that
 // silently disabled detail reuse.
+/** How many stored details in a hundred are deliberately refetched on each visit. */
+export const DETAIL_REFRESH_PERCENT = 10;
+
+/**
+ * The per-visit salt for the freshness refresh: one value per run, so each run refreshes a different tenth.
+ *
+ * The cycle id is the run's own identity (--cycle-id, set by every workflow). A run without one falls back to the UTC
+ * hour, which is the run cadence. A constant here would refresh the same tenth on every run, which is worse than no
+ * refresh: nine tenths of the corpus would never be re-read.
+ */
+export function detailRefreshSalt(now: number = Date.now()): string {
+  const cycle = (process.env.CYCLE_ID || process.env.GITHUB_RUN_ID || '').trim();
+  return cycle || `hour-${Math.floor(now / 3_600_000)}`;
+}
+
+/**
+ * Whether this visit refreshes a stored detail instead of reusing it, by hash(job_id, salt).
+ *
+ * FNV-1a over "salt:jobId", so the answer is stable inside a run, different between runs, and covers every job after
+ * about ten visits. The reuse window on its own would serve the body we stored the first time forever; this is the
+ * only thing that picks up an edited posting.
+ */
+export function shouldRefreshDetail(jobId: string, salt: string, percent: number = DETAIL_REFRESH_PERCENT): boolean {
+  const text = `${salt}:${jobId}`;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash % 100 < percent;
+}
+
 export interface KnownJobPreloadCapabilities {
   /** The jobs table has source_id, so a board's rows can be looked up by canonical source id. */
   sourceIdColumn: boolean;
@@ -1772,11 +1804,12 @@ export async function loadKnownJobsForSource(
   supabase: SupabaseClient,
   source: SourceConfig,
   caps: KnownJobPreloadCapabilities
-): Promise<{ known: Map<string, KnownJob>; degraded: string | null }> {
+): Promise<{ known: Map<string, KnownJob>; degraded: string | null; refreshed: number }> {
   const known = new Map<string, KnownJob>();
+  let refreshed = 0;
   // legacy schema: no reliable per-target key, so no reuse. Not a degradation - nothing was promised.
-  if (!caps.sourceIdColumn) return { known, degraded: null };
-  const since = new Date(Date.now() - reuseWindowMs()).toISOString();
+  if (!caps.sourceIdColumn) return { known, degraded: null, refreshed: 0 };
+  const since = new Date(Date.now() - detailReuseWindowMs()).toISOString();
   try {
     // `description` is read from job_descriptions, not from jobs: since the description offload, the
     // ingest never writes jobs.description (see the offload branch below), so this preload read null
@@ -1792,7 +1825,7 @@ export async function loadKnownJobsForSource(
     if (error) {
       const why = `known-job preload failed (${error.message})`;
       console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
-      return { known, degraded: why };
+      return { known, degraded: why, refreshed: 0 };
     }
     const rows = (data || []) as Array<{ id: string; source_job_id: string | null } & KnownJob>;
     const descriptionByJobId = new Map<string, string | null>();
@@ -1808,15 +1841,21 @@ export async function loadKnownJobsForSource(
         if (descErr) {
           const why = `known-job description preload failed (${descErr.message})`;
           console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
-          return { known, degraded: why };
+          return { known, degraded: why, refreshed: 0 };
         }
         for (const d of (descRows || []) as Array<{ job_id: string; description_text: string | null }>) {
           descriptionByJobId.set(d.job_id, d.description_text);
         }
       }
     }
+    // Freshness refresh (23 Dec 2026): about one stored detail in ten is withheld from reuse on each visit, so the
+    // adapter fetches that posting again. Without it the reuse window serves the first body we ever stored, forever,
+    // and an edited posting is never re-read. Withheld, not deleted: the row is still this board's row, it is only the
+    // stored body that is not offered.
+    const salt = detailRefreshSalt();
     for (const row of rows) {
       if (!row.source_job_id) continue;
+      if (shouldRefreshDetail(row.id, salt)) { refreshed += 1; continue; }
       const { id, ...rest } = row;
       known.set(row.source_job_id, { ...rest, description: descriptionByJobId.get(id) ?? null } as KnownJob);
     }
@@ -1824,9 +1863,9 @@ export async function loadKnownJobsForSource(
     // Counted, not swallowed: a feature that turned itself off must not leave the run looking green.
     const why = `known-job preload threw (${err instanceof Error ? err.message : String(err)})`;
     console.warn(`   ⚠️ [Detail Reuse] ${source.name}: ${why}; fetching every detail.`);
-    return { known, degraded: why };
+    return { known, degraded: why, refreshed: 0 };
   }
-  return { known, degraded: null };
+  return { known, degraded: null, refreshed };
 }
 
 /**
@@ -1845,12 +1884,15 @@ export async function preloadKnownJobs(
   const boardSeenReuse = ingestFlagOn(process.env[INGEST_BOARD_SEEN_FLAG])
     ? await boardSeenWithinWindow(supabase, buildSourceId(source.type, source.target))
     : false;
-  const { known, degraded } = await loadKnownJobsForSource(supabase, source, {
+  const { known, degraded, refreshed } = await loadKnownJobsForSource(supabase, source, {
     sourceIdColumn: hasSourceIdColumn,
     jobDescriptionsTable: hasJobDescriptionsTable,
     boardSeenReuse,
   });
   if (degraded) recordSourceFailure(stats, new Error(degraded));
+  // The freshness refresh is a number in the run, not a silent subtraction from the reuse count: a stored detail that
+  // was withheld is one the run will pay a request for, and the summary line says how many.
+  if (refreshed > 0) stats.detailRefreshed = (stats.detailRefreshed ?? 0) + refreshed;
   return known;
 }
 
@@ -1868,7 +1910,7 @@ export async function boardSeenWithinWindow(supabase: SupabaseClient, sourceId: 
     const seenAt = (data as { seen_at?: string | null } | null)?.seen_at;
     if (!seenAt) return false;
     const at = Date.parse(seenAt);
-    return Number.isFinite(at) && Date.now() - at <= reuseWindowMs();
+    return Number.isFinite(at) && Date.now() - at <= detailReuseWindowMs();
   } catch {
     return false;
   }
@@ -4889,7 +4931,7 @@ async function main() {
       const sourceTotalMs = Date.now() - sourceStartMs;
       const fetchMs = sourceFetchMs ?? sourceTotalMs;
       console.log(
-        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}`
+        `   📋 [Source Summary] ${source.name} (${source.type}): fetched=${stats.fetched}, written=${written}, unchanged=${stats.unchanged || 0}, skipped=${stats.skipped}, duplicate_skipped=${stats.duplicateSkipped || 0}, warnings=${warnings}, fetch_ms=${fetchMs}, write_ms=${Math.max(0, sourceTotalMs - fetchMs)}, detail_refreshed=${stats.detailRefreshed || 0}`
       );
       if (stats.changedColumns && Object.keys(stats.changedColumns).length > 0) {
         const top = Object.entries(stats.changedColumns)

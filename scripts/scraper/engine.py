@@ -29,7 +29,7 @@ from .fetchers import (
 from .persistence import (POSTED_AT_CLAMPED, db_error_diagnostic, expires_at_for_fetch, is_duplicate_apply_url,
                           key_set_summary, parse_timestamp, prevalidate_jobs, rejection, sanitize_future_posted_at,
                           sanitize_salaries)
-from .ingest_windows import seen_within_reuse_window
+from .ingest_windows import seen_within_stamp_window
 from .rate_limiter import PerHostRateLimiter, redact_sensitive_params
 from .salary_normalization import SALARY_NORMALIZATION_FIELDS, salary_normalization_columns
 
@@ -1092,7 +1092,7 @@ class SupabaseSetDiffWriter:
                 batch_by_id = {str(r.get("id")): r for r in existing_by_start.get(i, []) if isinstance(r, dict) and r.get("id")}
                 fresh_ids = [
                     uid for uid in unchanged_ids
-                    if seen_within_reuse_window((batch_by_id.get(str(uid)) or {}).get("last_seen_at"))
+                    if seen_within_stamp_window((batch_by_id.get(str(uid)) or {}).get("last_seen_at"))
                 ]
                 if fresh_ids:
                     stats["skipped_unchanged"] += len(fresh_ids)
