@@ -39,6 +39,20 @@ function sqlFiles(): string[] {
   return out;
 }
 
+/**
+ * The statement that closes a function's default grant.
+ *
+ * `revoke all` counts, and it has to: for a function the only privilege that exists is EXECUTE, so `revoke all on
+ * function` takes exactly the same privilege as `revoke execute on function` and is the stricter spelling. The guard
+ * used to accept only the word `execute`, which on 23 Dec 2026 rejected a migration that had written the revoke as
+ * `REVOKE ALL ... FROM PUBLIC, anon, authenticated;` - a correct revoke the guard could not see. A guard that cannot
+ * see the stronger form is the failure it exists to prevent, one level up: it teaches people to weaken a statement to
+ * satisfy a regex.
+ */
+export function revokePattern(name: string): RegExp {
+  return new RegExp(`revoke\\s+(?:all|execute)\\s+on\\s+function\\s+(?:public\\.)?${name}\\b`, 'i');
+}
+
 /** Names created in a file with no later revoke of the same name in that file. */
 function unrevokedIn(file: string): string[] {
   const text = readFileSync(file, 'utf8');
@@ -48,7 +62,7 @@ function unrevokedIn(file: string): string[] {
   while ((m = CREATE.exec(text))) {
     const name = m[1].toLowerCase();
     const after = text.slice(m.index + m[0].length);
-    const revoke = new RegExp(`revoke\\s+execute\\s+on\\s+function\\s+(?:public\\.)?${name}\\b`, 'i');
+    const revoke = revokePattern(name);
     if (!revoke.test(after)) found.push(name);
   }
   return found;
@@ -65,6 +79,25 @@ function scan(): Map<string, string[]> {
   return byName;
 }
 
+// The pattern is the whole guard, so it checks itself before it checks anything else. These cells fail the run if the
+// revoke form it accepts ever narrows again - the bug on 23 Dec was a pattern, not a file.
+function selfCheck(): void {
+  const cells: Array<[string, boolean]> = [
+    ['revoke execute is accepted', revokePattern('f').test('revoke execute on function public.f(jsonb) from public;')],
+    ['revoke all is accepted', revokePattern('f').test('REVOKE ALL ON FUNCTION public.f(jsonb) FROM PUBLIC, anon, authenticated;')],
+    ['an unqualified name is accepted', revokePattern('f').test('revoke execute on function f(jsonb) from public;')],
+    ['a grant alone is not a revoke', !revokePattern('f').test('grant execute on function public.f(jsonb) to service_role;')],
+    ['another function name does not count', !revokePattern('f').test('revoke execute on function public.g(jsonb) from public;')],
+    ['a name that merely starts the same does not count', !revokePattern('f').test('revoke execute on function public.f_other(jsonb) from public;')],
+  ];
+  const failed = cells.filter(([, ok]) => !ok).map(([label]) => label);
+  if (failed.length > 0) {
+    console.error(`sql function grants: FAIL - the guard's own pattern is wrong: ${failed.join('; ')}`);
+    process.exit(1);
+  }
+}
+
+selfCheck();
 const offenders = scan();
 const update = process.argv.includes('--update');
 
@@ -93,7 +126,8 @@ if (added.length) {
   console.error('sql function grants: FAIL - these functions are created without a revoke in the same file:');
   for (const name of added) console.error(`  ${name}  (${offenders.get(name)!.join(', ')})`);
   console.error('\nAdd, after the create:');
-  console.error('  revoke execute on function public.<name>(<args>) from public, anon, authenticated;');
+  console.error('  revoke all on function public.<name>(<args>) from public, anon, authenticated;');
+  console.error('  (revoke execute is accepted too - for a function they take the same privilege)');
   console.error('  grant  execute on function public.<name>(<args>) to service_role;');
   console.error('or add the name to scripts/sql-function-grant-baseline.json with a reason.');
   process.exit(1);
