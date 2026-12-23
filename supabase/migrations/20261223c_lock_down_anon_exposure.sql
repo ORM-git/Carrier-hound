@@ -35,8 +35,21 @@
 -- That restores the exact pre-file state, which is the state described above.
 
 -- 1. The writable backup table: RLS on with no policies, and the grants removed as well.
-alter table public.job_descriptions_free_text_backup_20261223 enable row level security;
-revoke all on table public.job_descriptions_free_text_backup_20261223 from public, anon, authenticated;
+--
+-- Guarded on the object's existence, because this table has no migration. It was created ad hoc by the backfill lane
+-- on 23 Dec as a snapshot before the softgarden free-text backfill, so a database rebuilt from supabase/migrations/
+-- will never have it and a lock-down file must be a no-op there rather than a failure. That absence is itself the
+-- finding: a production table that no migration creates is the same drift the payment_orders note records, and it is
+-- why the guard is here instead of an unguarded statement. Once the backfill is settled the table should be dropped
+-- and this block deleted with it.
+do $backup_guard$
+begin
+  if to_regclass('public.job_descriptions_free_text_backup_20261223') is not null then
+    execute 'alter table public.job_descriptions_free_text_backup_20261223 enable row level security';
+    execute 'revoke all on table public.job_descriptions_free_text_backup_20261223 from public, anon, authenticated';
+  end if;
+end
+$backup_guard$;
 
 -- 2. The two SECURITY DEFINER read functions: anon and authenticated lose EXECUTE, service_role keeps it.
 revoke execute on function public.job_category_counts(text, text) from public, anon, authenticated;
@@ -47,7 +60,22 @@ grant execute on function public.radar_location_groups() to service_role;
 
 -- 3. The four read-only bookkeeping tables: RLS on with no policies, the same shape rate_limits, webhook_events,
 --    failed_events, error_events, promo_codes and pricing_offers already use.
-alter table public.jobs_backfill_watermark enable row level security;
-alter table public.jobs_country_backfill_snapshot enable row level security;
-alter table public.jobs_country_name_map enable row level security;
-alter table public.salary_backfill_20261210_undo enable row level security;
+-- Guarded for the same reason as the backup table above: none of the four has a migration either, so a database
+-- rebuilt from supabase/migrations/ will not have them and this file must be a no-op there rather than a failure.
+-- Four production tables that no migration creates is the drift, not the guard.
+do $bookkeeping_guard$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'public.jobs_backfill_watermark',
+    'public.jobs_country_backfill_snapshot',
+    'public.jobs_country_name_map',
+    'public.salary_backfill_20261210_undo'
+  ] loop
+    if to_regclass(t) is not null then
+      execute format('alter table %s enable row level security', t);
+    end if;
+  end loop;
+end
+$bookkeeping_guard$;
