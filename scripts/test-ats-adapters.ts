@@ -1253,7 +1253,7 @@ async function runTests() {
     const listed = (id: string, over: any = {}) => ({ id, title: 'Engineer ' + id, jobUrl: 'https://jobs.ashbyhq.com/acme/' + id, isListed: true, ...over });
     const run = async (jobs: any[]) => {
       ashbyBody = { jobs };
-      const report = { pages: [] as any[], reportedTotal: null as number | null };
+      const report: any = { pages: [], reportedTotal: null };
       const rows = await new AshbyAdapter().fetchJobs({ id: 'acme', name: 'Acme (Ashby)', type: 'ashby' as any, target: 'acme', enabled: false }, { report } as any);
       const fetched = report.pages.length ? report.pages.reduce((n: number, p: any) => n + (p.jobsReturned || 0), 0) : rows.length;
       const evidence = buildSourceRunEvidence({
