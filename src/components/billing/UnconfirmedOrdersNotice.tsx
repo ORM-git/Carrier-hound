@@ -23,9 +23,29 @@ interface UnconfirmedOrder {
   created_at: string;
 }
 
-// The sweep's expiry window: `--window-hours 24` in the workflow, the docs and every example (the script has no
-// default). Both sides must stay 24 hours - the banner's only use of it is whether a re-read could change the answer.
-const SWEEP_WINDOW_MS = 24 * 60 * 60 * 1000;
+/**
+ * How long a checkout may still be live (23 Dec 2026).
+ *
+ * A Razorpay sheet is opened from this page and paid in the same sitting, and a successful payment reaches the server
+ * within seconds of the sheet's handler. An hour covers the slow cases - a bank redirect, a UPI app switch, a reader
+ * who came back to the tab - and nothing beyond it is a checkout any more: it is a row left by a closed tab, a crashed
+ * browser or a dropped network, and nothing in this app retires it (the abandoned-order sweep is off in production:
+ * its workflow step needs provider keys the repo does not have).
+ *
+ * This notice is the only place a reader is told a payment is unconfirmed, so it may not speak for a row nothing will
+ * ever pick up. Inside the hour the reader is told, can re-read the row and can cancel it; past the hour the notice
+ * renders nothing, and the row remains visible only in the reader's own payment history, where it is labelled
+ * "Not confirmed" and claims nothing about a check.
+ */
+export const LIVE_CHECKOUT_WINDOW_MS = 60 * 60 * 1000;
+
+/** Whether an order is recent enough that a payment on it could still be settling. An unreadable stamp cannot support
+ *  any claim about a payment, so it renders nothing rather than a guess. */
+export function isLiveCheckout(createdAt: string, nowMs: number = Date.now()): boolean {
+  const created = Date.parse(createdAt);
+  if (!Number.isFinite(created)) return false;
+  return nowMs - created <= LIVE_CHECKOUT_WINDOW_MS;
+}
 const money = (paise: number, currency: string) =>
   new Intl.NumberFormat('en-IN', {style: 'currency', currency}).format(paise / 100);
 const formatStamp = (value: string) =>
@@ -65,7 +85,16 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
         if (!active) return;
         // A row a failed full-grant redeem left at `created` has amount 0: that is a code grant, not a payment, and
         // its own screen already told the reader the grant failed. It is not a payment this notice can speak for.
-        setOrders(error ? [] : ((data as UnconfirmedOrder[] | null) || []).filter((o) => o.amount_paise > 0));
+        // Past the live window a row is a leftover, not a checkout, so it is dropped for the same reason: the notice
+        // would be describing a payment nobody is waiting on.
+        const now = Date.now();
+        setOrders(
+          error
+            ? []
+            : ((data as UnconfirmedOrder[] | null) || []).filter(
+                (o) => o.amount_paise > 0 && isLiveCheckout(o.created_at, now),
+              ),
+        );
       } catch {
         if (active) setOrders([]);
       } finally {
@@ -123,7 +152,6 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
     : newest.addon_code
       ? `${newest.addon_code} add-on`
       : 'payment order';
-  const pastSweepWindow = Date.now() - new Date(newest.created_at).getTime() > SWEEP_WINDOW_MS;
 
   return (
     <section
@@ -146,8 +174,13 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
           attempts and paymentsCount are not columns here, they come from the provider, with a failed read meaning
           PROVIDER_ERROR rather than zero. The banner cannot evaluate that guard without a provider call per render,
           so it does not claim non-completion at all: every row is stated in the uncertain register, which is true
-          whatever the provider would say. `pastSweepWindow` survives only to decide whether "Check again" could change the
-          answer, because nothing writes to a row past the sweep window.
+          whatever the provider would say.
+
+          23 Dec 2026: the notice stopped rendering rows older than LIVE_CHECKOUT_WINDOW_MS at all. It used to render
+          any age in the uncertain register and hide only "Check again"; a reader arriving days later was still told a
+          checkout of theirs was unconfirmed, for an order that will never be picked up by anything. Inside the hour the
+          row is a live checkout and the reader can act on it; past it the banner is gone and the row lives only in
+          payment history, labelled "Not confirmed".
 
           22 Dec 2026, later the same day: this sentence used to end "if the first one also went through, a duplicate is
           refundable, so the choice is yours". The published policy (src/app/refund-policy/page.tsx) promises a refund
@@ -171,22 +204,19 @@ export default function UnconfirmedOrdersNotice({userId}: {userId: string}) {
         <p className="text-xs">{orders.length} earlier orders are unconfirmed; the newest is shown here.</p>
       )}
       <div className="flex flex-wrap items-center gap-3">
-        {/* "Check again" re-reads the row, and nothing writes to a row past the sweep window, so outside the window
-            the button cannot change the answer. A control that cannot change anything is the same lie the heading
-            used to be, so it is only offered while a payment could still be settling. */}
-        {!pastSweepWindow && (
-          <button
-            type="button"
-            disabled={checking}
-            onClick={() => {
-              setChecking(true);
-              setRevision((x) => x + 1);
-            }}
-            className="rounded-lg bg-blue-600 px-4 py-3 text-white font-semibold disabled:opacity-50"
-          >
-            {checking ? 'Checking...' : 'Check again'}
-          </button>
-        )}
+        {/* Every row that reaches here is inside the live window (see LIVE_CHECKOUT_WINDOW_MS), so a re-read can
+            still change the answer: a payment settling now becomes `paid` on the next read. */}
+        <button
+          type="button"
+          disabled={checking}
+          onClick={() => {
+            setChecking(true);
+            setRevision((x) => x + 1);
+          }}
+          className="rounded-lg bg-blue-600 px-4 py-3 text-white font-semibold disabled:opacity-50"
+        >
+          {checking ? 'Checking...' : 'Check again'}
+        </button>
         <a className="underline" href="/settings?tab=billing">Payment history</a>
         <button
           type="button"
