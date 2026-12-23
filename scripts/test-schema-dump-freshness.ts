@@ -25,6 +25,7 @@ import {
   checkSchemaDumpFreshness,
   DEFAULT_MIGRATIONS_DIR,
   DEFAULT_SCHEMA_DUMP_PATH,
+  BASELINE_OBJECTS,
 } from "./lib/schema-dump";
 import { runCheckSchemaDumpFreshness } from "./check-schema-dump-freshness";
 
@@ -77,6 +78,10 @@ try {
   fs.writeFileSync(path.join(fakeMigrationsDir, "20261002_add_roles.sql"), "ALTER TABLE users ADD COLUMN role text;");
 
   const fakeDumpPath = path.join(tempDir, "schema.generated.sql");
+  const fakeBaselinePath = path.join(tempDir, "baseline-missing-objects.sql");
+  const baselineFor = (objects: readonly string[]) =>
+    objects.map((o) => `CREATE TABLE public.${o} (\n    id uuid NOT NULL\n);`).join("\n\n");
+  fs.writeFileSync(fakeBaselinePath, baselineFor(BASELINE_OBJECTS));
 
   test("generateSchemaDump generates valid content with dated header", () => {
     const content = generateSchemaDump({
@@ -99,7 +104,7 @@ try {
     });
 
     assert.ok(fs.existsSync(fakeDumpPath));
-    const result = checkSchemaDumpFreshness(fakeDumpPath, fakeMigrationsDir);
+    const result = checkSchemaDumpFreshness(fakeDumpPath, fakeMigrationsDir, fakeBaselinePath);
     assert.strictEqual(result.fresh, true);
     assert.strictEqual(result.expectedCount, 2);
     assert.strictEqual(result.actualCount, 2);
@@ -156,6 +161,31 @@ try {
     // Restore
     fs.writeFileSync(initialMigration, "CREATE TABLE users (id uuid);");
   });
+  test("Baseline objects recorded in the baseline file satisfy the object check", () => {
+    // The dump above is byte-perfect against its migrations and creates none of the five objects: that is exactly
+    // the state the repository was in before the baseline file existed, and it must not pass on its own.
+    const result = checkSchemaDumpFreshness(fakeDumpPath, fakeMigrationsDir, fakeBaselinePath);
+    assert.strictEqual(result.fresh, true, result.reasons.join(", "));
+    assert.deepStrictEqual(result.missingBaselineObjects, []);
+  });
+
+  test("A baseline object missing from both the dump and the baseline file fails the check", () => {
+    const partialBaseline = path.join(tempDir, "baseline-partial.sql");
+    fs.writeFileSync(partialBaseline, baselineFor(BASELINE_OBJECTS.filter((o) => o !== "jobs")));
+    const result = checkSchemaDumpFreshness(fakeDumpPath, fakeMigrationsDir, partialBaseline);
+    assert.strictEqual(result.fresh, false);
+    assert.deepStrictEqual(result.missingBaselineObjects, ["jobs"]);
+    assert.ok(result.reasons.some((r) => r.includes("public.jobs") && r.includes("would not have it")));
+  });
+
+  test("A missing baseline file fails the check rather than passing quietly", () => {
+    const absent = path.join(tempDir, "no-baseline.sql");
+    const result = checkSchemaDumpFreshness(fakeDumpPath, fakeMigrationsDir, absent);
+    assert.strictEqual(result.fresh, false);
+    assert.strictEqual(result.missingBaselineObjects.length, BASELINE_OBJECTS.length);
+    assert.ok(result.reasons.some((r) => r.includes("is missing")));
+  });
+
 } finally {
   fs.rmSync(tempDir, { recursive: true, force: true });
 }
