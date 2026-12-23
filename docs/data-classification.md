@@ -59,6 +59,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 | `job_function_title_map` | Title-to-function mapping captured from the job-function taxonomy: a normalised title and the section-scoped pill it resolves to. No personal data. Service-role only (20261220a). |
 | `job_function_staging` | Staging table for the taxonomy capture: rows land here before the promotion step, so a bad capture can be inspected and dropped without touching the map. No personal data. Service-role only (20261220a). |
 | `job_function_pill_map` | Section-scoped pill resolver table: category and section to pill, with the source taxonomy version. No personal data. Service-role only (20261220b). |
+| `job_function_facet_snapshot` | Single-row cache (id = 1) of the public job-function facet counts, rebuilt after an ingest run. Aggregates over public postings, no personal data, and nothing a client reads directly: service-role only (20261223c). |
 | `category_rewrite_runs` | One row per bulk category rewrite: which script and commit ran it, the mode and window, rows considered and changed, and the category counts before and after. No personal data. Service-role only; written by the script, not by triggers. |
 | `ingest_runs` | Job-ingestion run state. |
 | `canonical_dedupe_hash_backfill_progress` | Dedupe-hash backfill cursor and counters (no user data). Service-role read only (20261121a, NOT APPLIED). |

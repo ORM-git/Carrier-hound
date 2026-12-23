@@ -14,6 +14,10 @@ const h = vi.hoisted(() => ({
   rpcHangs: false,
   rpcCalls: 0,
   filterArgs: false,
+  // The counts snapshot (23 Dec): the static path reads one row and never scans.
+  snapshotRows: null as null | any[],
+  snapshotError: null as any,
+  snapshotReads: 0,
 }));
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: h.env }) }));
@@ -21,6 +25,18 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: (url: string, key: string) => {
     h.client = { url, key };
     return {
+      from: (table: string) => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => {
+              if (table !== "job_function_facet_snapshot") return { data: null, error: null };
+              h.snapshotReads += 1;
+              if (h.snapshotError) return { data: null, error: h.snapshotError };
+              return { data: h.snapshotRows ? { rows: h.snapshotRows } : null, error: null };
+            },
+          }),
+        }),
+      }),
       rpc: async (name: string, args: any) => {
         h.rpcCalls += 1;
         h.rpcName = name;
@@ -66,6 +82,9 @@ beforeEach(() => {
   h.rpcHangs = false;
   h.rpcCalls = 0;
   h.filterArgs = false;
+  h.snapshotRows = null;
+  h.snapshotError = null;
+  h.snapshotReads = 0;
   // Nothing in process.env: whatever the route needs has to come from the request context, which is what the edge
   // runtime gives it. A test that leaves the key in process.env would pass on the broken code.
   for (const k of KEYS) {
@@ -398,5 +417,68 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(Array.isArray(body.categories)).toBe(true);
+  }, 30000);
+});
+
+describe("the static taxonomy path (23 Dec)", () => {
+  const staticEnv = () => ({ JOB_FUNCTION_PILL_FILTER_ENABLED: "true", JOB_FUNCTION_TAXONOMY_STATIC: "true", SUPABASE_SERVICE_ROLE_KEY: "k" });
+
+  // The whole point of the change: a cold colo stops running a GROUP BY over the jobs table for a 19-category payload
+  // that is the same for every reader. Measured live 23 Dec: 9.2-9.8s per cold colo, and most colos are cold.
+  it("serves the curated definition with no scan and no RPC at all", async () => {
+    h.env = staticEnv();
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(h.rpcCalls).toBe(0);
+    expect(body.ok).toBe(true);
+    expect(body.categories.length).toBe(19);
+    expect(body.counts).toBe("none");
+    expect(body.taxonomy.source).toContain("jobright");
+    const software = body.categories.find((c: any) => c.category === "Software/Internet/AI");
+    expect(software.sections.length).toBeGreaterThan(0);
+    expect(software.sections[0].pills.length).toBeGreaterThan(0);
+  }, 30000);
+
+  it("decorates the definition with the counts snapshot and drops what has nothing behind it", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = [
+      { category: "Software/Internet/AI", section: "Backend Engineering", pill: null, jobs: 300 },
+      { category: "Software/Internet/AI", section: "Backend Engineering", pill: "Backend Engineer", jobs: 120 },
+      { category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 },
+    ];
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.counts).toBe("snapshot");
+    // Only the categories the snapshot counted survive, and only their counted sections.
+    expect(body.categories.map((c: any) => c.category).sort()).toEqual(["Healthcare", "Software/Internet/AI"]);
+    const software = body.categories.find((c: any) => c.category === "Software/Internet/AI");
+    expect(software.sections).toHaveLength(1);
+    expect(software.sections[0].section).toBe("Backend Engineering");
+    expect(software.sections[0].jobs).toBe(300);
+    expect(software.sections[0].pills).toEqual([{ pill: "Backend Engineer", jobs: 120 }]);
+    expect(h.rpcCalls).toBe(0);
+  }, 30000);
+
+  it("validates a filter name against the definition, not against this hour's counts", async () => {
+    h.env = staticEnv();
+    h.snapshotRows = [{ category: "Healthcare", section: "Healthcare IT", pill: null, jobs: 40 }];
+    const known = await GET(new Request("http://localhost/api/jobs/job-functions?jobFunctionCategory=Software%2FInternet%2FAI"));
+    // A real category with nothing counted this hour is an empty answer, not an unknown name.
+    expect(known.status).toBe(422);
+    const unknown = await GET(new Request("http://localhost/api/jobs/job-functions?jobFunctionCategory=Engineering%20%26%20Software"));
+    expect(unknown.status).toBe(422);
+    expect((await unknown.json()).error).toBe("unknown-job-function");
+  }, 30000);
+
+  it("serves the definition when the snapshot read fails, instead of failing the sheet", async () => {
+    h.env = staticEnv();
+    h.snapshotError = { code: "42P01", message: "relation does not exist" };
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions"));
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(body.categories.length).toBe(19);
+    expect(body.counts).toBe("none");
   }, 30000);
 });
