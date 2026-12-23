@@ -54,6 +54,7 @@ export class TokenPacer {
    * FIRST and the rest as fallbacks, so a 429 still costs nothing.
    */
   next(now = Date.now()): { key: string; waitMs: number; fallbacks: string[] } {
+    if (this.keys.length === 0) throw new Error('no provider keys configured: set GROQ_API_KEYS');
     let bestIndex = -1;
     let bestWait = Number.POSITIVE_INFINITY;
     for (let i = 0; i < this.keys.length; i++) {
