@@ -143,6 +143,21 @@ def record_attempt(
                  next_eligible_at=_iso(now + timedelta(seconds=wait)))
 
 
+#: The deferral reason a board carries when the run stopped its cohort after a refusal.
+RATE_LIMITED_STOP_REASON = "rate-limited stop"
+
+
+def rate_limited_stop(remaining: list[str]) -> list[dict[str, Any]]:
+    """The boards a run did not attempt because an earlier board in the same run was refused.
+
+    The refusal is positional, not per-tenant (23 Dec): after about two boards the run starts being refused, and the
+    third slot failed in two of three fires. Continuing after the first refusal spends the rest of the cap on boards
+    that will be refused too, and every one of those attempts costs its tenant a cooldown. So the run stops its
+    Workday cohort: these boards are deferred, not failed, and they take no cooldown of their own.
+    """
+    return [{"source": sid, "reason": RATE_LIMITED_STOP_REASON, "next_eligible_at": None} for sid in remaining]
+
+
 def defer_until(boards: dict[str, dict[str, Any]], sid: str, until: datetime, reason: str) -> None:
     """An unattempted board that must not run before `until` (shared in-run cooldown)."""
     entry = boards.setdefault(sid, {"consecutive_failures": 0, "last_success_at": None})

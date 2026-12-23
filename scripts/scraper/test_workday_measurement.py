@@ -169,19 +169,21 @@ class RunnerMeasureTests(Base):
 
     def test_summary_renders_measures_and_unknown(self):
         self.seed_state_all_ok()
-        report, _ = self.ingest({"a": scripted(httpx.Response(429, headers={"Retry-After": "1"})),
-                                 "b": lambda r: httpx.Response(503, headers={"Retry-After": "90000"}), "c": ok_page})
+        report, _ = self.ingest({"a": scripted(httpx.Response(429, headers={"Retry-After": "1"})), "b": ok_page,
+                                 "c": lambda r: httpx.Response(503, headers={"Retry-After": "90000"})})
         s = ingest_report.cohort_summary(report, 1, "workday")
         t = s["workday_totals"]
         self.assertEqual((t["boards_measured"], t["http_requests"]), (3, 5),
-                         "b's long 503 costs one ceiling wait and one retry; it no longer pauses c")
+                         "c's long 503 costs one ceiling wait and one retry; it is the last board, so it pauses nothing")
         self.assertEqual(t["status_counts"], {"200": 2, "429": 1, "503": 2})
         self.assertEqual(t["boards_by_error_class"], {"server_5xx": 1})
         self.assertEqual([b["source"] for b in s["workday_boards"]], ["workday:a", "workday:b", "workday:c"])
         text = ingest_report.render_cohort(s)
         self.assertIn("Workday request measures", text)
         self.assertIn('| workday HTTP status counts | {"200": 2, "429": 1, "503": 2} |', text)
-        self.assertIn("| workday:c | tc.wd5.myworkdayjobs.com | 1 |", text)
+        self.assertIn("| workday:b | tb.wd5.myworkdayjobs.com | 1 |", text)
+        # The last board's long 503 is the run's last attempt: two requests, no rows, and its own cooldown.
+        self.assertIn("| workday:c | tc.wd5.myworkdayjobs.com | 2 |", text)
 
         # A report from before this change has no measures: unknown, not zero.
         old = {"dry_run": False, "workday": {"selected": 1}, "sources": [{"source": "workday:a", "source_type": "workday"}]}

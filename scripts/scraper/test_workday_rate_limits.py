@@ -77,12 +77,39 @@ class CohortResultTests(Base):
         report, writer = self.ingest({"a": ok_page, "b": retry_after("200"), "c": ok_page})
         self.assertEqual(report["failed_sources"], [])
         self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:b"])
-        self.assertEqual(report["workday"]["completed"], 2)
+        # A refusal now ends the cohort for the run, so c is not spent on a request that would also be refused.
+        self.assertEqual(report["workday"]["completed"], 1)
+        self.assertEqual(report["workday"]["stopped_on_rate_limit"], {"after": "workday:b", "deferred": 1})
         self.assertIn("rate-limited board(s) deferred", report["guard_block_reason"])
+        self.assertIn("stopped for this run after the first refusal", report["guard_block_reason"])
         self.assertEqual(run_ingestion.exit_code_for(report), 0)
         sent = writer.sync_jobs_set_diff.await_args.args[1]
-        self.assertEqual(sorted({j["source_id"] for j in sent}), ["workday:ta:Ext", "workday:tc:Ext"])
+        self.assertEqual(sorted({j["source_id"] for j in sent}), ["workday:ta:Ext"])
         self.assertEqual(self.saved()["workday:b"]["last_reason"], "rate_limited")
+
+    def test_a_refusal_after_a_completed_board_stops_the_cohort(self):
+        self.seed_state_all_ok()
+        report, _writer = self.ingest({"a": ok_page, "b": retry_after("200"), "c": ok_page})
+        # a completed, b was refused: the ceiling is the run's, so c is not spent on a request that would be refused
+        # too. This is the pattern the live fires show - boards 1-2 complete, the 3rd is refused.
+        self.assertEqual(report["workday"]["attempted"], 2)
+        self.assertEqual(report["workday"]["completed"], 1)
+        self.assertEqual(report["workday"]["stopped_on_rate_limit"], {"after": "workday:b", "deferred": 1})
+        left = [d for d in report["deferred_sources"] if d.get("deferred_reason") == "rate-limited stop"]
+        self.assertEqual([d["source"] for d in left], ["workday:c"])
+        self.assertFalse([u for u in self.requests if "workday:tc" in u], self.requests)
+
+    def test_a_refusal_in_the_first_slot_does_not_stop_a_healthy_third(self):
+        self.seed_state_all_ok()
+        report, _writer = self.ingest({"a": retry_after("200"), "b": ok_page, "c": ok_page})
+        # Nothing completed before the refusal, so it points at that tenant, not at the run: the cohort keeps going and
+        # b and c still run. This is the isolation rule the tenant-cooldown cells state, and the stop must not overturn
+        # it - a tenant blocked for a day is not evidence that the next tenant will be.
+        self.assertIsNone(report["workday"]["stopped_on_rate_limit"])
+        self.assertEqual(report["workday"]["completed"], 2)
+        self.assertEqual([f["source"] for f in report["rate_limited_sources"]], ["workday:a"])
+        self.assertIn("b", self.requests)
+        self.assertIn("c", self.requests)
 
     def test_a_real_failure_still_fails_the_cohort(self):
         self.seed_state_all_ok()
