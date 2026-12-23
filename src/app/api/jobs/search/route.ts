@@ -810,10 +810,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // resume signals), not a looser "a resume row exists": a parsed-but-empty profile prints no number, so it must not
     // pay for the column.
     const scoreReadsSkills = hasResumeSignals(displayAnswers?.resumeProfile);
+    // Who needs the posting text on this request: the same population the page hydration below serves. Named once so the
+    // select and the hydration cannot disagree about it.
+    const needsDescriptionHydration = isPro || scoreReadsSkills;
     // Read per query rather than once, so the 42703 fallback can swap the Pro list for `*` on the retry.
     const selectColumnsWithSkills = () => {
       const base = isPro && hasServiceKey ? proSelect() : selectColumns;
-      return (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      const withSkills = (needsSkillsForExclusion || scoreReadsSkills) && !base.includes("skills") ? `${base}, skills` : base;
+      // The posting text rides on the page query (24 Dec). job_descriptions.job_id is a primary key referencing jobs.id,
+      // so PostgREST returns it as a to-one embedded resource: one round trip instead of two, for the same 25 texts the
+      // score and the card already read. A deployment that rejects the embed is handled below by retrying without it.
+      return needsDescriptionHydration && !descriptionsEmbedUnsupported ? `${withSkills}, job_descriptions(description_text)` : withSkills;
     };
 
     // Industry include/exclude (the 24-sector axis over companies.industry) and company type include/exclude (the
@@ -1958,6 +1965,17 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         if (starRetry.kind === "timeout") return degradedTimeoutPage();
         queryResult = starRetry.value;
       }
+      // A deployment that rejects the embedded resource answers PGRST200 (or names the relationship). That is a fact
+      // about the schema this isolate is talking to, not about this request, so it is remembered and the page read is
+      // retried once without the embed: the route falls back to its separate description read rather than failing.
+      if (queryResult.error && needsDescriptionHydration && !descriptionsEmbedUnsupported && isEmbedUnsupported(queryResult.error)) {
+        log.warn("job_descriptions embed rejected; retrying the page read without it");
+        descriptionsEmbedUnsupported = true;
+        const embedRetry = await withQueryBudget(fetchPageRows(initialCountMode), "embed_retry");
+        if (embedRetry.kind === "timeout") return degradedTimeoutPage();
+        queryResult = embedRetry.value;
+      }
+
       if (queryResult.error && !ftsDisabled && isFtsUnsupportedError(queryResult.error)) {
         log.warn("search_vector FTS unavailable; falling back to substring matching");
         ftsDisabled = true;
@@ -2715,10 +2733,20 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // column landed (build ac2a81ec61c1), and the two score revisions differed in the description value.
     // Guests and readers with no resume signals still skip it: their payload masks the description and their card
     // prints no number, so the read would be cost without benefit.
-    if ((isPro || scoreReadsSkills) && Array.isArray(rows) && rows.length > 0) {
-      const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
-      for (const r of rows as any[]) {
-        r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+    if (needsDescriptionHydration && Array.isArray(rows) && rows.length > 0) {
+      // The embed answers with `job_descriptions: { description_text }` per row when the page query carried it. Only
+      // when NO row carries the key does the route pay the separate read: a page whose ids all lack a stored text still
+      // answers with the key (null), so this does not mistake "no text stored" for "no embed".
+      const embedded = rows.some((r: any) => r && Object.prototype.hasOwnProperty.call(r, "job_descriptions"));
+      if (embedded) {
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, r.job_descriptions?.description_text ?? undefined);
+        }
+      } else {
+        const pageDescMap = await withDbTiming(loadJobDescriptionsMap(supabaseAdmin, rows.map((r: any) => r.id)));
+        for (const r of rows as any[]) {
+          r.description = resolveDescription(r.description, pageDescMap.get(r.id));
+        }
       }
     }
 
@@ -3034,6 +3062,19 @@ const TIMEOUT_RETRY_WINDOW_DAYS = [30] as const;
 
 // The ladder's own budget, separate from the page query's: a short page is filled from at most this much extra work,
 // and a slow database stops the widening instead of holding the response. Owner, 13 Dec.
+/**
+ * True when the error says the embedded job_descriptions resource is unknown to PostgREST. Per isolate, because it is a
+ * property of the schema this isolate is talking to: once rejected, every later request skips the embed instead of
+ * paying a failed round trip to learn the same thing.
+ */
+let descriptionsEmbedUnsupported = false;
+
+function isEmbedUnsupported(err: any): boolean {
+  const code = String(err?.code ?? "");
+  const message = String(err?.message ?? "");
+  return code === "PGRST200" || /could not find a relationship|job_descriptions/i.test(message);
+}
+
 const LADDER_BUDGET_MS = 2500;
 
 const isStatementTimeout = (e: any) =>
