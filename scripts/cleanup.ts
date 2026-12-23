@@ -203,22 +203,22 @@ export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParam
   };
 }
 
-/** Where the expiry read stopped: the (posted_at, id) of the last row it examined. */
+/** Where the expiry read stopped: the (last_seen_at, id) of the last row it examined. */
 export interface ExpiryCursor {
-  postedAt: string | null;
+  lastSeenAt: string | null;
   id: string;
 }
 
 /**
- * The PostgREST filter that continues after one dated row.
+ * The PostgREST filter that continues after one row of the (last_seen_at, id) order.
  *
- * It has to admit the null tail as well: posted_at sorts last, so rows with a null posted_at (they qualify through
- * expires_at or last_seen_at) are never in the first page, and every comparison against null is null, so
- * `posted_at.gt.X` alone would never return them on any later page either. A read that stops at the dated rows
- * while the null tail is still unread would report "reached the end of the set" over rows it never examined.
+ * No null branch, and that is the difference the 23 Dec reorder makes: the read sorts nulls FIRST, so a row with no
+ * last_seen_at is at the head and is passed before any dated row. Once the cursor is on a dated row every null row is
+ * behind it, and admitting `last_seen_at.is.null` here would put the whole null head back into every later page. The
+ * null head is continued on id alone by readExpiryCandidates while the cursor is still null.
  */
 export function expiryCursorFilter(cursor: ExpiryCursor): string {
-  return `posted_at.gt.${cursor.postedAt},and(posted_at.eq.${cursor.postedAt},id.gt.${cursor.id}),posted_at.is.null`;
+  return `last_seen_at.gt.${cursor.lastSeenAt},and(last_seen_at.eq.${cursor.lastSeenAt},id.gt.${cursor.id})`;
 }
 
 export const EXPIRY_PAGE_SIZE = 1000;
@@ -226,16 +226,23 @@ export const EXPIRY_PAGE_SIZE = 1000;
 /**
  * Read the expiry candidates a page at a time, each page continuing after the last row the previous one examined.
  *
- * The read used to be one .limit(1000) with no cursor, and the open-board exemption preserves about 92% of the
- * candidate set, so a run examined 1,000 rows, preserved ~925 of them and expired ~75 - and the same 1,000 came
- * back on the next run. Ordering by (posted_at, id) and continuing past the last row makes the window move through
- * the set whatever the exemption decides about each row: a preserved row costs its own slot once, not every run.
+ * The read used to be one .limit(1000) with no cursor, and the open-board exemption preserves most of the candidate
+ * set, so a run examined 1,000 rows, preserved almost all of them and expired a handful - and the same 1,000 came
+ * back on the next run. Continuing past the last row makes the window move through the set whatever the exemption
+ * decides about each row: a preserved row costs its own slot once, not every run.
+ *
+ * The order is (last_seen_at, id) ascending, nulls first, and it is what decides which rows a bounded read reaches at
+ * all. Ordered by posted_at, the head was the oldest postings, and those are the live evergreen rows the board guard
+ * preserves: 23 Dec measured 10,000 read and 61 expired, with 94,288 genuinely stale rows behind a head that never
+ * cleared. Ordered by last_seen_at, the head is the least-recently-seen rows, which are the ones the guards do not
+ * preserve, so a bounded run spends its budget on rows that can actually leave the set.
  *
  * The bound is in ROWS, not pages, and both paths pass the same one: MAX_EXPIRY_ROWS_PER_RUN, one run's budget. A
  * read that stops at the bound returns `truncated: true`; only a short page or an error means the set itself ended.
  *
- * posted_at can be null (a row can qualify through expires_at or last_seen_at alone) and sorts last, so the null
- * tail continues on id alone rather than on a posted_at comparison that would never be true again.
+ * last_seen_at can be null (a row can qualify through expires_at or posted_at alone). Nulls first means such a row is
+ * at the head, never seen is the deadest state there is, and the head continues on id alone rather than on a
+ * comparison that would never be true.
  */
 export async function readExpiryCandidates(
   buildPage: () => any,
@@ -247,9 +254,9 @@ export async function readExpiryCandidates(
   while (rows.length < maxRows) {
     let query = buildPage();
     if (cursor) {
-      query = cursor.postedAt
+      query = cursor.lastSeenAt
         ? query.or(expiryCursorFilter(cursor))
-        : query.is('posted_at', null).gt('id', cursor.id);
+        : query.is('last_seen_at', null).gt('id', cursor.id);
     }
     const requested = Math.min(pageSize, maxRows - rows.length);
     const { data, error } = await query.limit(requested);
@@ -260,7 +267,7 @@ export async function readExpiryCandidates(
     // A short page is the end of the set, whatever the bound says.
     if (page.length < requested) return { rows, error: null, pagesRead, reachedEnd: true, truncated: false };
     const last = page[page.length - 1];
-    cursor = { postedAt: last?.posted_at ?? null, id: String(last?.id ?? '') };
+    cursor = { lastSeenAt: last?.last_seen_at ?? null, id: String(last?.id ?? '') };
   }
   // The loop can end because the set ended (handled above) or because the bound was reached. Only the second is a
   // truncation, and it has to be said out loud.
@@ -713,10 +720,14 @@ export async function runJobCleanup(
   // dry run's backlog count call expiryCandidateQuery, so a dry run cannot describe a set a real run would not read.
   const window: ExpiryWindow = { nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck };
 
-  // One order for both paths: (posted_at, id) ascending, nulls last, so the cursor below is a position in a total
-  // order rather than an offset into a result set that the update itself keeps changing. The cursor is why the read
-  // moves: the open-board exemption preserves about 92% of the candidate set, so an offset read returns to the same
-  // preserved rows at the top of the set on every run, while a cursor makes a preserved row cost its slot once.
+  // One order for both paths: (last_seen_at, id) ascending, nulls first. It is a position in a total order rather
+  // than an offset into a result set the update keeps changing, and it is also which rows a bounded read reaches:
+  // the least-recently-seen rows come first, and those are the ones the guards do not preserve. The old order put the
+  // oldest POSTINGS first, which is where the live evergreen board rows live, so every run re-read a head that could
+  // not clear. See the 23 Dec measurement in docs/job-write-rollout.md.
+  //
+  // The function's own ORDER BY must match this exactly, or the two paths read one set in two orders: that is
+  // 20261223d_job_expiry_candidates_order_by_last_seen.sql.
   //
   // Both paths read the SAME number of rows: one run's budget. The dry run used to read up to 500,000 candidates to
   // describe the whole backlog, and the deep pages were slow enough that one of them hit the database's two-minute
@@ -728,7 +739,7 @@ export async function runJobCleanup(
       window,
       'id, title, company, source, source_id, source_type, last_seen_at, posted_at, expires_at'
     )
-      .order('posted_at', { ascending: true, nullsFirst: false })
+      .order('last_seen_at', { ascending: true, nullsFirst: true })
       .order('id', { ascending: true });
   const expiryBound = MAX_EXPIRY_ROWS_PER_RUN;
   // 22 Dec 2026: read through the function when the board-seen table exists, so a board read in the last 7 days keeps
@@ -885,7 +896,7 @@ export async function runJobCleanup(
   // What ONE run would actually act on, and what a dry run must therefore report (main, 19 Dec). The dry run reads up
   // to drainMaxRows candidates while a real run stops at MAX_EXPIRY_ROWS_PER_RUN, so below the real bound the two
   // agree and above it the dry run reports a number no single run will ever act on - the reader decides on that number.
-  // The candidate read is ordered (posted_at, id), and it is now the same read in both paths: the dry run reads
+  // The candidate read is ordered (last_seen_at, id), and it is now the same read in both paths: the dry run reads
   // MAX_EXPIRY_ROWS_PER_RUN candidates, exactly the rows a real run reads, so the ids below are that set by
   // construction. The acceptance test pins that the two sets are identical, not merely the same size.
   const firstPassCandidates = dryRun ? Math.min(expiredJobs?.length ?? 0, MAX_EXPIRY_ROWS_PER_RUN) : 0;
@@ -976,7 +987,7 @@ export async function runJobCleanup(
           }.`
         );
         console.log(
-          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (posted_at, id) order, ` +
+          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (last_seen_at, id) order, ` +
             `which is exactly what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows). ` +
             `${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. ` +
             `Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`

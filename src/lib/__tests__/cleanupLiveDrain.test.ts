@@ -123,9 +123,10 @@ describe("the live expiry pass", () => {
     // Paging with .range over an unordered result is not paging: every page read has to name its order, and the
     // expiry select is rebuilt per page, so this is more than the single purge read at the end.
     expect(orders.length).toBeGreaterThan(1);
-    // (posted_at, id) is the total order the keyset cursor continues in: a preserved row costs its slot once.
-    for (const order of orders) expect(["posted_at", "id"]).toContain(order[0]);
-    expect(orders.slice(0, 2).map((o) => o[0])).toEqual(["posted_at", "id"]);
+    // (last_seen_at, id) is the total order the keyset cursor continues in, and the one a bounded read reaches the
+    // stale rows in: a preserved row costs its slot once.
+    for (const order of orders) expect(["last_seen_at", "id"]).toContain(order[0]);
+    expect(orders.slice(0, 2).map((o) => o[0])).toEqual(["last_seen_at", "id"]);
   });
 
   it("stops at the per-run bound rather than draining the whole corpus in one run", async () => {

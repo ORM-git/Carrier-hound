@@ -5,7 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *
  * The read used to be one .limit(1000) with no cursor. About 92% of the candidate set is rows the open-board
  * exemption preserves, so a run examined 1,000 rows, preserved most of them, expired a handful, and the next
- * run read the same 1,000 again. A keyset cursor on (posted_at, id) is what makes the window move.
+ * run read the same 1,000 again. A keyset cursor on (last_seen_at, id) is what makes the window move, and since
+ * 23 Dec that order is also what decides which rows a bounded run reaches: the least-recently-seen rows come first,
+ * and those are the rows the board guard does not preserve. Ordered by posted_at the head was the oldest postings,
+ * which is where the live evergreen board rows live, so a run spent its whole budget on rows it would preserve.
  */
 
 type Row = Record<string, any>;
@@ -49,10 +52,12 @@ function expiryCandidatesFromFixture(rows: Row[], args: any) {
     return false;
   });
   matched.sort((a, b) => {
-    const ap = a.posted_at ?? '~'; // nulls last, as the function orders them
-    const bp = b.posted_at ?? '~';
-    if (ap !== bp) return ap < bp ? -1 : 1;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const ap = a.last_seen_at ?? null; // nulls first, as the function orders them since 23 Dec
+    const bp = b.last_seen_at ?? null;
+    if (ap === bp) return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    if (ap === null) return -1;
+    if (bp === null) return 1;
+    return ap < bp ? -1 : 1;
   });
   const page = matched.slice(0, Number(args?.p_limit ?? matched.length));
   return { data: page, error: null };
@@ -95,7 +100,12 @@ function fakeDb(rows: Row[], opts: { withRpc?: boolean } = {}) {
   }
 
   function builder() {
-    const rec: { or: string[]; method: [string, string, any][]; limit: number | null } = { or: [], method: [], limit: null };
+    const rec: { or: string[]; method: [string, string, any][]; limit: number | null; order: [string, any][] } = {
+      or: [],
+      method: [],
+      limit: null,
+      order: [],
+    };
     const q: any = {
       select: () => q,
       eq: (col: string, val: any) => {
@@ -106,7 +116,10 @@ function fakeDb(rows: Row[], opts: { withRpc?: boolean } = {}) {
         rec.or.push(filter);
         return q;
       },
-      order: () => q,
+      order: (col: string, opts: any) => {
+        rec.order.push([col, opts]);
+        return q;
+      },
       is: (col: string, val: any) => {
         rec.method.push(['is', col, val]);
         return q;
@@ -125,11 +138,20 @@ function fakeDb(rows: Row[], opts: { withRpc?: boolean } = {}) {
         const selected = rows
           .filter((r) => rec.or.every((filter) => splitTop(filter).some((term) => matches(r, term))))
           .filter((r) => rec.method.every(([op, col, val]) => (op === 'eq' ? r[col] === val : op === 'is' ? (r[col] ?? null) === val : r[col] > val)))
+          // The order the code asked for, evaluated the way the database would: nulls first or last per the request,
+          // and the tie broken by the next order() call. A fake that hardcodes one column cannot tell a correct
+          // order from a wrong one, which is how three cells here kept passing over a changed order.
           .sort((a, b) => {
-            const ap = a.posted_at ?? '~'; // nulls last, as the query asks for
-            const bp = b.posted_at ?? '~';
-            if (ap !== bp) return ap < bp ? -1 : 1;
-            return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+            for (const [col, opts] of rec.order) {
+              const av = a[col] ?? null;
+              const bv = b[col] ?? null;
+              if (av === bv) continue;
+              if (av === null) return opts?.nullsFirst ? -1 : 1;
+              if (bv === null) return opts?.nullsFirst ? 1 : -1;
+              const cmp = av < bv ? -1 : 1;
+              return opts?.ascending === false ? -cmp : cmp;
+            }
+            return 0;
           })
           .slice(0, n);
         return { data: selected, error: null };
@@ -160,15 +182,22 @@ describe("the expiry read moves through its candidate set", () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
-  it("expires the rows behind a full page of preserved ones instead of re-reading that page forever", async () => {
+  it("spends a bounded run on the least-recently-seen rows, which are the ones that can leave the set", async () => {
     const { runJobCleanup } = await loadCleanup();
     const now = Date.now();
 
-    // The shape of the real set: a full page of live board jobs the exemption preserves (posted 60 days ago,
-    // seen yesterday), then the rows that should expire. Posted dates differ by a day so the preserved block
-    // sorts first, exactly as it does when the window opens on the oldest postings.
+    // The shape of the real set: 10,000 live board jobs the guard preserves (posted 60 days ago, seen yesterday) and
+    // 500 genuinely stale ones behind them (posted 59 days ago, seen 40 days ago), with the preserved block larger
+    // than the run's bound so one read cannot cover the set.
+    //
+    // What this cell tests, and what it does not. It drives the fake client, which sorts by the field the client asks
+    // for, so it cannot see the migration's ORDER BY at all: revert that ORDER BY and this cell still passes. What it
+    // pins is that the client asks for the order it intends, continues each page from the last row the previous one
+    // examined, and stops at its own bound instead of calling the set ended. The SQL order is proved by the ORDER BY
+    // pin below, which reads the migration, and by the four cells in cleanupExpiryOrder.test.ts, which run the two
+    // function bodies.
     const rows: Row[] = [
-      ...Array.from({ length: 1000 }, (_, i) => ({
+      ...Array.from({ length: 10_000 }, (_, i) => ({
         id: `a-preserved-${String(i).padStart(4, '0')}`,
         is_active: true,
         title: `Role ${i}`,
@@ -180,14 +209,14 @@ describe("the expiry read moves through its candidate set", () => {
         expires_at: null,
       })),
       ...Array.from({ length: 500 }, (_, i) => ({
-        id: `b-expire-${String(i).padStart(4, '0')}`,
+        id: `b-stale-${String(i).padStart(4, '0')}`,
         is_active: true,
         title: `Old role ${i}`,
         company: 'Elsewhere',
         source: 'wpjobs',
         source_type: 'direct',
         posted_at: daysAgo(59, now),
-        last_seen_at: daysAgo(1, now),
+        last_seen_at: daysAgo(40, now),
         expires_at: null,
       })),
     ];
@@ -195,14 +224,14 @@ describe("the expiry read moves through its candidate set", () => {
     const { client, reads } = fakeDb(rows);
     const result = await runJobCleanup(client, {});
 
-    // Before the cursor this was 0: the one 1,000-row read was the whole preserved block.
+    // 500 stale rows sit ahead of the preserved block in the order the client asks for, so the run reaches them.
     expect(result.markedExpired).toBe(500);
-    // Two expiry pages (the third read in the log is the purge query, which has its own filter), and the second
-    // one asked to continue after the last row of the first rather than starting over.
+    // Ten expiry pages, which is the run's bound at the page size, and every page after the first continues from the
+    // last row the previous one examined rather than starting over.
     const expiryReads = reads.filter((r) => r.or.some((o) => o.includes('and(posted_at.lt.')));
-    expect(expiryReads.length).toBe(2);
+    expect(expiryReads.length).toBe(10);
     expect(expiryReads[1].or.length).toBe(2);
-    expect(expiryReads[1].or[1]).toContain('posted_at.gt.');
+    expect(expiryReads[1].or[1]).toContain('last_seen_at.gt.');
   });
 
   it("reads the same candidate set through job_expiry_candidates, and expires the same rows", async () => {
@@ -247,11 +276,13 @@ describe("the expiry read moves through its candidate set", () => {
     expect(result.markedExpired).toBe(500);
   });
 
-  it("continues on id alone once the posted_at values run out", async () => {
+  it("continues on id alone through the null head, before any dated row", async () => {
     const { runJobCleanup } = await loadCleanup();
     const now = Date.now();
 
-    // These qualify through last_seen_at only, so posted_at is null and sorts last.
+    // These qualify through expires_at alone, so last_seen_at is null - and nulls first means they are the head of
+    // the order, not a tail: a row never seen is the deadest state there is. A continuation of last_seen_at.gt can
+    // never match them, so the head continues on id alone.
     const rows: Row[] = Array.from({ length: 1500 }, (_, i) => ({
       id: `c-null-${String(i).padStart(4, '0')}`,
       is_active: true,
@@ -260,8 +291,8 @@ describe("the expiry read moves through its candidate set", () => {
       source: 'wpjobs',
       source_type: 'direct',
       posted_at: null,
-      last_seen_at: daysAgo(30, now),
-      expires_at: null,
+      last_seen_at: null,
+      expires_at: daysAgo(1, now),
     }));
 
     const { client, reads } = fakeDb(rows);
@@ -270,21 +301,22 @@ describe("the expiry read moves through its candidate set", () => {
     expect(result.markedExpired).toBe(1500);
     const expiryReads = reads.filter((r) => r.or.some((o) => o.includes('and(posted_at.lt.')));
     expect(expiryReads.length).toBe(2);
-    // A null posted_at cannot be continued with posted_at.gt (it would never match again), so the second page
-    // continues on id inside the null tail.
-    expect(expiryReads[1].method).toContainEqual(['is', 'posted_at', null]);
+    // A null last_seen_at cannot be continued with last_seen_at.gt (it would never match again), so the second page
+    // continues on id inside the null head.
+    expect(expiryReads[1].method).toContainEqual(['is', 'last_seen_at', null]);
     expect(expiryReads[1].method).toContainEqual(['gt', 'id', 'c-null-0999']);
   });
-  it("reads the null tail when dated rows come first, instead of stopping at the dated rows", async () => {
+
+  it("reads the null head before the dated rows, instead of stopping at the dated rows", async () => {
     const { runJobCleanup } = await loadCleanup();
     const now = Date.now();
 
-    // The mixed case, and the one the cursor got wrong: a full page of dated rows the exemption preserves, then
-    // rows with no posted_at that qualify through last_seen_at alone. posted_at sorts last and every comparison
-    // against null is null, so a continuation of posted_at.gt alone can never return the null rows - the read
-    // would stop at the dated rows and report the end of the set over a tail it never examined.
+    // The mixed case: 500 rows qualify through expires_at with no last_seen_at at all, and 10,000 dated rows the
+    // guard preserves. It pins that the client asks for nulls first, so the rows with no last_seen_at are read on the
+    // first page rather than left behind the dated block. Like the cell above it drives the fake client and cannot see
+    // the migration's ORDER BY; the ORDER BY pin below and cleanupExpiryOrder.test.ts cover that.
     const rows: Row[] = [
-      ...Array.from({ length: 1000 }, (_, i) => ({
+      ...Array.from({ length: 10_000 }, (_, i) => ({
         id: `a-preserved-${String(i).padStart(4, '0')}`,
         is_active: true,
         title: `Role ${i}`,
@@ -303,8 +335,8 @@ describe("the expiry read moves through its candidate set", () => {
         source: 'wpjobs',
         source_type: 'direct',
         posted_at: null,
-        last_seen_at: daysAgo(60, now),
-        expires_at: null,
+        last_seen_at: null,
+        expires_at: daysAgo(60, now),
       })),
     ];
 
@@ -312,6 +344,25 @@ describe("the expiry read moves through its candidate set", () => {
     const result = await runJobCleanup(client, {});
 
     expect(result.markedExpired).toBe(500);
+  });
+
+  it("pins the function's own ORDER BY to the order the read uses", async () => {
+    const fs = await import('node:fs/promises');
+    const sql = await fs.readFile(
+      'supabase/migrations/20261223d_job_expiry_candidates_order_by_last_seen.sql',
+      'utf8'
+    );
+    const body = sql
+      .replace(/--[^\n]*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .toLowerCase();
+
+    // One order for both paths. The read orders .order('last_seen_at', { nullsFirst: true }) and the function must
+    // say the same thing, or the two paths read one set in two orders and a cursor position means different things to
+    // each. Nothing else in the suite reads the function's body, so this is the cell that fails if the migration is
+    // re-cut without its order.
+    expect(body).toContain('order by j.last_seen_at asc nulls first, j.id asc');
+    expect(body).not.toContain('order by j.posted_at');
   });
 });
 
