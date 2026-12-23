@@ -138,8 +138,8 @@ function displayCompany(unlocked: boolean, company?: string | null): string {
   return unlocked && company && company !== "Verified Employer" ? company : "Company hidden";
 }
 
-function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = "" }: {
-  tiles: ScoreTile[]; matchLabel: string; isUnlocked: boolean; testId: string; className?: string;
+function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = "", floored = false }: {
+  tiles: ScoreTile[]; matchLabel: string; isUnlocked: boolean; testId: string; className?: string; floored?: boolean;
 }) {
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
@@ -167,6 +167,7 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
           </div>
         ))}
       </dl>
+      {floored ? <FloorMark testId="mobile-floor-mark" /> : null}
     </section>
   );
 }
@@ -174,10 +175,20 @@ function MatchScoreTiles({ tiles, matchLabel, isUnlocked, testId, className = ""
 // Resume-less preference breakdown (owner 9 Dec): the same server score's preference parts, each shown as a whole
 // percent of its own maximum (Role /40, Location /30, Level /20, Job type /10, Recency /5). A separate block from
 // MatchScoreTiles on purpose: the four-column resume tiles row is pinned by scripts/test-job-detail-redesign.ts.
-function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: {
+/** The floor mark, one shape for every surface that prints the number (walk, 23 Dec, mobile: the desktop panel
+ * said MINIMUM and all three phone blocks printed the floored number with nothing saying so). */
+function FloorMark({ testId }: { testId: string }) {
+  return (
+    // 11px rather than the ten the desktop mark uses: the score panel's readability cell refuses the two smallest
+    // sizes (owner, 14 Dec), and the phone blocks are inside the region it checks.
+    <div data-testid={testId} className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">minimum</div>
+  );
+}
+
+function PrefMatchScore({ overall, parts, matchLabel, testId, className = "", floored = false }: {
   overall: number | null;
   parts: { label: string; value: number | null; unknownLabel?: string; valueText?: string; note?: string }[];
-  matchLabel: string; testId: string; className?: string;
+  matchLabel: string; testId: string; className?: string; floored?: boolean;
 }) {
   // Owner, 14 Dec (second shape): the overall is the headline, and the row under it is the four parts - always four,
   // always the same order, whatever their values. A part the job does not state keeps its tile and shows its own
@@ -186,6 +197,7 @@ function PrefMatchScore({ overall, parts, matchLabel, testId, className = "" }: 
   return (
     <section data-testid={testId} aria-labelledby={`${testId}-heading`} className={`space-y-2.5 ${className}`}>
       <h2 id={`${testId}-heading`} className="text-[16px] font-bold text-[#0F172A]">Match Score</h2>
+      {floored ? <FloorMark testId="mobile-floor-mark" /> : null}
       <dl>
         <div data-testid="match-tile-overall" className="flex items-baseline gap-1 text-[#0F172A]">
           <dd className="flex items-baseline gap-px leading-none">
@@ -1281,6 +1293,7 @@ export default function JobDetailView({
               matchLabel={matchLabel}
               overall={matchScore}
               parts={prefParts}
+              floored={job.matchBreakdown?.floorApplied === true}
             />
           ) : prefParts ? (
             // Same row, same explanation: the phone prints the ring's number and the same basis sentence the desktop
@@ -1292,6 +1305,7 @@ export default function JobDetailView({
                 <span className="ml-1 text-[11px] font-bold uppercase tracking-wide text-[#1E3A8A]">{matchLabel}</span>
               </div>
               <p className="text-[12px] text-[#475569] leading-snug">{scoreBasisLine(matchScore)}</p>
+              {job.matchBreakdown?.floorApplied === true ? <FloorMark testId="mobile-floor-mark" /> : null}
             </section>
           ) : (
           <MatchScoreTiles
@@ -1299,6 +1313,7 @@ export default function JobDetailView({
             className="lg:hidden mt-4 sm:mt-3 pt-4 border-t border-[#E2E8F0]"
             isUnlocked={isUnlocked}
             matchLabel={matchLabel}
+            floored={job.matchBreakdown?.floorApplied === true}
             tiles={[
               { label: "Overall", value: matchScore, overall: true },
               { label: "Experience Level", value: expSubScore },
@@ -1527,7 +1542,11 @@ export default function JobDetailView({
             className="scroll-mt-44 md:scroll-mt-36 bg-white rounded-[16px] ring-1 ring-[#E2E8F0] p-5 sm:p-4 shadow-none space-y-4 sm:space-y-3"
           >
             <h2 className="text-[18px] font-bold text-[#0F172A]">Company</h2>
-            {!hasCompanyRecord ? <p role="status" data-testid="company-details-no-company" className="text-[11px] text-[#64748B]">Company details are not available for this posting.</p> : companyProfile && !hasCompanyDetails ? <p role="status" className="text-[11px] text-[#64748B]">Company details are not available yet.</p> : companyProfile?.freshness && companyProfile.freshness !== "fresh" && <p role="status" className="text-[11px] text-[#64748B]">{companyProfile.freshness === "conflict" ? "Some company details have conflicting sources; the previously verified value is shown." : "Company details may be out of date."}</p>}
+            {/* Live walk, 23 Dec: on a masked posting a Free reader was told "Company details are not available for
+                this posting" - which blames the posting for the reader's plan, about data we hold and show on Pro. The
+                gate is the plan, so the sentence names the plan, in the same shape as "Job descriptions are part of
+                Pro." on this page. */}
+            {planLocked ? <p role="status" data-testid="company-details-no-company" className="text-[11px] text-[#64748B]">Company details are part of Pro.</p> : !hasCompanyRecord ? <p role="status" data-testid="company-details-no-company" className="text-[11px] text-[#64748B]">Company details are not available for this posting.</p> : companyProfile && !hasCompanyDetails ? <p role="status" className="text-[11px] text-[#64748B]">Company details are not available yet.</p> : companyProfile?.freshness && companyProfile.freshness !== "fresh" && <p role="status" className="text-[11px] text-[#64748B]">{companyProfile.freshness === "conflict" ? "Some company details have conflicting sources; the previously verified value is shown." : "Company details may be out of date."}</p>}
 
             <div className="flex items-start gap-3.5">
               <CompanyLogo
@@ -1576,7 +1595,10 @@ export default function JobDetailView({
 
             <div className="hidden sm:block pt-3 border-t border-[#E2E8F0] space-y-2" data-testid="company-other-jobs">
               <h3 className="text-sm font-bold text-[#0F172A]">Other open jobs at {isUnlocked ? job.company : "this employer"}</h3>
-              {companyProfileLoading && !companyProfileSettled ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfileLoading ? <p role="status" data-testid="company-jobs-unavailable" className="text-xs text-[#64748B]">Company jobs are unavailable right now.</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
+              {/* Same walk, and the sharper case: on Pro the same employer's section renders five real jobs, so
+                  "unavailable for this employer" was false about someone else's data - not merely vague. The plan is
+                  the reason the section is empty here, and the sentence says so. */}
+              {planLocked ? <p role="status" className="text-xs text-[#64748B]">Other open jobs at this company are part of Pro.</p> : companyProfileLoading && !companyProfileSettled ? <p role="status" className="text-xs text-[#64748B]">Loading company jobs…</p> : companyProfileLoading ? <p role="status" data-testid="company-jobs-unavailable" className="text-xs text-[#64748B]">Company jobs are unavailable right now.</p> : companyProfile?.jobs.status === "error" ? <p role="status" className="text-xs text-[#64748B]">Company jobs could not be loaded.</p> : companyProfile?.jobs.status === "ready" && companyProfile.jobs.jobs.length === 0 ? <p className="text-xs text-[#64748B]">No other open jobs found.</p> : companyProfile?.jobs.status === "ready" ? companyProfile.jobs.jobs.map((companyJob) => <button key={companyJob.id} type="button" onClick={() => onSelectJob?.({ ...job, ...companyJob, postedAt: companyJob.postedAt || undefined, date: companyJob.postedAt || "", salary: "", category: job.category, remote: false, country: "", type: job.type, directSource: true, applyUrl: "", description: "", skills: [], companyId: companyProfile.companyId, company_id: companyProfile.companyId, companyProfile: undefined, matchScore: null })} className="w-full min-w-0 text-left p-3 rounded-xl border border-[#E2E8F0] hover:border-[#93C5FD] hover:bg-[#EFF6FF] transition flex items-start gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD]"><div className="min-w-0 flex-1"><div className="text-xs font-bold text-[#0F172A] break-words">{companyJob.title}</div></div></button>) : <p className="text-xs text-[#64748B]">Company jobs are unavailable for this employer.</p>}
             </div>
 
             {/* Secondary report issue link */}
