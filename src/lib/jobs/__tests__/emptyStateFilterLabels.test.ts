@@ -82,6 +82,29 @@ describe('emptyStateAdvice', () => {
     expect(emptyStateAdvice([])).toBe('Try adjusting your filters to view more opportunities.');
   });
 
+  it('does not name a filter the reader cannot change here (23 Dec)', () => {
+    // Live walk: a Free reader whose Country control is Pro-locked was told "Try adjusting your search keyword or
+    // country filters" - advice that sends them to a chip that opens the paywall instead of the filter.
+    expect(
+      emptyStateAdvice(['search keyword', 'country'], { locked: ['country'] }),
+    ).toBe('Try adjusting your search keyword to view more opportunities.');
+    // With nothing open left, the sentence falls back to the one that is true for any filter set.
+    expect(emptyStateAdvice(['country'], { locked: ['country'] })).toBe(
+      'Try adjusting your filters to view more opportunities.',
+    );
+  });
+
+  it('names a saved preference apart, with where it changes (23 Dec)', () => {
+    // A saved preference does narrow the feed, so it is not dropped - but clearing this page's filters does not clear
+    // it, and Settings is where it changes.
+    expect(emptyStateAdvice(['search keyword', 'country'], { saved: ['country'] })).toBe(
+      'Try adjusting your search keyword to view more opportunities. Your country filter is set in your saved preferences; change it in Settings.',
+    );
+    expect(emptyStateAdvice(['country'], { saved: ['country'] })).toBe(
+      'Your country filter is set in your saved preferences; change it in Settings to widen the list.',
+    );
+  });
+
   it('ignores empty labels', () => {
     expect(emptyStateAdvice(['', '  ', 'minimum salary'])).toBe(
       'Try adjusting your minimum salary filter to view more opportunities.',
