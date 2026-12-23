@@ -455,6 +455,23 @@ export default function ResumeUploadAndConfirm({
     initialProfileStr &&
     JSON.stringify(profile) !== initialProfileStr
   );
+  // An unconfirmed parse is dropped without a word when the reader navigates away or reloads: the file is gone, the
+  // saved profile is unchanged, and the "Unsaved changes" banner cannot follow them out (live walk, 23 Dec 2026). The
+  // browser's own leave prompt is the smallest honest guard here - it is not a draft, and it does not claim anything
+  // was saved. Armed for an unconfirmed parse as well as for edits: a first upload has no saved profile to differ
+  // from, so the comparison above calls it clean, and that is the case that loses the most.
+  const guardLeave = isDirty || Boolean(profile && !profile.confirmedAt);
+  useEffect(() => {
+    if (!guardLeave) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      // Older browsers read the return value; Chrome and Safari show their own wording regardless.
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [guardLeave]);
+
   const hasConfirmedFacts = Boolean(profile && profile.confirmedAt);
 
   const renderDropzoneContent = () => (
