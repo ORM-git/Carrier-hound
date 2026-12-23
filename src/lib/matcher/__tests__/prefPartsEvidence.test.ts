@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { barsHaveEvidence } from "../prefPartsEvidence";
 
-// Owner report, 10 Dec: a card showed 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The
+// Observed 10 Dec: a card showed 50% FAIR MATCH above Role 0, Location 0, Level 0, Job type 0, Recency 0. The
 // 50 is the 9 Dec floor and stays; the five zeros were a fit that found nothing, and they must not be drawn under it.
 describe("barsHaveEvidence", () => {
   it("drops the breakdown when every part is zero", () => {
