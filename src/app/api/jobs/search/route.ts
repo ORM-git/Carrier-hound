@@ -6,6 +6,7 @@ import { classifyApplyDestination } from "@/lib/jobs/applyDestination";
 import { SEARCH_ESTIMATED_COUNT_FLAG, searchEstimatedCountEnabled, searchCountMode } from "@/lib/jobs/searchCountMode";
 import { SEARCH_SKIP_VERIFIED_FIRST_FLAG, searchSkipVerifiedFirstEnabled, shouldSkipVerifiedFirst } from "@/lib/jobs/skipVerifiedFirst";
 import { SEARCH_ID_FIRST_PAGE_FLAG, searchIdFirstPageEnabled } from "@/lib/jobs/idFirstPage";
+import { filterSignature } from "@/lib/checklist/sharedCacheContract";
 import { loadDisplayScoreAnswers, preferredSkillsRankingOn, sharedDisplayBreakdown, sharedDisplayScore } from "@/lib/jobs/displayScore";
 import { isOnboardingStep2EnabledServer } from "@/config/onboarding";
 import { loadResumeProfileForRanking } from "@/lib/onboarding/resumeParse";
@@ -163,9 +164,22 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number;
+  /**
+   * The stored page to serve instead of scanning (24 Dec, option 3). Set only by the re-entry in handleSearch: the rows
+   * go through the ordinary cache-hit branch below, which skips the scan and lets the ordinary tail compute every
+   * per-user field for the reader reading this page. A stored page can therefore never carry the storing reader's score,
+   * mask or salary - the only code that computes those is the tail, and it runs for whoever is reading.
+   */
+  storedRows?: any;
+  /** Where a handler that wants the stored page leaves it for the re-entry. Null on a re-entered call. */
+  reentryBox?: { stored: any; stale?: (() => Promise<any>) | null } | null;
+} = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
+  // This answer is a stored page served because the live read did not come back. It is the only thing that decides the
+  // partial reason at the tail, so it is set from the one fact that knows: the re-entry passed stored rows in.
+  const staleServed = Boolean(opts.storedRows);
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
   // search can be attributed to the database or to the work around it (15 Dec, the split the cheap endpoints have).
   const dbTiming = opts.timing ?? { dbMs: 0 };
@@ -1504,20 +1518,82 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // so `skipped:session` reached the wire as `skippedsession` on the first run. A cache whose writes all fail and a cache whose keys never match both used to read as "miss" from the
     // outside, and nothing on the wire could tell them apart.
     const rowsCacheStarted = Date.now();
+    // The reader-derived half of the cache key (24 Dec). The URL carries the filters the reader chose on the bar; it does
+    // not carry the scope the route derived from their saved row - the eligibility countries, the saved salary floor's
+    // currency, whether preferred skills are ranking. Two readers with different saved countries must not share an entry,
+    // and the old rule (refuse to cache at all when eligibility is active) excluded most signed-in readers instead of
+    // keying them apart. Canonical and opaque, built by the same signature the query half uses.
+    let cacheScope: string | null = null;
+    try {
+      cacheScope = filterSignature({
+        elig: isEligibilityFilterActive ? "on" : "",
+        countries: isEligibilityFilterActive ? [...normalizedUserCountries.codes].sort() : [],
+        floorCurrency: salaryMinParam
+          ? resolveFloorCurrency({
+              requested: searchParams.get("salaryMinCurrency") || searchParams.get("salaryCurrency"),
+              saved: userSalaryCurrencyRaw,
+              countryCode: userCountryCode,
+            })
+          : "",
+        skills: preferredSkillsRankingOn(cfEnv) ? "on" : "",
+      });
+    } catch {
+      // No scope, no key: the cache is bypassed, exactly as it was before the scope existed.
+      cacheScope = null;
+    }
+    const noCache: Awaited<ReturnType<typeof signedInRowsCache>> = { hit: null, store: async () => {}, stale: async () => null, enabled: false };
     let rowsCache: Awaited<ReturnType<typeof signedInRowsCache>>;
-    if (sessionServed !== null) {
+    if (opts.storedRows) {
+      // The re-entry's stored page arrives as a hit: the branch below skips the scan and the tail does the rest.
+      dbTiming.rowsCacheState = "stale-served";
+      rowsCache = { hit: opts.storedRows, store: async () => {}, stale: async () => null, enabled: false };
+    } else if (sessionServed !== null) {
       dbTiming.rowsCacheState = "skipped-session";
-      rowsCache = { hit: null, store: async () => {} };
+      rowsCache = noCache;
     } else if (needsSkillsForExclusion) {
-      rowsCache = { hit: null, store: async () => {} };
+      rowsCache = noCache;
       dbTiming.rowsCacheState = "skipped-exclusion";
     } else {
       rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
         tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
-        eligibilityActive: isEligibilityFilterActive,
+        scope: cacheScope,
       }, { onState: (state) => { dbTiming.rowsCacheState = state; } });
     }
     dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - rowsCacheStarted);
+    // The outer handler-deadline race answers from outside this function, so it can only serve a stored page if it can
+    // reach one: the reader is published here, as soon as the key exists. It is the same closure the in-handler timeout
+    // path uses, so both answers read the same entry and neither invents its own key.
+    if (opts.reentryBox) opts.reentryBox.stale = rowsCache.enabled ? rowsCache.stale : null;
+
+    /* What to answer when the live read does not come back (24 Dec, option 3). Three cases, in this order:
+         1. the rows cache is in play and holds a page inside the stale window: leave it in the box and answer with the
+            re-entry marker, so handleSearch runs this handler again with those rows. That second pass is the only way
+            to serve a stored page through the ordinary tail, and it is why a stored page cannot carry another reader's
+            per-user fields: the tail computes them for whoever is reading;
+         2. the cache is in play and holds nothing: a 200 that carries no rows and says the search could not run, never
+            an empty list, which would read as "nothing matched";
+         3. the cache is not in play (flag off): null, and the caller answers exactly the 503 it answers today. */
+    const timedOutPage = (reason: "budget" | "deadline" = "budget") => NextResponse.json({
+      ...occupationSearchFields([], getRuntimeEnv(OCCUPATION_FLAG, cfEnv)),
+      totalCount: null, totalCountScope: "matched", nextCursor: null, hasNextPage: false, hasMore: false,
+      page, pageSize, isPro: Boolean(isPro && hasServiceKey), appliedEligibility: null,
+      partial: true, partialReason: "unavailable",
+    }, { headers: {
+      "x-cm-partial": "unavailable",
+      // The monitors keep the reason the read gave up, so a 200 here does not hide a timeout from the sweeps.
+      "x-cm-degraded": reason === "deadline" ? "handler-deadline" : "query-timeout",
+    } });
+    const onTimeoutAnswer = async (): Promise<Response | null> => {
+      if (!rowsCache.enabled) return null;
+      const stored = await rowsCache.stale();
+      if (stored && opts.reentryBox) {
+        opts.reentryBox.stored = stored;
+        return new Response(null, { status: 599, headers: { "x-cm-stale-reenter": "1" } });
+      }
+      if (stored) return timedOutPage();
+      return timedOutPage();
+    };
+
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -1654,6 +1730,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             break;
           }
           log.warn("search window budget expired; serving the degraded body instead of waiting");
+          { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
           return NextResponse.json(
             { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
             // The header every other 503 on this route carries (17 Dec): without it the page sees a failure it has
@@ -1776,6 +1853,7 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
               const ladderOutcome = narrowed.kind === "timeout" ? "timeout" : (narrowed.value?.error ? "error" : "empty");
               log.warn("search window budget expired inside the timeout ladder; serving the degraded body", { ladderOutcome });
               debugMark(opts.debug, `ladder_${ladderOutcome}`);
+              { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
               return NextResponse.json(
                 { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
                 // x-cm-ladder names the branch: absent means the ladder never ran, "timeout" means its one narrowed
@@ -1810,11 +1888,16 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
             handlerDeadlineAt,
           });
           debugMark(opts.debug, "handler_deadline");
+          {
+            const timedOut = await onTimeoutAnswer();
+            if (timedOut) return timedOut;
+          }
           return handlerDeadlineResponse(Date.now() - handlerStartedAt);
         }
         if (queryResult.error) {
           if (isFirst) {
             log.error("query error", { error: queryResult.error.message || queryResult.error });
+            { const timedOut = await onTimeoutAnswer(); if (timedOut) return timedOut; }
             return NextResponse.json(
               { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
               { status: 503, headers: { "x-cm-degraded": "query-timeout" } }
@@ -2010,7 +2093,9 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
           if (timer !== undefined) clearTimeout(timer);
         }
       };
-      const degradedTimeoutPage = () => {
+      const degradedTimeoutPage = async () => {
+        const timedOut = await onTimeoutAnswer();
+        if (timedOut) return timedOut;
         log.warn("search query exceeded its budget", { budgetMs: queryBudgetMs });
         return NextResponse.json(
           { degraded: true, jobs: [], totalCount: null, hasNextPage: false, hasMore: false, nextCursor: null },
@@ -3054,7 +3139,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // its own flag and its own cell, and a flag without a cell is not a fix.
     const ladderCutPage = ladderBudgetDropped;
     // One value for why this page is short, computed once and read by both the body and the header.
-    const cutReason = cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
+    // A stored page served because the read did not come back says exactly that, and says nothing about a cut it did not
+    // make: its rows are a complete page as of when they were stored, and the client's sentence for this reason is the
+    // one about the search being slow, not about a widened list.
+    const cutReason: string | null = staleServed ? "stale" : cutReasonFor(budgetCutPage, deadlineCutPage, ladderCutPage);
     // An EMPTY page is the one shape a reader reads as "there is nothing", so it has to say which path produced it.
     // `partial` already names a cut on a page that carries rows; a monitor sweeping headers for a bad window sees
     // `x-cm-empty` on the page where the distinction actually matters. Null on a genuine end of results, which is the
@@ -3413,8 +3501,23 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // detached read keeps the isolate working after the response exists, and the reader waits for the flush. Measured on
   // the #2687 build: the handler answered at 6,500ms and the browser received it at 9,323 / 9,726ms (18 Dec).
   const handlerAbort = new AbortController();
+  /* The stored-page re-entry (24 Dec, option 3). When the live read does not come back, the handler answers with a
+     marker instead of a 503 and leaves the stored page in this box; the handler then runs a second time with those rows,
+     which takes the ordinary cache-hit branch and the ordinary per-user tail. A second pass is what makes the stored
+     page's score, mask, salary and saved state the reading reader's own by construction, not by remembering to recompute
+     them. The re-entered call cannot ask for another re-entry: its cache is disabled, so `enabled` is false and the
+     timeout path answers the stored page or the "could not run" page directly. */
+  const reentryBox: { stored: any; stale?: (() => Promise<any>) | null } = { stored: null, stale: null };
+  const runHandler = (extra: { storedRows?: any; reentryBox?: { stored: any } | null }) =>
+    getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt, ...extra });
   const work = withRouteSpan("/api/jobs/search", req, () =>
-    measureRouteBudget("/api/jobs/search", () => getHandler(req, { timing, deadlineAt, handlerDeadlineAt, abortSignal: handlerAbort.signal, debug, forcedDeadline: forceDeadlineRequested(req, (n) => getRuntimeEnv(n)), limiterPromise, limiterStartedAt }))
+    measureRouteBudget("/api/jobs/search", async () => {
+      const first = await runHandler({ reentryBox });
+      if (first.headers.get("x-cm-stale-reenter") === "1" && reentryBox.stored) {
+        return runHandler({ storedRows: reentryBox.stored });
+      }
+      return first;
+    })
   );
   let handlerRaceTimer: ReturnType<typeof setTimeout> | undefined;
   let outcome: { kind: "handler"; res: Response } | { kind: "deadline" };
@@ -3440,6 +3543,17 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
       handlerDeadlineAt,
       elapsedMs: Date.now() - startedAt,
     });
+    // The handler's own bound is a live read that did not come back, which is exactly the case a stored page answers
+    // (24 Dec). The entry is the one the handler published on the box, so this answer and the in-handler timeout answer
+    // read the same key; the re-entered call then runs the ordinary tail and computes this reader's own fields.
+    if (reentryBox.stale) {
+      try {
+        const stored = await reentryBox.stale();
+        if (stored) return await runHandler({ storedRows: stored });
+      } catch {
+        // A cache that cannot answer is not a reason to change the answer: the deadline response below stands.
+      }
+    }
     return handlerDeadlineResponse(Date.now() - startedAt);
   }
   const res = outcome.res;
