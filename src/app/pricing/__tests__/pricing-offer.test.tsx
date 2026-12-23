@@ -48,6 +48,9 @@ describe("pricing offer + mobile per-day design", () => {
     mockAuth.session = { user: { id: "fixture-user" } }; // no access_token: guest offer flow
     localStorage.clear();
     sessionStorage.clear();
+    // The URL decides whether the automatic open stands down (a paywall arrival), so a cell that sets one must not
+    // decide what the next cell renders.
+    window.history.replaceState({}, "", "/pricing");
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "performance", "requestAnimationFrame", "cancelAnimationFrame"] });
     window.matchMedia = vi.fn().mockImplementation(() => reducedMotion) as any;
     (Element.prototype as any).scrollIntoView = vi.fn();
@@ -266,6 +269,69 @@ describe("pricing offer + mobile per-day design", () => {
     expect(spinBtn.getAttribute("aria-busy")).toBeNull();
   });
 
+  it("the win closes the wheel: one dialog and one claim control, not two (23 Dec 2026)", async () => {
+    // Measured live on 8ace33d8f687 after a real spin: the result sheet opened on top of the wheel and nothing closed
+    // the wheel, so the accessibility tree carried dialog "Spin to unlock your personal plan!" and dialog "Woo hoo!"
+    // at once, each with a "CLAIM MY DISCOUNT" button. A screen reader reader had two modals and two identical
+    // controls; a sighted reader saw SPIN still live behind the prize. Removing the setSheetState(wheelSheet, false)
+    // line from openResult() fails this cell.
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmTryLuckBtn")!.click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>("#cmSpinBtn")!.click();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1300);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(1200);
+    });
+
+    const wheel = container.querySelector("#cmWheelSheet")!;
+    const result = container.querySelector("#cmResultSheet")!;
+    // The prize is on screen...
+    expect(result.className).toContain("show");
+    expect(result.getAttribute("aria-hidden")).toBeNull();
+    expect(result.hasAttribute("inert")).toBe(false);
+    // ...and the wheel is closed, not merely behind it.
+    expect(wheel.className).not.toContain("show");
+    expect(wheel.getAttribute("aria-hidden")).toBe("true");
+    expect(wheel.hasAttribute("inert")).toBe(true);
+    // Exactly one claim control is exposed to the accessibility tree.
+    const exposed = Array.from(container.querySelectorAll("button")).filter(
+      (b) => /claim my discount/i.test(b.textContent || "") && !b.closest('[aria-hidden="true"]') && !(b as HTMLButtonElement).disabled,
+    );
+    expect(exposed).toHaveLength(1);
+  });
+
+  // 23 Dec 2026, main's call: a reader who tapped a job card lands on /pricing?next=/jobs?id=... to pay. The offer was
+  // pushed on top of that arrival, so the reader met a price they did not ask for and then a wheel on top of the price -
+  // two walls before the job. The automatic open now stands down on that arrival; the entry stays and opens it on
+  // request. A plain arrival is untouched, which is the second cell.
+  it("does not push the offer onto a paywall arrival that carries a job id", async () => {
+    window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3Dfixture-job");
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    // The entry still opens it: available, not pushed.
+    document.dispatchEvent(new CustomEvent("cm:try-luck"));
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
+  it("still opens on a plain pricing arrival", async () => {
+    window.history.replaceState({}, "", "/pricing");
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
+  });
+
   it("entry shows a choice first: the wheel stays closed until Try your luck", async () => {
     await act(async () => {
       vi.advanceTimersByTime(1300);
@@ -329,10 +395,11 @@ describe("pricing offer + mobile per-day design", () => {
     expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
   });
 
-  it("auto-opens on an Apply arrival and keeps the destination the reader came to pay for", async () => {
-    // Owner, 18 Dec: applying to a job opens the payment screen WITH the offer. The old behaviour held the drawer back
-    // whenever the URL carried a destination (arrivedToPay, 14 Dec), which contradicted the confirmed scope. What must
-    // not change is the destination itself: the reader still goes back to the job after paying.
+  it("does not auto-open on a job arrival, and keeps the destination the reader came to pay for", async () => {
+    // 23 Dec 2026, main's call, superseding the 18 Dec "WITH the offer" scope for this arrival: the reader tapped a job
+    // card and was sent here to pay, so pushing a price and then a wheel on top of it is two walls before the job. The
+    // offer stays available through the entry below the plans and opens on request (asserted below); what must not
+    // change is the destination itself: the reader still goes back to the job after paying.
     window.history.replaceState({}, "", "/pricing?next=%2Fjobs%3Fid%3Dfx-1");
     act(() => root?.unmount());
     container.remove();
@@ -348,8 +415,10 @@ describe("pricing offer + mobile per-day design", () => {
     await act(async () => {
       vi.advanceTimersByTime(3000);
     });
-    expect(container.querySelector("#cmChoiceSheet")!.className).toContain("show");
-    // The destination survived the drawer opening: opening it must not strip the reader's way back.
+    // The new rule: nothing is pushed onto this arrival...
+    expect(container.querySelector("#cmChoiceSheet")!.className).not.toContain("show");
+    expect(container.querySelector("#cmWheelSheet")!.className).not.toContain("show");
+    // ...and the destination survives untouched, so the reader still goes back to the job.
     expect(window.location.search).toContain("next=%2Fjobs%3Fid%3Dfx-1");
 
     const entry = container.querySelector('[data-testid="pricing-try-luck"]') as HTMLButtonElement | null;

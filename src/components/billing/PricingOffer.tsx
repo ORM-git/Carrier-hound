@@ -633,6 +633,19 @@ export default function PricingOffer({
     /* The automatic open, and only that one: the timer path opens the sheet, a tap opens it through its own handler.
        An open checkout refuses it, and that refusal must not cost the reader the visit after it (the drawer belongs to
        the pricing visit, not to the payment). */
+    /* Whether this arrival came from a job card. The page sends a signed-in reader to /pricing?next=/jobs?id=<id>
+       (page.tsx handleLockedAction), and `next` is a URL-encoded path, so searchParams decodes it back to "/jobs?...".
+       Anything unreadable answers false: an unreadable URL must not cost a plain visitor the offer. */
+    function arrivedFromAJob(): boolean {
+      if (typeof window === "undefined") return false;
+      try {
+        const next = new URLSearchParams(window.location.search).get("next") || "";
+        return /^\/jobs(\?|$|\/)/.test(next.trim());
+      } catch {
+        return false;
+      }
+    }
+
     function autoOpenChoice() {
       // Every eligible visit opens it, repeats included (founder's scope, 19 Dec): the offer is per visit, not per tab.
       // The old guard spent one open per tab through sessionStorage, so a reader who closed the sheet and came back to
@@ -648,6 +661,11 @@ export default function PricingOffer({
       // The checkout refusal below is unchanged and must stay: an open checkout refuses the open, and a refusal does
       // not cost the reader the visit.
       if (pointerDownBeforeOpen) return;
+      // A paywall arrival (23 Dec 2026, main's call): the reader tapped a job card and the page sent them here to pay,
+      // so the sheet is not pushed on top of that. A price they did not ask for, with a wheel on top of the price, is
+      // two walls before the job; the entry below the plans ("No code? Try your luck") stays exactly as it is and
+      // opens the choice on request. A plain pricing arrival is unchanged, and a repeat visit is still eligible.
+      if (arrivedFromAJob()) return;
       if (!openChoice()) return;
     }
     /** Returns whether a sheet opened. */
@@ -722,6 +740,12 @@ export default function PricingOffer({
     const openResult = () => {
       if (lockedRef.current) return;
       syncSheetCentre();
+      /* One dialog at a time (23 Dec 2026). The result opened on top of the wheel and nothing closed the wheel, so the
+         accessibility tree carried two modal dialogs at once and both exposed a "CLAIM MY DISCOUNT" button - measured
+         live: dialog "Spin to unlock your personal plan!" with the claim control, and dialog "Woo hoo!" with the same
+         control. The wheel's job ends the moment the result exists; the result carries the prize and its own claim
+         control, so the wheel goes back to its closed state (inert + aria-hidden) rather than staying open behind it. */
+      setSheetState(wheelSheet, false);
       setSheetState(resultSheet, true);
       syncScrim();
     };
