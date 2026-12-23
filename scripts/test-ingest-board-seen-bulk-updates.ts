@@ -26,7 +26,6 @@ import {
   resetBulkUpdateStats,
   applyBoardSeen,
   buildBulkUpdateRow,
-  buildBulkUpdateRow,
   buildJobUpdateFields,
   expireJobIds,
   ingestFlagOn,
