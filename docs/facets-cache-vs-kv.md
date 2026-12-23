@@ -39,6 +39,41 @@ when a request context existed - which on Pages it often does not, so the write 
 ended. The put fix makes the response await the write in that case. Until it is deployed and re-measured, treat the
 population rate as **2 of 3**.
 
+### 2a. Correction: population is not the problem, and the first measurement was wrong
+
+An earlier version of this document reported that one cold read in three never populated the cache, and a later
+measurement put it at 4 of 11 pairs. **Both were artefacts of the measurement, not the cache.** The probes did not
+record which colo answered, and this vantage is load-balanced across LAX, PDX, SEA and PHX, so a "pair" of calls
+often went to two different colos - and a per-colo cache is supposed to miss there.
+
+Measured with `cf-ray` recorded, on build `78030357a`:
+
+| Pair | Colo cold -> warm | Cold   | Warm   | Result |
+| ---- | ----------------- | ------ | ------ | ------ |
+| n1   | PDX -> PDX        | 10.29s | 0.14s  | hit    |
+| n3   | SEA -> SEA        | 10.17s | 0.14s  | hit    |
+| n5   | PDX -> PDX        | 10.08s | 0.09s  | hit    |
+| n6   | SEA -> SEA        | 9.96s  | 0.12s  | hit    |
+| n2   | PDX -> SEA        | 9.54s  | 9.83s  | miss   |
+| n4   | PDX -> PHX        | 9.66s  | 10.28s | miss   |
+| n7   | SEA -> LAX        | 9.93s  | 10.55s | miss   |
+
+**Four same-colo pairs, four hits. Three cross-colo pairs, three misses.** The cache stores and serves correctly inside
+a colo.
+
+Two consequences, both recorded rather than tidied away:
+
+- The put fix (await the write, report its outcome) was built on the withdrawn premise. It is harmless, and the marks
+  it added - `x-cm-cache-store: stored|hit|refused:<status>:<reason>` - are what made this correction possible at all:
+  without them there was no way to tell a miss from a colo change.
+- **Zero refusals** were seen across 24 calls on that build: the mark never read `refused:`. So the 413 /
+  `stale-while-revalidate` theory is disproved, and nobody needs to re-test it. Storing under `public, max-age=600` is
+  still the right header, but it was not the bug.
+
+The cost that remains is the one this document is about: **each colo pays one full scan per URL per TTL**, and a reader
+whose request lands in a colo that has not asked recently waits about 10 seconds. The number to measure is therefore
+cold scans per day per colo, not a population rate.
+
 ## 3. The two stores, side by side
 
 |                       | `caches.default` (current)                                                                                                                                                                    | Workers KV                                                                                                                                                                                            |
@@ -83,8 +118,8 @@ moving part, not money.
 
 ## 5. Decision criteria (no recommendation yet)
 
-- If the put fix lifts the population rate to near 100%, the reader's worst case becomes **one cold 12s read per
-  colo per TTL**. Whether that is acceptable is a traffic question, and it needs per-colo request counts to answer.
+- The cache populates correctly per colo (section 2a), so the reader's worst case is **one cold ~10s read per colo per
+  URL per TTL**. Whether that is acceptable is a traffic question, and it needs cold scans per day per colo to answer.
 - KV becomes worth its writer when the measured cold-scan count per day is high enough that the reader-seconds lost
   to cold scans are a real cost. The comparison is `scans/day x 12s` of reader time against one scheduled writer and
   its failure modes.
