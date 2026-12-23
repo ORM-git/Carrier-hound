@@ -69,6 +69,16 @@ on:
         required: false
         type: string
         default: ''
+      evidence:
+        description: 'Diagnostic: print N machine-readable evidence rows for uninformative cohort bodies (dry path only)'
+        required: false
+        type: string
+        default: ''
+      row:
+        description: 'Diagnostic: a job id to print an evidence row for, whether or not it is in the cohort (dry path only)'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -87,6 +97,7 @@ jobs:
       limit_arg: ${{ steps.decide.outputs.limit_arg }}
       control_arg: ${{ steps.decide.outputs.control_arg }}
       sample_arg: ${{ steps.decide.outputs.sample_arg }}
+      evidence_arg: ${{ steps.decide.outputs.evidence_arg }}
     steps:
       - name: Decide dry or write
         id: decide
@@ -96,6 +107,8 @@ jobs:
           LIMIT: ${{ github.event.inputs.limit }}
           CONTROL: ${{ github.event.inputs.control }}
           SAMPLE: ${{ github.event.inputs.sample }}
+          EVIDENCE: ${{ github.event.inputs.evidence }}
+          ROW: ${{ github.event.inputs.row }}
         run: |
           set -euo pipefail
           control_arg=""
@@ -121,6 +134,28 @@ jobs:
             sample_arg="--sample $SAMPLE_TRIMMED"
           fi
           echo "sample_arg=$sample_arg" >> "$GITHUB_OUTPUT"
+          evidence_arg=""
+          EVIDENCE_TRIMMED="${EVIDENCE:-}"
+          EVIDENCE_TRIMMED="${EVIDENCE_TRIMMED// /}"
+          if [ -n "$EVIDENCE_TRIMMED" ]; then
+            if ! printf '%s' "$EVIDENCE_TRIMMED" | grep -Eq '^[0-9]+$'; then
+              echo "evidence must be a whole number, got: $EVIDENCE" >&2
+              exit 1
+            fi
+            evidence_arg="--evidence $EVIDENCE_TRIMMED"
+          fi
+          echo "evidence_arg=$evidence_arg" >> "$GITHUB_OUTPUT"
+          row_arg=""
+          ROW_TRIMMED="${ROW:-}"
+          ROW_TRIMMED="${ROW_TRIMMED// /}"
+          if [ -n "$ROW_TRIMMED" ]; then
+            if ! printf '%s' "$ROW_TRIMMED" | grep -Eq '^[0-9a-fA-F-]{36}$'; then
+              echo "row must be a job id, got: $ROW" >&2
+              exit 1
+            fi
+            row_arg="--row $ROW_TRIMMED"
+          fi
+          echo "row_arg=$row_arg" >> "$GITHUB_OUTPUT"
           limit_arg=""
           if [ -n "${LIMIT// /}" ]; then
             if ! printf '%s' "$LIMIT" | grep -Eq '^[0-9]+$'; then
@@ -214,7 +249,7 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.sample_arg }} ${{ needs.plan.outputs.limit_arg }}
+        run: npx tsx scripts/backfill-scoring-inputs.ts --dry-run ${{ needs.plan.outputs.control_arg }} ${{ needs.plan.outputs.sample_arg }} ${{ needs.plan.outputs.evidence_arg }} ${{ needs.plan.outputs.row_arg }} ${{ needs.plan.outputs.limit_arg }}
 
   write:
     name: Fill scoring_inputs

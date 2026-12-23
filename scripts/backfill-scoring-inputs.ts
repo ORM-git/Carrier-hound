@@ -45,6 +45,8 @@ interface Row {
   skills: string[] | null;
   category: string | null;
   source?: string | null;
+  source_job_id?: string | null;
+  apply_url?: string | null;
 }
 
 function arg(name: string, fallback: string | null = null): string | null {
@@ -174,9 +176,39 @@ async function main() {
   // How many uninformative bodies to show the opening of, so a human can see what kind of text this is.
   const sampleArg = arg("sample", null);
   let sampleLeft = sampleArg === null ? 0 : Number(sampleArg) || 0;
+  // Evidence lines: one machine-readable row per line, for handing a cohort row to whoever owns the fetch. The
+  // scraper lane has no database access and cannot find these rows through the feed, so the row has to travel.
+  const evidenceArg = arg("evidence", null);
+  let evidenceLeft = evidenceArg === null ? 0 : Number(evidenceArg) || 0;
+  const evidence = (r: Row, text: string) =>
+    console.log(
+      ["EVIDENCE", r.id, r.source || "(none)", r.source_job_id || "(none)", r.apply_url || "(none)", String(text.length), text.slice(0, 120).replace(/\s+/g, " ")].join("\t")
+    );
+  // A single named row, printed before the scan and whether or not it is in the cohort.
+  const rowArg = arg("row", null);
   const band = (len: number): string =>
     len < 60 ? "under60" : len < 200 ? "s60to199" : len < 600 ? "s200to599" : len < 1500 ? "s600to1499" : "s1500plus";
   let lastId = "";
+
+  if (rowArg) {
+    const { data: one, error: oneError } = await supabase
+      .from("jobs")
+      .select("id, title, skills, category, source, source_job_id, apply_url, scoring_inputs")
+      .eq("id", rowArg)
+      .limit(1);
+    if (oneError) {
+      console.error("Named row read failed:", oneError.message);
+      process.exit(1);
+    }
+    const r = (one || [])[0] as Row | undefined;
+    if (!r) console.error(`Named row ${rowArg} not found.`);
+    else {
+      const { data: b } = await supabase.from("job_descriptions").select("description_text").eq("job_id", r.id).limit(1);
+      const text = ((b || [])[0] as { description_text: string | null } | undefined)?.description_text ?? "";
+      console.log(`named row, stored value present: ${(r as any).scoring_inputs ? "yes" : "no"}`);
+      evidence(r, text.trim());
+    }
+  }
 
   while (scanned < limit) {
     // Checked between pages, so the overrun is one page of reads and at most one page of updates (~8 concurrent
@@ -188,7 +220,7 @@ async function main() {
     const pageSize = Math.min(batch, limit - scanned);
     let query = supabase
       .from("jobs")
-      .select("id, title, skills, category, source")
+      .select("id, title, skills, category, source, source_job_id, apply_url")
       .is("scoring_inputs", null)
       .eq("status", "active")
       // The cohort, not the population. A row that carries its own body in jobs.description already scores from real
@@ -260,6 +292,10 @@ async function main() {
       if (saysNothing(inputs)) {
         buckets.saidNothing += 1;
         tally(src).saidNothing += 1;
+        if (evidenceLeft > 0) {
+          evidenceLeft -= 1;
+          evidence(row, text);
+        }
         if (sampleLeft > 0) {
           sampleLeft -= 1;
           // The opening of the body only. This is data for whoever owns the fetch: it says what kind of text it is
