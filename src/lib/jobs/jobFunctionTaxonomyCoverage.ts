@@ -14,6 +14,11 @@
  *
  * Counts come from public.job_function_facet_counts(null, null), whose null-pill row for a section is that section's
  * total (including rows that carry no pill).
+ *
+ * One count reads two ways, so both are stated rather than left to be discovered: `live.pills` counts distinct
+ * category+pill pairs (the level a pill filter matches on, and the level a deny is judged at), while the count rows
+ * also place some of those pills under more than one section. On 23 Dec 2026 that was 248 pairs against 260
+ * placements, and the gap is not a discrepancy - it is the same pills, curated once and assigned to several sections.
  */
 export interface CoverageCountRow {
   category: string | null;

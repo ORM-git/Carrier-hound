@@ -50,3 +50,14 @@ jobs:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: npx tsx scripts/refresh-job-function-facets.ts
+
+      # A warning, never a gate (owner decision, 23 Dec): a deny introduced by a corpus change cannot be fixed at
+      # this moment, and blocking the write would only leave a stale snapshot. The pull-request check is where a deny
+      # gets fixed; this step exists so the same number turns up in the run log without costing anyone a red pipeline.
+      - name: Report taxonomy denies (does not block the write)
+        if: always()
+        continue-on-error: true
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npx tsx scripts/check-job-function-taxonomy-coverage.ts
