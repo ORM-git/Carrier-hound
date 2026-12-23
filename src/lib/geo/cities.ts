@@ -301,6 +301,24 @@ export const TRUSTED_CITIES: GeoLocation[] = [
     coordinates: [80.2707, 13.0827],
     aliases: ['chennai', 'madras'],
   },
+  {
+    id: 'kolkata',
+    name: 'Kolkata',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [88.3639, 22.5726],
+    // 'calcutta' is not dead weight: the corpus still carries one active job spelled that way (13 Dec 2026), and an
+    // alias that is not listed is a job no city view can show.
+    aliases: ['kolkata', 'calcutta'],
+  },
+  {
+    id: 'ahmedabad',
+    name: 'Ahmedabad',
+    countryCode: 'IN',
+    region: 'asia_pac',
+    coordinates: [72.5714, 23.0225],
+    aliases: ['ahmedabad'],
+  },
 
   // APAC & Middle East
   {
