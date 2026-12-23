@@ -633,10 +633,27 @@ async function getHandler(
           // still sets the wall. Both entries are read here, before the group, and written back below only when the
           // read that produced them was a real answer.
           const prepoolRedis = getRedis({ url: getRuntimeEnv("UPSTASH_REDIS_REST_URL", cfEnv), token: getRuntimeEnv("UPSTASH_REDIS_REST_TOKEN", cfEnv) });
+          // Which adapter the factory actually handed back, before anything is read or written. `noop` means no Redis is
+          // configured for this deployment: every read is a miss and every write is discarded, silently and by design,
+          // so a cache that looks inert in the timings and one that is broken look identical from outside. This mark is
+          // the difference, and it is one line rather than an inference from a latency that did not move.
+          let prepoolStore = "noop";
+          try {
+            prepoolStore = prepoolRedis.isEnabled() ? "upstash" : "noop";
+          } catch {
+            prepoolStore = "noop";
+          }
+          serverTiming.push(`prepoolstore;desc="${prepoolStore}"`);
+          const prepoolCacheStart = Date.now();
           const [cachedEntitlement, cachedProfile] = await Promise.all([
             settleWithin(readFeedPrepool<any>("entitlement", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
             settleWithin(readFeedPrepool<any>("profile", user.id, prepoolRedis), PREPOOL_READ_BUDGET_MS, null),
           ]);
+          // `hit` only when BOTH entries came back: the group is four parallel reads whose wall time is the slowest of
+          // them, so a half-hit still pays a database round trip and reporting it as a hit would hide that. A cache
+          // nobody can see the state of cannot be tuned, and a hit that does not collapse the group is the one failure
+          // this mark exists to make visible.
+          serverTiming.push(`prepoolcache;dur=${Date.now() - prepoolCacheStart};desc="${cachedEntitlement !== null && cachedProfile !== null ? "hit" : "miss"}"`);
           let [entitlement, prefsResult, resumeProfile] = await Promise.all([
             // One answer, not two: /api/jobs/pro waits for this same read with no budget, so a budgeted Free fallback
             // here made the two routes disagree about one user in the same second (owner, 12 Dec - a Free feed with a
@@ -677,12 +694,16 @@ async function getHandler(
           // Write back only real answers. `null` from resolveFeedEntitlement means the read failed, not that the reader
           // is Free, and a budgeted read that missed returns the same shape as "no row" - caching either would turn a
           // one-off failure into five minutes of the wrong answer.
+          // Awaited, not fired and forgotten. On the Workers runtime an unawaited promise can be terminated when the
+          // response ends, so the first version of this stored nothing on any request that did store it - the cache
+          // read as a permanent miss with no error anywhere. The write only runs on a miss, so the round trip it adds
+          // is paid by a request that was already going to the database.
           if (cachedEntitlement === null && entitlement !== null) {
-            writeFeedPrepool("entitlement", user.id, entitlement, prepoolRedis).catch(() => false);
+            await writeFeedPrepool("entitlement", user.id, entitlement, prepoolRedis).catch(() => false);
           }
           const prefsSettledInTime = prepoolPrefsMs !== null && prepoolPrefsMs < PREPOOL_READ_BUDGET_MS;
           if (cachedProfile === null && prefsSettledInTime && !resumeUnread) {
-            writeFeedPrepool("profile", user.id, { prefs: prefsResult?.data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
+            await writeFeedPrepool("profile", user.id, { prefs: prefsResult?.data ?? null, resumeProfile }, prepoolRedis).catch(() => false);
           }
           // Owner, 15 Dec: the pool's budget is not the reader's answers' budget. A budgeted read that missed is
           // retried unbudgeted, exactly as the entitlement read above already is, because scoring a row needs nothing

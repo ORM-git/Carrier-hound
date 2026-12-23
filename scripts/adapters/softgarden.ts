@@ -145,6 +145,13 @@ export class SoftgardenAdapter implements SourceAdapter {
     const budget = detailBudget(ctx, startedAt);
     const detailStats = emptyDetailStats();
     const bodies = new Map<string, string>();
+    /** Bodies this run paid a request for and returned, so the drain can tell a paid body from a free one. */
+    const detailFetchedIds: string[] = [];
+    /** Listing rows we did not consult, and why. Printed by the drain as "not fetched", never as "empty at source". */
+    let unfetched = 0;
+    let unfetchedReason: 'cap' | 'budget' = 'cap';
+    /** Bodies fetched and rejected for being under the floor: the floor's decision, not the source's silence. */
+    let belowFloor = 0;
     if (this.maxDetailFetchesPerBoard > 0) {
       for (const r of seen.values()) {
         const known = ctx?.knownJobs?.get(`${slug}-${r.id}`);
@@ -153,21 +160,60 @@ export class SoftgardenAdapter implements SourceAdapter {
           else detailStats.reused++;
           continue;
         }
-        if (detailStats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
+        if (detailStats.fetched >= this.maxDetailFetchesPerBoard) {
           detailStats.deferred++;
+          unfetched++;
+          unfetchedReason = 'cap';
+          continue;
+        }
+        if (budget.now() >= budget.deadline) {
+          detailStats.deferred++;
+          unfetched++;
+          unfetchedReason = 'budget';
           continue;
         }
         detailStats.fetched++;
         try {
           const page = await politeFetchText(`https://${host}/job/${r.id}${r.slug ? `/${r.slug}` : ''}`, { rateLimitMs: SOFTGARDEN_INTERVAL_MS });
           const body = parseSoftgardenDetail(page);
-          if (body) bodies.set(r.id, body);
+          // A body under the floor is not written (the drain would take it) and is not "empty at the source" either:
+          // it is the floor's call, and it gets its own number. Contract rules 1 and 3 in scripts/adapters/types.ts.
+          if (body && body.length >= DESCRIPTION_STUB_FLOOR) {
+            bodies.set(r.id, body);
+            detailFetchedIds.push(`${slug}-${r.id}`);
+          } else if (body) {
+            belowFloor++;
+          }
         } catch {
-          // A vacancy page that will not load is not a board failure: the row is written without a body and the
+          // A vacancy page that will not load is not a board failure: the row is returned without a body and the
           // backfill retries it later, exactly like a detail the cap deferred.
         }
       }
       logDetailPass(source.name, detailStats);
+    }
+    // The counters the drain reads. The return below stays the WHOLE listing with a null body where this run
+    // fetched none: dropping unfetched rows from it would stop them being heartbeated, and the 7-day cleanup would
+    // expire rows we still hold - the 124-row Rippling expiry of 22 Dec. Softgarden's listing is one page carrying
+    // the whole board, so the return is complete and ctx.partialListing is deliberately not set.
+    if (ctx?.report) {
+      if (unfetched > 0) ctx.report.unfetched = { count: unfetched, reason: unfetchedReason };
+      if (belowFloor > 0) ctx.report.belowFloor = belowFloor;
+      if (detailFetchedIds.length > 0) ctx.report.detailFetchedIds = detailFetchedIds;
+    }
+    // Contract rule 4, and the condition is the whole of it: a refusal is only honest when the WHOLE board was
+    // requested. With a cap in play, "no body for any posting" would be a conclusion drawn from a sample, and the
+    // drain subtracts the board's entire missing count when a refusal lands - a fact about our cap written as a fact
+    // about the source. So this fires only when every listed posting was asked for and none answered with a body.
+    if (this.maxDetailFetchesPerBoard > 0 && seen.size > 0 && detailStats.fetched === seen.size && bodies.size === 0) {
+      const err = new Error(
+        `softgarden: no body for any of ${seen.size} postings on ${slug}` +
+          (belowFloor > 0 ? ` (${belowFloor} of them carried text under the ${DESCRIPTION_STUB_FLOOR}-character floor)` : '')
+      ) as Error & { challenge?: boolean; noBodyAtSource?: boolean };
+      // Both flags, as rippling sets them: `challenge` keeps the board in rotation without counting a failed board in
+      // ingest, and `noBodyAtSource` is the finer state the drain records as a refusal rather than as progress.
+      err.challenge = true;
+      err.noBodyAtSource = true;
+      throw err;
     }
 
     const companyName = source.name.trim();
@@ -191,7 +237,7 @@ export class SoftgardenAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: bodies.get(j.id) ?? '',
+        description: bodies.get(j.id) ?? null,
         apply_url: url,
         source_url: url,
         salary_text: null,

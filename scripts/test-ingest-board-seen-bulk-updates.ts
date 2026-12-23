@@ -671,6 +671,44 @@ async function main() {
   }
 
   // -----------------------------------------------------------------------------------------------------------------
+  // The four worlds a bare `calls=0` hides. Flag off, flag on with a failed probe, flag on with the path never
+  // reached, and flag on with the path running all printed the same absence before this. The field names are the
+  // contract; the wording around them is not, so this pins the fields and not the sentence.
+  // -----------------------------------------------------------------------------------------------------------------
+  {
+    resetBulkUpdateStats();
+    const worlds: Array<{ flagOn: boolean; functionPresent: boolean }> = [
+      { flagOn: false, functionPresent: false },
+      { flagOn: false, functionPresent: true },
+      { flagOn: true, functionPresent: true },
+      { flagOn: true, functionPresent: false },
+    ];
+    for (const world of worlds) {
+      const line = bulkUpdateSummaryLine({ flagOn: world.flagOn, functionPresent: world.functionPresent });
+      // Every value on this line is a single token by construction, so splitting on spaces is safe here. A field
+      // whose value could contain a space would break this parse in a way that looks like a formatting bug.
+      const fields = new Map(
+        line
+          .split(' ')
+          .filter((token) => token.includes('='))
+          .map((token) => [token.split('=')[0], token.split('=')[1]] as [string, string])
+      );
+      assert.strictEqual(
+        fields.get('flag'),
+        String(world.flagOn),
+        `flag=${world.flagOn} is on the line, so a reader is not left inferring the flag from the counters`
+      );
+      assert.strictEqual(
+        fields.get('fn'),
+        String(world.functionPresent),
+        `fn=${world.functionPresent} is on the line, so a failed probe does not read as a path never taken`
+      );
+      assert.strictEqual(fields.get('calls'), '0', 'the counters still sit beside them, unchanged');
+      assert.ok(fields.has('rows') && fields.has('fallbacks') && fields.has('deferred'), 'and so does the rest of the line');
+    }
+  }
+
+  // -----------------------------------------------------------------------------------------------------------------
   // The shared window: one file, and both languages read it.
   // -----------------------------------------------------------------------------------------------------------------
   {
