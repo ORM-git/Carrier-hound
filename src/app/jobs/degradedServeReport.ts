@@ -4,6 +4,13 @@ import { reportClientError } from "@/components/monitoring/GlobalErrorReporter";
  * A degraded answer that carries rows is only honest if the page says so. The deadline fallback has the notice above
  * the list and is a budget overrun we expect; any other reason is a real signal about the read, so it goes to the
  * error reporter once per answer rather than being left to a reader noticing (owner, 15 Dec).
+ *
+ * 19 Dec: neither feed route sends a degraded answer that carries rows any more. The search route answers a page it
+ * had to cut short with `partial: true` and `partialReason` (route.ts:2448, header x-cm-partial), which the client now
+ * parses and renders as its own notice, and the recommended route marks its own wider set. `degraded` still arrives on
+ * a 503 with no rows, which is why the client keeps reading it, and this reporter stays as the guard for an answer
+ * that turns up in the older rows-carrying shape. This comment is the only written record of why that parse is still
+ * there.
  */
 export function reportNonDeadlineDegradedAnswer(res: {
   isDegraded?: boolean;
