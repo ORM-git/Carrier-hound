@@ -4698,6 +4698,9 @@ function JobsPageInner() {
                   allFiltersTriggerRef={allFiltersTriggerRef}
                   hasConfirmedResume={hasConfirmedResume}
                   savedDisplay={savedDisplay}
+                  // The same derivation the Current filters panel uses, so the Active row names every filter that is
+                  // narrowing the list - including the saved ones it used to leave out.
+                  savedFilterRows={savedFilterRows}
                   isPro={isPro}
                   planUnknown={planUnknown}
                   categoryTier={categoryTier}
