@@ -107,6 +107,15 @@ interface JobFilterBarProps {
    * Recommended feed; selecting here and confirming makes it an explicit strict filter.
    */
   savedDisplay?: Partial<Pick<JobFilterValues, "countryCode" | "jobType" | "workModel">>;
+  /**
+   * The saved preferences the Current filters panel lists, in the panel's own words (`["Country (saved)", "IN"]`).
+   * Live walk, 23 Dec: with saved Country, Job type and Work model narrowing the feed beside one search term, the
+   * Active row named only `Search: zzqqxxv` - three filters were narrowing the list and the bar a reader looks at
+   * did not name them. Supplied by the page from the same derivation the panel uses, so the two surfaces cannot
+   * disagree again. They are read-only here: a saved preference is not a session filter and is not cleared by
+   * clearing the session.
+   */
+  savedFilterRows?: Array<[string, string]>;
   /** The reader's tier as the page resolved it, carried onto category_selected so the funnel can split the step. */
   categoryTier?: CategoryTier;
   /**
@@ -144,6 +153,7 @@ export default function JobFilterBar({
   planUnknown = false,
   onLockedFilterTap,
   savedDisplay,
+  savedFilterRows = [],
   categoryTier,
   salaryCurrency,
 }: JobFilterBarProps) {
@@ -1434,7 +1444,7 @@ export default function JobFilterBar({
       {/* Two counts, two meanings: the badge counts drawer filters (activeCount) and must not include the keyword,
           because the badge labels the drawer; the strip shows everything applied, and Search is a chip on it with its
           own remove button, so a search-only state must not hide the strip that carries it. */}
-      {(activeCount > 0 || Boolean(search?.trim())) && (
+      {(activeCount > 0 || Boolean(search?.trim()) || savedFilterRows.length > 0) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
@@ -1565,6 +1575,21 @@ export default function JobFilterBar({
               </button>
             </span>
           )}
+
+          {/* Saved preferences narrow the feed (they rank the Recommended tab and, with the constraint flag on, filter
+              it), so the row a reader reads for "what is narrowing this list" names them too - read-only, because
+              they are not session filters and clearing the session does not clear them. */}
+          {savedFilterRows.map(([label, value]) => (
+            <span
+              key={`saved-filter-${label}`}
+              data-testid="active-saved-filter"
+              aria-label={`Saved filter ${label}: ${value}`}
+              title="From your saved preferences. It ranks your results; confirm it on the filter bar to filter strictly."
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F8FAFC] border border-dashed border-[#94A3B8] text-[#475569] font-medium text-[11px] whitespace-nowrap"
+            >
+              <span>{label}: {value}</span>
+            </span>
+          ))}
 
           {filters.hidden && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
