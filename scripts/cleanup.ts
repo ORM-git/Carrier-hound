@@ -26,6 +26,34 @@ export interface UnseenCleanupSafetyCheckParams {
  * Per reviewer rules: Only do global unseen cleanup for a complete scheduled corpus
  * run (all 6 shards, no source filter, no cap, scheduled mode). Otherwise skip unseen cleanup.
  */
+/**
+ * Which cycle the safety check should judge, given the id the caller carries and the runs it just read.
+ *
+ * The caller's id is that run's own --cycle-id. For an ingest run that is the ingest cycle, and judging it is right.
+ * For a cleanup-only run it is the cleanup's own synthetic id ("cleanup-dry-<run>-<attempt>"), which no ingest run can
+ * ever carry: filtering the ingest runs by it returns nothing, the shard map is empty, and the check reports
+ * "expected 12 shards, received 0 (missing 0..11)" on every run whatever ingest actually did. That made global unseen
+ * expiration vacuous from the day it was written - found 23 Dec 2026 on cleanup run 51221857820, whose log said
+ * "received 0" while the previous cycle's shards were sitting in the table.
+ *
+ * So: judge the caller's cycle when the runs actually carry it, otherwise judge the newest cycle they carry. Null only
+ * when no run carries a cycle id at all, which is the one case where "no cycle to judge" is the truth.
+ */
+export function safetyCycleId(
+  callerCycleId: string | null | undefined,
+  runs: Array<{ per_source_counts?: unknown; coverage?: unknown }> | null | undefined
+): string | null {
+  const ids: string[] = [];
+  for (const r of runs ?? []) {
+    const id = extractRunCoverage(r as never)?.cycle_id;
+    if (typeof id === "string" && id.length > 0) ids.push(id);
+  }
+  if (callerCycleId && ids.includes(callerCycleId)) return callerCycleId;
+  // The caller's runs arrive newest-first (the cleanup reads them ordered by finished_at desc), so the first id is the
+  // newest cycle.
+  return ids[0] ?? null;
+}
+
 export function shouldPerformUnseenCleanup(params: UnseenCleanupSafetyCheckParams): {
   allowed: boolean;
   reason: string;
