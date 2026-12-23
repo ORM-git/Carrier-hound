@@ -39,6 +39,11 @@ export function isStubDescription(text: string | null | undefined, listStub?: st
   return false;
 }
 
+/** Whether this posting may spend a detail request (see FetchContext.detailOnly). */
+export function detailWanted(ctx: FetchContext | undefined, sourceJobId: string): boolean {
+  return !ctx?.detailOnly || ctx.detailOnly.has(sourceJobId);
+}
+
 export interface DetailBudget {
   /** No new detail request starts after this instant. */
   deadline: number;

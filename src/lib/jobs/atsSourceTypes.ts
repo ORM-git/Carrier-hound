@@ -61,6 +61,26 @@ export function isEmployerAtsSourceType(type?: string | null): boolean {
 }
 
 /**
+ * Careers pages read by the generic scrapers. Each target is one employer's own page and the adapter names every job
+ * after the source, so the source has one company; the aggregator feeds (RemoteOK, Arbeitnow, We Work Remotely) do
+ * not and must never be added here - one company id would be written onto jobs from hundreds of employers.
+ */
+export const SINGLE_EMPLOYER_PAGE_SOURCE_TYPES = ['jsonld', 'htmllist', 'embeddedjson', 'jsonapi', 'wpjobs', 'careerspage'] as const;
+
+const SINGLE_EMPLOYER_PAGE_SOURCE_TYPE_SET: ReadonlySet<string> = new Set(SINGLE_EMPLOYER_PAGE_SOURCE_TYPES);
+
+/** True when the source is one employer's careers page read by a generic scraper. */
+export function isSingleEmployerPageSourceType(type?: string | null): boolean {
+  return Boolean(type) && SINGLE_EMPLOYER_PAGE_SOURCE_TYPE_SET.has(String(type).toLowerCase().trim());
+}
+
+/** Whether two employer names are the same name, ignoring case, accents and punctuation. */
+export function sameEmployerName(a?: string | null, b?: string | null): boolean {
+  const left = slugifyName(a);
+  return left !== '' && left === slugifyName(b);
+}
+
+/**
  * Display labels that appear as a trailing parenthetical on board config names, e.g.
  * "Acme (Greenhouse)". Only an exact trailing label is stripped; a real parenthetical such as
  * "Acme (India)" is left alone.

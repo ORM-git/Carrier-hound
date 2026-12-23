@@ -2,6 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext, KnownJob } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
+import { detailWanted } from './descriptionFetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
@@ -251,6 +252,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         detailReused++;
         continue;
       }
+      if (!detailWanted(ctx, `${slug}-${j.id}`)) continue;
       if (detailFetchesCount >= this.maxDetailFetchesPerBoard) continue;
       if (now() >= detailDeadline) {
         detailDeferred = validJobs.length - idx;

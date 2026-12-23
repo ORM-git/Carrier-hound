@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
-import { DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
+import { DESCRIPTION_STUB_FLOOR, detailBudget, detailWanted, emptyDetailStats, isStubDescription, logDetailPass } from './descriptionFetch';
 import {
   cleanText,
   cleanAndTruncateDescription,
@@ -250,6 +250,7 @@ export class RipplingAdapter implements SourceAdapter {
         else stats.reused++;
         continue;
       }
+      if (!detailWanted(ctx, `${slug}-${item.id}`)) continue;
       if (stats.fetched >= this.maxDetailFetchesPerBoard || budget.now() >= budget.deadline) {
         stats.deferred++;
         continue;
