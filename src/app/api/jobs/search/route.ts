@@ -163,7 +163,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   );
 }
 
-async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
+async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
   // The handler's own clock, so a response it builds at its deadline can say how long it took (18 Dec).
   const handlerStartedAt = Date.now();
   // Server-Timing's database side for this route: every awaited list query adds its wall time here, so a slow
@@ -1425,10 +1425,25 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     // A session page serves its own frozen ids: it neither reads nor writes the shared rows cache (its rows are not the keyset page for this query).
     // The shared rows cache holds rows fetched by whoever filled it, and those rows may carry no `skills` column, so
     // an exclusion could not be applied to them. A request with exclusions neither reads nor writes it.
-    const rowsCache = sessionServed !== null || needsSkillsForExclusion ? { hit: null, store: async () => {} } as Awaited<ReturnType<typeof signedInRowsCache>> : await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
-      tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
-      eligibilityActive: isEligibilityFilterActive,
-    });
+    // What the rows cache did, on the answer (23 Dec): hit, miss, miss-stored, store-failed, or the reason it was
+    // skipped. Hyphens, never colons: the Server-Timing serializer strips anything outside [A-Za-z0-9 _.-] from a desc,
+    // so `skipped:session` reached the wire as `skippedsession` on the first run. A cache whose writes all fail and a cache whose keys never match both used to read as "miss" from the
+    // outside, and nothing on the wire could tell them apart.
+    const rowsCacheStarted = Date.now();
+    let rowsCache: Awaited<ReturnType<typeof signedInRowsCache>>;
+    if (sessionServed !== null) {
+      dbTiming.rowsCacheState = "skipped-session";
+      rowsCache = { hit: null, store: async () => {} };
+    } else if (needsSkillsForExclusion) {
+      rowsCache = { hit: null, store: async () => {} };
+      dbTiming.rowsCacheState = "skipped-exclusion";
+    } else {
+      rowsCache = await signedInRowsCache(req, (n) => getRuntimeEnv(n, cfEnv), {
+        tier: userId ? (isPro && hasServiceKey ? "pro" : "free") : null,
+        eligibilityActive: isEligibilityFilterActive,
+      }, { onState: (state) => { dbTiming.rowsCacheState = state; } });
+    }
+    dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - rowsCacheStarted);
     if (sessionServed !== null) {
       // served above; totalCount stays 0 so the client keeps page 1's total (it ignores a 0 total on later pages)
     } else if (rowsCache.hit) {
@@ -2158,7 +2173,11 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
     }
 
     // pageSize travels with the entry: the cache refuses to store a short page (owner, 13 Dec: "list rukna nhi chyiye").
-    if (!rowsCache.hit) await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
+    if (!rowsCache.hit) {
+      const storeStarted = Date.now();
+      await rowsCache.store({ rows, hasNextPage, nextCursor, approximateTotalCount: approximateTotalCount ?? 0, totalCountScope, pageSize });
+      dbTiming.rowsCacheMs = (dbTiming.rowsCacheMs ?? 0) + (Date.now() - storeStarted);
+    }
 
     // ---- Relaxation ladder (owner, 13 Dec) ---------------------------------------------------------------
     // An addition AFTER the page, never a change to how the page is built: the strict query above ran exactly as it
@@ -3262,7 +3281,7 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   // `shape` is written by getHandler (where the query shape is decided) and read here, where the `db` mark is appended -
   // the same object, so the mark can name the shape its count belongs to. Declared on both sides: the handler's opts
   // widened it and this literal did not, and the file did not compile (23 Dec, CI Static on #3150).
-  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
+  const timing: { dbMs: number; rateLimitMs: number; dbQueries: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number } = { dbMs: 0, rateLimitMs: 0, dbQueries: 0 };
   // And the point the handler returns a response whose body already exists, so route work can be told apart from what
   // happens to the response afterwards (15 Dec).
   const stopSerialized = startTiming();
@@ -3318,6 +3337,9 @@ async function handleSearch(req: Request, deadlineAt?: number, debug: DebugTrace
   appendServerTiming(res, "db", timing.dbMs, [dbReadCountDesc(timing.dbQueries), timing.shape].filter(Boolean).join(" ") || undefined);
   // The limiter's own share, so the gap between `app` and `db` can be read instead of guessed at.
   appendServerTiming(res, "ratelimit", timing.rateLimitMs);
+  // The rows cache's own answer, in words: `hit`, `miss-stored`, `store-failed`, or `skipped:<reason>`. Absent means the
+  // request never reached the cache at all, which is itself a state worth being able to see.
+  if (timing.rowsCacheState) appendServerTiming(res, "rowscache", timing.rowsCacheMs ?? 0, timing.rowsCacheState);
   // Route work ends here: both marks above are inside the handler, and `serialized` is the point its response exists.
   appendServerTiming(res, "serialized", stopSerialized());
   const middlewareMs = middlewareTimingFrom(req.headers);
