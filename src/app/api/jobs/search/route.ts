@@ -44,6 +44,7 @@ import { appendServerTiming, dbReadCountDesc, middlewareTimingFrom, startTiming 
 import { JOB_FUNCTION_FILTER_FLAG, jobFunctionFilterEnabled, jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { JOB_FUNCTION_CATEGORY_PARAM, JOB_FUNCTION_FILTER_RPC, JOB_FUNCTION_PILL_FILTER_FLAG, JOB_FUNCTION_PILL_PARAM, JOB_FUNCTION_SECTION_PARAM, jobFunctionArgsForReader, jobFunctionFilterArgs, jobFunctionFilterServable, jobFunctionPillFilterEnabled } from "@/lib/jobs/jobFunctionFilterV3";
 import { EXPERIENCE_BANDS_FLAG, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression, YEARS_BANDS_PARAM } from "@/lib/jobs/yearsBands";
+import { capPageComposition, PAGE_ONE_BACKFILL_ROWS, PAGE_ONE_MAX_PER_EMPLOYER } from "@/lib/jobs/pageComposition";
 import { SALARY_MIN_NORMALIZED_FLAG, salaryMinNormalizedEnabled, applySalaryMin, salaryMinToUsdYearly, salaryBelowFloor } from "@/lib/salary/minFilter";
 import { resolveFloorCurrency } from "@/lib/salary/floorCurrency";
 import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
@@ -951,7 +952,10 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
       estimatedCountFlagOn
     );
     // fetch 1 extra to determine hasNextPage, plus slack when rows can be dropped after the read
-    const fetchLimit = pageSize + 1 + (needsSkillsForExclusion ? EXCLUSION_OVERFETCH_ROWS : 0);
+    // Page 1 fetches extra rows so the composition cap below can backfill: holding an employer to four rows must not
+    // turn a full page into a short one (18 Dec). Every other page keeps the exact fetch it had.
+    const pageOneBackfill = page === 1 && !cursorParam ? PAGE_ONE_BACKFILL_ROWS : 0;
+    const fetchLimit = pageSize + 1 + pageOneBackfill + (needsSkillsForExclusion ? EXCLUSION_OVERFETCH_ROWS : 0);
     const isMultiWord = cleanQuery && cleanQuery.includes(" ");
 
     const sortByParam = searchParams.get("sortBy") || "match";
@@ -2880,6 +2884,33 @@ async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: {
         skills: [],
       }),
     });
+
+    // Page 1's composition (18 Dec): measured live, the unfiltered first page carried 25 rows from 9 employers with one
+    // employer holding 17 of them - its own per-city variants, adjacent because they were inserted together. The cap is
+    // a composition rule and never a filter: rows beyond an employer's allowance are HELD, not dropped, and the cursor
+    // is taken from the last row actually served, so the next page starts at the first held-back row. Served plus held
+    // covers the fetched rows exactly once - that invariant is the whole design; breaking it hides rows. Page 1 only,
+    // and only for a walk that starts at the top: a cursor page is mid-walk and must return what it was asked for.
+    if (page === 1 && !cursorParam && sessionServed === null && formattedJobs.length > 0) {
+      const capped = capPageComposition(formattedJobs as any[], pageSize, PAGE_ONE_MAX_PER_EMPLOYER);
+      if (capped.heldCount > 0) {
+        // The raw row behind each served card, so the cursor is a real position in the query's own order and not a
+        // shape invented from the response body.
+        const rawById = new Map<string, any>();
+        for (const r of rows as any[]) rawById.set(String(r.id), r);
+        const servedRaw = capped.rows
+          .map((j: any) => rawById.get(String(j.id)))
+          .filter((r: any): r is any => Boolean(r));
+        formattedJobs.length = 0;
+        formattedJobs.push(...(capped.rows as any[]));
+        if (servedRaw.length === capped.rows.length) rows = servedRaw;
+        const lastServed = servedRaw[servedRaw.length - 1];
+        if (lastServed) {
+          nextCursor = encodeCursor(cursorTs(lastServed.posted_at), String(lastServed.id), cursorKeyOpts(lastServed));
+        }
+        hasNextPage = true;
+      }
+    }
 
     log.info("search_timing", {
       cache: opts.revalidate ? "revalidate" : "miss",

@@ -26,7 +26,7 @@ vi.mock("@supabase/supabase-js", () => {
   const row = (i: number, location: string) => ({
     id: `row-${i}`,
     title: `Engineer ${i}`,
-    company: "Acme",
+    company: `Employer ${i}`,
     company_id: null,
     location,
     remote: false,

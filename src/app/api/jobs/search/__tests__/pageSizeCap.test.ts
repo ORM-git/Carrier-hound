@@ -1,10 +1,18 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { PAGE_ONE_BACKFILL_ROWS } from "@/lib/jobs/pageComposition";
 
 // ?pageSize is capped at 50 server-side: the page query never asks for more than 50 rows (+1 for hasNextPage).
+//
+// Page 1 also fetches a bounded backfill for the composition cap (PAGE_ONE_BACKFILL_ROWS, 25): the cap holds an
+// employer to four rows and must still fill the page, so the first page reads pageSize + 1 + 25 and nothing wider.
+// The ceiling below is that sum, taken from the same constant the route uses, so the number cannot drift between the
+// test and the code it guards.
 
 const seen = vi.hoisted(() => ({ ranges: [] as Array<[number, number]>, limits: [] as number[] }));
 
 const AUTH = { Authorization: "Bearer tok-in" };
+
+const PAGE_ONE_CEILING = (pageSize: number) => pageSize + 1 + PAGE_ONE_BACKFILL_ROWS;
 
 vi.mock("@supabase/supabase-js", () => {
   function from(_table: string) {
@@ -47,12 +55,12 @@ describe("search pageSize cap", () => {
   it("pageSize=100 is served as at most 50 rows (+1 lookahead)", async () => {
     await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=100", { headers: AUTH }));
     expect(widest()).toBeGreaterThan(0);
-    expect(widest()).toBeLessThanOrEqual(51);
+    expect(widest()).toBeLessThanOrEqual(PAGE_ONE_CEILING(50));
   });
   it("a non-numeric pageSize falls back to the default instead of NaN", async () => {
     const res = await search(new Request("https://x.test/api/jobs/search?category=engineering&pageSize=abc", { headers: AUTH }));
     expect(res.status).toBe(200);
-    expect(widest()).toBeLessThanOrEqual(51);
+    expect(widest()).toBeLessThanOrEqual(PAGE_ONE_CEILING(25));
   });
 });
 

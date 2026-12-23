@@ -64,7 +64,9 @@ const NOW = Date.now();
 const mk = (i: number, skills: string[]) => ({
   id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
   title: `Backend Engineer ${i}`,
-  company: "Acme",
+  // One employer per row: a page of 25 rows from a single company is the composition cap's target, and this file
+  // is about skill exclusion, so the fixture must not read as a flood (18 Dec).
+  company: `Acme ${i}`,
   location: "Bengaluru, India",
   category: "engineering",
   remote: false,
@@ -80,10 +82,10 @@ const mk = (i: number, skills: string[]) => ({
   description: "",
   skills,
   top_keywords: [],
-  company_id: "co_1",
+  company_id: `co_${i}`,
   status: "active",
   is_active: true,
-  companies: { name: "Acme", logo_url: null },
+  companies: { name: `Acme ${i}`, logo_url: null },
 });
 
 const url = (extra: string) => `https://cm.test/api/jobs/search?pageSize=25&eligibility=off${extra}`;
