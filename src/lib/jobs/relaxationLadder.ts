@@ -60,6 +60,27 @@ export const LADDER_RUNGS = [
 
 export type LadderRung = (typeof LADDER_RUNGS)[number];
 
+/**
+ * The rungs that keep every filter the reader set and only reach further back in time.
+ *
+ * Why this set exists (main, 19 Dec, from the live reads of 18-19 Dec): the ladder's trigger was "the page came up
+ * short", not "the stricter set was exhausted". A strict pool cut at its budget left the rungs whatever remained of
+ * the request's time, so the ladder filled the page by dropping filters - live, the ads shape (US, full-time, San
+ * Francisco) answered `x-cm-relaxed: job_type,other_countries` from a pool that had been CUT, not from a corpus that
+ * had run out. A reader was shown other countries' jobs because a deadline expired, which is a statement about the
+ * market that is not true.
+ *
+ * The rule this set encodes: a filter gives way only when the stricter set was READ and came up short. A cut-short
+ * pool may walk only the rungs listed here, because they answer with older rows the reader did ask for - an honest
+ * answer, and what keeps a slow strict read from turning the page empty. Every other rung waits for the pool to
+ * answer, however long that takes.
+ *
+ * `date` is the only member today: it drops the date-posted cutoff and keeps the reader's category, job type, level,
+ * place and country. Adding a rung here is a statement that its rows answer the same question, so it is a decision,
+ * not a mechanical edit - and the reason belongs in this comment.
+ */
+export const FILTER_PRESERVING_RUNGS: readonly LadderRung[] = ["date"];
+
 /** The rung's key in the tier-continuation contract, for the rungs that still exist. */
 export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   job_type: "job_type",
@@ -70,6 +91,29 @@ export const RUNG_RELAXATION: Record<LadderRung, Relaxation> = {
   category: "category",
   other_countries: "other_countries",
 };
+
+/**
+ * The same set in the contract's vocabulary, for a route that plans its rungs as relaxation names.
+ *
+ * Derived from FILTER_PRESERVING_RUNGS rather than written out, so the two can never disagree about which rungs
+ * survive a cut-short pool.
+ */
+export const FILTER_PRESERVING_RELAXATIONS: ReadonlySet<string> = new Set(
+  FILTER_PRESERVING_RUNGS.map((rung) => RUNG_RELAXATION[rung] as string),
+);
+
+/**
+ * The rungs a request may actually walk, given whether its strict pool answered.
+ *
+ * This is the rule in one place so it can be tested without a database and cannot drift from the set above: an
+ * answered pool walks the whole plan (the owner's feature - the feed never ends, it loosens one filter at a time),
+ * and a pool that was cut walks only the filter-preserving rungs, because a deadline is not an exhausted corpus.
+ */
+export function planWalkRungs<T extends string>(declared: readonly T[], strictPoolAnswered: boolean): T[] {
+  if (strictPoolAnswered) return [...declared];
+  return declared.filter((r) => FILTER_PRESERVING_RELAXATIONS.has(r));
+}
+
 
 /**
  * Vocabulary for relaxations that are NOT rungs (owner, 13 Dec: the work model stopped being one). Kept as its own map
