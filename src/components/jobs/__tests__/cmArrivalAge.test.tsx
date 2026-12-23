@@ -75,13 +75,13 @@ describe("CM arrival age (first_seen_at), never employer posting time", () => {
       postedAt: "2026-10-01T00:00:00Z",
     });
     const age = screen.getByTestId("cm-arrival-age").textContent || "";
-    expect(age).toBe("2 hours ago");
+    expect(age).toBe("Added 2 hours ago");
     expect(age).not.toContain("2026-10-01");
   });
   it("five-day tag is shown on the card; six-day tag disappears while the card remains", () => {
     card({ firstSeenAt: new Date(NOW - 5 * 86_400_000).toISOString() });
-    expect(screen.getByTestId("job-card-posted-tag").textContent).toContain("5 days ago");
-    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("5 days ago");
+    expect(screen.getByTestId("job-card-posted-tag").textContent).toContain("Added 5 days ago");
+    expect(screen.getByTestId("cm-arrival-age").textContent).toBe("Added 5 days ago");
 
     cleanup();
     card({ firstSeenAt: new Date(NOW - 6 * 86_400_000).toISOString() });

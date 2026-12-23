@@ -6,14 +6,14 @@ const ago = (ms: number) => new Date(NOW - ms).toISOString();
 
 describe("arrivalAgeLabel (the card's age at every viewport)", () => {
   it("renders one label for one arrival", () => {
-    expect(arrivalAgeLabel(ago(30_000), NOW)).toBe("Just now");
-    expect(arrivalAgeLabel(ago(5 * 3_600_000), NOW)).toBe("5 hours ago");
-    expect(arrivalAgeLabel(ago(4 * 86_400_000), NOW)).toBe("4 days ago");
+    expect(arrivalAgeLabel(ago(30_000), NOW)).toBe("Added today");
+    expect(arrivalAgeLabel(ago(5 * 3_600_000), NOW)).toBe("Added 5 hours ago");
+    expect(arrivalAgeLabel(ago(4 * 86_400_000), NOW)).toBe("Added 4 days ago");
     expect(arrivalAgeLabel(ago(45 * 86_400_000), NOW)).toBe("");
   });
 
   it("shows card arrival labels through day five, then omits the tag", () => {
-    expect(arrivalAgeLabel(ago(5 * 86_400_000), NOW)).toBe("5 days ago");
+    expect(arrivalAgeLabel(ago(5 * 86_400_000), NOW)).toBe("Added 5 days ago");
     expect(arrivalAgeLabel(ago(6 * 86_400_000), NOW)).toBe("");
   });
 
