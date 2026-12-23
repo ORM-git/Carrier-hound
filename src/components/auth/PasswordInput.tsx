@@ -11,12 +11,14 @@ type Props = {
   placeholder?: string;
   describedBy?: string;
   invalid?: boolean;
+  /** Minimum length the browser enforces on the field. Pass the same number the label promises. */
+  minLength?: number;
   /** "sheet" = the sign-in/sign-up sheet design (src/styles/auth-sheet.css). Default is unchanged. */
   variant?: "default" | "sheet";
 };
 
 /** Auth-sheet password field (same 48px / #F7F8F9 styling as the email input) with a show/hide toggle. */
-export default function PasswordInput({ id, value, onChange, autoComplete, placeholder = "Password", describedBy, invalid, variant = "default" }: Props) {
+export default function PasswordInput({ id, value, onChange, autoComplete, placeholder = "Password", describedBy, invalid, minLength, variant = "default" }: Props) {
   const [visible, setVisible] = useState(false);
   if (variant === "sheet") {
     return (
@@ -34,6 +36,7 @@ export default function PasswordInput({ id, value, onChange, autoComplete, place
           autoComplete={autoComplete}
           aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
+          minLength={minLength}
           required
         />
         <button
@@ -63,6 +66,7 @@ export default function PasswordInput({ id, value, onChange, autoComplete, place
         autoComplete={autoComplete}
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
+        minLength={minLength}
         required
         className="w-full h-[48px] min-h-[48px] rounded-[8px] border border-[#E5E7EB] bg-[#F7F8F9] pl-4 pr-12 text-[14px] text-[#0F172A] placeholder-[#9CA3AF] transition-all focus:border-[#2563EB] focus:ring-2 focus:ring-[#93C5FD] focus:bg-white focus:outline-none"
       />
