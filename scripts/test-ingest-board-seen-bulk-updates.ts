@@ -803,6 +803,41 @@ async function main() {
     assert.ok(typeof write?.payload.expires_at === 'string', 'the close carries an expires_at');
   }
 
+  // ---------------------------------------------------------------------------------------------------------------
+  // The legacy source_id fill (23 Dec 2026).
+  //
+  // `source_id` is written on insert and was never written on update, so a row inserted before canonical ids existed
+  // keeps `arbeitnow` through every refresh. That value has no board part, so it can never equal the key its own
+  // board's fetch evidence is stored under (`arbeitnow:<target>`), and 19,923 active rows read as "board never read"
+  // and are shielded from the unseen expiry forever while looking alive in the feed. The fill is deliberately narrow:
+  // it writes only when the stored value has no board part, and never rewrites a value that has one.
+  {
+    const stamp = '2026-12-23T10:00:00.000Z';
+    const canonical = 'arbeitnow:https://www.arbeitnow.com/api/job-board-api';
+
+    const legacy = buildJobUpdateFields({ title: 'Engineer' }, stamp, canonical, 'arbeitnow', 'arbeitnow');
+    assert.strictEqual(legacy.source_id, canonical, 'a legacy bare source_id is filled with the canonical one');
+
+    const missing = buildJobUpdateFields({ title: 'Engineer' }, stamp, canonical, null, 'arbeitnow');
+    assert.strictEqual(missing.source_id, canonical, 'a row with no source_id at all is filled too');
+
+    const alreadyCanonical = buildJobUpdateFields({ title: 'Engineer' }, stamp, canonical, canonical, 'arbeitnow');
+    assert.strictEqual('source_id' in alreadyCanonical, false, 'a canonical value is never rewritten');
+
+    const otherSpelling = buildJobUpdateFields({ title: 'Engineer' }, stamp, canonical, 'arbeitnow:other-board', 'arbeitnow');
+    assert.strictEqual('source_id' in otherSpelling, false, 'any value that carries a board part is left alone');
+
+    const legacyDash = buildJobUpdateFields({ title: 'Engineer' }, stamp, 'greenhouse:spacex', 'greenhouse-spacex', 'greenhouse');
+    assert.strictEqual('source_id' in legacyDash, false, 'the older dash spelling carries a board part and is not rewritten');
+
+    const noCanonical = buildJobUpdateFields({ title: 'Engineer' }, stamp);
+    assert.strictEqual('source_id' in noCanonical, false, 'callers that pass no canonical id write nothing new');
+
+    const bulk = buildBulkUpdateRow('job-1', { title: 'Engineer' }, stamp, canonical, 'arbeitnow', 'arbeitnow');
+    assert.strictEqual(bulk.source_id, canonical, 'the bulk path fills the same way as the per-row path');
+    assert.strictEqual(bulk.id, 'job-1', 'the bulk row still carries its id');
+  }
+
   process.env.INGEST_BOARD_SEEN = saved.boardSeen;
   process.env.INGEST_BULK_UPDATES = saved.bulk;
   console.log('ingest board-seen / bulk updates test: all passed');

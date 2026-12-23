@@ -30,7 +30,11 @@ interface JobRow {
  * Minimal PostgREST-shaped fake: `from(table).select(...).eq(...).gte(...).limit(...)` and
  * `from(table).select(...).in('job_id', ids)` are awaited directly, so each chain is thenable.
  */
-function fakeClient(jobRows: JobRow[], descRows: Array<{ job_id: string; description_text: string | null }>) {
+function fakeClient(
+  jobRows: JobRow[],
+  descRows: Array<{ job_id: string; description_text: string | null }>,
+  seen: { sourceIdFilter?: string[] } = {}
+) {
   return {
     from(table: string) {
       let ids: string[] = [];
@@ -39,7 +43,11 @@ function fakeClient(jobRows: JobRow[], descRows: Array<{ job_id: string; descrip
         eq: () => chain,
         gte: () => chain,
         limit: () => chain,
-        in: (_column: string, values: string[]) => {
+        in: (column: string, values: string[]) => {
+          if (column === 'source_id') {
+            seen.sourceIdFilter = values;
+            return chain;
+          }
           ids = values;
           return chain;
         },
@@ -64,10 +72,20 @@ async function main() {
   const descs = [{ job_id: 'job-1', description_text: BODY }];
 
   const caps = { sourceIdColumn: true, jobDescriptionsTable: true };
+  const seen: { sourceIdFilter?: string[] } = {};
   const { known, degraded } = await loadKnownJobsForSource(
-    fakeClient(jobs, descs),
+    fakeClient(jobs, descs, seen),
     { id: 'acme', name: 'Acme (BambooHR)', type: 'bamboohr', target: 'acme', enabled: true } as any,
     caps
+  );
+
+  // Both spellings (23 Dec 2026). The canonical id is what the ingest writes; the bare source name is what a row
+  // written before canonical ids carries, and a preload that asks only for the first never sees those rows at all -
+  // so they take the insert path instead of the update path and the fill that heals them never runs.
+  assert.deepStrictEqual(
+    seen.sourceIdFilter,
+    ['bamboohr:acme', 'bamboohr'],
+    'the preload asks for the canonical id and the bare source name'
   );
 
   assert.strictEqual(degraded, null, 'preload does not report a degradation on a clean read');

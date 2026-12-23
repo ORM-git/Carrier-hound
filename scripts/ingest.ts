@@ -1784,8 +1784,13 @@ export async function loadKnownJobsForSource(
     // per run, every run. This is a fix, not a refactor.
     const preload = supabase
       .from('jobs')
-      .select('id, source_job_id, salary_min, salary_max, currency, salary_period, salary_text, posted_at')
-      .eq('source_id', buildSourceId(source.type, source.target));
+      .select('id, source_job_id, source_id, salary_min, salary_max, currency, salary_period, salary_text, posted_at')
+      // Both spellings (23 Dec 2026): a row written before canonical ids existed carries the bare source name
+      // (`arbeitnow`), which this filter would otherwise never match. It would then read as unknown, take the insert
+      // path instead of the update path, and never be healed by the fill in buildJobUpdateFields - which is how 19,923
+      // active rows kept a key that can never equal their own board's evidence. Reading both is what lets the update
+      // path see them at all.
+      .in('source_id', [buildSourceId(source.type, source.target), source.type]);
     // Board seen inside the window: its active rows are current even though their stamps are not (see
     // KnownJobPreloadCapabilities.boardSeenReuse). Otherwise the old rule stands, unchanged.
     const { data, error } = await (caps.boardSeenReuse ? preload.eq('is_active', true) : preload.gte('last_seen_at', since)).limit(2000);
@@ -2374,6 +2379,40 @@ export function resetHeartbeatRetryBudget(): void {
  * written at all (it must not erase a known date), and discovered_at is insert-only (the daily
  * digest treats it as "new job" time).
  */
+/**
+ * The `source_id` an update should write, or nothing at all (23 Dec 2026).
+ *
+ * `source_id` is written on insert and was never written on update, so a row inserted before canonical ids existed
+ * keeps its legacy value through every refresh - and a legacy value with no board part (`arbeitnow`, `amazon`,
+ * `microsoft`) can never match its own board's fetch evidence, because the evidence key is `<source>:<board>`. Those
+ * rows read as "board never read" and are shielded from the unseen expiry forever, while looking alive in the feed.
+ *
+ * Fill only, never rewrite: a stored value that already carries a board part is left exactly as it is, whatever
+ * spelling it uses. Two pipelines write this column (`greenhouse:spacex` and the older `greenhouse-spacex` both exist
+ * in the corpus) and rewriting one spelling into the other is a change nobody asked for, with a unique index on
+ * (source_id, source_job_id) waiting for the first collision.
+ *
+ * What this does not do: it cannot heal a row the ingest never sees. `loadKnownJobsForSource` reads known rows by
+ * canonical id, so a legacy row is not in the map and takes the insert path instead of this one; the preload now asks
+ * for both spellings for exactly that reason. And healing arbeitnow's rows moves them from `unread` to `unproven` -
+ * it does not unlock a single expiry, because that source records no page evidence at all. This is a data repair, not
+ * a drain.
+ */
+export function canonicalSourceIdFill(
+  canonicalSourceId?: string,
+  storedSourceId?: string | null,
+  bareSourceId?: string
+): Record<string, unknown> {
+  if (!canonicalSourceId) return {};
+  const stored = (typeof storedSourceId === "string" ? storedSourceId : "").trim().toLowerCase();
+  // Only the bare source name counts as "no board part" (or nothing at all). A stored value that carries anything
+  // else is somebody's spelling of a board key and is left alone: `greenhouse-spacex` is the older dash spelling of a
+  // canonical id, not a bare name, and rewriting it into `greenhouse:spacex` is a change nobody asked for.
+  const bare = typeof bareSourceId === "string" ? bareSourceId.trim().toLowerCase() : "";
+  if (stored && (!bare || stored !== bare)) return {};
+  return { source_id: canonicalSourceId };
+}
+
 export function buildJobUpdatePayload(item: any, seenAt?: string): any {
   const updateItem = { ...item };
   // A re-fetch extends the expiry instead of leaving it at the source's date (22 Dec 2026). Before this the field was
@@ -2806,9 +2845,16 @@ async function readStoredBodies(supabase: any, ids: string[]): Promise<Map<strin
  * only way that stays true is if neither path can name a column the other does not. buildBulkUpdateRow adds the id and
  * nothing else, which is what a cell asserts.
  */
-export function buildJobUpdateFields(item: any, seenAt: string): Record<string, unknown> {
+export function buildJobUpdateFields(
+  item: any,
+  seenAt: string,
+  canonicalSourceId?: string,
+  storedSourceId?: string | null,
+  bareSourceId?: string
+): Record<string, unknown> {
   return {
     ...buildJobUpdatePayload(item, seenAt),
+    ...canonicalSourceIdFill(canonicalSourceId, storedSourceId, bareSourceId),
     last_seen_at: seenAt,
     // A re-fetch of a still-listed job extends its expiry. Without this a row that cleanup or a board drop once
     // expired keeps that past date when the same posting comes back, which is how 4,060 live rows ended up past
@@ -2820,8 +2866,15 @@ export function buildJobUpdateFields(item: any, seenAt: string): Record<string, 
 }
 
 /** One row of a bulk call: the same fields the per-row update sends, plus the id it applies to. */
-export function buildBulkUpdateRow(id: string, item: any, seenAt: string): Record<string, unknown> {
-  return { ...buildJobUpdateFields(item, seenAt), id };
+export function buildBulkUpdateRow(
+  id: string,
+  item: any,
+  seenAt: string,
+  canonicalSourceId?: string,
+  storedSourceId?: string | null,
+  bareSourceId?: string
+): Record<string, unknown> {
+  return { ...buildJobUpdateFields(item, seenAt, canonicalSourceId, storedSourceId, bareSourceId), id };
 }
 
 /** The stamp a row's write carries: its own if it has one, else this run's fetch instant. Shared by both paths. */
@@ -2918,9 +2971,13 @@ export async function tryBulkUpdateChunk(
   stats: SourceStats,
   fetchInstant: string | undefined,
   onApplied: (row: { id: string; item: any; original: NormalizedJob }) => void,
-  onRaceLost: () => void
+  onRaceLost: () => void,
+  canonicalSourceId?: string,
+  bareSourceId?: string
 ): Promise<boolean> {
-  const rows = chunk.map(({ id, item }) => buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant)));
+  const rows = chunk.map(({ id, item, original }) =>
+    buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant), canonicalSourceId, (original as any)?.source_id, bareSourceId)
+  );
   const write = await jobsWrite(() => supabase.rpc('jobs_apply_updates', { p_updates: rows }), { rows: rows.length });
   if (write.status === 'deferred') {
     bulkUpdateStats.deferred++;
@@ -3022,7 +3079,11 @@ export async function updateExistingJobs(
    * True on the end-of-shard pass. A row still contended then is left where it is: it is not evidence about the source
    * either way, and a retry that re-queues itself is a loop, not a retry.
    */
-  retryPass: boolean = false
+  retryPass: boolean = false,
+  /** The canonical `source_id` for this source, used only to fill a legacy row that carries no board part. */
+  canonicalSourceId?: string,
+  /** The bare source name (`arbeitnow`), which is the only stored value the fill may overwrite. */
+  bareSourceId?: string
 ): Promise<string | null> {
   let firstError: string | null = null;
   let raceLost = 0;
@@ -3050,7 +3111,9 @@ export async function updateExistingJobs(
               recordAppliedUpdate({ id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows }),
             () => {
               raceLost++;
-            }
+            },
+            canonicalSourceId,
+            bareSourceId
           )
         : false;
     if (!bulkSettled) {
@@ -3076,7 +3139,7 @@ export async function updateExistingJobs(
         const doUpdate = () =>
           supabase
             .from('jobs')
-            .update(buildJobUpdateFields(item, seenAt))
+            .update(buildJobUpdateFields(item, seenAt, canonicalSourceId, (original as any)?.source_id, bareSourceId))
             .eq('id', id)
             .lt('last_seen_at', seenAt)
             .select('id');
@@ -4758,7 +4821,10 @@ async function main() {
                   // 25 with the bulk path, 5 without: the chunk is the bulk call's batch size, and leaving it at 5 when
                   // the flag is off keeps this run's requests exactly what they were (five rows in flight, not 25).
                   ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && hasBulkUpdateFunction ? BULK_UPDATE_CHUNK : 5,
-                  sourceFetchedAt
+                  sourceFetchedAt,
+                  false,
+                  hasSourceIdColumn ? buildSourceId(source.type, source.target) : undefined,
+                  source.type
                 );
                 if (firstUpdateError) {
                   console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);

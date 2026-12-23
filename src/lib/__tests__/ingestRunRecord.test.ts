@@ -191,12 +191,28 @@ describe("recordIngestRun", () => {
     const mod = await load();
     mod.__setSourceIdColumnForTests(true);
     const rows = [{ source_job_id: "a1", description: "x" }];
-    const ok = { from: () => ({ select: () => ({ eq: () => ({ gte: () => ({ limit: () => Promise.resolve({ data: rows, error: null }) }) }) }) }) };
+    // The fake carries the chain the preload actually builds: `.in('source_id', [canonical, bare])` before the
+    // is_active/last_seen filter. It used to start at `.eq`, which is why a preload that reads both spellings (23 Dec)
+    // fell through to the degraded path against a fake that could not answer its first call.
+    const inCalls: Array<[string, string[]]> = [];
+    const chain: any = { eq: () => chain, gte: () => chain, limit: () => Promise.resolve({ data: rows, error: null }) };
+    const ok = {
+      from: () => ({
+        select: () => ({
+          in: (column: string, ids: string[]) => {
+            inCalls.push([column, ids]);
+            return chain;
+          },
+        }),
+      }),
+    };
     const stats: Record<string, any> = { fetched: 0, normalized: 0, inserted: 0, updated: 0, skipped: 0, failed: 0 };
     const source = { id: "s1", name: "Acme", type: "smartrecruiters", target: "acme" } as any;
     const known = await mod.preloadKnownJobs(ok as any, source, stats as any);
     expect(known.size).toBe(1);
     expect(stats.warnings).toBeUndefined();
+    // Both spellings, so a row written before canonical ids existed is in the map instead of taking the insert path.
+    expect(inCalls).toEqual([["source_id", ["smartrecruiters:acme", "smartrecruiters"]]]);
   });
 
   it("the fetch context production builds runs the preload for an adapter that opts in", async () => {

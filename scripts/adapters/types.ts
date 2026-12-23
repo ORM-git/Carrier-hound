@@ -37,6 +37,12 @@ export interface KnownJob {
    * that page for 19,836 rows that already carry a date would cost more than the whole source is worth per run.
    */
   posted_at?: string | null;
+  /**
+   * The row's stored `source_id`, so the update path can tell a legacy value with no board part (`arbeitnow`) from a
+   * canonical one (`arbeitnow:https://...`) and fill only the former. Read by the known-jobs preload, which asks for
+   * both spellings for exactly that reason.
+   */
+  source_id?: string | null;
   salary_min: number | null;
   salary_max: number | null;
   currency: string | null;
