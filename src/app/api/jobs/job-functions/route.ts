@@ -294,6 +294,9 @@ export async function GET(request: Request) {
 
   const mapStarted = Date.now();
   type Row = { category: string | null; section: string | null; pill: string | null; jobs: number | string };
+  // A section's rows partition it: the null-pill row is the jobs that carry no pill, each pill row is the jobs that
+  // carry that pill, and the section is their sum. `jobs` below holds the null-pill count only. Same rule as
+  // `mergeCounts`, which serves the snapshot path.
   const byCategory = new Map<string, { category: string; jobs: number; sections: Map<string, { section: string; jobs: number; pills: { pill: string; jobs: number }[] }> }>();
   for (const row of (data ?? []) as Row[]) {
     if (!row.category || !row.section) continue;
@@ -312,7 +315,7 @@ export async function GET(request: Request) {
       sec.pills.push({ pill: row.pill, jobs });
       sec.pills.sort((a, b) => b.jobs - a.jobs || a.pill.localeCompare(b.pill));
     } else {
-      // The null-pill row is the section total; it already includes the pill rows, so it is not added again.
+      // The null-pill row is the no-pill count, not the section: it is summed with the pills below.
       sec.jobs = Math.max(sec.jobs, jobs);
     }
     cat.jobs += 0;
@@ -320,7 +323,13 @@ export async function GET(request: Request) {
 
   const out = [...byCategory.values()]
     .map((cat) => {
-      const sections = [...cat.sections.values()].sort((a, b) => b.jobs - a.jobs || a.section.localeCompare(b.section));
+      const sections = [...cat.sections.values()]
+        // No-pill count plus every pill: the rows partition the section, so neither half is the whole. A section with
+        // no null-pill row is its pills (Product Marketing 439, VC/PE 13); one with both is their sum (Academic
+        // Teaching 3,278 + 7,373 = 10,651). Reporting the null-pill count alone understated the second, and reporting
+        // zero for the first said the section was empty over 439 live rows.
+        .map((s) => ({ section: s.section, jobs: s.jobs + s.pills.reduce((sum, p) => sum + p.jobs, 0), pills: s.pills }))
+        .sort((a, b) => b.jobs - a.jobs || a.section.localeCompare(b.section));
       return { category: cat.category, jobs: sections.reduce((sum, s) => sum + s.jobs, 0), sections };
     })
     .sort((a, b) => b.jobs - a.jobs || a.category.localeCompare(b.category));
