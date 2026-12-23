@@ -44,7 +44,12 @@ export function arrivalAgeLabel(
   // the text without changing whether or where the job itself appears.
   const ageDays = Math.floor(Math.max(now - at, 0) / 86_400_000);
   if (ageDays > 5) return "";
-  return relativeAge(at, now);
+  // Labelled as arrival, not as the employer's posting date (main, 23 Dec 2026). The detail page shows posted_at, so
+  // the same job read "3 days ago" on the card and "2 mo ago" on the page it opened, which reads as the product
+  // contradicting itself: a posting the employer published two months ago that CareerMonke first saw three days ago
+  // is two true facts, and only the label tells them apart.
+  const age = relativeAge(at, now);
+  return age === "Just now" ? "Added today" : `Added ${age}`;
 }
 
 /** Feed literals that are not timestamps. Main printed "Posted recently" for these; the owner kept it. */
