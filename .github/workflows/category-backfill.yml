@@ -11,7 +11,25 @@ name: Category backfill (manual, dry-run by default)
 #
 # --from names the stored category to re-derive. Default 'other'. A split (program-management on 12 Dec) leaves rows
 # behind in the category they used to belong to, and those rows are not in 'other' at all.
-
+#
+# Run this once per classifier change, never on a schedule, and here is why:
+#
+# - The ingest already re-derives category on update. buildJobUpdatePayload keeps `category` in the payload and
+#   planExistingWrites compares it against the stored row, so a re-scraped job whose category changed is written on
+#   that run. Cleanup expires rows unseen for 7 days. A wave therefore covers only the rows in between: the ones that
+#   will not be scraped again before they expire.
+# - No source overrides the classifier today, and an override would be a trap. Every adapter reads
+#   `source.category || detectCategory(title, tags)`, so one SourceConfig.category pins every job from that company to
+#   a single category - and it would beat an AI-written label later. None is set: 21,247 entries across
+#   scripts/config/*.json, zero with a category. That is also why OCCUPATION_CLASSIFIER_ENABLED changes nothing in
+#   practice: titleWinsCategory returns on its !sourceCategory branch for every row, so it is dead code in production.
+# - A wave's writes are stable. The discipline test in the classifier reads the title only, and the department tags
+#   feed only the occupation test, so the ingest cannot send a row the wave moved to engineering back to design.
+#   Re-run the same dry run after one ingest cycle anyway: that confirms it rather than asserting it, and the wave's
+#   CSV holds the ids to count against.
+# - category_source and category_model_version exist on public.jobs and nothing writes them yet. The AI pass that
+#   fills 'other' has to write both, or an AI-written category cannot be selected and re-derived later.
+#
 on:
   workflow_dispatch:
     inputs:
