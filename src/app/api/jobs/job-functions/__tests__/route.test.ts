@@ -382,4 +382,21 @@ describe("the facets answer is cached, bounded, and honest about a filter that m
     expect(body.ok).toBe(true);
     expect(body.categories).toHaveLength(1);
   });
+
+  // The cold read's stages (23 Dec). A cold call costs 9.2-9.8s from a US colo and the only mark it carried was
+  // `cachestore;dur=5` - the cheapest step. These cells pin that the RPC and the mapping now say what they cost, that
+  // the total is reported, and that a timeout says so instead of leaving a reader to infer it from the wall time.
+  it("reports where a cold read's time went: the RPC, the mapping and the total", async () => {
+    h.env = { JOB_FUNCTION_PILL_FILTER_ENABLED: "true", SUPABASE_SERVICE_ROLE_KEY: "k" };
+    const res = await GET(new Request("http://localhost/api/jobs/job-functions"));
+    expect(res.status).toBe(200);
+    const timing = res.headers.get("Server-Timing") ?? "";
+    expect(timing).toMatch(/facetsrpc;dur=\d+;desc="ok"/);
+    expect(timing).toMatch(/facetsmap;dur=\d+;desc="rows=\d+"/);
+    expect(timing).toMatch(/app;dur=\d+/);
+    // The marks describe the read; they must not change the answer.
+    const body = await res.json();
+    expect(body.ok).toBe(true);
+    expect(Array.isArray(body.categories)).toBe(true);
+  }, 30000);
 });
