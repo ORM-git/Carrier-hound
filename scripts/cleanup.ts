@@ -489,7 +489,7 @@ export interface CleanupConfig {
 
 /** A stage that did not do its job. Reported, not swallowed: a cleanup that half-ran used to exit 0. */
 export interface CleanupFailure {
-  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge" | "count-backlog" | "count-purge";
+  stage: "select-expired" | "mark-inactive" | "select-purge" | "delete-purge" | "purge-proof" | "count-backlog" | "count-purge";
   message: string;
 }
 
@@ -497,6 +497,8 @@ export interface CleanupResult {
   markedExpired: number;
   permanentlyDeleted: number;
   preservedBoardJobs?: number;
+  /** Rows past the purge cutoff that a complete read did not clear: held back, not deleted. */
+  purgeRowsShielded?: number;
   /** Every stage that failed. Empty means the run did all of its work. */
   failures: CleanupFailure[];
   /** True when a LIVE read stopped at its per-run bound, so the set it covered is one run's worth, not the corpus. */
@@ -556,8 +558,9 @@ export function decideExpiry(
     maxPostedDays: number;
     isUsablePostedAt: (postedAt: string, floor: string) => boolean;
     /**
-     * Whether this row's board was read completely. Absent means "treat the read as complete", which is the
-     * behaviour every caller had before the guard existed; a caller that can look at fetch evidence must supply it.
+     * Whether this row's board was read completely. Absent means the pass holds NO read evidence - a failed or skipped
+     * evidence read - and that is now the shielding case, not the permissive one: a date alone never expires a row
+     * (23 Dec). A caller that can look at fetch evidence supplies it.
      */
     readAcceptance?: ReadAcceptanceIndex;
   }
@@ -568,6 +571,19 @@ export function decideExpiry(
   let preservedByBoard = false;
   // 1. Explicit expiration timestamp passed
   if (job.expires_at && job.expires_at < ctx.nowIso) {
+    // A date is not proof of death, and until 23 Dec this branch acted on the date alone: `expires_at` is written as
+    // "last fetch + 7 days" (src/lib/ingest/jobExpiry.ts:24), so on a board the crawl revisits every three weeks it
+    // passes while the board still lists the job, and cleanup's daily cron expired live rows. The read-acceptance
+    // verdict governed only the unseen rule. It governs this one too now, with the same meaning: only a read strong
+    // enough to act on lets a date expire a row, and no evidence at all is `unread`, which shields.
+    const expiryVerdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : "unread";
+    if (!unseenExpiryAllowed(expiryVerdict)) {
+      return {
+        expire: false,
+        reason: `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`,
+        preserved: true,
+      };
+    }
     // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
     // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
     // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
@@ -589,7 +605,7 @@ export function decideExpiry(
   //    forever.
   let shieldedByRead: string | null = null;
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
-    const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'complete';
+    const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'unread';
     if (unseenExpiryAllowed(verdict)) {
       return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
     }
@@ -641,6 +657,31 @@ export function isAtsJob(job: { source?: string; source_type?: string }): boolea
  */
 export function cleanupExitCode(result: Pick<CleanupResult, "failures">): number {
   return result.failures.length > 0 ? 1 : 0;
+}
+
+/**
+ * The purge asks the unseen rule's question in the harsher tense: not "may this row go inactive" but "may it be
+ * deleted". Until 23 Dec the purge deleted on a date alone - `last_seen_at` older than `permanentDeleteDays` - which
+ * on a board the crawl revisits every three weeks deletes jobs that board still lists, and a delete has no undo.
+ *
+ * So the same proof the unseen rule demands is demanded here: a complete read of the row's board inside the window
+ * that did not list it. A pass holding no evidence at all (a failed evidence read) purges nothing.
+ *
+ * "unattributed" (no source_id to attribute) is allowed, matching the unseen rule: legacy rows would otherwise never
+ * purge. That is the one asymmetry, and it is why the purge select now carries `source_id`.
+ */
+export function purgeIdsToDelete(
+  jobs: readonly { id: string; source_id?: string | null }[],
+  readAcceptance: ReadAcceptanceIndex | undefined
+): { ids: string[]; shielded: number; verdicts: Partial<Record<ReadVerdict, number>> } {
+  const ids: string[] = [];
+  const verdicts: Partial<Record<ReadVerdict, number>> = {};
+  for (const job of jobs) {
+    const verdict: ReadVerdict = readAcceptance ? readAcceptance(job) : 'unread';
+    verdicts[verdict] = (verdicts[verdict] ?? 0) + 1;
+    if (unseenExpiryAllowed(verdict)) ids.push(job.id);
+  }
+  return { ids, shielded: jobs.length - ids.length, verdicts };
 }
 
 /**
@@ -726,6 +767,8 @@ export async function runJobCleanup(
 
   let markedExpired = 0;
   let permanentlyDeleted = 0;
+  /** Rows past the purge cutoff held back because their board's last read was not complete. */
+  let purgeRowsShielded = 0;
 
   // Find active jobs that meet expiration criteria
   let expiredJobs: any[] | null = null;
@@ -903,16 +946,20 @@ export async function runJobCleanup(
   /** Rows the unseen rule would have expired but could not, because their board's last read was not complete. */
   const shieldedByReadJobs: any[] = [];
 
-  // Read acceptance: which of these rows' boards were read completely inside the window. Absence from a complete
-  // read is the only thing that authorizes an unseen expiry, so the index is built once per pass from the evidence
-  // the ingest already writes per board fetch. A database without the table, or a failed read, leaves the index
-  // undefined and the pass behaves exactly as it did before the guard existed - loudly, because the alternative is
-  // a cleanup that quietly stops expiring anything and nobody learns why.
+  // Read acceptance: which of these rows' boards were read completely inside the window. A complete recent read is the
+  // only thing that authorizes an expiry now - of an unseen row, and since 23 Dec of a row past its expires_at too - so
+  // the index is built once per pass from the evidence the ingest already writes per board fetch. It is loaded for
+  // EVERY pass, including the dispatched shape that used to skip it, because that shape's rows are exactly the ones the
+  // date rule was expiring unread.
+  //
+  // A failed read leaves the index undefined, and undefined now shields rather than permits: no row is expired on a
+  // date or on an absence this pass. That is loud on purpose - a cleanup that expires nothing is a number the owner can
+  // see, where a cleanup that expires live jobs is one nobody notices until the feed is empty.
   let readAcceptance: ReadAcceptanceIndex | undefined;
-  if (!skipUnseenCheck && expiredJobs && expiredJobs.length > 0) {
+  if (expiredJobs && expiredJobs.length > 0) {
     const reads = await loadBoardReads(supabase, expiredJobs, unseenCutoff);
     if (reads === null) {
-      console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: unseen expiries run without the read-acceptance guard this pass.');
+      console.warn('   ⚠️ [Cleanup] Fetch evidence unreadable: NO row is expired on a date or on an absence this pass (23 Dec).');
     } else {
       readAcceptance = buildReadAcceptance(reads);
       console.log(
@@ -939,7 +986,9 @@ export async function runJobCleanup(
         nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt, readAcceptance,
       });
       if (decision.preserved) {
-        const bucket = decision.reason.startsWith('source read not accepted') ? shieldedByReadJobs : preservedBoardJobs;
+        // The 23 Dec gate reports "the source read is not accepted" in its own words; both spellings belong in the same
+        // bucket, or a dry run's shielded count would miss every date-rule row.
+        const bucket = decision.reason.includes('not accepted') ? shieldedByReadJobs : preservedBoardJobs;
         bucket.push({
           id: job.id,
           title: job.title,
@@ -1079,7 +1128,9 @@ export async function runJobCleanup(
 
   // One definition of the purge candidate set, as for expiry: the live read and the dry-run count both use it.
   const purgeSelect = () =>
-    purgeCandidateQuery(supabase, deleteCutoff, 'id, title, company, source, last_seen_at, status').order('id', {
+    // `source_id` is what attributes a row to a board, and the purge is now gated on that board's last read, so a
+    // select without it would leave every row unattributed and the gate would answer for none of them.
+    purgeCandidateQuery(supabase, deleteCutoff, 'id, title, company, source, source_id, last_seen_at, status').order('id', {
       ascending: true,
     });
 
@@ -1098,7 +1149,7 @@ export async function runJobCleanup(
     if (purgeRes.error && purgeRes.error.message.includes('does not exist')) {
       const fallbackPurge = await supabase
         .from('jobs')
-        .select('id, title, company, source, last_seen_at, status')
+        .select('id, title, company, source, source_id, last_seen_at, status')
         .eq('status', 'expired')
         .lt('last_seen_at', deleteCutoff)
         .limit(PURGE_ROWS_PER_RUN);
@@ -1123,16 +1174,55 @@ export async function runJobCleanup(
         `\n🗑️ [Cleanup] DRY RUN: ${purgeBacklog.toLocaleString()} inactive/expired job(s) are past the ${permanentDeleteDays}-day purge cutoff right now (exact count). ` +
           `A live run purges the first ${PURGE_ROWS_PER_RUN.toLocaleString()} it reads, so a run takes about ${Math.min(purgeBacklog, PURGE_ROWS_PER_RUN).toLocaleString()} until the backlog clears.`
       );
+      // The count above is the candidate predicate, not what a run would delete: the gate is per row and needs that
+      // row's board read. Read the same bounded first page a live run would read, and say how much of it survives.
+      const purgeSample = await purgeSelect().limit(PURGE_ROWS_PER_RUN);
+      if (purgeSample.error) {
+        console.warn(`   ⚠️ [Cleanup] DRY RUN: purge sample unreadable, so the gated purge count is unknown: ${purgeSample.error.message}`);
+      } else {
+        const sampleRows = (purgeSample.data ?? []) as any[];
+        const purgeProof = await loadBoardReads(supabase, sampleRows, unseenCutoff);
+        const purgeIndex = purgeProof === null ? undefined : buildReadAcceptance(purgeProof);
+        const gated = purgeIdsToDelete(sampleRows, purgeIndex);
+        purgeRowsShielded = gated.shielded;
+        console.log(
+          `   [DRY RUN] Of the first ${sampleRows.length} candidate(s) a live run reads, ${gated.ids.length} carry a proven read and would be purged; ` +
+            `${gated.shielded} are held back (${Object.entries(gated.verdicts).map(([v, n]) => `${v}: ${n}`).join(', ') || 'none'}).` +
+            (purgeProof === null ? ' The evidence read failed, so a live run would purge none of them.' : '')
+        );
+      }
     }
   } else if (purgeJobs && purgeJobs.length > 0) {
-    permanentlyDeleted = purgeJobs.length;
-    console.log(`\n🗑️ [Cleanup] Listing ${permanentlyDeleted} inactive/expired jobs eligible for permanent deletion (unseen > ${permanentDeleteDays}d):`);
-    for (const p of purgeJobs) {
-      console.log(`   - [PURGE] "${p.title || p.id}" at ${p.company || 'Unknown'} (${p.source || 'N/A'}) | status: ${p.status} | last_seen: ${p.last_seen_at}`);
+    // The purge's own proof read. Separate from the expiry pass's index on purpose: these rows are read after the
+    // expiry stage, they can belong to boards the expiry candidates never touched, and a shared index would silently
+    // answer "unread" for every one of them.
+    const purgeProof = await loadBoardReads(supabase, purgeJobs, unseenCutoff);
+    let purgeIndex: ReadAcceptanceIndex | undefined;
+    if (purgeProof === null) {
+      console.warn(
+        `   ⚠️ [Cleanup] Fetch evidence unreadable: NOTHING is purged this pass (${purgeJobs.length} candidate(s) held back).`
+      );
+      failures.push({
+        stage: "purge-proof",
+        message: `fetch evidence unreadable; ${purgeJobs.length} purge candidate(s) were not deleted`,
+      });
+    } else {
+      purgeIndex = buildReadAcceptance(purgeProof);
+    }
+    const { ids: idsToPurge, shielded: purgeShielded, verdicts: purgeVerdicts } = purgeIdsToDelete(purgeJobs, purgeIndex);
+    purgeRowsShielded = purgeShielded;
+    permanentlyDeleted = idsToPurge.length;
+    console.log(
+      `\n🗑️ [Cleanup] ${purgeJobs.length} inactive/expired job(s) past the ${permanentDeleteDays}-day purge cutoff; ` +
+        `${permanentlyDeleted} carry a proven read and will be deleted, ${purgeShielded} held back (${Object.entries(purgeVerdicts).map(([v, n]) => `${v}: ${n}`).join(', ')}).`
+    );
+    const purgeById = new Map(purgeJobs.map((j) => [j.id, j]));
+    for (const id of idsToPurge) {
+      const p = purgeById.get(id) ?? ({} as any);
+      console.log(`   - [PURGE] "${p.title || id}" at ${p.company || 'Unknown'} (${p.source || 'N/A'}) | status: ${p.status} | last_seen: ${p.last_seen_at}`);
     }
 
     {
-      const idsToPurge = purgeJobs.map((j) => j.id);
       const chunkSize = 200;
       for (let i = 0; i < idsToPurge.length; i += chunkSize) {
         const chunk = idsToPurge.slice(i, i + chunkSize);
@@ -1152,6 +1242,7 @@ export async function runJobCleanup(
     markedExpired,
     permanentlyDeleted,
     preservedBoardJobs: preservedBoardJobs.length,
+    purgeRowsShielded,
     failures,
     ...(expiryTruncated ? { truncated: true, truncationBound: readCeiling } : {}),
     ...(dryRun ? { backlogCandidates, purgeBacklogCandidates: purgeBacklog } : {}),

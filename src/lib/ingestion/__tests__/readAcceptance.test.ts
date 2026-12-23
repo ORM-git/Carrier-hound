@@ -154,12 +154,15 @@ describe("a timed-out source read is never a missing-job signal", () => {
     expect(decision.reason).toContain("7d unseen");
   });
 
-  it("the guard is the only reason the timed-out row survives: without it the row expires", () => {
-    // This is the mutation, pinned. If decideExpiry stops consulting the verdict, the cell above goes green for the
-    // wrong reason and this one is what shows it: with no read-acceptance in the context, the row expires.
+  it("no read-acceptance at all shields the row: absent evidence is not permission (23 Dec)", () => {
+    // This is the mutation pin, and its direction flipped on 23 Dec. Until then an absent index meant "treat the read
+    // as complete", so a pass holding no evidence expired the row - the default that let cleanup expire live rows on a
+    // date. Absent evidence now shields, so the cell above can only pass because a verdict was consulted, not because
+    // the guard was missing.
     const unguarded = decideExpiry(unseenJob, ctx(undefined));
-    expect(unguarded.expire).toBe(true);
-    expect(unguarded.reason).toContain("last_seen_at");
+    expect(unguarded.expire).toBe(false);
+    expect(unguarded.preserved).toBe(true);
+    expect(unguarded.reason).toContain("not accepted");
   });
 
   it("shields the unseen rule only: a row past the posted_at maximum still drains", () => {

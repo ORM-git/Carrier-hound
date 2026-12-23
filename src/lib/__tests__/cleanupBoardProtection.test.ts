@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { decideExpiry } from "../../../scripts/cleanup";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { buildReadAcceptance } from "../../lib/ingestion/readAcceptance";
+import { decideExpiry, purgeIdsToDelete } from "../../../scripts/cleanup";
 
 /**
  * 18 Dec 2026: the open-board protection was `!skipUnseenCheck && last_seen_at >= unseenCutoff`, tying a
@@ -77,14 +80,14 @@ describe("open-board protection survives a dispatch-shaped run", () => {
     // The exemption delays the expiry, it does not prevent it: last_seen_at stops moving for a posting the board
     // dropped, so it becomes eligible again after the window. Without this the exemption would be immortality.
     const goneFromBoard = { ...liveBoardJob, expires_at: "2026-12-01T00:00:00.000Z", last_seen_at: "2026-11-20T08:00:00.000Z" };
-    const decision = decideExpiry(goneFromBoard, ctx(true));
+    const decision = decideExpiry(goneFromBoard, { ...ctx(true), readAcceptance: () => "complete" as any });
     expect(decision.expire).toBe(true);
     expect(decision.reason).toContain("expires_at");
   });
 
   it("still expires a non-ATS row on expires_at, board seen or not", () => {
     const nonAts = { ...liveBoardJob, source: "rss", source_type: "rss", expires_at: "2026-12-01T00:00:00.000Z" };
-    const decision = decideExpiry(nonAts, ctx(true));
+    const decision = decideExpiry(nonAts, { ...ctx(true), readAcceptance: () => "complete" as any });
     expect(decision.expire).toBe(true);
     expect(decision.reason).toContain("expires_at");
   });
@@ -147,5 +150,106 @@ describe("a source read that is not complete never reaches the unseen rule", () 
     // about it, so it keeps the behaviour it had before the guard existed.
     const decision = decideExpiry(stale, withRead("unattributed"));
     expect(decision.expire).toBe(true);
+  });
+});
+
+/**
+ * 23 Dec 2026: `expires_at` is written as "last fetch + 7 days" (src/lib/ingest/jobExpiry.ts:24), so on a board the
+ * crawl revisits every three weeks the date passes while the board still lists the job. decideExpiry read it as proof of
+ * death and the read-acceptance guard governed only the unseen rule, so cleanup's daily cron could expire live rows on a
+ * date alone. These cells pin the gate: a date expires a row only when the pass holds a read strong enough to act on.
+ */
+describe("expires_at alone never expires a row (23 Dec)", () => {
+  // Posted recently so the 45-day rule cannot fire, and unseen past the window so the board exemption cannot either:
+  // the expires_at branch is the only one that can reach this row.
+  const expired = {
+    ...liveBoardJob,
+    expires_at: "2026-12-01T00:00:00.000Z",
+    posted_at: "2026-12-15T08:00:00.000Z",
+    last_seen_at: "2026-11-20T08:00:00.000Z",
+  };
+  const withRead = (verdict: string) => ({ ...ctx(false), readAcceptance: () => verdict as any });
+
+  it("expires it when the source has a proven complete recent read", () => {
+    const decision = decideExpiry(expired, withRead("complete"));
+    expect(decision.expire).toBe(true);
+    expect(decision.reason).toContain("expires_at");
+  });
+
+  it("does not expire it when the source has no proven read, even though expires_at has passed", () => {
+    for (const verdict of ["unread", "interrupted", "unproven", "timed-out", "capped"]) {
+      const decision = decideExpiry(expired, withRead(verdict));
+      expect(decision.expire, `verdict ${verdict} must not expire on a date`).toBe(false);
+      expect(decision.preserved, `verdict ${verdict} must be reported as preserved`).toBe(true);
+      expect(decision.reason).toContain("not accepted");
+    }
+  });
+
+  it("expires nothing when the proof read itself failed, on either shape of the run", () => {
+    for (const skip of [false, true]) {
+      const decision = decideExpiry(expired, ctx(skip));
+      expect(decision.expire, `skipUnseenCheck=${skip} must not expire without a proof`).toBe(false);
+      expect(decision.preserved).toBe(true);
+      expect(decision.reason).toContain("not accepted");
+    }
+  });
+});
+
+/**
+ * 23 Dec 2026: the purge deleted on a date. `last_seen_at` older than 14 days was the whole test, so a board the crawl
+ * revisits every three weeks had rows deleted at 14 days that the board was still listing - and a purge has no undo.
+ * The gate is the unseen rule's proof applied to the harsher decision.
+ */
+describe("the 14-day purge deletes only what a complete read missed (23 Dec)", () => {
+  const purgedRow = { id: "purge-1", source: "greenhouse", source_id: "greenhouse:acme", last_seen_at: "2026-12-01T08:00:00.000Z" };
+  const indexWith = (complete: boolean, completenessReason: string) =>
+    buildReadAcceptance([
+      { source: "greenhouse", board: "acme", complete, completenessReason, finishedAt: "2026-12-20T08:00:00.000Z" },
+    ]);
+
+  it("purges a row at 14 days when its board was read completely and did not list it", () => {
+    const { ids, shielded } = purgeIdsToDelete([purgedRow], indexWith(true, "complete"));
+    expect(ids, "a complete read that missed the row is proof it is gone").toEqual(["purge-1"]);
+    expect(shielded).toBe(0);
+  });
+
+  it("does not purge a row at 14 days when the board's last read was incomplete", () => {
+    for (const reason of ["page_timeout", "page_gap", "capped", "total_unknown"]) {
+      const { ids, shielded } = purgeIdsToDelete([purgedRow], indexWith(false, reason));
+      expect(ids, `an incomplete read (${reason}) proves nothing about the board, so nothing is deleted`).toEqual([]);
+      expect(shielded).toBe(1);
+    }
+  });
+
+  it("purges nothing when the proof read itself failed, and says so", () => {
+    const rows = [purgedRow, { ...purgedRow, id: "purge-2" }, { ...purgedRow, id: "purge-3", source_id: "lever:other" }];
+    const { ids, shielded, verdicts } = purgeIdsToDelete(rows, undefined);
+    expect(ids, "no evidence at all must delete nothing, not everything").toEqual([]);
+    expect(shielded).toBe(3);
+    expect(verdicts.unread).toBe(3);
+  });
+
+  it("a board with no read inside the window is unread, so its rows are held back", () => {
+    // The row's own board has no evidence row at all: the crawl did not visit it. That is the three-week cycle case,
+    // and it is the one that was deleting live jobs.
+    const complete = indexWith(true, "complete");
+    expect(purgeIdsToDelete([purgedRow], complete).ids, "sanity: the index does answer for this board").toEqual(["purge-1"]);
+    const noReadForThisBoard = buildReadAcceptance([
+      { source: "greenhouse", board: "some-other-board", complete: true, completenessReason: "complete", finishedAt: "2026-12-20T08:00:00.000Z" },
+    ]);
+    const held = purgeIdsToDelete([purgedRow], noReadForThisBoard);
+    expect(held.ids, "a board nobody read is not a board whose row is gone").toEqual([]);
+    expect(held.shielded).toBe(1);
+  });
+
+  it("the delete path consumes the gate's ids, not the candidate list", () => {
+    // Source read, not behaviour: the cells above prove the decision, this one pins that the delete loop uses it. A
+    // revert of the wiring would leave every cell above green while the live run deleted the whole candidate page.
+    const source = readFileSync(join(__dirname, "../../../scripts/cleanup.ts"), "utf8");
+    expect(source).toContain("purgeIdsToDelete(purgeJobs, purgeIndex)");
+    expect(source, "the purge select must carry source_id or every row is unattributed").toContain(
+      "'id, title, company, source, source_id, last_seen_at, status'"
+    );
+    expect(source, "a failed proof read is a reported failure, not a silent no-op").toContain('stage: "purge-proof"');
   });
 });

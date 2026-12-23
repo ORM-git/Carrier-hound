@@ -11,9 +11,13 @@
  * finished, but the source reports no total so exhaustiveness cannot be shown) and "unread" (no read inside the
  * window at all) fail differently, and a cleanup log that cannot tell them apart cannot be acted on.
  *
- * Only "complete" authorizes an unseen expiry. Everything else shields the board's rows and leaves the age rules
- * (expires_at, the posted_at maximum) to do their own work, because those judge a row's date rather than its
- * absence from a read.
+ * Only "complete" authorizes a destructive decision. Everything else shields the board's rows.
+ *
+ * 23 Dec 2026: the gate covers three decisions now, not one. The unseen expiry, the `expires_at` expiry and the
+ * permanent purge all asked "is this row gone?", and all three answered it from something weaker than a read - an
+ * absence, a date computed as last fetch + 7 days, and a date 14 days old. A date is not evidence about a board, and a
+ * purge has no undo. The `posted_at` maximum stays ungated on purpose: it is retention policy ("a stale posting goes"),
+ * not a claim about what the board lists.
  */
 import type { FetchEvidence, IncompleteReason } from "./fetchEvidence";
 

@@ -123,7 +123,10 @@ describe("the dry run counts the same candidate set the live run reads", () => {
     await runJobCleanup(dry.supabase, { dryRun: true, skipUnseenCheck: true });
 
     expect(live.purgeReadFilters).toHaveLength(1);
-    expect(dry.purgeReadFilters).toHaveLength(0); // the dry run reads no purge rows at all
+    // The purge is gated on the row's board read now, so the dry run loads the same evidence the live run does: without
+    // it its number would be a candidate count, not what a live run would actually delete (23 Dec).
+    expect(dry.purgeReadFilters).toHaveLength(1);
+    expect(normalise(dry.purgeReadFilters[0])).toBe(normalise(live.purgeReadFilters[0]));
     expect(normalise(dry.countFilters[1])).toBe(normalise(live.purgeReadFilters[0]));
   });
 });
