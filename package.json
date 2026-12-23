@@ -20,6 +20,8 @@
     "test:identity": "tsx scripts/test-identity-and-migration-safety.ts && tsx scripts/test-python-identity-contract.ts",
     "test:all": "tsx scripts/suite-runner.ts && vitest run",
     "test:suite": "tsx scripts/suite-runner.ts",
+    "test:sql-rls": "tsx scripts/test-sql-table-rls-policy.ts",
+    "test:db-rls": "tsx scripts/test-db-table-rls.ts",
     "prepare": "husky",
     "format:check": "prettier --check .",
     "test:unit": "vitest run",
