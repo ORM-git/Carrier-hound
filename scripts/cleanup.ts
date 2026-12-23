@@ -466,6 +466,21 @@ export const API_MAX_ROWS_PER_RESPONSE = 1_000;
 /** How many preserved rows a cleanup run names in its log. The count is the fact; a 9,000-line list buries it. */
 export const PRESERVED_LIST_LIMIT = 20;
 
+/**
+ * How a dry run describes the order of the candidates it read.
+ *
+ * Only the fallback query path can say: there this file builds the ORDER BY itself. On the RPC path the function
+ * chooses its own, and this client cannot see it, so the log says which function returned the rows and no more. It used
+ * to name `(last_seen_at, id)` either way, and on 23 Dec that string was read as proof that a migration had been
+ * applied when the body in the database could still have been the previous one. A log line is evidence about the run
+ * that printed it, not about an object it cannot read.
+ */
+export function dryRunCandidateOrderPhrase(source: 'function' | 'query'): string {
+  return source === 'query'
+    ? 'in (last_seen_at, id) order'
+    : 'in the order job_expiry_candidates returns (this client does not set it)';
+}
+
 /** Rows one live purge reads and deletes. Small on purpose: a purge is a per-run budget, not a migration. */
 export const PURGE_ROWS_PER_RUN = 1_000;
 
@@ -1014,7 +1029,7 @@ export async function runJobCleanup(
           }.`
         );
         console.log(
-          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) in (last_seen_at, id) order, ` +
+          `\n📋 [Cleanup] DRY RUN: a run takes about ${firstPassExpireIds.length} active job(s) - the first ${firstPassCandidates.toLocaleString()} candidate(s) ${dryRunCandidateOrderPhrase(expiryReadSource)}, ` +
             `which is exactly what a live run reads (its bound is ${MAX_EXPIRY_ROWS_PER_RUN.toLocaleString()} rows). ` +
             `${totals.unseen} unseen beyond ${unseenExpiryDays} days, ${totals.maxAge} past the ${maxPostedDays}-day max age, ${totals.expiresAt} past expires_at. ` +
             `Preserved ${preservedBoardJobs.length} open board job(s) the 45-day rule would otherwise have expired.`

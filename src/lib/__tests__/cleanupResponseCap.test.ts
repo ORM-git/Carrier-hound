@@ -34,6 +34,8 @@ function fakeRpcClient(rows: any[]) {
   const supabase: any = {
     rpc: async (name: string, args: any) => {
       asked.push({ name, args });
+      // The backlog count is its own call and answers with a number, not rows.
+      if (name === "job_expiry_candidate_count") return { data: rows.length, error: null };
       return { data: rows, error: null };
     },
     from: () => ({
@@ -95,6 +97,22 @@ describe("the expiry read's response ceiling", () => {
     expect(result.truncated).toBeUndefined();
     expect(logged.join("\n")).toContain(", reached the end of the set");
     expect(logged.join("\n")).not.toContain("did NOT reach the end of the set");
+  });
+
+  it("does not name an order the client cannot see, in the dry run's own summary", async () => {
+    capture();
+    // One row that expires (direct source, past the 45-day rule) so the DRY RUN summary prints at all.
+    const rows = [
+      { id: "job-expiring", title: "Role", company: "Acme", source: "acme", source_type: "direct", last_seen_at: daysAgo(0), posted_at: daysAgo(100), expires_at: null },
+    ];
+    const { supabase } = fakeRpcClient(rows);
+    await runJobCleanup(supabase, { dryRun: true, skipUnseenCheck: false });
+
+    const text = logged.join("\n");
+    // The function chooses its own ORDER BY; this client cannot read it, so the line says where the rows came from
+    // and no more. Naming the order here is how a log line became "proof" that a migration had been applied.
+    expect(text).toContain("in the order job_expiry_candidates returns (this client does not set it)");
+    expect(text).not.toContain("(last_seen_at, id) order");
   });
 
   it("does not claim the end of the set on a dry run either, and does not call it a truncation", async () => {
