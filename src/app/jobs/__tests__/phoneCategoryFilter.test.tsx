@@ -147,14 +147,13 @@ describe("a phone category pick applies the page's category filter", () => {
     // 4. Nothing was written to the saved preferences: the row is a filter now, not a stored preference.
     expect(saved).toHaveLength(0);
     expect(h.prefs.categories).toEqual([]);
-    // 5. One applied filter, counted once. Two surfaces say so on the phone: the sheet's own header count, and the
-    // Filters badge staying clear - for a signed-in reader that badge counts saved preferences, and this pick is a
-    // filter, not a saved preference (the All Filters drawer's own count is activeFilterGroupCount, covered by
-    // src/lib/jobs/__tests__/activeFilterCount.test.ts).
+    // 5. One applied filter, counted once, and both phone surfaces say so: the sheet's own header count and the
+    // Filters badge. The badge used to stay clear here because it counted SAVED PREFERENCES; it counts the filters its
+    // own sheet applies now (23 Dec, live walk), so a category pick is exactly what it should show.
     await openFilterSheet();
     expect(screen.getByLabelText("1 selected filters")).toBeTruthy();
     const trigger = within(screen.getByRole("button", { name: "Open filter settings" }));
-    expect(trigger.queryByText(/^\d+$/)).toBeNull();
+    expect(trigger.getByText("1")).toBeTruthy();
   });
 
   it("lets a Free phone reader apply and clear the final category without changing saved preferences", async () => {
