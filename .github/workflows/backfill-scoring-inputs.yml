@@ -269,7 +269,7 @@ jobs:
           console.log('  population, and the ~18% of those rows that carry their own body already score correctly.');
           NODE
 
-      - name: Stickiness (updated_at bands, cohort against control, read-only)
+      - name: Stickiness (last_seen_at bands, cohort against control, read-only)
         if: ${{ github.event.inputs.stickiness == 'true' }}
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
@@ -287,18 +287,19 @@ jobs:
             return Number(n);
           };
           const BANDS = [
-            ['before 1 Dec', 'updated_at=lt.2026-12-01T00:00:00Z'],
-            ['1-8 Dec', 'updated_at=gte.2026-12-01T00:00:00Z&updated_at=lt.2026-12-08T00:00:00Z'],
-            ['8-15 Dec', 'updated_at=gte.2026-12-08T00:00:00Z&updated_at=lt.2026-12-15T00:00:00Z'],
-            ['15-22 Dec', 'updated_at=gte.2026-12-15T00:00:00Z&updated_at=lt.2026-12-22T00:00:00Z'],
-            ['22 Dec or later', 'updated_at=gte.2026-12-22T00:00:00Z'],
+            ['before 1 Dec', 'last_seen_at=lt.2026-12-01T00:00:00Z'],
+            ['1-8 Dec', 'last_seen_at=gte.2026-12-01T00:00:00Z&last_seen_at=lt.2026-12-08T00:00:00Z'],
+            ['8-15 Dec', 'last_seen_at=gte.2026-12-08T00:00:00Z&last_seen_at=lt.2026-12-15T00:00:00Z'],
+            ['15-22 Dec', 'last_seen_at=gte.2026-12-15T00:00:00Z&updated_at=lt.2026-12-22T00:00:00Z'],
+            ['22 Dec or later', 'last_seen_at=gte.2026-12-22T00:00:00Z'],
           ];
-          // description=is.null rather than the or-tree the cohort count uses: PostgREST rejected the or-tree once it
-          // was combined with an updated_at bound (HTTP 400), and this band table only needs the shape, not the last
-          // decimal. Whitespace-only own descriptions are therefore not excluded here, and they are a rounding error.
+          // last_seen_at, not updated_at: jobs has no updated_at column, which is what the 400 was. last_seen_at is
+          // the better field anyway - it moves when the ingest sees the posting again, which is the thing being
+          // tested. description=is.null rather than the cohort's or-tree keeps this to plain filters; whitespace-only
+          // own descriptions are not excluded here and they are a rounding error against the bands.
           const COHORT = 'status=eq.active&scoring_inputs=is.null&description=is.null';
           const CONTROL = 'status=eq.active&scoring_inputs=not.is.null';
-          console.log('updated_at bands: cohort (no stored value, no own body) against control (has a stored value)');
+          console.log('last_seen_at bands: cohort (no stored value, no own body) against control (has a stored value)');
           console.log('band | cohort | control');
           for (const [label, qs] of BANDS) {
             const c = await count(`${COHORT}&${qs}`);

@@ -235,10 +235,11 @@ async function main() {
       .select("id, title, skills, category, source, source_job_id, apply_url")
       .eq("status", "active")
       .is("scoring_inputs", null)
-      // Same reason as the workflow's band table: an or-tree plus an updated_at bound was rejected by PostgREST.
+      // jobs has no updated_at column (the 400 that failed the band step). last_seen_at is the right field anyway: it
+      // moves when the ingest sees the posting again, which is exactly "the ingest re-read this row".
       .is("description", null)
-      .gte("updated_at", "2026-12-22T00:00:00Z")
-      .order("updated_at", { ascending: false })
+      .gte("last_seen_at", "2026-12-22T00:00:00Z")
+      .order("last_seen_at", { ascending: false })
       .limit(400);
     if (touchedError) {
       console.error("Re-read query failed:", touchedError.message);
@@ -268,7 +269,7 @@ async function main() {
         evidence(r, text);
       }
     }
-    console.log(`\nreread: ${shown} cohort row(s) updated since 2026-12-22 that still hold an uninformative body (of ${candidates.length} candidates)`);
+    console.log(`\nreread: ${shown} cohort row(s) last seen since 2026-12-22 that still hold an uninformative body (of ${candidates.length} candidates)`);
     return;
   }
 
