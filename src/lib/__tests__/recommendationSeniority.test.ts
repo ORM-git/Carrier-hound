@@ -34,10 +34,13 @@ describe("seniority factor for mid-level preference", () => {
     expect(scoreJobRecommendation(job("c", "Director of Frontend Engineering"), mid).score).toBe(0);
     const staff = scoreJobRecommendation(job("d", "Staff Frontend Engineer"), mid).score;
     expect(staff).toBeGreaterThan(0);
-    // Owner, 14 Dec: the saved level no longer damps the number - the four parts are the whole of it - so the claim is
-    // the plain one: a Staff title earns less than the on-level row for the same reader, because the Seniority part
-    // reads it as one step above a senior-titled resume. It is admitted, not scaled down.
-    expect(staff).toBeLessThan(onLevel);
+    // Owner, 22 Dec, and re-confirmed 23 Dec: a STATED stretch outranks an UNSTATED level. "Frontend Engineer" states no
+    // level at all, so the seniority part is unstated for it and carries the half credit; "Staff Frontend Engineer" is a
+    // stated one-level stretch and carries 0.6 of the part. He relaxed the stretch side (60/50/40/30) knowing it moves
+    // adjacent-level rows up, and the note in recommendations.ts says the relax is the change, not a side effect. This
+    // cell used to assert the ordering that decision replaced; it only passed because its job stated one skill, which
+    // left the skills part unstated too and changed the silence arithmetic enough to hide the flip.
+    expect(staff).toBeGreaterThan(onLevel);
   });
 
   it("ranks on-level jobs first and drops executive titles from the feed", () => {
@@ -45,7 +48,26 @@ describe("seniority factor for mid-level preference", () => {
       [job("vp", "VP Frontend Engineering"), job("staff", "Staff Frontend Engineer"), job("mid", "Frontend Engineer")],
       mid
     );
-    expect(ranked.map((j) => j.id)).toEqual(["mid", "staff"]);
+    // Same 22 Dec ordering as above: the stated stretch sorts above the title that states no level.
+    expect(ranked.map((j) => j.id)).toEqual(["staff", "mid"]);
+  });
+
+  it("pins the curve itself on rows that state their level: one step below is 0.556 of the part", () => {
+    // The number I reported as an asymmetry, checked where it can actually be seen: both rows state a level, so neither
+    // the silence credit nor the skills part is in the way. seniorityFraction(0) = 1 and seniorityFraction(-1) =
+    // 1/(1+0.8) = 0.5556, so a one-step-below posting earns 11.11 of the 20-point part - not the half credit an unstated
+    // level takes. This holds on unmodified main; nothing about the curve changed on 23 Dec.
+    const staff: OnboardingAnswers = {
+      ...mid,
+      experienceLevel: "staff",
+      resumeProfile: { jobTitles: ["Staff Frontend Engineer"], skills: ["React"], preferredRoles: ["Frontend Engineer"], yearsOfExperience: 8 },
+    };
+    const sameLevel = scoreJobRecommendation(job("s1", "Staff Frontend Engineer"), staff);
+    const oneBelow = scoreJobRecommendation(job("s2", "Senior Frontend Engineer"), staff);
+    expect(sameLevel.breakdown.stated.seniority).toBe(true);
+    expect(oneBelow.breakdown.stated.seniority).toBe(true);
+    expect(sameLevel.breakdown.seniorityScore).toBeCloseTo(20, 5);
+    expect(oneBelow.breakdown.seniorityScore).toBeCloseTo(20 * (1 / 1.8), 4);
   });
 
   it("leaves senior/lead preferences unchanged", () => {
