@@ -1,4 +1,4 @@
-import { normalizeDateWithProvenance, resolveNamedZone } from '@/lib/jobs/dateProvenance';
+import { normalizeDateWithProvenance, padTrailingOffset, resolveNamedZone } from '@/lib/jobs/dateProvenance';
 import { COUNTRY_REMOTE_ANYWHERE_CODE } from '@/lib/countries';
 /**
  * Text and metadata sanitization & normalization utilities
@@ -1357,7 +1357,7 @@ export type { CompanyCategory, RoleCategory } from '../../src/lib/jobs/highVolum
  * zones ("Jan 15, 2026 10:30 PST") that reach the legacy path, because appending " UTC" to one of those would
  * override the zone it names.
  */
-const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
+const EXPLICIT_ZONE_SUFFIX = /(?:[zZ]|[+-]\d{1,2}:?\d{2}|[A-Za-z]{2,5})\s*$/;
 
 /**
  * Parses a non-ISO date string in a fixed zone. "Jan 15, 2026" is not an instant on its own; read as local time it
@@ -1376,7 +1376,10 @@ function parseLegacyDateInUtc(input: string): Date | null {
     const named = new Date(namedZone.rewritten);
     if (!isNaN(named.getTime())) return named;
   }
-  const withZone = EXPLICIT_ZONE_SUFFIX.test(trimmed) ? trimmed : `${trimmed} UTC`;
+  // A one-digit hour in an offset ("+5:30") is padded first: without it the suffix below does not look like a zone,
+  // " UTC" is appended, and V8 answers the wall clock while ignoring the offset it was given.
+  const padded = padTrailingOffset(trimmed);
+  const withZone = EXPLICIT_ZONE_SUFFIX.test(padded) ? padded : `${padded} UTC`;
   const parsed = new Date(withZone);
   if (!isNaN(parsed.getTime())) return parsed;
   // Last resort: a format V8 reads without a zone suffix but rejects with one. Rebuild the same wall clock in UTC so
