@@ -390,6 +390,38 @@ async function getHandler(
     // handler awaits it on every path that reaches the pool, and this marks it handled on the ones that do not.
     ipLimitPromise.catch(() => {});
 
+    /**
+     * A refusal that reached the request before the pool did (23 Dec).
+     *
+     * The limiter promise is created above and awaited after the query, so its round trip hides behind the read. The
+     * price of that overlap is this function: the early returns between here and the await - three 400s for a malformed
+     * parameter and six 503s for a read this request could not make - used to answer their own status even when the
+     * limiter had already refused the caller. A refused caller gets 429 whatever else went wrong with their request:
+     * the refusal is the answer, and it is the one that carries Retry-After.
+     *
+     * It is awaited ONLY on those paths, so a healthy request still reaches the pool without waiting for the limiter and
+     * the overlap is untouched. These answers report `ratelimit-denied;dur` rather than the full split, because the phase
+     * marks are collected later in the handler than the earliest of these returns.
+     */
+    const rateLimitedInstead = async (fallback: () => NextResponse): Promise<NextResponse> => {
+      const ipLimit = await ipLimitPromise.catch(() => null);
+      if (ipLimit && !ipLimit.allowed) {
+        return respond(
+          { error: "Rate limit exceeded. Please try again shortly.", retryAfter: ipLimit.retryAfter },
+          {
+            status: 429,
+            headers: {
+              "Retry-After": String(ipLimit.retryAfter),
+              // Measured from the limiter's own start, and named for what it is: the phase collector is initialised
+              // further down than the earliest of these returns, so there is no full split to report here yet.
+              "Server-Timing": `ratelimit-denied;dur=${Math.round(Date.now() - limiterStartedAt)}`,
+            },
+          },
+        );
+      }
+      return fallback();
+    };
+
     const { searchParams } = new URL(req.url);
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
@@ -437,10 +469,10 @@ async function getHandler(
     // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
     // production carries: this is the misconfigured shape, and an honest 503 beats a silent empty list.
     if (locationFilterNeedsTheTable(targetTable, new URL(req.url).searchParams.get("location"))) {
-      return respond(
+      return rateLimitedInstead(() => respond(
         { error: "A location filter needs the jobs table, and this request did not reach it.", jobs: [], totalCount: null, degraded: LOCATION_VIEW_REFUSAL },
         { status: 503 }
-      );
+      ));
     }
     const supabaseAdmin = getSupabaseAdminClient(cfEnv, true, { onNet });
     // The relaxation ladder (owner 13 Dec). Read once, here, so every branch below asks the same question: the cache
@@ -769,7 +801,7 @@ async function getHandler(
           // the honest one, and the client already retries a 503 once before it shows its Retry card. Guests are
           // untouched: they have no plan to read, and the masked set is what a guest is supposed to see.
           if (entitlementUnknown) {
-            return respond(
+            return rateLimitedInstead(() => respond(
               {
                 error: "We could not confirm your plan just now. Please try again.",
                 jobs: [],
@@ -785,7 +817,7 @@ async function getHandler(
                   "Retry-After": "2",
                 },
               }
-            );
+            ));
           }
           displayAnswers = loadedDisplayAnswers;
           // Owner, 15 Dec: the deadline path must be able to score a page without paying for a read, so the answers this
@@ -956,7 +988,7 @@ async function getHandler(
     // explicit 400 instead of a wildcard ILIKE that quietly returns nothing (owner, 11 Dec).
     const categoryResolution = resolveCategoryParam(sanitizeSearchQuery(categoryParam));
     if (categoryResolution.kind === "unknown") {
-      return respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 });
+      return rateLimitedInstead(() => respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 }));
     }
     // Job function section/pill filter (the taxonomy tree), resolved once here so every read below can ask the same
     // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
@@ -978,10 +1010,10 @@ async function getHandler(
     const jobFunctionRelation = jobFunctionServable.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
       // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
-      return respond(
+      return rateLimitedInstead(() => respond(
         { error: "Job function filter is unavailable", code: "JOB_FUNCTION_FILTER_UNAVAILABLE", jobs: [], totalCount: null },
         { status: 503 },
-      );
+      ));
     }
 
     const remoteOnly = searchParams.get("remoteOnly") === "true";
@@ -1014,7 +1046,7 @@ async function getHandler(
     // never answers a 503 for a saved preference. (Owner 9 Dec, corrected 14 Dec.)
     const excludedParse = parseExcludedSkillParams(searchParams);
     if (!excludedParse.ok) {
-      return respond({ error: "Invalid excluded skills", jobs: [], totalCount: 0 }, { status: 400 });
+      return rateLimitedInstead(() => respond({ error: "Invalid excluded skills", jobs: [], totalCount: 0 }, { status: 400 }));
     }
     // Owner 14 Dec: the readiness flag gates the RPC, not the filter. Exclusions are applied to rows this route has
     // already fetched, so the keys apply whenever the param is present - gating them on the flag made the filter
@@ -1040,7 +1072,7 @@ async function getHandler(
     // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
     const industryParse = parseIndustryParams(searchParams);
     if (!industryParse.ok) {
-      return respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 });
+      return rateLimitedInstead(() => respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 }));
     }
     const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
     const industryInclude = industryReady ? industryParse.include : [];
@@ -1048,7 +1080,7 @@ async function getHandler(
     const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     // Two relation RPCs cannot be combined: industry together with excluded skills fails closed (retryable).
     if (industryActive && excludedSkillKeys.length > 0) {
-      return respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 });
+      return rateLimitedInstead(() => respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 }));
     }
     // Owner 9 Dec preference exclusions: same contract as search (SQL filters before paging, unknown/unclear rows stay
     // visible, flag OFF ignores the params, service key required since jobs_public lacks the columns).
@@ -1144,12 +1176,12 @@ async function getHandler(
     // shows the lock: one gate both routes and both clients read, not dead code.
     if (!companyFilterAllowed(isPro)) feedConstraints.includedCompanies = [];
     if (companyConstraintsActive(feedConstraints) && !hasServiceKey) {
-      return respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
+      return rateLimitedInstead(() => respond({ error: "Company preferences unavailable", jobs: [], totalCount: null }, { status: 503 }));
     }
     // Required years: needs the jobs min/max_experience_years columns (not on jobs_public): fail rather than broaden.
     const requiredYears = requiredYearsFromParams(searchParams);
     if (isRequiredYearsRangeActive(requiredYears) && !hasServiceKey) {
-      return respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: null }, { status: 503 });
+      return rateLimitedInstead(() => respond({ error: "Experience-years preferences unavailable", jobs: [], totalCount: null }, { status: 503 }));
     }
 
     // The explicit filter-bar choices as one strict set. Row 71 continuation (owner 9 Dec, reading B) relaxes ONE

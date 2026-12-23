@@ -321,6 +321,20 @@ vi.mock("@supabase/supabase-js", () => {
 
 vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
 
+// The limiter is mocked so a refusal can be expressed at all: this suite runs with the legacy limiter on
+// (__CAREERMONKE_LEGACY_RATE_LIMIT), which short-circuits it to null, so nothing here could reach a 429 before.
+const limiterState = vi.hoisted(() => ({ allowed: true, retryAfter: 0, calls: 0 }));
+vi.mock("@/lib/api/sharedRateLimit", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    checkSharedRateLimit: async () => {
+      limiterState.calls += 1;
+      return { allowed: limiterState.allowed, retryAfter: limiterState.retryAfter, currentCount: 1, source: "shared" as const };
+    },
+  };
+});
+
 // 320 test jobs corpus for realistic pagination and ranking assertions
 function generateTestCorpus(count: number = 320) {
   const jobs: any[] = [];
@@ -7331,4 +7345,51 @@ describe("the feed hydrates the posting body from job_descriptions", () => {
     // still goes through the helper, and the helper's own rule (column first) is what keeps those rows intact.
     expect(state.descReads.length, "the read is not skipped when the column already has text").toBe(1);
   });
+});
+
+// A refused caller gets 429, whatever else went wrong first (23 Dec).
+// ---------------------------------------------------------------------------------------------------
+// The overlap moved the limiter's await to after the pool read, so every early return between the promise and the await
+// used to answer its own status: a 400 for a bad parameter, a 503 for a read this request could not make. A caller the
+// limiter had already refused got that status instead of 429, and the refusal - the only answer that carries
+// Retry-After - was lost. These cells fail on that shape: with the limiter denying, each early return must answer 429.
+describe("a denied limiter wins over an early failure", () => {
+  const withLimiter = (allowed: boolean, retryAfter = 7) => {
+    limiterState.allowed = allowed;
+    limiterState.retryAfter = retryAfter;
+    process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "false";
+  };
+
+  afterEach(() => {
+    limiterState.allowed = true;
+    limiterState.retryAfter = 0;
+    process.env.__CAREERMONKE_LEGACY_RATE_LIMIT = "true";
+  });
+
+  it("answers 429 where the route would have answered 503 for a read it could not make", async () => {
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    try {
+      withLimiter(true);
+      const allowed = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?location=San%20Francisco&_cb=lim-allow"));
+      expect(allowed.status).toBe(503);
+      withLimiter(false, 7);
+      const denied = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?location=San%20Francisco&_cb=lim-deny"));
+      expect(denied.status, "a refused caller got the read failure instead of the refusal").toBe(429);
+      expect(denied.headers.get("retry-after")).toBe("7");
+      expect((await denied.json()).retryAfter).toBe(7);
+    } finally {
+      if (key !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = key;
+    }
+  }, 30000);
+
+  it("answers 429 where the route would have answered 400 for a malformed parameter", async () => {
+    withLimiter(true);
+    const allowed = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?category=not-a-real-category&_cb=lim-400-allow"));
+    expect(allowed.status).toBe(400);
+    withLimiter(false, 3);
+    const denied = await recommendedRoute(new Request("http://localhost/api/jobs/recommended?category=not-a-real-category&_cb=lim-400-deny"));
+    expect(denied.status, "a refused caller got the 400 instead of the refusal").toBe(429);
+    expect(denied.headers.get("retry-after")).toBe("3");
+  }, 30000);
 });
