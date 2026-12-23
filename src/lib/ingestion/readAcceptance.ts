@@ -18,6 +18,11 @@
  * absence, a date computed as last fetch + 7 days, and a date 14 days old. A date is not evidence about a board, and a
  * purge has no undo. The `posted_at` maximum stays ungated on purpose: it is retention policy ("a stale posting goes"),
  * not a claim about what the board lists.
+ *
+ * 24 Dec 2026: a shield is a shield on ONE rule, not an exemption from the rest. The gate on `expires_at` returned
+ * early, so a row past that date on an unreadable board never reached the `posted_at` maximum - the one rule that is
+ * retention policy, and the one that exists precisely so an unreadable board still drains. Every shield now falls
+ * through to the rules below it.
  */
 import type { FetchEvidence, IncompleteReason } from "./fetchEvidence";
 

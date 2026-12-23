@@ -253,3 +253,60 @@ describe("the 14-day purge deletes only what a complete read missed (23 Dec)", (
     expect(source, "a failed proof read is a reported failure, not a silent no-op").toContain('stage: "purge-proof"');
   });
 });
+
+/**
+ * 24 Dec 2026, from the design review: the 23 Dec gate returned early when the read was not accepted, so on a row past
+ * `expires_at` the 45-day rule never ran. A shield on one rule became an exemption from all of them, and the row most
+ * likely to need the age rule - on a board nobody can read - was the one that kept its 45-day maximum unjudged.
+ */
+describe("an unproven read is a shield, not an exemption from the age rules (24 Dec)", () => {
+  const withRead = (verdict: string) => ({ ...ctx(false), readAcceptance: () => verdict as any });
+  // Past expires_at, past 45 days, and not seen on its board inside the window: every date says old.
+  const agedNonAts = {
+    id: "aged-rss",
+    source: "rss",
+    source_type: "rss",
+    expires_at: "2026-12-01T00:00:00.000Z",
+    posted_at: "2026-10-01T08:00:00.000Z",
+    last_seen_at: "2026-11-01T08:00:00.000Z",
+  };
+  const agedAts = { ...agedNonAts, id: "aged-ats", source: "greenhouse", source_type: "ats" };
+
+  it("the two aged rows close on the 45-day rule, on either kind of source", () => {
+    for (const row of [agedNonAts, agedAts]) {
+      const decision = decideExpiry(row, withRead("page_timeout"));
+      expect(decision.expire, `${row.id}: an unproven read must not stop the age rule`).toBe(true);
+      expect(decision.reason).toContain("45d max age");
+      expect(decision.preserved).toBe(false);
+    }
+  });
+
+  it("a row the board still lists is preserved, whatever the read verdict was", () => {
+    // Same aged dates, but the employer's board listed it two days ago: that is the open-board protection, and it
+    // outranks the age rule it was written for.
+    const listed = { ...agedAts, last_seen_at: "2026-12-16T08:00:00.000Z" };
+    const decision = decideExpiry(listed, withRead("interrupted"));
+    expect(decision.expire).toBe(false);
+    expect(decision.preserved).toBe(true);
+    expect(decision.reason).toContain("Active open board job");
+  });
+
+  it("no row expires solely from an unproven read", () => {
+    // expires_at passed, posted recently, board read not accepted: the only thing that says "old" is the date the
+    // gate exists to distrust, so it must not expire.
+    const onlyExpiresAt = { ...agedNonAts, posted_at: "2026-12-15T08:00:00.000Z", last_seen_at: "2026-12-16T08:00:00.000Z" };
+    const decision = decideExpiry(onlyExpiresAt, withRead("unproven"));
+    expect(decision.expire).toBe(false);
+    expect(decision.preserved).toBe(true);
+    expect(decision.reason).toContain("not accepted");
+  });
+
+  it("keeps both reasons when both rules shield the same row", () => {
+    // expires_at passed AND unseen, both shielded: the dry-run log should name both, or it hides which rule saved it.
+    const both = { ...agedNonAts, posted_at: "2026-12-15T08:00:00.000Z" };
+    const decision = decideExpiry(both, withRead("page_gap"));
+    expect(decision.expire).toBe(false);
+    expect(decision.reason).toContain("expires_at");
+    expect(decision.reason, "the unseen rule's reason must survive too").toContain("a timed-out or partial read is not a miss");
+  });
+});
