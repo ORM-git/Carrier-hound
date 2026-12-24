@@ -185,7 +185,10 @@ async function serveGuestCorpusPage(args: {
           searchRateLimitStore,
           DEMO_CORPUS_RATE_LIMIT.maxRequests,
           DEMO_CORPUS_RATE_LIMIT.windowSeconds * 1000
-        )
+        ),
+      // The mint that preceded this read is the same visitor and the same cost guard, one round trip ago. Reusing its
+      // decision is what makes the funnel pay one Supabase call instead of two.
+      { shareDecisionAs: `demo-ip:${clientIp}` }
     )
   );
   if (!limited.allowed) {
