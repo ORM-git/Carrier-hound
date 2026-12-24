@@ -87,6 +87,43 @@ describe("the gate's exit code, which is what the cron workflow reads", () => {
     expect(d.alert?.summary).toContain("linkedin");
   });
 
+  it("a stale family says what its last visit left behind, so the red line diagnoses itself", () => {
+    // 24 Dec 2026. A family reads stale here because its shard ran out of time, not because the source stopped, and
+    // the reader's default conclusion from "linkedin stale" is the wrong one. The line carries the evidence.
+    const withShard = decideSourceHealthGate({
+      health: health(),
+      freshness: freshness({
+        status: "degraded",
+        staleSources: [{ source: "linkedin", lastSuccessAt: "2026-12-10T00:00:00.000Z" }],
+      }),
+      staleFamilyShard: { linkedin: { left: 706, size: 1885 } },
+    });
+    expect(withShard.exitCode).toBe(1);
+    expect(withShard.error).toContain("linkedin (last visited 2026-12-10T00:00:00.000Z, that visit left 706 of 1885 sources unvisited at the deadline)");
+
+    // A visit that completed says so, rather than staying silent: the two readings are different and both matter.
+    const completed = decideSourceHealthGate({
+      health: health(),
+      freshness: freshness({
+        status: "degraded",
+        staleSources: [{ source: "linkedin", lastSuccessAt: "2026-12-10T00:00:00.000Z" }],
+      }),
+      staleFamilyShard: { linkedin: { left: 0, size: 1885 } },
+    });
+    expect(completed.error).toContain("that visit completed all 1885 of its sources");
+
+    // Absent keeps the previous message exactly, so a caller that has not been taught to read it cannot change the gate.
+    const without = decideSourceHealthGate({
+      health: health(),
+      freshness: freshness({
+        status: "degraded",
+        staleSources: [{ source: "linkedin", lastSuccessAt: "2026-12-10T00:00:00.000Z" }],
+      }),
+    });
+    expect(without.error).toContain("linkedin (last visited 2026-12-10T00:00:00.000Z)");
+    expect(without.error).not.toContain("unvisited at the deadline");
+  });
+
   it("no data, invalid input and in-progress cycles stay unavailable: exit 2 with an alert", () => {
     for (const status of ["no_data", "invalid", "in_progress"] as const) {
       const d = decideSourceHealthGate({ health: health({ status, reason: `${status} reason` }), freshness: freshness() });

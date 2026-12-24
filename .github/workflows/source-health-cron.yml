@@ -48,12 +48,29 @@ jobs:
           # The families the pipeline claims to scrape, from the keys 50 real runs wrote on 2026-12-16
           # (read 09:36:39Z): 37 families, no unknown keys. A missing list cannot turn the gate green.
           # Refresh it when a family is added or retired; the run record prints unknownSourceKeys for drift.
-          # First week only, dated 2026-12-16. The measured cadence in the 50-row replay is ~16 rows a day, about 1.3
-          # cycles, so a family is not visited every cycle: consecutive-appearance gaps reach 52.7h (rss), 38.7h
-          # (kula), 21.7h (eightfold), 21.5h (api). 48h clears every observed rotation gap and still catches a source
-          # that has genuinely stopped. Return to the 24h default on 2026-12-24, once a week of rows shows the real
-          # per-family distribution. This is a threshold set to match measured rotation, not a tolerance widened for
-          # a green run - if it is still 48h after that date, it was widened.
+          # 48h, kept as a stated decision on 24 Dec 2026 with a week of rows behind it - not as a default that drifted.
+          #
+          # The week (175 runs, 17-24 Dec, 58 families with 5+ visits) splits the families in two:
+          #   - 30 dense families: median gap 1.46h to 5.20h, worst 11.74h;
+          #   - 28 sparse families: median gap 12.43h to 40.77h, worst 70.01h.
+          # At 24h every one of the 28 sparse families goes stale at least once a week and about ten are stale most of
+          # the time, because their median is already past 24h (rss 38.56h, figment 39.41h, commscope 39.34h, zalaris
+          # 40.77h, graphon and pubx 35.50h, kula-useready 34.38h, kula-cashfree 33.70h). That is a gate calling healthy
+          # families stale all week, which is worse than a threshold slightly too wide.
+          # At 48h no family's median breaks it (highest median 40.77h); 18 families have at least one tail gap past
+          # 48h, so 48h costs about 18 tail alarms a week. Those 18 are real outliers and the gate should name them.
+          #
+          # The threshold is global and the schedule is not, and that is the defect this number papers over. The plan,
+          # written down so the next person does not have to re-derive it: a PER-FAMILY threshold of about three times
+          # that family's own median gap flags the 18 tail outliers and flags no sparse family at all. That is measuring
+          # each family against its own cadence, not licensing a starved one. It is gated on per-family status being
+          # written at ingest: of 131 warning runs in the week, only 4 record a non-zero failed count and 88 have no
+          # failed figure at all, so for 127 of them there is no per-source outcome to recover. Until that is written,
+          # a global number is the only thing this gate can compute.
+          #
+          # A family that reads stale here is still usually a shard that ran out of time, not a source that stopped, and
+          # the line now says which: it names the family, its last visit, and how many of that visit's sources the
+          # deadline cut.
           SOURCE_HEALTH_SOURCE_STALE_HOURS: "48"
           SOURCE_HEALTH_EXPECTED_SOURCES: "amazon,api,arbeitnow,ashby,bamboohr,breezy,careerplug,careerspage,comeet,eightfold,embeddedjson,gem,greenhouse,htmllist,icims,jazzhr,jsonapi,jsonld,keka,kula,lever,manatal,microsoft,oracle,paylocity,personio,pinpoint,recruitee,rippling,rss,smartrecruiters,successfactors,teamtailor,workable,wpjobs,zoho_recruit,workday"
         run: npx tsx scripts/check-source-health.ts
