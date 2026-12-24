@@ -211,6 +211,16 @@ export default function JobFilterBar({
 
   // Popover state
   const [activePopover, setActivePopover] = useState<string | null>(null);
+
+  /**
+   * What the category trigger prints, and what makes it look applied.
+   *
+   * The bar's control is category-only since 24 Dec 2026 and writes `jobFunctionCategory`, the taxonomy's own
+   * category string - which is also the label the flyout's left column prints, so it is shown verbatim rather than
+   * through `categoryPickLabel`. A value still sitting in `category` is the older vocabulary and is only read when no
+   * taxonomy category is applied, so a filter the bar no longer writes cannot decide what the trigger says.
+   */
+  const appliedCategoryLabel = filters.jobFunctionCategory || (filters.category ? categoryPickLabel(filters.category) : "");
   const [draftFilters, setDraftFilters] = useState<JobFilterValues>(filters);
   const cityInputId = useId();
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -535,14 +545,14 @@ export default function JobFilterBar({
                 type="button"
                 onClick={() => handleOpenPopover("role")}
                 aria-expanded={activePopover === "role"}
-                aria-label={`Job category filter: ${filters.category ? categoryPickLabel(filters.category) : "All"}`}
+                aria-label={`Job category filter: ${appliedCategoryLabel || "All"}`}
                 className={`h-8 px-2 lg:px-2.5 rounded-lg border text-[13px] font-medium transition inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer shadow-2xs shrink-0 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#93C5FD] ${
-                  filters.category
+                  appliedCategoryLabel
                     ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] font-semibold"
                     : "bg-white border-[#CBD5E1] text-[#0F172A] hover:bg-[#F8FAFC]"
                 }`}
               >
-                <span className="whitespace-nowrap">{filters.category ? categoryPickLabel(filters.category) : "Category"}</span>
+                <span className="whitespace-nowrap">{appliedCategoryLabel || "Category"}</span>
                 <ChevronDown className="w-3.5 h-3.5 text-[#64748B] shrink-0" />
               </button>
 
