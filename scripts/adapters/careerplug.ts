@@ -197,7 +197,7 @@ export class CareerPlugAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(`https://${slug}.careerplug.com/jobs/${j.id}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
-        const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
+        const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 16000);
         const descFull = cleanDescriptionForExtraction(parseCareerPlugDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
         if (descFull) descriptionFullById.set(j.id, descFull);

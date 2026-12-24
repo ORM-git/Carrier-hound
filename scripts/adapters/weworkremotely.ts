@@ -59,7 +59,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
           title = cleanText(parts.slice(1).join(':'));
         }
 
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, 16000);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const salary = parseSalary(description, { title, location: 'Remote' });
         const jobType = sourceEmploymentType(title, undefined);

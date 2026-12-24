@@ -335,7 +335,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         // No sections means no body: store none. "Title at Company" is not a description - it passed
         // every 60-character body gate downstream, so 30,289 active rows looked described (measured
         // 20 Dec 2026) and the scorer refused them for a requirement they never carried.
-        description = sectionsText ? cleanAndTruncateDescription(sectionsText, 4000) : null;
+        description = sectionsText ? cleanAndTruncateDescription(sectionsText, 16000) : null;
         descriptionFull = sectionsText ? cleanDescriptionForExtraction(sectionsText) : null;
       } else {
         description = null;

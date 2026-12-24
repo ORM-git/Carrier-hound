@@ -266,7 +266,7 @@ export class RipplingAdapter implements SourceAdapter {
         const label = detail?.employmentType?.label;
         // The expo detail captured by test-rippling-detail uses a vendor code rather than a display label.
         employmentTypeById.set(item.id, label === 'SALARIED_FT' ? 'full-time' : label);
-        const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
+        const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 16000);
         const descFull = cleanDescriptionForExtraction(parseRipplingDetail(detail));
         if (desc) descriptionById.set(item.id, desc);
         if (descFull) descriptionFullById.set(item.id, descFull);

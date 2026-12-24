@@ -110,7 +110,24 @@ function isLowSurrogate(code: number): boolean {
  * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
  * Prevents bloated database storage for 100k jobs scale.
  */
-export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
+/**
+ * Storage ceiling for a posting body: 16,000 characters.
+ *
+ * Was 4,000, which cut 48.6% of stored rows exactly at the cap and showed readers a truncated posting with an
+ * ellipsis - a user-facing defect that also broke the extraction quote gate, because a model shown a cut quotes
+ * text the gate cannot find (9 of the worker's last 9 failures carried "truncation": "ellipsis_at_cap").
+ *
+ * The number is measured, not guessed. On 1,557 live postings (greenhouse stripe/figma/datadog plus arbeitnow,
+ * 24 Dec 2026): p50 4,956, p90 7,299, p95 8,209, p99 9,661, max 14,469. 75.9% of postings are over 4,000.
+ *
+ * Why 16,000 rather than the p99: a p99 cap stops 99% of truncation and keeps failing the quote gate on the last
+ * 1% - which is the defect this change exists to remove. 16,000 clears the observed maximum with headroom, so
+ * nothing in the sample is cut at all, and the extra bytes are paid on the 0.6% of rows above 10,000. The cap's
+ * job is to stop a pathological page, not to shave a tail we have measured and can afford.
+ */
+export const DESCRIPTION_STORE_CHARS = 16000;
+
+export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = DESCRIPTION_STORE_CHARS): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style blocks with their contents, then strip the remaining markup
   let text = stripHtml(stripScriptAndStyleBlocks(raw));

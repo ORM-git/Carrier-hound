@@ -77,7 +77,7 @@ export class PersonioAdapter implements SourceAdapter {
         const employment = observedEmploymentType(title, employmentType.trim().toLowerCase() === 'permanent' ? null : employmentType);
         const hours = observedEmploymentType(title, schedule);
         const jobType = employment === 'contract' || employment === 'internship' ? employment : hours ?? employment;
-        const description = cleanAndTruncateDescription(combinedDesc, 4000);
+        const description = cleanAndTruncateDescription(combinedDesc, 16000);
         const descriptionFull = cleanDescriptionForExtraction(combinedDesc);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);

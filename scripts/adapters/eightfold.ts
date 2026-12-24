@@ -127,7 +127,7 @@ export class EightfoldAdapter implements SourceAdapter {
               `https://${host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}`
             );
             const body = detail?.data?.jobDescription;
-            if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+            if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 16000);
             descriptionFull = cleanDescriptionForExtraction(body);
           } catch {
             description = null;

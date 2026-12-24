@@ -72,7 +72,7 @@ export class GemAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, rawType),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.content || j.content_plain, 4000),
+          description: cleanAndTruncateDescription(j.content || j.content_plain, 16000),
           descriptionFull: cleanDescriptionForExtraction(j.content || j.content_plain),
           apply_url: applyUrl,
           source_url: applyUrl,

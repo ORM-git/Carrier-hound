@@ -93,7 +93,7 @@ export class WpJobsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, typeNames),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
+        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 16000),
         descriptionFull: cleanDescriptionForExtraction(str(p.content && p.content.rendered)),
         apply_url: applyUrl,
         source_url: applyUrl,

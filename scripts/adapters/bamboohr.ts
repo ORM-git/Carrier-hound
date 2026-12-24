@@ -122,7 +122,7 @@ export class BambooHRAdapter implements SourceAdapter {
           result?: { jobOpening?: { description?: string | null; datePosted?: string | null } };
         }>(`https://${slug}.bamboohr.com/careers/${jobId}/detail`);
         const opening = detail?.result?.jobOpening;
-        const desc = cleanAndTruncateDescription(opening?.description, 4000);
+        const desc = cleanAndTruncateDescription(opening?.description, 16000);
         if (desc) descriptionById.set(jobId, desc);
         const descFull = cleanDescriptionForExtraction(opening?.description);
         if (descFull) descriptionFullById.set(jobId, descFull);
