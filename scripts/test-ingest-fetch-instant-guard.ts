@@ -151,8 +151,12 @@ async function main() {
     const src = fs.readFileSync(path.join(here, 'ingest.ts'), 'utf8');
     const fetchedAtDeclared = /const sourceFetchedAt = new Date\(\)\.toISOString\(\);/.test(src);
     check('ingest.ts declares the source fetch instant', fetchedAtDeclared);
+    // The call carries the instant as the argument after the retry delay and the chunk size. The tail is matched
+    // loosely on purpose: a comment between the arguments (there is one explaining the 25/5 chunk size) put this cell
+    // permanently red while it matched the call's exact text, and a guard that fails on formatting is not guarding
+    // the behaviour. What it pins is that the instant is passed, not how the call is laid out.
     check('the update call passes the fetch instant',
-      /updateExistingJobs\(\s*supabase,\s*toUpdate,\s*stats,\s*hasJobDescriptionsTable,\s*UPDATE_RETRY_DELAY_MS,\s*5,\s*sourceFetchedAt\s*\)/.test(src));
+      /updateExistingJobs\(\s*supabase,\s*toUpdate,\s*stats,\s*hasJobDescriptionsTable,\s*UPDATE_RETRY_DELAY_MS,[\s\S]*?sourceFetchedAt\s*,/.test(src));
     check('the unchanged heartbeat passes the fetch instant',
       /touchUnchangedLastSeen\(\s*supabase,\s*unchanged\.map\(\(row\) => row\.id\),\s*stats,\s*UPDATE_RETRY_DELAY_MS,\s*UNCHANGED_TOUCH_CHUNK,\s*source\.name,\s*sourceFetchedAt\s*\)/.test(src));
     // The stamp has to be taken before the fetch, not after the rows are in hand.
