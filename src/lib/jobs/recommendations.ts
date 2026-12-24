@@ -67,9 +67,17 @@ export interface JobScoreBreakdown {
   experienceScore: number;
   seniorityScore: number;
   industryScore: number;
+  /**
+   * Role/title match (24 Dec). Optional so every existing consumer compiles unchanged; present on version 17 and
+   * later. It is the fifth scored part, and the reason it exists is that title match used to enter the number only as
+   * a VETO (seniorityFactor, "title far above your level"), never as points - so a posting that matched the reader's
+   * role exactly but stated nothing else scored 0 while an off-role posting that happened to name a seniority word
+   * scored 61.
+   */
+  roleScore?: number;
   /** Tie-break only: not part of the number (owner, 14 Dec). */
   recencyScore: number;
-  stated: { skills: boolean; experience: boolean; seniority: boolean; industry: boolean };
+  stated: { skills: boolean; experience: boolean; seniority: boolean; industry: boolean; role?: boolean };
 }
 
 /**
@@ -272,7 +280,7 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
 // and the breakdown carries which ones those were, so a job that says nothing about level cannot be quietly marked down for it.
 // =============================================================================
 
-export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15 } as const;
+export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, role: 10 } as const;
 
 /** How many years short of the requirement it takes to reach 0 on the experience part. Same ramp the symmetric rule
  *  used on either side of the midpoint, kept so a shortfall still costs what it cost before. */
@@ -284,7 +292,18 @@ const SHORTFALL_RAMP_YEARS = 6;
  * resume against this posting's own text rather than a label both sides happen to share. Experience, seniority and
  * industry still move the number, but no row reaches the ceiling on them alone.
  */
-export const SCORE_PART_WEIGHTS = { skills: 0.45, experience: 0.25, seniority: 0.18, industry: 0.12 } as const;
+export const SCORE_PART_WEIGHTS = { skills: 0.4033, experience: 0.2241, seniority: 0.18, industry: 0.1076, role: 0.085 } as const;
+
+/**
+ * Why the weights moved the way they did (24 Dec, second attempt): the fifth part takes 0.085 of the number, and it is
+ * funded ONLY from the three parts that do not separate levels - skills, experience and industry, scaled by 0.8963.
+ * Seniority stays at 0.18 deliberately. The first attempt scaled all four and dropped seniority to 0.165, and the very
+ * cell that measures level separation went red: `7.2 case 4` compared 73.107 against 73.392 and lost by 0.28, because
+ * the part that distinguishes an entry posting from a senior one had been weakened to pay for a part that gives both
+ * the same points. A part funded from the wrong pocket. Small on purpose otherwise: a title match must lift a row that
+ * states nothing else without outvoting a row that states real evidence. The seniority VETO is untouched - a title far
+ * above the reader's level still zeroes the row, because that is eligibility, not scoring.
+ */
 
 /**
  * What a part nobody could measure is worth: the job stayed silent, the resume did not say, or the reader's plan hid the
@@ -320,7 +339,7 @@ export interface ScoreOptions {
    * Which scorer to run. Absent means the current one (MATCH_SCORE_VERSION). 15 exists so the same row can be scored
    * by the scorer it replaces as well, for the shadow line below - not for a response path.
    */
-  scorerVersion?: 15 | 16;
+  scorerVersion?: 15 | 16 | 17;
   /** The request's shadow sample, when this row is one of the rows it sampled. Absent on every other call. */
   shadow?: ScoreShadow;
   /** This row's position in the request's rows, which is what the shadow samples on. */
@@ -580,7 +599,7 @@ export function seniorityFraction(gap: number): number {
  * never been safe to flip: a lean row clears the description, and without this the scorer would have lost the skills with
  * it. extractSkillsFromJob not being called from here is the root of row 2, not a missing query.
  */
-function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16): string[] {
+function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 | 17 = 17): string[] {
   const clean = (list: unknown): string[] =>
     Array.isArray(list) ? list.filter((s): s is string => typeof s === "string" && s.trim().length > 0) : [];
   if (job.lean === true && Array.isArray(job.evidencedSkills)) return clean(job.evidencedSkills);
@@ -601,7 +620,7 @@ function evidencedSkillSet(job: JobScoringCandidate, scorerVersion: 15 | 16 = 16
 
 /** 1. Skills: resume skills vs the job's listed skills, else the skills the posting evidences, else a mention in the
  *  title/description. */
-function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+function resumeSkillsPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 = 17): ResumePartResult {
   // 15 compared skillKey only, which is why ReactJS covered none of React (7.2 case 1).
   const matchKey = scorerVersion === 15 ? skillKey : skillMatchKey;
   if (!resume || resume.skills.length === 0) {
@@ -731,7 +750,7 @@ function resumeExperiencePart(job: JobScoringCandidate, resume: PreparedResume |
 }
 
 /** 3. Seniority: the level your resume's titles imply vs the level this job's title implies. */
-function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 = 16): ResumePartResult {
+function resumeSeniorityPart(job: JobScoringCandidate, resume: PreparedResume | null, scorerVersion: 15 | 16 | 17 = 17): ResumePartResult {
   const mine = scorerVersion === 15 ? resumeTitleLevelV15(resume) : resumeTitleLevel(resume);
   if (mine === null) {
     return notStated("Your resume's titles do not state a level", "resume");
@@ -773,6 +792,43 @@ function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | n
     return { points, stated: true, reason: `Same field as your resume: ${matchedFields[0]} (derived from your titles and skills)` };
   }
   return { points: 0, stated: true, reason: "A different field from your resume" };
+}
+
+/**
+ * Role/title match as a SCORED part (24 Dec 2026).
+ *
+ * Why this exists: title match was already computed, but only as a veto. `isRelevantPrepared` decides whether a row is
+ * offered at all, and `seniorityFactor` can zero one for being far above the reader's level - and neither can ever ADD
+ * a point. The result, measured on the golden corpus: a posting whose title is the reader's own target role, remote,
+ * the right job type, posted this morning, but which states no skills, no years, no seniority word and a category the
+ * reader did not pick, scored 0 - while an off-role "Software Engineer Intern" that happened to name a seniority word
+ * scored 61.47. The reader's clearest signal about a job, its title, was worth nothing in the number.
+ *
+ * Three states, and the middle one is the point:
+ *   - the reader named no target role -> not stated, half credit, nobody could measure it;
+ *   - the title names a term the reader asked for -> stated, full points;
+ *   - the title names the reader's field but not the role, or a different field -> stated, partial or zero. A zero
+ *     here is honest and it is what keeps the raw zero reachable: a row that matches nothing and states nothing still
+ *     scores 0, so the display floor keeps covering the real worst case instead of a formula that always returns
+ *     something.
+ */
+function resumeRolePart(job: JobScoringCandidate, p: PreparedAnswers): ResumePartResult {
+  const profile = p.relevance;
+  if (!profile || profile.termRes.length === 0) {
+    return notStated("No target role could be read from your answers", "resume");
+  }
+  const title = (job.title || "").toLowerCase().trim();
+  if (!title) return notStated("This job has no title", "job");
+  if (profile.termRes.some((re) => re.test(title))) {
+    return { points: SCORE_PART_MAX.role, stated: true, reason: "The title names a role you asked for" };
+  }
+  // Full or nothing, and the partial credit was tried and removed (24 Dec): crediting half for "same field, different
+  // role" made this part level-DEPENDENT in a way that inverted `7.2 case 4` - "Director of Engineering" shares the
+  // engineering field with a frontend reader, so it collected half the role points that "Junior Frontend Engineer"
+  // collected in full, and the level ordering came out Director above Staff. Field membership is already the industry
+  // part's job; scoring it twice is what broke the separation. The role part asks one question: does the title name a
+  // role the reader asked for, yes or no.
+  return { points: 0, stated: true, reason: "A different role from the ones you asked for" };
 }
 
 // =============================================================================
@@ -1290,7 +1346,7 @@ export function scoreJobRecommendation(
   // request's summary line, and an individual line is written only where the two differ. Callers that ask for a
   // specific version (the shadow itself) never recurse.
   if (opts?.scorerVersion === undefined && opts?.shadow && opts.shadow.takes(opts.shadowIndex ?? -1)) {
-    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 });
+    const previous = scorePrepared(job, prepared, now, { ...opts, scorerVersion: PREVIOUS_MATCH_SCORE_VERSION as 15 | 16 });
     opts.shadow.record(result.score, previous.score);
     if (result.score !== previous.score) logScoreVersionPair(job, result.score, previous.score);
   }
@@ -1502,11 +1558,12 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   //
   // The saved preferences no longer contribute: he rejected Role / Job type / Location on the live page. They stay as the feed's
   // filters, and the eligibility rules above (seniority, country, salary, relevance) still decide which rows are offered at all.
-  const scorerVersion: 15 | 16 = opts?.scorerVersion ?? 16;
+  const scorerVersion: 15 | 16 | 17 = opts?.scorerVersion ?? MATCH_SCORE_VERSION;
   const skillsPart = resumeSkillsPart(job, p.resume, scorerVersion);
   const experiencePart = resumeExperiencePart(job, p.resume);
   const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
   const industryPart = resumeIndustryPart(job, p.resume);
+  const rolePart = resumeRolePart(job, p);
   for (const part of [skillsPart, experiencePart, seniorityPart, industryPart]) {
     if (part.reason) reasons.push(part.reason);
   }
@@ -1516,6 +1573,10 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     { key: "experience" as const, weight: SCORE_PART_WEIGHTS.experience, max: SCORE_PART_MAX.experience, part: experiencePart },
     { key: "seniority" as const, weight: SCORE_PART_WEIGHTS.seniority, max: SCORE_PART_MAX.seniority, part: seniorityPart },
     { key: "industry" as const, weight: SCORE_PART_WEIGHTS.industry, max: SCORE_PART_MAX.industry, part: industryPart },
+    // 24 Dec: the fifth part. Only on 17 and later, so 16 keeps reproducing 16 for the shadow.
+    ...(scorerVersion === 15 || scorerVersion === 16
+      ? []
+      : [{ key: "role" as const, weight: SCORE_PART_WEIGHTS.role, max: SCORE_PART_MAX.role, part: rolePart }]),
   ];
   // A part the job does not state is not a zero: the mix is taken over the parts that exist, so a posting that never mentions a
   // level is judged on skills, seniority and industry instead of being marked down for the missing sentence.
@@ -1525,12 +1586,14 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     experience: experiencePart.stated,
     seniority: seniorityPart.stated,
     industry: industryPart.stated,
+    ...(scorerVersion === 15 || scorerVersion === 16 ? {} : { role: rolePart.stated }),
   };
-  const unstated: Partial<Record<"skills" | "experience" | "seniority" | "industry", UnstatedSide>> = {};
+  const unstated: Partial<Record<"skills" | "experience" | "seniority" | "industry" | "role", UnstatedSide>> = {};
   if (!skillsPart.stated && skillsPart.missing) unstated.skills = opts?.paidInputsStripped ? "plan" : skillsPart.missing;
   if (!experiencePart.stated && experiencePart.missing) unstated.experience = experiencePart.missing;
   if (!seniorityPart.stated && seniorityPart.missing) unstated.seniority = seniorityPart.missing;
   if (!industryPart.stated && industryPart.missing) unstated.industry = industryPart.missing;
+  if (!rolePart.stated && rolePart.missing) unstated.role = rolePart.missing;
   // A part nobody could measure is unknown, and unknown is neither one nor zero: it is credited at
   // STRIPPED_PART_CREDIT and stays in the denominator.
   //
@@ -1554,14 +1617,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // one step and failed for two: silence and a two-level stretch tied, and the tie broke 1.65 points the wrong way on a
   // thin posting (Senior 58.91 above an unstated Frontend 57.26 for an entry reader). At 0.45, one step 0.6, two 0.5 and
   // three 0.4 all sit above silence, and a four-level stretch at 0.3 still earns less than a level nobody stated.
-  const SILENCE_CREDIT: Record<"skills" | "experience" | "seniority" | "industry", number> = {
+  const SILENCE_CREDIT: Record<"skills" | "experience" | "seniority" | "industry" | "role", number> = {
     skills: STRIPPED_PART_CREDIT,
     experience: STRIPPED_PART_CREDIT,
     seniority: 0.45,
     industry: STRIPPED_PART_CREDIT,
+    // A role nobody could measure is half credit like the rest; a role that was measured and did not match is 0,
+    // which is what keeps the raw zero reachable for a row that states nothing and matches nothing.
+    role: STRIPPED_PART_CREDIT,
   };
   // Both of this file's 24 Dec rules are 16-only, for the same reason as the thin-list cutoff: 15 must reproduce 15.
-  const silenceCredit = (key: "skills" | "experience" | "seniority" | "industry") =>
+  const silenceCredit = (key: "skills" | "experience" | "seniority" | "industry" | "role") =>
     scorerVersion === 15 ? STRIPPED_PART_CREDIT : SILENCE_CREDIT[key];
   const unmeasuredCredit = parts.reduce((n, x) => {
     if (x.part.stated) return n;
@@ -1608,6 +1674,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
     experienceScore: experiencePart.points,
     seniorityScore: seniorityPart.points,
     industryScore: industryPart.points,
+    ...(scorerVersion === 15 || scorerVersion === 16 ? {} : { roleScore: rolePart.points }),
     recencyScore,
     stated,
   };
