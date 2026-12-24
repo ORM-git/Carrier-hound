@@ -148,9 +148,12 @@ describe("job function v2", () => {
 
 describe("experience bands", () => {
   it("parses only known tokens", () => expect(parseYearsBands("1-3, 5-8,bogus,8+,1-3")).toEqual(["1-3", "5-8", "8+"]));
-  it("builds one or() of overlap clauses", () => {
+  it("builds the overlap clauses inside the states-years guard", () => {
+    // 24 Dec 2026: a band now requires the row to STATE years. The overlap clauses are unchanged, but they sit inside
+    // one `and(...)` with the states-years guard, because a job that states no years has not been shown to ask for
+    // anything - which is what the client already does (`leanList.ts`, statedYearsRange).
     expect(yearsBandsOrExpression(["1-3", "8+"])).toBe(
-      "and(or(min_experience_years.is.null,min_experience_years.lte.3),or(max_experience_years.is.null,max_experience_years.gte.1)),and(or(max_experience_years.is.null,max_experience_years.gte.8))"
+      "and(or(min_experience_years.not.is.null,max_experience_years.not.is.null),or(and(or(min_experience_years.is.null,min_experience_years.lte.3),or(max_experience_years.is.null,max_experience_years.gte.1)),and(or(max_experience_years.is.null,max_experience_years.gte.8))))"
     );
     expect(yearsBandsOrExpression([])).toBeNull();
   });

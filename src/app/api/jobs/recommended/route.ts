@@ -13,6 +13,7 @@ import { applyPreferenceExclusions, parsePreferenceExclusionParams, preferenceEx
 import { applyLocationPoolFilter, filterRowsByLocation, locationAdmitsRow } from "@/lib/jobs/locationFilter";
 import { resolvePreferenceExclusionsForQuery } from "@/lib/jobs/preferenceExclusions.server";
 import { isRequiredYearsRangeActive } from "@/lib/jobs/requiredYears";
+import { EXPERIENCE_BANDS_FLAG, YEARS_BANDS_PARAM, experienceBandsEnabled, parseYearsBands, yearsBandsOrExpression } from "@/lib/jobs/yearsBands";
 import { applyFeedConstraints, companyConstraintsActive, datePostedCutoff, feedConstraintsFromParams } from "@/lib/preferences/feedConstraints";
 import { loadDisplayScoreAnswers, sharedDisplayBreakdown, sharedDisplayScore, sharedRawScore } from "@/lib/jobs/displayScore";
 import { createScoreShadow, logScoreShadow } from "@/lib/jobs/recommendations";
@@ -1548,6 +1549,25 @@ async function getHandler(
     // Availability was checked above, before the query was built.
     query = applyFeedConstraints(query, feedConstraints);
     query = applyRequiredYears(query, requiredYears);
+
+    // Experience bands (24 Dec 2026): the same years-overlap predicate the search route applies, behind the same flag.
+    // Until this existed the recommended feed answered the Experience control with `experienceStrictTree` (title words)
+    // and the browser re-filtered the page again, so a band the reader picked was decided twice and neither decision
+    // read the years the row states. Flag OFF: the parameter is ignored and nothing below runs.
+    const yearsBandsExpr = experienceBandsEnabled(getRuntimeEnv(EXPERIENCE_BANDS_FLAG, cfEnv))
+      ? yearsBandsOrExpression(parseYearsBands(searchParams.get(YEARS_BANDS_PARAM)))
+      : null;
+    if (yearsBandsExpr) {
+      if (!hasServiceKey) {
+        // jobs_public carries neither experience column, so the predicate cannot be applied on it. A filter that
+        // silently does nothing is worse than an honest refusal: say so rather than answering an unfiltered page.
+        return respond(
+          { error: "The experience filter needs the jobs table, and this request did not reach it.", jobs: [], totalCount: null, degraded: "experience-bands-unavailable" },
+          { status: 503 },
+        );
+      }
+      query = query.or(yearsBandsExpr);
+    }
 
     // 10. Company hard filter (server-side, jobs table only). Paid-only (owner, 6 Dec): COMPANY_FILTER_REQUIRES_PRO
     // is ON, so a Free account's company param is dropped here. Matched on `company`, the column `jobs` actually has:
