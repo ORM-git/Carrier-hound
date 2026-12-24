@@ -24,6 +24,12 @@ export type PoolSelectOptions = {
   hasPreferredSkills: boolean;
   /** An active skill exclusion filters the pool in memory, so the pool has to carry the list it filters on. */
   needsSkillsForExclusion: boolean;
+  /**
+   * A job-function category or section pick is active, so the pool carries the taxonomy the filter selects on and the
+   * card can print it instead of the old `category` classifier (main, 24 Dec). Only the `jobs` table has the column, so
+   * this is inert without the service key - which is also the only shape a pick is servable in.
+   */
+  jobFunctionActive?: boolean;
 };
 
 const BASE_COLUMNS =
@@ -45,6 +51,7 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
     isPro,
     hasPreferredSkills,
     needsSkillsForExclusion,
+    jobFunctionActive,
   } = options;
 
   let columns = hasServiceKey ? BASE_COLUMNS : PUBLIC_COLUMNS;
@@ -58,6 +65,10 @@ export function poolSelectColumns(options: PoolSelectOptions): string {
   }
   if (needsSkillsForExclusion && !columns.includes("skills")) {
     columns += ", skills";
+  }
+  // One column, and only for the reader who picked a category or section: the card prints it in place of `category`.
+  if (jobFunctionActive && hasServiceKey && !columns.includes("job_function_category")) {
+    columns += ", job_function_category";
   }
   return columns;
 }

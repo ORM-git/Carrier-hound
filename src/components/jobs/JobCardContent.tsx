@@ -752,9 +752,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                         {identityVisible ? (mobilePreviewCompany || job.company) : "Company hidden"}
                                       </span>
                                     </div>
-                                    {job.category ? (
+                                    {(job.jobFunctionCategory || job.category) ? (
                                       <div className="text-xs text-[#475569] truncate mt-0.5">
-                                        {job.category && <span className="capitalize">{job.category}</span>}
+                                        <span className="capitalize">{job.jobFunctionCategory || job.category}</span>
                                       </div>
                                     ) : null}
                                   </div>

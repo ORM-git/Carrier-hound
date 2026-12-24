@@ -7325,13 +7325,22 @@ describe("the forced deadline is unreachable without both keys (22 Dec)", () => 
 // pin the route half: the relation is asked for the section, and EVERY read that serves rows goes through it, because
 // a filtered page 1 with an unfiltered continuation is a worse lie than no filter at all.
 describe("a job-function section narrows the feed", () => {
+  let jobsBefore: any[] = [];
   beforeEach(() => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     const base = state.tables.jobs[0];
+    // The two rows behind the reader's pick, carrying the taxonomy the predicate reads, plus the relation's own answer
+    // kept in place so a regression that reaches for the RPC still has something to return.
+    jobsBefore = state.tables.jobs;
+    state.tables.jobs = [
+      { ...base, id: "jf-1", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      { ...base, id: "jf-2", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      ...state.tables.jobs,
+    ];
     state.tables["jobs_rpc_jobs_matching_job_function_filter"] = [
-      { ...base, id: "jf-1" },
-      { ...base, id: "jf-2" },
+      { ...base, id: "jf-1", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      { ...base, id: "jf-2", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
     ];
     state.rpcCalls.length = 0;
   });
@@ -7339,9 +7348,18 @@ describe("a job-function section narrows the feed", () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
     delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
+    state.tables.jobs = jobsBefore;
   });
 
-  it("serves the relation's rows instead of a full page, and every read goes through the relation", async () => {
+  it("answers a section pick as a column predicate, and no discovering read escapes it", async () => {
+    // Main, 24 Dec 2026, replacing this cell's original shape. The cell used to pin the RELATION for a section pick,
+    // because the relation was the only way the filter reached a read. That mechanism is what made the route answer 503
+    // - the function returns SETOF public.jobs, cannot be inlined, so the route's ORDER BY and LIMIT ran over the
+    // whole matching set: measured live, ?jobFunctionCategory=Healthcare answered 503 pool-timeout-empty at 5.8s and
+    // deadline-empty at 8.8s with country=IN, while the same pick on /api/jobs/search answered 200. A section or
+    // category pick is now a plain column predicate on the table, the form the partial index serves
+    // (search/route.ts:1094-1096). The invariant this cell has always protected is unchanged and is what it asserts:
+    // every read that can DISCOVER a row carries the reader's pick, so no page of this request can escape the filter.
     const res = await recommendedRoute(
       new Request(
         "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionCategory=Healthcare&jobFunctionSection=Clinical%20%26%20Regulatory",
@@ -7351,28 +7369,26 @@ describe("a job-function section narrows the feed", () => {
 
     const body = await res.json();
     expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
-    // Asked once, with the reader's own section.
-    expect(state.rpcCalls[0]?.name).toBe("jobs_matching_job_function_filter");
-    expect(state.rpcCalls[0]?.args?.p_section).toEqual(["Clinical & Regulatory"]);
-    expect(state.rpcCalls[0]?.args?.p_category).toEqual(["Healthcare"]);
-    // Two rows behind the section means two rows, not 25: the number is the point.
+    // The relation is for a PILL pick only, so a section/category pick must not ask for it at all.
+    expect(state.rpcCalls.length, "no relation for a section or category pick").toBe(0);
+    // Two rows behind the section means two rows, not 25: the number is still the point, and it now comes from the
+    // table read carrying the reader's own values.
     expect(body.jobs.length).toBe(2);
-    // Coverage: nothing read the plain table, so no page of this request can escape the filter.
+    expect((body.jobs || []).map((j: any) => j.id).sort()).toEqual(["jf-1", "jf-2"]);
+    // Coverage: every read that can DISCOVER a row carries the pick. A hydrate by primary key is not a leak - those ids
+    // came out of a filtered read - so it is excluded here exactly as it was before.
     expect(state.reads.length).toBeGreaterThan(0);
-    // A hydrate by primary key is not a leak: those ids came out of the relation, so it can only return rows the
-    // filter already allowed. Every read that can DISCOVER a row must go through the relation.
     const discovering = state.reads.filter(
       (r) => !r.table.startsWith("jobs_rpc_") && !r.calls.some((c) => c.startsWith("in:id="))
     );
-    expect(discovering).toEqual([]);
+    expect(discovering.length, "at least one read can discover rows").toBeGreaterThan(0);
+    for (const r of discovering) {
+      expect(r.calls, "the category predicate rides every discovering read").toContain("in:job_function_category=Healthcare");
+      expect(r.calls, "and the section predicate does too").toContain("in:job_function_section=Clinical & Regulatory");
+    }
   });
 });
 
-// Main, 23 Dec 2026 (row 334): the feed read the dead column, so three in four of the newest cards showed no
-// description while the site held the text in public.job_descriptions (74.66% of the 5,000 newest active rows have it
-// only there, 18.20% only in jobs.description, 0.86% both). The search route has hydrated from the table since 19 Dec;
-// the feed had no reference to the helper at all, so the card was empty and the score and the keywords were derived
-// from an empty string on the feed and from the real text in search.
 describe("the feed hydrates the posting body from job_descriptions", () => {
   it("reads this page's ids once, through the same helper search uses", async () => {
     const body = "The posting body that lives only in job_descriptions.";
