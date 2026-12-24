@@ -533,6 +533,9 @@ async function getHandler(
     // The Pro hydration read runs after the query budget has been spent, so it needs its own deadline rather than
     // the tier one. It is the only unbudgeted await in this route whose failure becomes a 503.
     const HYDRATE_BUDGET_MS = Math.max(200, parseInt(getRuntimeEnv("RECOMMENDED_HYDRATE_BUDGET_MS", cfEnv) || "2000", 10) || 2000);
+    // The company mark gets its own, smaller budget. One indexed select over the page's ids is cheap; it must never be
+    // the thing that makes a page late, and it must never be able to take the page down when it misses.
+    const LOGO_BUDGET_MS = Math.max(150, parseInt(getRuntimeEnv("RECOMMENDED_LOGO_BUDGET_MS", cfEnv) || "400", 10) || 400);
     // How long the late resume read may hold the page while it is collected (22 Dec). Short on purpose: the read has
     // already had the prepool budget, its retry, and the pool's own time by the moment it is collected, so this is a
     // grace period, not a third wait. A page that cannot be scored must still arrive as a page, and the retry block's
@@ -3672,6 +3675,38 @@ async function getHandler(
       // last word: hydration is decoration on rows already in hand, so it gets whatever is left of the answer window
       // and the page goes out unhydrated rather than late.
       const hydrateDeadline = cappedBy(Date.now() + HYDRATE_BUDGET_MS);
+      // The company mark rides on its own read, not on the hydration below. Hydration is budget-bounded and a miss
+      // serves the page unhydrated (the catch underneath), which took the logo down with it: 62.1% of active jobs have
+      // a companies.logo_url while only 3.0% carry one on the job row, so an unhydrated page shows almost no logos at
+      // all - logos on some cards and none on most, on the same page (measured 24 Dec, and the shape the reader
+      // reported). This read is small, starts here so it runs ALONGSIDE hydration rather than after it, and fails open
+      // to the page exactly as it stands. Rows that a refill adds come from hydration and already carry their mark.
+      const logoStart = Date.now();
+      const logoPageIds = paginatedJobs.map((row: any) => String(row.id));
+      const logoMarkPromise: Promise<Map<string, string>> = (async () => {
+        try {
+          if (logoPageIds.length === 0) return new Map<string, string>();
+          const outcome = await withQueryBudget(
+            supabaseAdmin.from("jobs").select("id, companies(logo_url)").in("id", logoPageIds),
+            undefined,
+            cappedBy(Date.now() + LOGO_BUDGET_MS)
+          );
+          if (outcome.kind === "timeout") {
+            log.warn("Company logo read missed its budget; cards keep the mark they already had", { budgetMs: LOGO_BUDGET_MS });
+            return new Map<string, string>();
+          }
+          const rows: any[] = (outcome.result && outcome.result.data) || [];
+          const map = new Map<string, string>();
+          for (const r of rows) {
+            const mark = r?.companies?.logo_url;
+            if (r?.id && mark) map.set(String(r.id), String(mark));
+          }
+          return map;
+        } catch (logoErr: any) {
+          log.warn("Company logo read failed; cards keep the mark they already had", { error: logoErr?.message || String(logoErr) });
+          return new Map<string, string>();
+        }
+      })();
       // What hydration is actually asked for, and in how many calls. The slice is otherwise only inferable as total
       // minus strict minus tier, and the page's row count is not that number: tail rows are excluded from the page
       // slice, and a refill asks for the rest of the pool rather than for the one row it is replacing.
@@ -3724,6 +3759,17 @@ async function getHandler(
           remainingMs: Math.max(0, responseDeadline - Date.now()),
         });
       }
+      // Applied whichever way hydration went: the mark is filled on rows that came back without one, and a row that
+      // already has one keeps it. A miss here leaves the page exactly as it would have been.
+      const logoMarkById = await logoMarkPromise;
+      if (logoMarkById.size > 0) {
+        paginatedJobs = paginatedJobs.map((row: any) => {
+          if (row.companyLogoUrl) return row;
+          const mark = logoMarkById.get(String(row.id));
+          return mark ? { ...row, companyLogoUrl: mark } : row;
+        });
+      }
+      serverTiming.push(`logo;dur=${Date.now() - logoStart}`);
       // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
       // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
