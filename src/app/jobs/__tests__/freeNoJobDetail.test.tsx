@@ -238,7 +238,7 @@ describe("a signed-in reader is never asked to sign up", () => {
 
     render(<JobsPage />);
     // Still on the demo's own surface: the category step is there for the reader to pick from.
-    const option = await screen.findByRole("option", { name: /Engineering/i });
+    const option = await screen.findByRole("option", { name: /Engineering/i }, { timeout: 10000 });
     // Picking one is what asks the demo routes for a session, and their 401 signed_in is the state the page used to
     // turn into the sign-up sheet. Without the pick that branch never runs, and an assertion on it would pass for the
     // wrong reason.
@@ -248,7 +248,10 @@ describe("a signed-in reader is never asked to sign up", () => {
     await flush();
     expect(h.router.replace).not.toHaveBeenCalledWith("/jobs");
     expect(h.router.push).not.toHaveBeenCalledWith(expect.stringContaining("/signup"));
-  });
+    // Row 169: the bounded wait the case above it carries, and a ceiling of its own. A bare findByRole waited the
+    // 1,000ms default for a step that renders the whole jobs page and walks the demo tour, so on a slow shard this case
+    // could red on the clock instead of on the rule it pins - the shape row 94 fixed one case up.
+  }, 20000);
 });
 
 describe("the demo runs once per browser", () => {
