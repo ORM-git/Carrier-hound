@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
-import { radarCityBucket } from "@/lib/geo/radarCityBucket";
+import { resolveRadarCity } from "@/lib/geo/radarCityBucket";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { jobFunctionOrExpression } from "@/lib/jobs/jobFunctionFilter";
 import { checkRequiredEnv } from "@/lib/api/envCheck";
@@ -95,7 +95,18 @@ export async function GET(req: Request) {
 
       const cityParam = searchParams.get("city") || "";
       const worldwideRemote = ["worldwide-remote", "remote"].includes(cityParam.trim().toLowerCase());
-      const bucket = worldwideRemote ? null : radarCityBucket(cityParam);
+      const cityResolution = worldwideRemote ? null : resolveRadarCity(cityParam);
+      // An alias two cities claim is refused with its own code, so a caller can tell "we do not know this place" from
+      // "two places answer to it" (gurgaon: gurugram and delhi-ncr). Picking one by registry order would make the
+      // answer depend on line order in a file nobody reads.
+      if (cityResolution?.kind === "ambiguous") {
+        // The names live in the message: the error-shape contract sanctions `error`, `code`, `retryAfter` and `ok`
+        // only, so a `cities` field would be dropped on the way out and read as if it had been sent.
+        return createErrorResponse(400, `City name is ambiguous: ${cityResolution.cities.map((c) => c.name).join(" or ")}`, {
+          code: "AMBIGUOUS_CITY",
+        });
+      }
+      const bucket = cityResolution?.kind === "city" ? cityResolution.bucket : null;
 
       if (!worldwideRemote && !bucket) {
         return createErrorResponse(400, "Unknown city", { code: "UNKNOWN_CITY" });
