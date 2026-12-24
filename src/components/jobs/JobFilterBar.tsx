@@ -1524,6 +1524,25 @@ export default function JobFilterBar({
             </span>
           )}
 
+          {/* The taxonomy pick, which the bar writes instead of `category` since 24 Dec 2026. Without this chip the
+              row was empty for every job-function pick: the filter applied and the request carried it, but the only
+              surface that says "these are your filters" showed nothing, so the reader could not see the pick or
+              remove it (live, 24 Dec - the deterministic half of the direct-load report; the feed itself came and
+              went, the missing chip did not). One chip for the three levels, named by the most specific one set. */}
+          {(chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory) && (
+            <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
+              <span>{chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory}</span>
+              <button
+                type="button"
+                onClick={() => onChange({ jobFunctionCategory: "", jobFunctionSection: "", jobFunctionPill: "" })}
+                aria-label={`Remove job function filter ${chipFilters.jobFunctionPill || chipFilters.jobFunctionSection || chipFilters.jobFunctionCategory}`}
+                className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          )}
+
           {chipFilters.category && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>{categoryPickLabel(chipFilters.category)}</span>
