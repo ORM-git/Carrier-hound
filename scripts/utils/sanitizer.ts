@@ -107,10 +107,10 @@ function isLowSurrogate(code: number): boolean {
 }
 
 /**
- * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
+ * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default DESCRIPTION_STORE_CHARS).
  * Prevents bloated database storage for 100k jobs scale.
  */
-export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
+export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = DESCRIPTION_STORE_CHARS): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style blocks with their contents, then strip the remaining markup
   let text = stripHtml(stripScriptAndStyleBlocks(raw));
@@ -154,10 +154,17 @@ export function cleanAndTruncateDescription(raw: string | null | undefined, maxC
  * - unknown: default fallback.
  */
 /**
- * What we STORE per posting. Unchanged since the description offload: 4,000 characters keeps
- * job_descriptions bounded at ~2.1 GB for ~710k rows.
+ * What we STORE per posting.
+ *
+ * Raised from 4,000 to 16,000 on 24 Dec 2026, the owner's decision. Measured on 1,557 live postings: p50 4,956,
+ * p95 8,209, p99 9,661, max 14,469 characters. 75.9% of postings were over the old 4,000, so most of the corpus was
+ * a cut rather than a posting, and the requirement that a reader came for was frequently the part that was gone.
+ * 16,000 covers the observed tail and cuts only a pathological page.
+ *
+ * Storage cost, stated: 4,000 kept job_descriptions under ~2.1 GB for ~710k rows, so the ceiling is now ~8.4 GB.
+ * That is a ceiling and not a forecast - the p50 body is 4,956, and only the tail approaches the cap.
  */
-export const DESCRIPTION_STORED_MAX_CHARS = 4000;
+export const DESCRIPTION_STORE_CHARS = 16000;
 
 /**
  * What extraction may READ per posting. Deliberately larger than what we store, and only a safety
@@ -165,11 +172,12 @@ export const DESCRIPTION_STORED_MAX_CHARS = 4000;
  * 8-18% of the postings that hit the stored cap name a technology only past it. The cap belongs on
  * storage, not on what the parser is allowed to see.
  *
- * 12,000 rather than open-ended: it covers p90 of the measured postings, and it bounds what one shard
- * holds in memory to ~3x today's 4,000 per job instead of ~5x (a 50,000-row shard at p90 would otherwise
- * carry several hundred MB more than it does now).
+ * 20,000 while we store 16,000, for the same reason the old pair was 12,000 against 4,000: the parser is allowed to
+ * see what storage does not keep, so the invariant stays "extraction reads more than we store" rather than becoming
+ * an equality that would quietly forbid it. The measured maximum body is 14,469, so in practice the two agree on
+ * every posting we have seen and the headroom is for the page we have not.
  */
-export const DESCRIPTION_EXTRACT_MAX_CHARS = 12000;
+export const DESCRIPTION_EXTRACT_MAX_CHARS = 20000;
 
 /**
  * The cleaned body at extraction length: same cleaning as cleanAndTruncateDescription, no storage cap.

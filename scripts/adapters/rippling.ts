@@ -4,6 +4,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { detailPriority, orderDetailCandidates, DESCRIPTION_STUB_FLOOR, detailBudget, emptyDetailStats, isStubDescription, logDetailPass, reusableStoredBody } from './descriptionFetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -266,7 +267,7 @@ export class RipplingAdapter implements SourceAdapter {
         const label = detail?.employmentType?.label;
         // The expo detail captured by test-rippling-detail uses a vendor code rather than a display label.
         employmentTypeById.set(item.id, label === 'SALARIED_FT' ? 'full-time' : label);
-        const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), 4000);
+        const desc = cleanAndTruncateDescription(parseRipplingDetail(detail), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseRipplingDetail(detail));
         if (desc) descriptionById.set(item.id, desc);
         if (descFull) descriptionFullById.set(item.id, descFull);

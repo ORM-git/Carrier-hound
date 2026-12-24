@@ -37,8 +37,8 @@ const LIMIT_RPM = Number(process.env.GROQ_RPM || 30);
 // Cost per million tokens, gpt-oss-20b.
 const COST_IN = 0.17;
 const COST_OUT = 0.36;
-const DESC_CHARS = 6000; // guard only; stored descriptions are truncated at 4,000 chars on ingest
-const TRUNCATED_AT = 4000; // stored length at or above this means ingest cut the tail
+const DESC_CHARS = 6000; // guard only; stored descriptions are capped at 16,000 chars on ingest (DESCRIPTION_STORE_CHARS)
+const TRUNCATED_AT = 16000; // stored length at or above this means ingest cut the tail
 const TOKENS_PER_JOB = Number(process.env.ENRICH_TOKENS_PER_JOB || 1400); // ~950 in + 400 out at a 700-token description
 
 const args = Object.fromEntries(

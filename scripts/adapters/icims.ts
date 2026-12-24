@@ -3,6 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -113,7 +114,7 @@ export class IcimsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: cleanAndTruncateDescription(j.snippet, 4000),
+        description: cleanAndTruncateDescription(j.snippet, DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(j.snippet),
         apply_url: j.url,
         source_url: j.url,

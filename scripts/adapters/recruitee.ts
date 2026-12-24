@@ -3,6 +3,7 @@ import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -56,7 +57,7 @@ export class RecruiteeAdapter implements SourceAdapter {
         const location = j.location || (locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified');
         const remote = Boolean(j.remote) || detectRemote(title, location);
         const jobType = observedEmploymentType(title, employmentTypeCode(j.employment_type_code));
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
         const postedAt = normalizeDate(j.published_at);
         const category = source.category || detectCategory(title, [j.department || '']);

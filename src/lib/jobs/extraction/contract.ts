@@ -16,6 +16,8 @@
  * Measured against JobRight, 22 Dec 2026: description 1,726-3,253 chars, summary 217-315 (mean 277), 6-11 keyword
  * chips of 1-4 Title Case words, and a seniority band they infer from text that never states one.
  */
+import { trimToCeiling } from "./summary";
+
 export const EXTRACTION_CONTRACT_VERSION = "job-extraction-v1";
 
 /**
@@ -228,7 +230,11 @@ export function locateMissingEvidence<T extends { sections: Record<string, { tex
  * So: trim the partial word and the dangling joining words, keep the requirement.
  *
  * Three rules, which are the owner's:
- * 1. Only when the row is truncated. A complete body's text is stored byte-exact, however odd it looks.
+ * 1. Only when the row is truncated - with one exception, added 24 Dec 2026: an item over ITEM_MAX_CHARS is fitted
+ *    whatever the row, because such an item fails `validateExtraction` as `out_of_range`, and a rejected row costs an
+ *    attempt and leaves the posting unextracted. An item that long is not a section item; it is a paragraph the model
+ *    did not break up, and cutting it to the ceiling keeps the first requirement in it. Everything else on a whole row
+ *    is still stored byte-exact.
  * 2. No ellipsis, truncation marker or bracketed note ever reaches the stored text. The cut is carried by the row's
  *    provenance label, not by the prose.
  * 3. Trimmed text is never re-quoted against the source. It is a prefix of a real line. `validateExtraction` compares
@@ -256,15 +262,26 @@ export function trimTruncatedTail(text: string): string {
 }
 
 /**
- * Applies the trim to every section item on a truncated row, and to nothing else. Returns the payload it was given
- * when the row is whole, so a caller cannot accidentally reword a complete posting.
+ * Repairs section items before the gate. Two repairs, and both keep the requirement instead of dropping the item:
+ *
+ * - `trimmed` counts a truncated row's items that ended in a cut marker and lost their partial word and dangling
+ *   joining words (rule 1).
+ * - `fitted` counts items that were over ITEM_MAX_CHARS and were cut to the ceiling at a sentence end, or at the last
+ *   word boundary when no sentence end keeps enough of the item, never mid-word. This one runs on a whole row too,
+ *   and it is the single exception to rule 1: an over-length item is rejected by `validateExtraction` as
+ *   `out_of_range`, so repairing it is the difference between a row written and an attempt spent. Measured on the
+ *   live pilot before this repair: an over-length item left `trimmed_items` at 0 and the row failed the gate.
+ *
+ * The payload it was given comes back unchanged when no item needed either repair, so a caller cannot accidentally
+ * reword a complete posting.
  */
-export function trimTruncatedItems(payload: unknown, truncated: boolean): { payload: unknown; trimmed: number } {
-  if (!truncated || typeof payload !== "object" || payload === null) return { payload, trimmed: 0 };
+export function trimTruncatedItems(payload: unknown, truncated: boolean): { payload: unknown; trimmed: number; fitted: number } {
+  if (typeof payload !== "object" || payload === null) return { payload, trimmed: 0, fitted: 0 };
   const root = payload as Record<string, unknown>;
   const sections = root.sections;
-  if (typeof sections !== "object" || sections === null || Array.isArray(sections)) return { payload, trimmed: 0 };
+  if (typeof sections !== "object" || sections === null || Array.isArray(sections)) return { payload, trimmed: 0, fitted: 0 };
   let trimmed = 0;
+  let fitted = 0;
   const nextSections: Record<string, unknown> = { ...(sections as Record<string, unknown>) };
   for (const key of Object.keys(nextSections)) {
     const items = nextSections[key];
@@ -273,13 +290,18 @@ export function trimTruncatedItems(payload: unknown, truncated: boolean): { payl
       if (typeof item !== "object" || item === null) return item;
       const it = item as Record<string, unknown>;
       if (typeof it.text !== "string") return item;
-      const cleaned = trimTruncatedTail(it.text);
-      if (cleaned === it.text) return item;
-      trimmed++;
-      return { ...it, text: cleaned };
+      const tail = truncated ? trimTruncatedTail(it.text) : it.text;
+      const tailChanged = tail !== it.text;
+      const text = tail.length > ITEM_MAX_CHARS ? trimToCeiling(tail, ITEM_MAX_CHARS) : tail;
+      const fittedHere = text !== tail;
+      if (!tailChanged && !fittedHere) return item;
+      if (tailChanged) trimmed++;
+      if (fittedHere) fitted++;
+      return { ...it, text };
     });
   }
-  return { payload: { ...root, sections: nextSections }, trimmed };
+  if (trimmed === 0 && fitted === 0) return { payload, trimmed: 0, fitted: 0 };
+  return { payload: { ...root, sections: nextSections }, trimmed, fitted };
 }
 
 export function validateExtraction(payload: unknown, sourceText: string): ValidationResult {

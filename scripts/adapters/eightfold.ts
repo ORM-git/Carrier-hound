@@ -4,6 +4,7 @@ import { politeFetchJson } from '../utils/polite-fetch';
 import { isStubDescription } from './descriptionFetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -127,7 +128,7 @@ export class EightfoldAdapter implements SourceAdapter {
               `https://${host}/api/pcsx/position_details?position_id=${encodeURIComponent(id)}&domain=${encodeURIComponent(domain)}`
             );
             const body = detail?.data?.jobDescription;
-            if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, 4000);
+            if (typeof body === 'string' && body.trim()) description = cleanAndTruncateDescription(body, DESCRIPTION_STORE_CHARS);
             descriptionFull = cleanDescriptionForExtraction(body);
           } catch {
             description = null;

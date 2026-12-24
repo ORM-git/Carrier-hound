@@ -24,14 +24,16 @@ export interface InputProvenance {
 const TRUNCATION_MARKER = "...";
 
 /**
- * A cut body is at most 4,000 characters, and cleanAndTruncateDescription cuts the raw string before any normalisation
- * runs. So the test belongs on the stored string, not on the text the model read: a row that is 57% markup was 4,000
- * characters raw and 1,733 characters once stripped (job 4b5c2b51), and a length test on the stripped text called that
- * row whole when it had been cut. Measured cut rows sit at 3,927 and 3,944 after stripping, so 3,900 is the fallback
- * floor when no raw string is supplied. A posting that genuinely ends in "..." and is longer than the floor would be
- * labelled truncated when it is not: the flag describes the row, it never causes one to be discarded or re-run.
+ * A cut body is at most DESCRIPTION_STORE_CHARS (scripts/utils/sanitizer.ts, 16,000), and cleanAndTruncateDescription
+ * cuts after stripping, so the test belongs on the stored string rather than on the text the model read: a row that is
+ * 57% markup was 4,000 characters raw and 1,733 characters once stripped (job 4b5c2b51), and a length test on the
+ * stripped text called that row whole when it had been cut. Under the old 4,000 cap the measured cut rows sat at 3,927
+ * and 3,944, so the floor was 3,900: the cap less the 100 characters a trailing trim can take. It follows the cap, and
+ * scripts/test-extraction-contract.ts fails if the two drift apart. A posting that genuinely ends in "..." and is
+ * longer than the floor would be labelled truncated when it is not: the flag describes the row, it never causes one to
+ * be discarded or re-run.
  */
-const CUT_FLOOR = 3_900;
+export const CUT_FLOOR = 15_900;
 
 export function describeInput(text: string, source: InputSource, rawStored?: string | null): InputProvenance {
   const chars = text.length;

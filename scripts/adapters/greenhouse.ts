@@ -2,6 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -86,7 +87,7 @@ export class GreenhouseAdapter implements SourceAdapter {
         const location = cleanText(j.location?.name || 'Unspecified');
         const remote = detectRemote(title, location);
         const jobType = sourceEmploymentType(title, statedEmploymentType(j.metadata));
-        const description = cleanAndTruncateDescription(j.content, 4000);
+        const description = cleanAndTruncateDescription(j.content, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(j.content);
 
         // Structured pay transparency extraction
