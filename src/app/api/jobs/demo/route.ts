@@ -185,16 +185,24 @@ async function serveGuestCorpusPage(args: {
           searchRateLimitStore,
           DEMO_CORPUS_RATE_LIMIT.maxRequests,
           DEMO_CORPUS_RATE_LIMIT.windowSeconds * 1000
-        )
+        ),
+      // The mint that preceded this read is the same visitor and the same cost guard, one round trip ago. Reusing its
+      // decision is what makes the funnel pay one Supabase call instead of two.
+      { shareDecisionAs: `demo-ip:${clientIp}` }
     )
   );
   if (!limited.allowed) {
     const retryAfter = Math.max(1, limited.retryAfter);
     log.info("demo corpus: per-visitor limit reached", { retryAfter });
     return NextResponse.json(
-      { error: "rate_limited", retryAfter: retryAfter },
+      { error: "rate_limited", retryAfter },
       { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(retryAfter) } }
     );
+  }
+  // Which path granted the allow this read reused, if it reused one (24 Dec). The mark says how many milliseconds the
+  // reuse saved; this line says whether a store allowed it or the local counter did.
+  if (limited.reusedDecisionFrom) {
+    log.info("demo corpus: rate-limit decision reused", { grantedBy: limited.reusedDecisionFrom });
   }
 
   const cursorSecret = feedCursorSecret(cfEnv);
