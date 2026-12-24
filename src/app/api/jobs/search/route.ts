@@ -1,3 +1,4 @@
+import { clearSharedLimitVerdict, readSharedLimitVerdict, recordSharedLimitVerdict } from "@/lib/api/searchSharedLimitVerdict";
 import { withholdsSalary } from "@/lib/jobs/salaryWithhold";
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
@@ -154,17 +155,10 @@ function isLegacyLimiter(): boolean {
 }
 
 /**
- * The last shared verdict this isolate saw, and the request it was seen on (24 Dec).
- *
- * The gate is local now; the shared count is a record, not a blocker. A verdict that came back denied applies from the
- * NEXT request in this isolate, which is one request of lag on a limit of 180 a minute - nothing a reader can feel, and
- * the caller it exists for (one that spreads across isolates) is still caught, a request later.
+ * The last shared verdict this isolate saw lives in `@/lib/api/searchSharedLimitVerdict`, not here: a Next.js route
+ * file may export only its handlers and the reserved config names, and the reset the cells need is a test-only export
+ * that fails the route type check at build time when it sits in this file.
  */
-let lastSharedLimitVerdict: { allowed: boolean; retryAfter: number; seenAt: number } | null = null;
-/** Test hook: the verdict survives between cells in one isolate, so a cell that changes it has to be able to clear it. */
-export function _resetSharedLimitVerdict() {
-  lastSharedLimitVerdict = null;
-}
 
 /**
  * One search request's IP limit (reworked 24 Dec).
@@ -179,6 +173,10 @@ export function _resetSharedLimitVerdict() {
  * because the alternative was a second dependency on the hop that is already failing: the shared check is the same
  * Supabase RPC on the same host as the list read, and it was 0.4-0.9s of the page's critical path on a good minute and
  * a timeout risk on a bad one.
+ *
+ * A caller already over the shared limit gets ONE request admitted per isolate before the verdict applies: the request
+ * that triggers the deny is answered by the local counter, and the next one in that isolate is the 429. That is the
+ * one-request lag, and it is what makes the bound below a bound rather than an exact number.
  *
  * CEILING, read this instead of the constant. The steady-state bound is FEED_RATE_LIMIT.maxRequests (180 per 60s) plus
  * one request of lag per isolate, not an exact 180: a caller spread across N isolates can reach 180 + N before the
@@ -212,7 +210,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
       () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
     )
       .then((v) => {
-        lastSharedLimitVerdict = { allowed: Boolean(v?.allowed), retryAfter: Number(v?.retryAfter) || 0, seenAt: Date.now() };
+        recordSharedLimitVerdict(v);
       })
       .catch(() => {
         // A record that could not be written is not a reason to change this answer: the local gate already decided.
@@ -221,7 +219,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
     // Same: the shared path is a record here, never the gate.
   }
   // 3. A deny the shared count reported on an earlier request still applies, until its own retry window passes.
-  const held = lastSharedLimitVerdict;
+  const held = readSharedLimitVerdict();
   if (held && held.allowed === false) {
     const elapsed = Math.max(0, Date.now() - held.seenAt);
     const retryAfter = Math.max(1, held.retryAfter - Math.floor(elapsed / 1000));
@@ -233,7 +231,7 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
         source: "shared" as const,
       });
     }
-    lastSharedLimitVerdict = null;
+    clearSharedLimitVerdict();
   }
   return Promise.resolve({
     allowed: local.allowed,

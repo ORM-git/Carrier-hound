@@ -5,6 +5,9 @@
 // The second describe pins what the change actually guarantees, which is a ceiling and not an exact 180: two isolates
 // against one shared count, a cold isolate that restarted, and a shared store that is gone.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+// The verdict state lives outside the route (a route file may export only its handlers), so its reset comes
+// from the module that owns it, not from the route module.
+import { _resetSharedLimitVerdict } from "@/lib/api/searchSharedLimitVerdict";
 
 const state = vi.hoisted(() => ({
   rpcCalls: 0,
@@ -60,7 +63,7 @@ beforeAll(async () => {
   });
   const mod = await import("@/app/api/jobs/search/route");
   GET = mod.GET;
-  resetVerdict = mod._resetSharedLimitVerdict;
+  resetVerdict = _resetSharedLimitVerdict;
   store = (await import("@/lib/api/sharedRateLimit")).searchRateLimitStore;
 }, 30000);
 
@@ -153,7 +156,7 @@ describe("what the local gate actually guarantees: a ceiling, not an exact 180",
     state.allowed = false;
     vi.resetModules();
     const C = await import("@/app/api/jobs/search/route");
-    C._resetSharedLimitVerdict(); // a restart has no verdict in memory either
+    _resetSharedLimitVerdict(); // a restart has no verdict in memory either
     // One request on a cold, empty counter while the shared verdict is in flight.
     expect((await C.GET(req())).status).toBe(200);
     await tick();
@@ -195,7 +198,7 @@ describe("a concurrent burst against a cold isolate pool", () => {
     for (let i = 0; i < K; i++) {
       vi.resetModules(); // a fresh module registry is a fresh isolate: its own counter, its own (empty) verdict
       const m = await import("@/app/api/jobs/search/route");
-      m._resetSharedLimitVerdict();
+      _resetSharedLimitVerdict();
       pool.push(m.GET);
     }
     return pool;
