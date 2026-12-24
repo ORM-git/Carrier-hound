@@ -128,7 +128,7 @@ export class FreshteamAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(c.title, undefined),
         seniority: detectSeniority(c.title),
-        description: cleanAndTruncateDescription(c.excerpt, 40000),
+        description: cleanAndTruncateDescription(c.excerpt, 10000),
         descriptionFull: cleanDescriptionForExtraction(c.excerpt),
         apply_url: url,
         source_url: url,

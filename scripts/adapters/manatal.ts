@@ -68,7 +68,7 @@ export class ManatalAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, employmentTypeCode(j.contract_details)),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(stripHtml(j.description || ''), 40000),
+        description: cleanAndTruncateDescription(stripHtml(j.description || ''), 10000),
         descriptionFull: cleanDescriptionForExtraction(stripHtml(j.description || '')),
         apply_url: url,
         source_url: url,

@@ -165,7 +165,7 @@ export class LeverAdapter implements SourceAdapter {
 
         const jobType = sourceEmploymentType(title, j.categories?.commitment);
         const rawDesc = j.descriptionPlain || stripHtml(j.description);
-        const description = cleanAndTruncateDescription(rawDesc, 40000);
+        const description = cleanAndTruncateDescription(rawDesc, 10000);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
 
         // Structured salaryRange extraction
