@@ -113,7 +113,7 @@ export class IcimsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),
-        description: cleanAndTruncateDescription(j.snippet, 4000),
+        description: cleanAndTruncateDescription(j.snippet, 40000),
         descriptionFull: cleanDescriptionForExtraction(j.snippet),
         apply_url: j.url,
         source_url: j.url,

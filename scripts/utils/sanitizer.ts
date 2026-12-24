@@ -110,7 +110,18 @@ function isLowSurrogate(code: number): boolean {
  * Strips HTML, scripts, and extra whitespace, strictly capping at maxChars (default 4000).
  * Prevents bloated database storage for 100k jobs scale.
  */
-export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = 4000): string | null {
+/**
+ * Storage ceiling for a posting body: 40,000 characters.
+ *
+ * Was 4,000, which cut 48.6% of stored rows exactly at the cap and showed readers a truncated posting with an
+ * ellipsis - a user-facing defect that also broke the extraction quote gate, because a model shown a cut quotes
+ * text the gate cannot find (9 of the worker's last 9 failures carried "truncation": "ellipsis_at_cap").
+ * 40,000 is a safety ceiling against a pathological page storing navigation, not a target: no real posting is
+ * expected to reach it.
+ */
+export const DESCRIPTION_STORE_CHARS = 40000;
+
+export function cleanAndTruncateDescription(raw: string | null | undefined, maxChars = DESCRIPTION_STORE_CHARS): string | null {
   if (!raw || !raw.trim()) return null;
   // Remove script and style blocks with their contents, then strip the remaining markup
   let text = stripHtml(stripScriptAndStyleBlocks(raw));

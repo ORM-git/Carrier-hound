@@ -115,7 +115,7 @@ export class PaylocityAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/Details/${jobId}`);
-        const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 4000);
+        const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 40000);
         const descFull = cleanDescriptionForExtraction(parsePaylocityDetail(page || ''));
         if (desc) descriptionById.set(jobId, desc);
         if (descFull) descriptionFullById.set(jobId, descFull);
