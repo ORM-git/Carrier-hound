@@ -206,18 +206,18 @@ grant select on public.job_fetch_evidence to service_role;
 
 -- ── JOB FUNCTION STAMP CONTROL (applied from 20261224a/20261224b) ───────────
 -- Single-row switch for the BEFORE INSERT job-function stamp on public.jobs. The trigger does nothing unless
--- enabled is true, and it only stamps rows whose jobs.source is listed in sources - source names such as
+-- enabled is true, and it only stamps rows whose jobs.source is listed in source_types - source names such as
 -- 'greenhouse', never jobs.source_type values such as 'ats'. Ships disabled; enabling one source at a time is the
 -- deliberate rollout step.
 create table if not exists public.job_function_stamp_control (
   id         boolean primary key default true,
   enabled    boolean not null default false,
-  sources    text[] not null default array[]::text[],
+  source_types text[] not null default array[]::text[],
   updated_at timestamptz not null default now(),
   constraint job_function_stamp_control_singleton check (id)
 );
 
-insert into public.job_function_stamp_control (id, enabled, sources)
+insert into public.job_function_stamp_control (id, enabled, source_types)
 values (true, false, array[]::text[])
 on conflict (id) do nothing;
 

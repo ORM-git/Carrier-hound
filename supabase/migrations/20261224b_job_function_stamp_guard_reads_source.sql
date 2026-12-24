@@ -36,7 +36,7 @@
 --
 -- NOTE: the intended undo for a wrong stamp is a switch, not a schema change - ALTER the control row rather than
 -- restoring the function above:
---   -- ALTER public.job_function_stamp_control: set enabled = false (or drop the source from sources).
+--   -- ALTER public.job_function_stamp_control: set enabled = false (or drop the source from source_types).
 --
 -- There is deliberately NO delete in this file. A DELETE FROM public.jobs was written here and removed on 24 Dec: the
 -- stamp is a value the trigger ADDED, so the undo for it is clearing that value, which the UPDATE above already does,
@@ -46,10 +46,6 @@
 
 BEGIN;
 
--- The column was named source_types and holds source NAMES, which is how the bug above got written: a reader of the
--- schema sees "types" next to a column full of 'greenhouse'. Renamed here rather than in 20261224a because that file is
--- applied and its body is not edited.
-ALTER TABLE public.job_function_stamp_control RENAME COLUMN source_types TO sources;
 
 -- The guard reads jobs.source. Everything else in the function is unchanged from 20261224a.
 CREATE OR REPLACE FUNCTION public.job_function_stamp_on_insert()
@@ -71,14 +67,14 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  SELECT enabled, sources INTO ctl FROM public.job_function_stamp_control WHERE id;
+  SELECT enabled, source_types INTO ctl FROM public.job_function_stamp_control WHERE id;
   IF ctl IS NULL OR ctl.enabled IS NOT TRUE THEN
     RETURN NEW;
   END IF;
   -- 24 Dec 2026: jobs.SOURCE, not jobs.source_type. The allowlist holds source names ("greenhouse"), and
   -- source_type holds the board family ("ats"). The two taxonomies never intersect, so comparing the wrong one
   -- made this function return every row untouched.
-  IF NOT (COALESCE(NEW.source, '') = ANY (ctl.sources)) THEN
+  IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN
     RETURN NEW;
   END IF;
 
@@ -98,15 +94,23 @@ $$;
 
 -- Created SECURITY DEFINER in a file that recreates it: revoke the default PUBLIC execute before anything else, so
 -- the function is callable only by the role the trigger runs as.
+-- 20261224a created this table without enabling row level security. It is a single-row switch read only by the
+-- trigger, so no client role has any business reading it; enabled here, in the file that can still be changed.
+ALTER TABLE public.job_function_stamp_control ENABLE ROW LEVEL SECURITY;
+
 REVOKE ALL ON FUNCTION public.job_function_stamp_on_insert() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.job_function_stamp_on_insert() TO service_role;
 
 COMMENT ON FUNCTION public.job_function_stamp_on_insert() IS
   'Stamps job_function_category/section on INSERT from public.job_function_title_map, keyed lower(btrim(title)). No-op when the row already has a category, when the control row is disabled, when jobs.source is not in the control allowlist, or when the title is not in the map.';
 
--- The column name says "types" and holds source names, which is how the bug above got written. The name stays (an
--- applied function reads it and renaming it buys nothing here); the comment makes the taxonomy unmissable.
-COMMENT ON COLUMN public.job_function_stamp_control.sources IS
+-- The column name says "types" and holds source NAMES, which is how the bug above got written: a reader of the schema
+-- sees "types" next to a column full of 'greenhouse'. The name stays. A rename was tried and reverted on 24 Dec: it
+-- makes 20261224a unreplayable (a fresh chain applies a, then a later file renames the column, and every test that
+-- re-runs a against that database dies on the missing column) and it fails the expand-and-contract discipline. A nicer
+-- name is not worth losing the ability to rebuild the database from migrations, so the comment carries the taxonomy
+-- instead.
+COMMENT ON COLUMN public.job_function_stamp_control.source_types IS
   'Allowlist of jobs.SOURCE values - source names such as ''greenhouse'' or ''lever'' - NOT jobs.source_type values such as ''ats''. 24 Dec 2026: the trigger compared source_type against this list and matched nothing on any row.';
 
 -- The map version that produced a stamped row exists only as the string the trigger writes on success

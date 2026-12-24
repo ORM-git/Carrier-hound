@@ -50,7 +50,7 @@ afterAll(async () => { await pg?.close(); });
 
 async function control(enabled: boolean, sources: string[]) {
   await pg.query(
-    "update public.job_function_stamp_control set enabled = $1, sources = $2, updated_at = now() where id",
+    "update public.job_function_stamp_control set enabled = $1, source_types = $2, updated_at = now() where id",
     [enabled, sources],
   );
 }
