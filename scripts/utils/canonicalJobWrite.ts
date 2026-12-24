@@ -130,8 +130,15 @@ export async function findExistingJobs<T extends JobIdentityRow>(
       }
     }
   }
+  // One read instead of two (23 Dec 2026). The canonical pass has already answered for every row it matched, so the
+  // legacy pass only has to look at the rest: a row written before source_id existed is by definition a row the
+  // canonical pass could not find. On a board where every row is canonical - the steady state, and every unchanged
+  // board - this removes a whole round trip per board, which the trace measured at about 250 ms.
   const legacyCols = opts.canonical ? "id, source, source_id, source_job_id" : "id, source, source_job_id";
-  for (const [source, ids] of groupIds(rows, (r) => r.source)) {
+  const legacyRows = opts.canonical
+    ? rows.filter((r) => !byCanonical.has(`${r.source_id}\u0000${r.source_job_id}`))
+    : rows;
+  for (const [source, ids] of groupIds(legacyRows, (r) => r.source)) {
     for (const row of await selectIn(supabase, legacyCols, "source", source, ids, rowCols)) {
       byLegacy.set(`${row.source}\u0000${row.source_job_id}`, { ...row, row: pickRow(row) });
     }
