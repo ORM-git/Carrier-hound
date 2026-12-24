@@ -1,0 +1,207 @@
+/**
+ * One job, one reader, one number - whichever route scores it.
+ *
+ * `/api/jobs/search` resolves the posting body out of `job_descriptions` before it scores (search/route.ts:527,
+ * :2746). `/api/jobs/pro` loaded the same map at :320 and then scored the RAW row at :330, applying the resolved body
+ * only to the object it returned at :335. So on a row whose `jobs.description` is empty - which is almost every row:
+ * 40,504 active rows against 766,418 in the table, measured 24 Dec - Pro scored a job on no text at all and printed a
+ * different number for it than the list did.
+ *
+ * This cell is the observable equality, not a structural check: both routes are called for the same job and the same
+ * reader, and the two `matchScore` values must be equal. On the code before the fix the Pro number is the no-body
+ * number, so the cell fails.
+ */
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  tables: {} as Record<string, any[]>,
+  users: {} as Record<string, { id: string; email: string; user_metadata: Record<string, unknown> }>,
+}));
+
+vi.mock("@supabase/supabase-js", () => {
+  function from(table: string) {
+    const filters: Array<[string, unknown]> = [];
+    const run = () => {
+      const data = (state.tables[table] || []).filter((r) =>
+        filters.every(([c, v]) => (Array.isArray(v) ? v.includes(r[c]) : r[c] === v)));
+      return { data, count: data.length, error: null };
+    };
+    const b: any = new Proxy({}, {
+      get(_t, prop) {
+        if (prop === "then") return (res: any) => Promise.resolve(run()).then(res);
+        if (prop === "select" || prop === "or" || prop === "order" || prop === "limit" || prop === "range") return () => b;
+        if (prop === "eq" || prop === "in" || prop === "is" || prop === "gte" || prop === "lte" || prop === "ilike") {
+          return (c: string, v: unknown) => (prop === "eq" || prop === "in" ? filters.push([c, v]) : undefined, b);
+        }
+        if (prop === "maybeSingle" || prop === "single") {
+          return async () => ({ data: run().data[0] ?? null, error: null });
+        }
+        return () => b;
+      },
+    });
+    return b;
+  }
+  const client = {
+    auth: {
+      getUser: async (token: string) => {
+        const user = state.users[token];
+        return user ? { data: { user }, error: null } : { data: { user: null }, error: { message: "invalid" } };
+      },
+    },
+    from,
+    rpc: async () => ({ data: { allowed: true, retry_after: 0, current_count: 1 }, error: null }),
+  };
+  return { createClient: () => client };
+});
+
+vi.mock("@cloudflare/next-on-pages", () => ({ getRequestContext: () => ({ env: undefined }) }));
+vi.mock("@/lib/billing/serverEntitlement", () => ({
+  getServerEntitlement: async () => ({ isPro: true, status: "active" }),
+  getServerEntitlementOrNull: async () => ({ isPro: true, status: "active" }),
+}));
+vi.mock("@/lib/admin/auth", () => ({ verifyUserNotBanned: async () => ({ isBlocked: false }) }));
+
+const JOB_ID = "77777777-7777-4777-8777-777777777777";
+const TOKEN = "tok-reader";
+
+// The body that lives in job_descriptions and names skills the title does not: this is the text the score is made of.
+const BODY =
+  "Backend platform role. You will run Kubernetes and Terraform, write Go and PostgreSQL, and own the CI pipelines " +
+  "that ship them. Experience with gRPC and distributed tracing is expected. The team is 12 engineers across two " +
+  "timezones and the on-call rotation is one week in six.";
+
+const ROW = {
+  id: JOB_ID,
+  company_id: "co_1",
+  title: "Platform Engineer",
+  company: "Acme",
+  location: "Bengaluru, India",
+  category: "engineering",
+  remote: false,
+  remote_scope: null,
+  remote_eligibility: null,
+  country_code: "IN",
+  country: "India",
+  job_type: "full-time",
+  verified: true,
+  posted_at: "2026-12-01T00:00:00.000Z",
+  created_at: "2026-12-01T00:00:00.000Z",
+  first_seen_at: "2026-12-01T00:00:00.000Z",
+  salary_min: 1200000,
+  salary_max: 1500000,
+  currency: "INR",
+  salary_period: "year",
+  salary_text: "INR 12L",
+  top_keywords: [],
+  status: "active",
+  is_active: true,
+  // The column the scorer was reading: empty, exactly as it is on 95% of active rows.
+  description: "",
+  skills: [],
+  apply_url: "https://acme.invalid/apply",
+  companies: { name: "Acme", logo_url: null, domain: "acme.invalid" },
+};
+
+const PREFS = {
+  user_id: "u_reader",
+  roles: ["engineer"],
+  locations: [],
+  employment_types: [],
+  categories: [],
+  experience_level: "senior",
+  remote_preference: "any",
+  min_salary: null,
+  salary_currency: null,
+  country_code: "IN",
+};
+
+beforeAll(async () => {
+  Object.assign(process.env, {
+    NEXT_PUBLIC_SUPABASE_URL: "https://fake.supabase.co",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-fake",
+    SUPABASE_SERVICE_ROLE_KEY: "service-role-fake",
+    COMPANY_GROUP_ID_SECRET: "group-secret-for-tests-0123456789",
+    // The score is the resume against the job, so the reader needs one: the Step 2 flag and a confirmed candidate
+    // profile are what make loadDisplayScoreAnswers answer with resume signals.
+    NEXT_PUBLIC_ONBOARDING_STEP2_ENABLED: "true",
+    __CAREERMONKE_LEGACY_RATE_LIMIT: "true",
+  });
+}, 60000);
+
+beforeEach(() => {
+  state.users = { [TOKEN]: { id: "u_reader", email: "reader@example.com", user_metadata: {} } };
+  state.tables = {
+    jobs: [{ ...ROW }],
+    jobs_public: [{ ...ROW }],
+    // The body, in the table, where almost every row keeps it.
+    job_descriptions: [{ job_id: JOB_ID, description_text: BODY }],
+    user_preferences: [{ ...PREFS }],
+    subscriptions: [{ user_id: "u_reader", status: "active", plan: "monthly" }],
+    candidate_profiles: [{
+      user_id: "u_reader",
+      skills: ["Go", "Kubernetes", "Terraform", "PostgreSQL", "gRPC"],
+      headline: "Platform engineer",
+      location: "Bengaluru, India",
+      experience_json: null,
+      education_json: null,
+      confirmed_at: "2026-12-01T00:00:00.000Z",
+    }],
+  };
+});
+
+const proScore = async () => {
+  // A fresh module graph per call: both routes share library modules, and a cache warmed by one route would make the
+  // other's number depend on call order rather than on the row.
+  vi.resetModules();
+  const proPost = (await import("@/app/api/jobs/pro/route")).POST;
+  const res = await proPost(
+    new Request("https://careermonke.test/api/jobs/pro", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ ids: [JOB_ID] }),
+    }),
+  );
+  const body = await res.json();
+  return body?.jobs?.[0]?.matchScore ?? null;
+};
+
+const searchScore = async () => {
+  vi.resetModules();
+  const searchGet = (await import("@/app/api/jobs/search/route")).GET;
+  const res = await searchGet(
+    new Request("http://localhost/api/jobs/search?pageSize=2", { headers: { Authorization: `Bearer ${TOKEN}` } }),
+  );
+  const body = await res.json();
+  return body?.jobs?.[0]?.matchScore ?? null;
+};
+
+describe("the same job scored through /jobs and through /api/jobs/pro", () => {
+  // Pro is measured FIRST in every cell, on a fresh module graph. The two routes share library modules, so a call
+  // order that let one warm the other would make this cell pass on a route that scores nothing at all - which is the
+  // shape of the bug, not a detail of the harness.
+  // 30s: this cell drives both routes end to end and the two-route path measured ~5.1s here, over vitest's 5s default.
+  it("prints the same number, because both score the body the reader sees", { timeout: 30000 }, async () => {
+    const fromPro = await proScore();
+    const fromSearch = await searchScore();
+    expect(fromPro).not.toBeNull();
+    expect(fromSearch).not.toBeNull();
+    expect(fromPro).toBe(fromSearch);
+  });
+
+  it("agrees with the list on a row with no body too, so the agreement is not an accident of one row", async () => {
+    state.tables.job_descriptions = [];
+    const fromPro = await proScore();
+    const fromSearch = await searchScore();
+    expect(fromPro).not.toBeNull();
+    expect(fromPro).toBe(fromSearch);
+  });
+
+  it("and the body is doing the work: the number differs between the two rows", async () => {
+    // Guards the direction a do-nothing route would also pass: if neither route read the body, both cells above would
+    // still agree. The two numbers have to be different for the agreement to mean anything.
+    const withBody = await proScore();
+    state.tables.job_descriptions = [];
+    const withoutBody = await proScore();
+    expect(withBody).not.toBe(withoutBody);
+  });
+});
