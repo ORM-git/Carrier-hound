@@ -197,9 +197,14 @@ def test_refetch_of_undated_job_only_touches_lifecycle_stamps() -> None:
 def test_refetch_without_source_date_preserves_existing_valid_posted_at() -> None:
     valid = "2026-10-01T00:00:00+00:00"
     stored = {**_workday_fetch(CLOCK_1)[0], "id": "row-1", "posted_at": valid, "description": "Old description"}
-    incoming = _workday_fetch(CLOCK_2)[0]
+    # A real content change, because a Workday row now carries no body at all (24 Dec 2026): with nothing else
+    # differing the row is unchanged and is touched rather than rewritten, which would test the touch path instead of
+    # the date rule this cell exists for.
+    incoming = {**_workday_fetch(CLOCK_2)[0], "title": "Backend Engineer II"}
     result, writes = _sync([incoming], [stored])
     assert result["updated"] == 1
-    patches = [body for method, body in writes if method == "PATCH" and "description" in body]
-    assert patches and patches[0]["posted_at"] == valid
+    # Selected on posted_at rather than on description: a Workday row no longer carries a body column at all, and the
+    # date is the thing this cell is about. Exactly one write, carrying the stored date.
+    patches = [body for method, body in writes if method == "PATCH" and "posted_at" in body]
+    assert len(patches) == 1 and patches[0]["posted_at"] == valid
     assert "first_seen_at" not in patches[0]

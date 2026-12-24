@@ -175,8 +175,13 @@ def test_missing_fields_are_left_out_and_keys_match_the_engine_shape():
     office = next(row for row in rows(run_site("initech")) if row["title"] == EXPECTED["initech"]["noLocation"])
     assert "location" not in office and "salary_min" not in office
     from scripts.scraper import fetchers  # read-only: only to compare key names with the engine's row builder
+    # The engine's shape is conditional on one thing: a row whose body was fetched carries description, skills and
+    # top_keywords, and a row whose body was not carries none of the three (24 Dec 2026 - writing an empty body erased
+    # the stored one). The connector always names the column, so it is compared against the described shape, and the
+    # no-body shape is pinned by scripts/scraper/test_description_erasure.py.
     engine_keys = set(fetchers.build_normalized_job(seed={"name": "X", "slug": "x"}, source="s", source_type="t", source_job_id="1",
-                                                    title="T", location="L", apply_url="https://x.example/1"))
+                                                    title="T", location="L", apply_url="https://x.example/1",
+                                                    description_raw="A body this posting carries."))
     assert set(cc.ROW_KEYS) <= engine_keys
     for name in ("acme", "globex", "initech"):
         for row in rows(run_site(name)):

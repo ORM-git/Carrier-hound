@@ -311,6 +311,12 @@ def values_equal(existing_value: Any, incoming_value: Any) -> bool:
     return _normalise_for_compare(existing_value) == _normalise_for_compare(incoming_value)
 
 
+# Columns derived from a posting's body. A run that fetched no body omits all three rather than writing empties over
+# the stored ones: skills and top_keywords are computed from the description, so an empty description would empty them
+# too. See the update path in sync_jobs_set_diff.
+BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
+
+
 def changed_columns_only(payload: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
     """Keep only the columns whose stored value differs from the payload.
 
@@ -1177,6 +1183,14 @@ class SupabaseSetDiffWriter:
                 if str(row.get("source_id") or "") in self.stopped_sources:
                     continue  # this source is over its budget: its remaining rows are not written
                 clean_upd = {k: v for k, v in row.items() if k in db_columns}
+                # A row whose body this run did not fetch must not write the body columns at all (24 Dec 2026). The
+                # three are derived from the description, so an empty one empties skills and top_keywords with it and
+                # the stored text - data this pipeline paid a fetch for - is gone. Omitting a key leaves the stored
+                # value alone; sending null or "" overwrites it. Enforced here as well as in build_normalized_job so a
+                # writer that does not go through that builder cannot reintroduce the erasure.
+                if not (clean_upd.get("description") or "").strip():
+                    for _body_column in BODY_DERIVED_COLUMNS:
+                        clean_upd.pop(_body_column, None)
                 if diff_writes:
                     full_upd = clean_upd
                     clean_upd = changed_columns_only(full_upd, existing_by_id.get(str(ex_id), {}))
