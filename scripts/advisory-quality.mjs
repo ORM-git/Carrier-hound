@@ -14,6 +14,10 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import puppeteer from "puppeteer-core";
 import lighthouse from "lighthouse";
+import { medianOf } from "./lib/perfBudgetVerdict.mjs";
+
+/** Three runs, the same count the performance budget takes, so the two numbers are comparable. */
+const LH_RUNS = 3;
 
 const require = createRequire(import.meta.url);
 const ROOT = process.cwd();
@@ -161,20 +165,37 @@ try {
     }
   }
 
-  // Lighthouse on the landing page only (heaviest signal).
+  // Lighthouse on the landing page only (heaviest signal), three runs with a median (23 Dec).
+  // One run was a single cold sample, and a single sample quoted as "the score" is exactly the number someone repeats
+  // in a meeting. The budget script already takes three and reports the median beside the spread; this reuses the same
+  // arithmetic rather than inventing a second definition of the middle.
   try {
     const debugPort = Number(new URL(browser.wsEndpoint()).port);
-    const lh = await lighthouse(`http://127.0.0.1:${PORT}/`, {
-      port: debugPort,
-      output: "json",
-      onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
-      logLevel: "error",
-    });
-    const cats = lh.lhr.categories;
-    report.lighthouse = Object.fromEntries(
-      Object.entries(cats).map(([k, c]) => [k, Math.round(c.score * 100)])
-    );
-    console.log(`[lighthouse] / -> ${JSON.stringify(report.lighthouse)}`);
+    const runs = [];
+    for (let i = 0; i < LH_RUNS; i++) {
+      const lh = await lighthouse(`http://127.0.0.1:${PORT}/`, {
+        port: debugPort,
+        output: "json",
+        onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
+        logLevel: "error",
+      });
+      runs.push(Object.fromEntries(
+        Object.entries(lh.lhr.categories).map(([k, c]) => [k, Math.round(c.score * 100)])
+      ));
+    }
+    const performance = runs.map((r) => r.performance);
+    const median = Math.round(medianOf(performance));
+    const spread = Math.max(...performance) - Math.min(...performance);
+    report.lighthouse = {
+      // Named for what it measures: the static export served from this runner, not the live site.
+      subject: "static export (out/) served from the CI runner - not careermonke.com",
+      runs: performance,
+      median,
+      spreadPoints: spread,
+      // The last run's category scores, kept so the artifact still carries a full set per category.
+      categories: runs[runs.length - 1],
+    };
+    console.log(`[lighthouse] static export / -> performance runs ${performance.join(", ")}; median ${median} (spread ${spread} point${spread === 1 ? "" : "s"} across ${LH_RUNS} runs); last-run categories ${JSON.stringify(runs[runs.length - 1])}`);
   } catch (err) {
     report.lighthouse = { error: String(err) };
     console.log(`[lighthouse] ERROR ${err}`);

@@ -149,6 +149,10 @@ async function main() {
 
   console.log(`Performance budget: measured baseline ${budget.measuredBaseline.performanceScore} (${budget.measuredBaseline.source})`);
   console.log(`Hard floor: ${budget.budget.categories.performance.minScore} (baseline - ${budget.flakeTolerancePoints} flake tolerance points, gate policy)`);
+  // What this number is, said on the line that prints it rather than in a comment nobody reads (23 Dec). This measures
+  // the static export served off the runner's disk: no Cloudflare edge, no database, no network path a reader takes.
+  // It is a fine budget for what it measures and it is not the site's speed, and the label has to say so.
+  console.log(`Subject: a static export of this build, served from this runner (${opts.dir}) - NOT careermonke.com`);
   console.log(`Target: ${targetUrl} (${opts.runs} run${opts.runs === 1 ? "" : "s"}, median)\n`);
 
   try {
