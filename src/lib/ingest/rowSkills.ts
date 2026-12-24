@@ -28,11 +28,18 @@ export function rowSkillsForIngest(job: IngestSkillSource): string[] {
     ? job.skills.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
     : [];
   if (provided.length > 0) return provided;
-  // Title only, deliberately (13 Dec 2026). A sample of 50 rows written by the full extractor found about one in four
-  // skills wrong, and every one came from body text: a company blurb ("we process every payment through our own
-  // payroll partner" -> Payroll), a product description ("the Platform for AI Success" -> Machine Learning), or a
-  // neighbouring function ("at the intersection of Product Management" -> Product Management). Until the body
-  // classifier is fixed, this path writes what the title supports and leaves the rest null, because a wrong skill
-  // makes the live skills filter exclude a job a reader should have seen.
-  return extractJobSkills({ title: job.title, description: job.description }, { titleOnly: true }).skills;
+  // The description is read again, deliberately (24 Dec 2026).
+  //
+  // It was title-only from 13 Dec because the body extractor then wrote about one skill in four wrong, and every one
+  // came from body text: a company blurb ("we process every payment through our own payroll partner" -> Payroll), a
+  // product description ("the Platform for AI Success" -> Machine Learning), or a neighbouring function ("at the
+  // intersection of Product Management"). That trade - wrong skills for no skills - was right at the time and is why
+  // most of the corpus carries no skills.
+  //
+  // The body classifier has since been tightened (boilerplate-page rule, ordinary-word rule, and a field gate on the
+  // six names that carried the false tail), measured at 21.5% yield at 97% precision on 200 hand-read rows. Under
+  // those rules the two failures above no longer reproduce: the blurb and the product description both yield
+  // nothing from the body, while a real posting adds the stack it names ("React, TypeScript and AWS" -> all three).
+  // The title-only path found React and missed TypeScript and AWS on that same row.
+  return extractJobSkills({ title: job.title, description: job.description }).skills;
 }

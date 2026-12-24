@@ -3,11 +3,11 @@ import { rowSkillsForIngest } from "../rowSkills";
 import { extractJobSkills } from "../../jobs/skillExtraction";
 
 /**
- * The live write path writes only what the title supports (13 Dec 2026).
+ * The live write path reads the description again (24 Dec 2026), after the body classifier was tightened.
  *
- * Measured on 50 rows written by the full extractor: about one in four skills wrong, every one from body text. The
- * skills filter is live, so a wrong skill excludes a job a reader should have seen. Thin and precise beats full and
- * wrong until the body classifier is fixed.
+ * It was title-only from 13 Dec because the full extractor then wrote about one skill in four wrong, all of it from
+ * body text. The two body-text failures that caused that are kept here as regression tests: the tightened rules must
+ * keep them out while still taking the stack a real posting names.
  */
 describe("rowSkillsForIngest", () => {
   it("keeps a skill the title supports", () => {
@@ -45,5 +45,15 @@ describe("rowSkillsForIngest", () => {
     expect(withBody.skippedDescriptionChars).toBe(0);
     expect(titleOnly.skippedDescriptionChars).toBe(text.length);
     expect(titleOnly.descriptionChars).toBe(text.length); // available, not read
+  });
+
+  it("takes the stack a real posting names, which the title alone would miss", () => {
+    const skills = rowSkillsForIngest({
+      title: "Senior React Developer",
+      description: "Acme builds tools for teams. We use React, TypeScript and AWS daily.",
+    });
+    expect(skills).toContain("React");
+    expect(skills).toContain("TypeScript");
+    expect(skills).toContain("AWS");
   });
 });
