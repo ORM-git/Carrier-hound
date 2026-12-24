@@ -162,6 +162,24 @@ async function handle(req: Request) {
         .eq("provider_order_id", providerOrderId)
         .eq("user_id", user.id)
         .eq("status", "created");
+      // No answer is not a refusal: the grant can commit and its reply still be lost. The update above waits for a
+      // grant still in flight and cannot touch a paid row, so a row that reads paid now was granted. Saying it
+      // failed would send the reader to a retry that answers "first payment only" while they are already Pro.
+      if (!result) {
+        const { data: settled } = await supabaseAdmin
+          .from("payment_orders")
+          .select("status")
+          .eq("provider_order_id", providerOrderId)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (settled?.status === "paid") {
+          log.warn("promo redeem reply lost after the grant", { dbCode: fulfil?.error?.code ?? null });
+          return NextResponse.json(
+            { granted: true, plan: pricing.code, percent: check.percent },
+            { status: 200, headers: HEADERS },
+          );
+        }
+      }
       // A valid code can reach this point and still fail in the database: the function refuses the order, or a
       // constraint rejects the grant row. Log what the database actually said - the code and the message, which
       // names the constraint - so a grant failure is never an anonymous "unknown" again, and answer that the
