@@ -15,6 +15,17 @@
  *  - State lives in ingest_runs.per_source_counts.coverage.board_health (existing jsonb, no schema change). It is re-emitted
  *    by every run of the board's shard, so it persists while the board is skipped. Missing or unreadable state fails OPEN:
  *    the board simply runs.
+ *
+ * VISIBILITY TRAP (24 Dec 2026) - read this before turning the flag on.
+ *  A quarantined skip returns before the fetch and before the stats are recorded, so the board writes NO fetch-evidence
+ *  row. That is deliberate (a skip is not a read), but it means any coverage report built from fetch evidence sees a
+ *  quarantined board exactly as it sees a board that has never been read: an absence. During the 24 Dec coverage
+ *  subtraction that would have been a false negative - 24 never-read boards were being explained, and a quarantined
+ *  board would have looked identical.
+ *  When this flag is enabled, the skip path must write an evidence row that says "skipped, quarantined" (outcome
+ *  deliberately not a read: it must not count toward coverage, but it must be visible as a skip rather than as an
+ *  absence). Until then, any query that reads coverage from fetch evidence must exclude boards with a quarantined
+ *  board_health record, or say plainly that it cannot distinguish the two.
  */
 
 export type BoardState = "healthy" | "failing" | "quarantined";
