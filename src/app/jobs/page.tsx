@@ -50,6 +50,7 @@ import { phCapture } from "@/lib/analytics/posthog";
 
 import { jobMatchesExperience } from "@/lib/jobs/leanList";
 import { compareByRecommendedRanking, shouldApplyRecommendedRanking, displayMatchScore } from "@/lib/matcher/scoring";
+import { compareByPostedAtDesc } from "@/lib/jobs/pageOrder";
 import { openRowsFirst } from "@/lib/jobs/openRows";
 import { orderByExactCategory, splitByExactCategory } from "@/lib/jobs/exactCategory";
 import { cardMatchScore } from "@/lib/matcher/displayScore";
@@ -3246,7 +3247,16 @@ function JobsPageInner() {
       });
     }
 
-    // Top matched uses the shared ranking. Most recent preserves server chronological order.
+    // Top matched uses the shared ranking. Most recent orders by date - explicitly, not by "not sorting".
+    //
+    // It used to do nothing on this path: the ranking was skipped for `newest` on the assumption that the rows arrived
+    // in server chronological order. On the browser-pool path they do not - the pool read has no ORDER BY that survives
+    // into this array, so "Most recent" showed whatever order the pool happened to return, which is why the control
+    // looked like it changed nothing (live, 24 Dec: Recommended and Most recent returned the same 25 rows in the same
+    // descending-score order). A sort that means "most recent" has to compare dates.
+    if (!shouldApplyRecommendedRanking(activeTab, sortBy)) {
+      result = [...result].sort(compareByPostedAtDesc as any);
+    }
     if (shouldApplyRecommendedRanking(activeTab, sortBy)) {
       const now = Date.now(); // one snapshot for the whole sort pass, not per-comparison
       result = [...result].sort((a, b) =>

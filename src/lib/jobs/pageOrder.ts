@@ -54,3 +54,28 @@ export function orderPageRows<T extends { id?: unknown; posted_at?: string | nul
   });
   return entries;
 }
+
+/**
+ * Newest-first, for the Most recent sort.
+ *
+ * Why it exists rather than "leave the array alone": the pool read has no ORDER BY that survives into the page's
+ * array, so skipping the ranking for `newest` showed whatever order the pool happened to return. Live on 24 Dec,
+ * Recommended and Most recent returned the same 25 rows in the same descending-score order, and the control looked
+ * like it changed nothing. A sort that says "most recent" has to compare dates.
+ *
+ * A row with no date sorts last rather than first: an unknown date is not the newest thing in the list.
+ */
+export function compareByPostedAtDesc(
+  a: { id?: unknown; postedAt?: string | null; posted_at?: string | null; created_at?: string | null },
+  b: { id?: unknown; postedAt?: string | null; posted_at?: string | null; created_at?: string | null },
+): number {
+  const dateOf = (row: typeof a) => String(row.postedAt ?? row.posted_at ?? row.created_at ?? "");
+  const ad = dateOf(a);
+  const bd = dateOf(b);
+  if (ad !== bd) {
+    if (!ad) return 1;
+    if (!bd) return -1;
+    return ad < bd ? 1 : -1;
+  }
+  return String(b.id ?? "").localeCompare(String(a.id ?? ""));
+}
