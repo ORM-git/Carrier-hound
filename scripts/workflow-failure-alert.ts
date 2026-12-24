@@ -12,6 +12,74 @@ import {
   WorkflowRunEvent,
 } from "./lib/workflow-failure-alert";
 
+/**
+ * Read what failed and why, from the run itself: the failing job and step, plus the last error line in that job's log.
+ * Fail-open: an unreadable run leaves the summary undefined and the alert still goes out.
+ */
+async function fetchFailureSummary(
+  repo: string,
+  runId: string,
+  headers: Record<string, string>
+): Promise<string | undefined> {
+  if (!runId) return undefined;
+  try {
+    const jobsRes = await fetch(`https://api.github.com/repos/${repo}/actions/runs/${runId}/jobs?per_page=20`, {
+      headers,
+    });
+    if (!jobsRes.ok) return undefined;
+    const payload = (await jobsRes.json()) as {
+      jobs?: Array<{
+        id: number;
+        name: string;
+        conclusion: string;
+        steps?: Array<{ name: string; conclusion: string }>;
+      }>;
+    };
+    const jobs = payload.jobs ?? [];
+    const failedJob = jobs.find((job) => job.conclusion === "failure") ?? jobs[0];
+    if (!failedJob) return undefined;
+
+    const failedSteps = (failedJob.steps ?? []).filter((step) => step.conclusion === "failure").map((step) => step.name);
+    const step = failedSteps[failedSteps.length - 1];
+    const headline = step ? `job "${failedJob.name}" failed at step "${step}"` : `job "${failedJob.name}" failed`;
+    const lastError = await fetchLastErrorLine(repo, failedJob.id, headers);
+    return lastError ? `${headline}: ${lastError}` : headline;
+  } catch (err) {
+    console.error(`[workflow-failure-alert] Could not read the failure summary (fail-open):`, err);
+    return undefined;
+  }
+}
+
+/** The last line in a job's log that looks like an error, trimmed for an issue body. */
+async function fetchLastErrorLine(
+  repo: string,
+  jobId: number,
+  headers: Record<string, string>
+): Promise<string | undefined> {
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${jobId}/logs`, {
+      headers,
+      redirect: "follow",
+    });
+    if (!res.ok) return undefined;
+    const text = await res.text();
+    const lines = text.split("\n");
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      const line = lines[i].replace(/\u001b\[[0-9;]*m/g, "");
+      if (!/##\[error\]|\bError:|\bERROR\b/.test(line)) continue;
+      const cleaned = line
+        .replace(/^\S*Z\s*/, "")
+        .replace(/##\[error\]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (cleaned) return cleaned.slice(0, 300);
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function main(): Promise<void> {
   const workflowName = process.env.WORKFLOW_NAME || "";
   const conclusion = process.env.RUN_CONCLUSION || "failure";
@@ -28,15 +96,6 @@ async function main(): Promise<void> {
   console.log(`  Run ID:     ${runId}`);
   console.log(`  Created At: ${createdAt}`);
 
-  const event: WorkflowRunEvent = {
-    workflowName,
-    conclusion,
-    runUrl,
-    runId,
-    createdAt,
-    repository: repo,
-  };
-
   const headers: Record<string, string> = {
     Accept: "application/vnd.github.v3+json",
     "User-Agent": "Carrier-hound-Cron-Failure-Alerter",
@@ -44,6 +103,21 @@ async function main(): Promise<void> {
   if (token) {
     headers.Authorization = `token ${token}`;
   }
+
+  const failureSummary = await fetchFailureSummary(repo, String(runId), headers);
+  if (failureSummary) {
+    console.log(`[workflow-failure-alert] Failure summary: ${failureSummary}`);
+  }
+
+  const event: WorkflowRunEvent = {
+    workflowName,
+    conclusion,
+    runUrl,
+    runId,
+    createdAt,
+    repository: repo,
+    failureSummary,
+  };
 
   const findExistingIssue = async (title: string): Promise<ExistingIssueSummary | null> => {
     if (!token) return null;

@@ -3,9 +3,11 @@
  *
  * Sheet row "Alerts":
  * - Triggers on failure conclusion for scheduled cron workflows.
- * - Sends a Sentry captureMessage through the existing DSN-gated, fail-open path.
+ * - Sends one Sentry captureMessage per failing workflow per day, on that workflow's first failure of the day,
+ *   through the existing DSN-gated, fail-open path. A workflow that fails every half hour is one message a day,
+ *   not forty-eight; the later failures still land, on the day's issue, where a reader can see the count.
  * - Creates or updates one deduped GitHub issue per workflow per day
- *   ("Cron failure: <workflow> <date>") with the run URL.
+ *   ("Cron failure: <workflow> <date>") carrying the day's failure count and the last error.
  */
 
 import { reportCronFailureMessage } from "./cron-sentry";
@@ -17,6 +19,8 @@ export interface WorkflowRunEvent {
   runId: string | number;
   createdAt: string;
   repository?: string;
+  /** The failing job/step and the last error line, when the caller could read them from the run. */
+  failureSummary?: string;
 }
 
 export interface ExistingIssueSummary {
@@ -41,26 +45,42 @@ export interface WorkflowAlertResult {
   issueAction: "created" | "updated" | "none";
   dedupeKey: string;
   issueTitle: string;
+  /** How many times this workflow has failed today, including this one. */
+  failuresToday?: number;
 }
 
 /**
  * Scheduled cron workflows whose failures must be proactively surfaced.
+ *
+ * This list is the runtime filter, so every name here has to be the name of a workflow that exists. A rename silently
+ * drops a pipeline out of the alerts: the python ingest became "(every 6 hours)" on 12 Dec while this list still said
+ * "(every 4 hours)", so every red python run that morning was silent, and on 23 Dec ten of the twenty-one scheduled
+ * workflows were missing from here while the alert workflow's own trigger list watched them - enrich-worker failed
+ * all six of its scheduled runs and nothing was raised. `cronFailureAlertCoverage.test.ts` fails when a name here has
+ * no workflow file, and when a scheduled workflow is missing from here.
  */
 export const SCHEDULED_CRON_WORKFLOWS: readonly string[] = Object.freeze([
   "Weekly Retention Purge Cron",
-  "Daily Early-Access Signup Digest Cron",
   "Daily Candidate Matching & Digest Cron",
   "Dunning Outbox Dispatch Cron",
   "Capacity Headroom Report",
   "Read-only DB Health Probe",
   "Inbound Reply Poll",
-  "Daily Job Ingestion & Cleanup Pipeline",
+  "Corpus Cleanup (daily)",
   "Scaled Job Ingestion & Cleanup Pipeline",
-  "Python Job Ingestion (every 4 hours)",
+  "Python Job Ingestion (every 6 hours)",
   "Plan Regression",
   "Security & Secret Scanning",
   "Source Health Monitoring",
   "Weekly Database Reconciliation Audit",
+  "Radar Aggregate Refresh",
+  "enrich-worker",
+  "Company Logo Repair (gated)",
+  "OSS License Guard",
+  "Job description backfill",
+  "Dead link expiry (404/410 only)",
+  "Deploy Drift Check",
+  "Scheduler probe (throwaway)",
 ]);
 
 /** Check whether a workflow name matches the scheduled cron allowlist (case-insensitive). */
@@ -115,40 +135,82 @@ export function buildSentryAlertMessage(event: WorkflowRunEvent): {
 }
 
 /**
+ * Machine-readable state carried inside the issue body, so the day's count survives across runs without a database.
+ * An issue created before this existed has no marker; it counts as one failure, which is what it is.
+ */
+const ALERT_STATE_MARKER = /<!--\s*cron-alert:\s*(\{[\s\S]*?\})\s*-->/;
+
+/** Most recent run URLs kept on the issue; a workflow failing every half hour would otherwise grow it without bound. */
+const MAX_RUNS_LISTED = 10;
+
+export interface CronAlertState {
+  failures: number;
+  runs: string[];
+}
+
+function readAlertState(body: string | undefined): CronAlertState {
+  const text = body || "";
+  const match = ALERT_STATE_MARKER.exec(text);
+  if (!match) {
+    return { failures: text.includes("### Cron Workflow Failure Alert") ? 1 : 0, runs: [] };
+  }
+  try {
+    const parsed = JSON.parse(match[1]) as Partial<CronAlertState>;
+    return {
+      failures: typeof parsed.failures === "number" && parsed.failures > 0 ? Math.floor(parsed.failures) : 1,
+      runs: Array.isArray(parsed.runs) ? parsed.runs.filter((r): r is string => typeof r === "string") : [],
+    };
+  } catch {
+    return { failures: 1, runs: [] };
+  }
+}
+
+function renderIssueBody(event: WorkflowRunEvent, state: CronAlertState): string {
+  const error = (event.failureSummary || "").trim();
+  const earlier = state.runs.filter((url) => url !== event.runUrl);
+  const lines = [
+    `### Cron Workflow Failure Alert`,
+    ``,
+    `- **Workflow**: \`${event.workflowName}\``,
+    `- **Failures today**: ${state.failures}`,
+    `- **Last failure**: ${event.createdAt} - ${event.runUrl}`,
+    `- **Last error**: ${error || "_not captured_"}`,
+  ];
+  if (earlier.length > 0) {
+    lines.push(``, `Earlier failures today, most recent first:`, ...earlier.map((url) => `- ${url}`));
+  }
+  lines.push(
+    ``,
+    `*Automated by workflow-failure-alert.yml. One message per workflow per day; later failures update this issue.*`,
+    ``,
+    `<!-- cron-alert: ${JSON.stringify({ failures: state.failures, runs: state.runs })} -->`
+  );
+  return lines.join("\n");
+}
+
+/**
  * Build the issue create or update body.
+ *
+ * The count is the point: one issue per workflow per day, telling a reader how many times it failed and what the last
+ * error was, instead of one issue (and one message) per failure.
  */
 export function buildIssuePayload(
   event: WorkflowRunEvent,
   existingIssue?: ExistingIssueSummary | null
 ): { action: "create" | "update"; title: string; body: string; issueNumber?: number } {
   const title = buildCronFailureDedupeKey(event.workflowName, event.createdAt);
+  const previous = readAlertState(existingIssue?.body);
+  const state: CronAlertState = {
+    failures: previous.failures + 1,
+    runs: [event.runUrl, ...previous.runs.filter((url) => url !== event.runUrl)].slice(0, MAX_RUNS_LISTED),
+  };
+  const body = renderIssueBody(event, state);
 
   if (!existingIssue) {
-    const body = [
-      `### Cron Workflow Failure Alert`,
-      ``,
-      `- **Workflow**: \`${event.workflowName}\``,
-      `- **Conclusion**: \`${event.conclusion}\``,
-      `- **Run URL**: ${event.runUrl}`,
-      `- **Run ID**: \`${event.runId}\``,
-      `- **Timestamp**: ${event.createdAt}`,
-      ``,
-      `*Automated failure alert generated by workflow-failure-alert.yml.*`,
-    ].join("\n");
     return { action: "create", title, body };
   }
 
-  // Deduplicate run URL in body if already present
-  let body = existingIssue.body || "";
-  if (!body.includes(event.runUrl)) {
-    body += `\n\n- Additional failure at ${event.createdAt}: ${event.runUrl}`;
-  }
-  return {
-    action: "update",
-    title,
-    body,
-    issueNumber: existingIssue.number,
-  };
+  return { action: "update", title, body, issueNumber: existingIssue.number };
 }
 
 /**
@@ -185,21 +247,35 @@ export async function processWorkflowAlert(
     };
   }
 
-  // 3. Dispatch Sentry captureMessage (fail-open)
-  let sentryDispatched = false;
+  // 3. Read the day's issue first: whether it exists decides whether this is the day's first failure, and only the
+  //    first one is worth a message. Fail-open: a failed lookup falls back to alerting, because a missed alert is
+  //    worse than a duplicate one.
+  let existing: ExistingIssueSummary | null = null;
   try {
-    const { cronTag, message, extra } = buildSentryAlertMessage(event);
-    const sentryFn = deps.sendSentryAlert || reportCronFailureMessage;
-    await sentryFn(cronTag, message, extra);
-    sentryDispatched = true;
+    existing = deps.findExistingIssue ? await deps.findExistingIssue(dedupeKey) : null;
   } catch (err) {
-    console.error(`[workflow-failure-alert] Sentry dispatch failed (fail-open):`, err);
+    console.error(`[workflow-failure-alert] Could not read the day's issue (fail-open, alerting anyway):`, err);
+    existing = null;
+  }
+  const previousFailures = existing ? readAlertState(existing.body).failures : 0;
+  const failuresToday = previousFailures + 1;
+
+  // 4. Dispatch Sentry captureMessage on the day's first failure only (fail-open)
+  let sentryDispatched = false;
+  if (!existing) {
+    try {
+      const { cronTag, message, extra } = buildSentryAlertMessage(event);
+      const sentryFn = deps.sendSentryAlert || reportCronFailureMessage;
+      await sentryFn(cronTag, message, extra);
+      sentryDispatched = true;
+    } catch (err) {
+      console.error(`[workflow-failure-alert] Sentry dispatch failed (fail-open):`, err);
+    }
   }
 
-  // 4. Create or update deduped GitHub issue (fail-open)
+  // 5. Create or update the day's deduped GitHub issue (fail-open)
   let issueAction: "created" | "updated" | "none" = "none";
   try {
-    const existing = deps.findExistingIssue ? await deps.findExistingIssue(dedupeKey) : null;
     const payload = buildIssuePayload(event, existing);
 
     if (payload.action === "create" && deps.createIssue) {
@@ -219,5 +295,6 @@ export async function processWorkflowAlert(
     issueAction,
     dedupeKey,
     issueTitle: dedupeKey,
+    failuresToday,
   };
 }
