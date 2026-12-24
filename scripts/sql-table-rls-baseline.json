@@ -1,11 +1,12 @@
 {
   "version": 1,
-  "note": "Tables that existed before the RLS rule. Each was created in a file that never enables row level security; they are listed rather than fixed in bulk because some are load-bearing and a few are closed by grants instead. Anything NOT in this list must carry `alter table public.<name> enable row level security` in the file that creates it.",
+  "note": "Tables that existed before the RLS rule. Each was created in a file that never enables row level security; they are listed rather than fixed in bulk because some are load-bearing and a few are closed by grants instead. Anything NOT in this list must carry `alter table public.<name> enable row level security` in the file that creates it. 24 Dec 2026: job_function_stamp_control is listed because 20261224a is applied in production and its body is not edited; row level security is enabled in 20261224b, the next file in the pair.",
   "generated": "2026-12-23",
   "names": {
     "canonical_dedupe_hash_backfill_progress": "supabase/migrations/20261121a_canonical_job_dedupe_hash.sql",
     "companies": "supabase/migrations/20261116b_ten_million_system_design_schema.sql",
     "job_descriptions": "supabase/migrations/20261116b_ten_million_system_design_schema.sql",
+    "job_function_stamp_control": "supabase/migrations/20261224a_job_function_stamp_trigger.sql",
     "repair_645_backfill_progress": "supabase/migrations/20261116f_repair_642_batch_backfill.sql"
   }
 }
