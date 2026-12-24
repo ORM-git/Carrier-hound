@@ -391,6 +391,16 @@ function parseNumericAmounts(text: string, currency: string): number[] {
     .replace(/\u0000\d+\u0000/g, '')
     .replace(/\b(?:since|founded\s+in|class\s+of|expected\s+graduation)\s*20\d\d\b/gi, '');
 
+  // A range states its unit once, at the end: "INR 2.5-4L", "INR 1.2-2 Cr", "INR 12-20 Lakh". The loop below reads
+  // a suffix per number, so the leading figure arrived unitless: the pair read as 2.5 against 400000, the scale check
+  // threw it away, and a crore range returned nothing at all (row 218, 24 Dec 2026 - "INR 1.2-2 Cr" parsed to null).
+  // Distributing the unit to both ends before the loop makes one rule cover every suffix the loop already knows,
+  // instead of a second range parser beside it.
+  clean = clean.replace(
+    /(\d[\d.,]*)\s*[-\u2013\u2014]\s*(\d[\d.,]*)\s*(k|m|l|lac|lakh|lakhs|cr|crore|crores)\b/gi,
+    (_m: string, lo: string, hi: string, unit: string) => `${lo} ${unit} - ${hi} ${unit}`
+  );
+
   const amounts: number[] = [];
 
   // Match numbers with optional suffix k, m, l, lakh, lac, cr, crore
