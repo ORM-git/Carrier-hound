@@ -37,10 +37,26 @@ export function reportOnboardingGateOpen(
   reason: OnboardingGateOpenReason,
   report: (request: Request, error: unknown) => void = reportRequestErrorToSentry
 ): void {
+  // Every open is logged with its reason, including the one that does not alert (23 Dec 2026). Until now the
+  // failed-read case was silent end to end: `reportOnboardingGateOpen` was called once in the middleware, always with
+  // "unconfigured", and `shouldAlertOnboardingGateOpen("read-failed")` returns early - so a gate that stood open
+  // because a profile read errored left no trace anywhere. A fail-open path nobody counts is a path nobody can weigh.
+  //
+  // The paging rule is untouched: a database blip must not page anyone, so only "unconfigured" still reaches the
+  // error reporter. What changes is that the two outcomes are now distinguishable in the log, which is the surface
+  // that can be counted without turning a transient read into a page.
+  if (reason === "unconfigured") {
+    log.error("onboarding gate has no service-role client; the deploy cannot gate and is failing open", {
+      reason,
+      consequence: "every account that has not finished onboarding is served the feed",
+    });
+  } else {
+    log.warn("onboarding gate profile read failed; serving the page with the gate unanswered (fail open)", {
+      reason,
+      consequence: "the reader saw the feed without the gate's answer; this one is a blip, not a deploy fault",
+    });
+  }
   if (!shouldAlertOnboardingGateOpen(reason)) return;
-  log.error("onboarding gate has no service-role client; the deploy cannot gate and is failing open", {
-    consequence: "every account that has not finished onboarding is served the feed",
-  });
   try {
     report(
       request,
