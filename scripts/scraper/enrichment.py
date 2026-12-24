@@ -872,7 +872,10 @@ def assign_legacy_category(title: str | None, role_category: str) -> str:
     if role_category == "DATA":
         return "data"
     t = (title or "").lower()
-    if re.search(r"\b(design|ui|ux)\b", t):
+    # "designers?" because the agent noun is how design postings are actually titled: "Product Designer",
+    # "Graphic Designer", "Content Designer" name the function and matched nothing before this. It stays an
+    # explicit word list rather than design\w*, which would also claim "Designated" and "Designated hitter".
+    if re.search(r"\b(design|designers?|ui|ux)\b", t):
         return "design"
     if re.search(r"\b(product manager|program manager|project manager|\btpm\b)\b", t):
         return "product"

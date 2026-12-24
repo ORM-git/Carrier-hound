@@ -69,6 +69,21 @@ def test_named_functions_are_unchanged(title, expected):
     assert assign_legacy_category(title, assign_role_category(title)) == expected
 
 
+@pytest.mark.parametrize(
+    "title",
+    ["Product Designer", "Graphic Designer", "Content Designer", "Senior Designer", "Designers", "Design Lead"],
+)
+def test_designer_titles_are_design(title):
+    """The agent noun is how design postings are titled, and `\\bdesign\\b` does not match "Designer"."""
+    assert assign_legacy_category(title, assign_role_category(title)) == "design"
+
+
+@pytest.mark.parametrize("title", ["Designated Driver", "Designated hitter"])
+def test_design_word_prefix_is_not_design(title):
+    """Widening to the agent noun must not turn into a prefix match that claims "Designated"."""
+    assert assign_legacy_category(title, assign_role_category(title)) == "other"
+
+
 def test_live_mapper_ends_in_other_not_engineering():
     """Guard the binding that actually runs, not the shadowed copy.
 
