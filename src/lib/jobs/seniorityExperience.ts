@@ -4,9 +4,8 @@
  * columns yet; ingestion writes them only when the owner-applied 20261206g columns exist.
  *
  * Contract:
- * - Level reuses the existing shared title heuristic (experienceLevels.ts): intern from
- *   job_type = internship, then director/lead/senior/entry from the same title keywords and
- *   priority. A heuristic hit is recorded with provenance "job_type" or "title_keyword" and the
+ * - Level reads the title: intern from job_type = internship, then director (experienceLevels.ts),
+ *   then lead/senior/entry as whole words with exceptions (titleLevel.ts). A heuristic hit is recorded with provenance "job_type" or "title_keyword" and the
  *   matched signal. When no signal matches, level is null and the unknown list says
  *   "no_level_signal" - the display fallback ("mid" when nothing matches) is a rendering default,
  *   never persisted as if it were evidence.
@@ -18,6 +17,7 @@
  * - A contradictory pair (min > max) is kept in conflicts and neither bound is set.
  */
 import { isDirectorTitle, type CanonicalExperienceLevel } from "./experienceLevels";
+import { titleLevelWord } from "./titleLevel";
 
 export const extractorVersion = "seniority-experience-v1";
 
@@ -44,20 +44,21 @@ export interface SeniorityExperienceContract {
   conflicts: Array<{ field: "years"; reason: string; min: number; max: number }>;
 }
 
-const TITLE_SIGNALS: Array<{ level: CanonicalExperienceLevel; re: RegExp; signal: string }> = [
-  { level: "lead", re: /staff|principal|lead/i, signal: "title:staff/principal/lead" },
-  { level: "senior", re: /senior|sr\./i, signal: "title:senior" },
-  { level: "entry", re: /junior|entry|associate/i, signal: "title:junior/entry/associate" },
-];
+const TITLE_SIGNALS = {
+  lead: "title:staff/principal/lead",
+  senior: "title:senior",
+  entry: "title:junior/entry/associate",
+} as const;
 
 /** Detects the level signal the shared heuristic would fire on, or null when it would fall back. */
 function levelSignal(title?: string | null, jobType?: string | null): { level: CanonicalExperienceLevel; evidence: LevelEvidence } | null {
   const jt = (jobType || "").trim().toLowerCase();
   if (jt === "internship") return { level: "intern", evidence: { provenance: "job_type", signal: "job_type:internship" } };
   if (isDirectorTitle(title)) return { level: "director", evidence: { provenance: "title_keyword", signal: "title:director/vp/head-of/chief" } };
-  const t = title || "";
-  for (const s of TITLE_SIGNALS) if (s.re.test(t)) return { level: s.level, evidence: { provenance: "title_keyword", signal: s.signal } };
-  return null;
+  const level = titleLevelWord(title);
+  // An intern title without the internship job type stays unstated here, as before.
+  if (!level || level === "intern") return null;
+  return { level, evidence: { provenance: "title_keyword", signal: TITLE_SIGNALS[level] } };
 }
 
 // Experience context that must appear within the same fragment for a number of years to count.
