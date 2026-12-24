@@ -84,6 +84,51 @@ def test_design_word_prefix_is_not_design(title):
     assert assign_legacy_category(title, assign_role_category(title)) == "other"
 
 
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Financial Analyst", "finance"),
+        ("Financial Planning Manager", "finance"),
+        ("Salesperson", "sales"),
+        ("Seller", "sales"),
+        ("SDR", "sales"),
+        ("Product Owner", "product"),
+        ("Product Management", "product"),
+        ("Marketer", "marketing"),
+        ("HRBP", "hr"),
+    ],
+)
+def test_title_forms_that_were_falling_through(title, expected):
+    """Each of these named a function and landed `other` before the checks listed the form it uses."""
+    assert assign_legacy_category(title, assign_role_category(title)) == expected
+
+
+@pytest.mark.parametrize(
+    "title, must_not_be",
+    [
+        ("Telemarketer", "marketing"),
+        ("Reseller Onboarding", "sales"),
+    ],
+)
+def test_agent_nouns_do_not_match_inside_a_longer_word(title, must_not_be):
+    """`\\bmarketer\\b` must not claim "Telemarketer", and `\\bseller\\b` must not claim "Reseller"."""
+    assert assign_legacy_category(title, assign_role_category(title)) != must_not_be
+
+
+@pytest.mark.parametrize(
+    "title, expected",
+    [
+        ("Controller", "other"),
+        ("Account Manager", "other"),
+        ("Tester", "other"),
+        ("Penetration Tester", "other"),
+    ],
+)
+def test_deliberate_omissions_stay_other(title, expected):
+    """Left out on purpose (see the comment in enrichment.py): a wrong claim is worse than "other"."""
+    assert assign_legacy_category(title, assign_role_category(title)) == expected
+
+
 def test_live_mapper_ends_in_other_not_engineering():
     """Guard the binding that actually runs, not the shadowed copy.
 
