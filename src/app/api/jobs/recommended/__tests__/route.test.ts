@@ -5078,6 +5078,25 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(servedIds.filter((id: string) => !covered.has(id)), "every served row was asked for by one of the two reads").toEqual([]);
   }, 20000);
 
+  // 24 Dec: the pool read is cut in the QUERY for a reader with no resume, whose order is recency and is therefore the
+  // same for everyone with their filters. A cold first-time visit was moving 500 rows to build a 25-row page.
+  // NOTE: this harness has no resume-bearing fixture - every token's answers carry `resumeProfile: null` - so the other
+  // half of the ternary (a ranked reader keeps the full pool) is not exercised here. It is a one-line branch; the cut
+  // itself is what this cell is for.
+  it("a reader with no resume reads a cut pool, not the whole one", async () => {
+    const biggestJobsRead = () => state.queries
+      .filter((q: any) => String(q.table).startsWith("jobs"))
+      .reduce((best: any, q: any) => (!best || q.rows > best.rows ? q : best), null);
+    state.queries = [];
+    const res = await recommendedRoute(req(url, "tok-user-no-answers"));
+    expect(res.status, "the no-resume read still serves a page").toBe(200);
+    const pool = biggestJobsRead();
+    expect(pool, "the no-resume request made a pool read").toBeTruthy();
+    expect(pool.rows, "the no-resume pool is cut in the query, not moved and dropped").toBeLessThanOrEqual(150);
+    const body = await res.json();
+    expect(body.jobs.length, "and the page is still a full page").toBeGreaterThan(0);
+  }, 20000);
+
   it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     state.tables.jobs.find((j: any) => j.id === before.jobs[2].id).is_active = false;

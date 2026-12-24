@@ -58,6 +58,7 @@ import { feedNoCountEnabled } from "@/lib/jobs/feedNoCount";
 import { resolveCategoryParam } from "@/lib/jobs/categoryParam";
 import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
+import { noResumePoolRows } from "@/lib/jobs/noResumePoolCut";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
 import { getRequestContext } from "@cloudflare/next-on-pages";
@@ -1628,7 +1629,10 @@ async function getHandler(
             ? (dbCursor ? pageSize + exclusionOverfetch : pageFrom + pageSize + exclusionOverfetch)
             : rung?.limit
               ? Math.min(rung.limit, poolRowCount) - 1
-              : poolRowCount - 1) + Math.max(0, overfetchRows)
+              // The plain strict pool read: the only read this shrinks. A rung, a cursor tail and the db-paged path
+              // keep their own bounds, because they answer different questions and a short read there shows up as a
+              // short page rather than as a fast one.
+              : (tail ? poolRowCount : poolRowCountForReader) - 1) + Math.max(0, overfetchRows)
       );
     };
 
@@ -2008,6 +2012,21 @@ async function getHandler(
           : [`total;dur=${Math.round(builderMs)}`, ...timingReasons].join(", ");
     // Every site below reads this one value, so no site can disagree with another about how big the pool is.
     const poolRowCount = poolRowsFromEnv(getRuntimeEnv("RECOMMENDED_POOL_ROWS", cfEnv));
+    // How many candidates a reader with NO RESUME needs, which is far fewer than a ranked reader does (24 Dec).
+    //
+    // The order these readers get is recency, not a score: `sharedDisplayScore` returns null when there are no resume
+    // signals, so every row ties and the feed is the newest rows matching the filters. That order is the same for every
+    // reader with the same filters, so it can be cut in the query instead of moved to the worker - which is what a cold
+    // first-time visit pays for today: 500 rows transferred to build a 25-row page, measured at 4.85-6.10s on 24 Dec.
+    //
+    // The number is the route's own answer to "how many candidates a capped page needs", not a guess: the page is 25
+    // rows, the per-company cap keeps 3 per employer, and the cursor path's own backfill reads 2 x need per round for
+    // up to 3 rounds - 150. A ranked reader keeps the full pool, because their order is theirs alone and cannot be cut
+    // in SQL without reimplementing the scorer per request.
+    const NO_RESUME_POOL_ROWS = noResumePoolRows();
+    const poolRowCountForReader = hasResumeSignals(answers.resumeProfile)
+      ? poolRowCount
+      : Math.min(poolRowCount, NO_RESUME_POOL_ROWS);
     let poolDegraded = false;
     // Whether this request's degradation happened here or was inherited from a cached degraded pool (owner, 17 Dec).
     // A cached serve runs no query: it reads the entry an earlier request wrote after it really timed out, so the
