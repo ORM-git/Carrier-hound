@@ -9,7 +9,7 @@
 // feedStateAgreement pins the panel, which is why the panel stayed right while the chip was wrong.
 import React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { fixtureJob, flush, h, installBrowserStandIns, page, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
