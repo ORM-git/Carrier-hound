@@ -17,7 +17,7 @@ export const runtime = "edge";
  *
  * The reference shows no count on any category, section or pill row, and a single count on the confirm. That number
  * has to be about the same set the feed will return, so it is counted through the SAME relation the feed reads
- * (`jobs_matching_job_function_count`, 20261224d) rather than from the sheet's facet snapshot, which is a different
+ * (`jobs_matching_job_function_count`, 20261224e) rather than from the sheet's facet snapshot, which is a different
  * number computed at a different time for a different purpose.
  *
  * The count is never exact and never approximate-by-guesswork: the RPC carries a 900ms statement timeout, and a
