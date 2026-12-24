@@ -60,6 +60,7 @@ import { orderByExactCategory } from "@/lib/jobs/exactCategory";
 import { parseSourceTypeParam } from "@/lib/jobs/sourceTypeParam";
 import { getSupabaseAdminClient, getRuntimeEnv, getClientIpFromRequest, checkRateLimit } from "@/lib/ai/serviceHandler";
 import { checkSharedRateLimit, FEED_RATE_LIMIT, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import { recordServedJobs } from "@/lib/jobs/servedJobs";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { loadTestBypass } from "@/lib/api/loadTestBypass";
 import { capJobsPerCompany, capJobsPerCompanyPage, buildCompanyGroupIdMap, COMPANY_GROUP_SECRET_ENV } from "@/lib/jobs/capping";
@@ -345,6 +346,13 @@ async function getHandler(
   let orderDepth: string | null = null;
   let poolArmsPartial = false;
   const respond = (body: any, init?: ResponseInit) => {
+    // What this page served, recorded so extraction can be driven by readers rather than by ingestion. Measured
+    // 22 Dec: page_views knows a list page was opened and nothing about the jobs inside it, so "every shown job has
+    // all details filled" could not be measured at all. Fire and forget, never awaited: a logging failure must not
+    // cost a reader their page, and the ids are filtered and de-duplicated before they reach the database.
+    if (Array.isArray(body?.jobs) && body.jobs.length) {
+      void recordServedJobs({ jobIds: body.jobs.map((job: { id?: string }) => job?.id), surface: "feed" });
+    }
     responseStatus = init?.status ?? 200;
     const response = NextResponse.json(body, init);
     response.headers.set("X-CM-Request-ID", timing.requestId);
