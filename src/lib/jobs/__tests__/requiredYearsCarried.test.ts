@@ -20,10 +20,12 @@ describe("requiredYearsMin reaches the experience fact", () => {
     expect(statedMinExperienceYears({ requiredYearsMin: 8 })).toBe(8);
   });
 
-  it("treats a stored 0 as a statement, not as missing", () => {
-    // "Up to N years" reads as 0: there is nothing for a reader to fall short of.
-    expect(statedMinExperienceYears({ requiredYearsMin: 0 })).toBe(0);
-    expect(experienceFact({ requiredYearsMin: 0 })).toBe("0+ yrs");
+  it("treats a stored 0 as missing, not as a statement (main, 23 Dec 2026)", () => {
+    // A live audit found "0+ years" on 346 of 346 cards: the column holds 0 when nothing was extracted, so printing
+    // it as a requirement is silence reading as a demand. A posting that really says "0+ years" states it in its own
+    // text, and that path is untouched (the cell above).
+    expect(statedMinExperienceYears({ requiredYearsMin: 0 })).toBeNull();
+    expect(experienceFact({ requiredYearsMin: 0 })).toBeNull();
   });
 
   it("still parses the row's own body first", () => {

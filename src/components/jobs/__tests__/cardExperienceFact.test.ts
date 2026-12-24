@@ -50,9 +50,12 @@ describe("experience fact (one derivation, both surfaces)", () => {
 });
 
 describe("the fact the surfaces print (owner, 13 Dec)", () => {
-  it("says 0+ years when the row states no requirement", () => {
+  it("says Unlisted when the row states no requirement", () => {
+    // The string was "0+ years" until 23 Dec 2026: a live audit found it on 346 of 346 cards, because it was the
+    // unknown default rather than a reading of the posting, and it claimed a requirement of zero. Unlisted stops the
+    // blank cell without claiming anything, which is the part the 13 Dec decision was about.
     expect(jobFacts({ title: "Product Designer", description: "Design our mobile app." }).experience).toBe(UNKNOWN_EXPERIENCE);
-    expect(jobFacts({ title: "Product Designer" }).experience).toBe("0+ years");
+    expect(jobFacts({ title: "Product Designer" }).experience).toBe("Unlisted");
   });
 
   it("still prints what the row does state", () => {

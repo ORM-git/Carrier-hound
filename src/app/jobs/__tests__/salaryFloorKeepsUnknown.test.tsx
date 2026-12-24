@@ -66,6 +66,12 @@ describe("a salary floor and the rows it keeps", () => {
     // the same value ("₹12-18L", src/lib/jobs/salaryCell.ts) and keeps the full string in the cell's title. Asserting
     // the compact spelling still fails if the salary disappears, which is the defect the test was written for.
     expect(card.textContent).toContain("₹12-18L");
-    expect(card.textContent).not.toContain("Unlisted");
+    // Scoped to the salary cell, not the whole card: the experience slot legitimately reads "Unlisted" for a posting
+    // that states no years (23 Dec 2026), and a card-wide text query catches a cell this case is not about. The rule it
+    // protects - a row with a real salary never reads as unknown - is unchanged.
+    const salaryCell = card.querySelector('[data-fact="salary"]') ?? card.querySelector('[title*="₹"]');
+    expect(salaryCell, "the salary cell must be findable so this assertion is about it").not.toBeNull();
+    expect(salaryCell!.textContent || "").not.toContain("Unlisted");
+    expect(salaryCell!.textContent || "").toContain("₹12-18L");
   });
 });

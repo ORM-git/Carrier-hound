@@ -81,8 +81,12 @@ describe('a card that withholds the place and the pay', () => {
       expect(grid.querySelectorAll('[aria-label="Location locked"]')).toHaveLength(1);
       expect(grid.querySelectorAll('[aria-label="Salary locked"]')).toHaveLength(1);
     }
-    // The fallback words must not stand in for the withheld values.
-    expect(screen.queryByText('Unlisted')).toBeNull();
+    // The fallback words must not stand in for the withheld values. Scoped to the two withheld slots rather than the
+    // whole screen: the experience slot legitimately reads "Unlisted" for a posting that states no years (23 Dec 2026),
+    // so a screen-wide text query now matches a cell this case is not about.
+    const withheld = container.querySelectorAll('[aria-label="Location locked"], [aria-label="Salary locked"]');
+    expect(withheld.length).toBeGreaterThan(0);
+    withheld.forEach((el) => expect(el.textContent || '').not.toContain('Unlisted'));
     expect(screen.queryByText('Remote (Worldwide)')).toBeNull();
   });
 

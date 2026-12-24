@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { experienceFact } from "../jobFacts";
+import { experienceFact, jobFacts } from "../jobFacts";
 
 /**
  * QA 14 Dec, live Pro account: the same job read "0+ years" on its search card and "20 yrs" on its
@@ -64,7 +64,10 @@ describe("experience chip never reads the employer's age as a requirement", () =
   });
 
   it("leaves the stand-in to jobFacts when nothing states years", () => {
-    // experienceFact returns null; jobFacts renders UNKNOWN_EXPERIENCE ("0+ years"), unchanged.
+    // experienceFact returns null; jobFacts renders UNKNOWN_EXPERIENCE, which is now "Unlisted" (main, 23 Dec 2026).
     expect(experienceFact({ description: ANOVIA })).toBeNull();
+    // The rendered fact, from the same row: a silent posting reads as unlisted, never as a requirement of zero.
+    // A live audit found "0+ years" on 346 of 346 cards, which is this default and not a reading of the postings.
+    expect(jobFacts({ description: ANOVIA, location: "Remote", title: "Staff Software Engineer" } as any).experience).toBe("Unlisted");
   });
 });
