@@ -149,7 +149,12 @@ jobs:
           const dTotal = await dcount('job_descriptions rows (all)', '');
           const dNull = await dcount('  description_text is null', 'description_text=is.null');
           const dEmpty = await dcount('  description_text is empty', 'description_text=eq.');
-          if (active !== null && withRow !== null && dNull !== null && dEmpty !== null) {
+          if (active !== null && withRow !== null && withRow === active) {
+            // The embed was ignored: this PostgREST returns every parent row for `job_descriptions!inner(...)`, so the
+            // difference is zero by construction and a total built on it would read as "nothing is missing". Say that
+            // instead of printing a number.
+            console.log('active rows WITH a job_descriptions row: NOT MEASURED - the embed returned every active row, so this count is the parent total, not a join');
+          } else if (active !== null && withRow !== null && dNull !== null && dEmpty !== null) {
             const textless = (active - withRow) + dNull + dEmpty;
             console.log(`TEXTLESS TOTAL: ${textless.toLocaleString('en-US')} of ${active.toLocaleString('en-US')} active = ${(textless / active * 100).toFixed(2)}%`);
           }
@@ -221,9 +226,11 @@ jobs:
           console.log('');
           console.log(`--- fixed cohort: created_at in [${cFrom}, ${cTo}) ---`);
           const coh = [];
-          for (let off = 0; off < 60000; off += 1000) {
-            const res = await fetch(`${url}/rest/v1/jobs?select=id,source&created_at=gte.${cFrom}&created_at=lt.${cTo}&order=id.asc&limit=1000&offset=${off}`, { headers: H });
-            if (!res.ok) { console.log(`cohort page at ${off} FAILED HTTP ${res.status}`); break; }
+          // Ordering by the filtered column, not by id: ordering a created_at range by id has no index behind it and
+          // the first attempt at this returned HTTP 500 on page 0. Pages of 500 keep each statement cheap.
+          for (let off = 0; off < 60000; off += 500) {
+            const res = await fetch(`${url}/rest/v1/jobs?select=id,source&created_at=gte.${cFrom}&created_at=lt.${cTo}&order=created_at.asc,id.asc&limit=500&offset=${off}`, { headers: H });
+            if (!res.ok) { failures.push(`cohort page at ${off}: HTTP ${res.status}`); console.log(`cohort page at ${off} FAILED HTTP ${res.status}`); break; }
             const page = await res.json();
             if (!page.length) break;
             coh.push(...page);
