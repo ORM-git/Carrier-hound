@@ -24,21 +24,21 @@ STABLE
 SET search_path TO ''
 SET statement_timeout TO '900ms'
 AS $function$
-  SELECT count(*)::bigint
-  FROM public.jobs j
-  WHERE j.is_active
-    AND (p_category IS NULL OR j.job_function_category = ANY (p_category))
-    AND (p_section  IS NULL OR j.job_function_section  = ANY (p_section))
-    AND (
-      p_pill IS NULL
-      OR EXISTS (
-        SELECT 1
-        FROM public.job_function_pill_map p
-        WHERE p.title_key = lower(btrim(j.title))
-          AND p.pill = ANY (p_pill)
-          AND p.category = j.job_function_category
-      )
-    );
+  -- Counted THROUGH the relation, not re-implemented beside it (24 Dec). The first body re-ran the predicates over
+  -- jobs joined to job_function_pill_map and disagreed with the list it sits under: 'Business Development' 5988
+  -- against the feed's 6028, 'Software/Internet/AI' 118145 against 118450. A second implementation of a filter is a
+  -- number that can argue with the list, so this reads the one the feed reads.
+  --
+  -- The all-null edge: the relation's own fourth branch is `where false`, so the feed returns nothing when no filter
+  -- is set, while a plain count over the same arguments would return every active job. Return 0 there so the count
+  -- agrees with the list at the edge as well as in the middle.
+  SELECT CASE
+    WHEN p_category IS NULL AND p_section IS NULL AND p_pill IS NULL THEN 0::bigint
+    ELSE (
+      SELECT count(DISTINCT j.id)::bigint
+      FROM public.jobs_matching_job_function_filter(p_category, p_section, p_pill) j
+    )
+  END;
 $function$;
 
 COMMENT ON FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]) IS
