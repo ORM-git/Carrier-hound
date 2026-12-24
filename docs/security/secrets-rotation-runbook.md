@@ -29,10 +29,10 @@ Sentry for 24h.
 Added 2026-12-22, after an outage caused by a one-flag change. "Touch single keys only" is necessary and was not sufficient, because the Pages API does not let you touch a single key on one environment.
 
 - A PATCH carrying only `deployment_configs.preview` is refused: `8000066 - You must set the fail_open property value equally for production and preview environments`. So the body has to carry **both** environments.
-- A `deployment_configs` object **replaces** that environment's `env_vars` wholesale. It is not a merge.
-- Secret values read back as `""` from every surface - the project, the deployment object, all of them. A body built from a read therefore carries empty strings for every `secret_text` key and writes them back empty.
+- `env_vars` merges **per key**: omission preserves a key, `null` deletes it, and an empty string blanks it. The environment's other keys are not touched.
+- Secret values read back as `""` from every surface - the project, the deployment object, all of them. So a body built from a read includes every `secret_text` key with an empty value, and an empty value blanks it.
 
-That combination is how a preview flag change blanked 16 production secrets (and 8 in preview) on 22 Dec: the body had to carry production to satisfy the parity check, production was copied from a read, and every secret in it went in empty. The 9 Dec incident was the same shape with 17 secrets.
+That combination is how a preview flag change blanked 16 production secrets (and 8 in preview) on 22 Dec: the body had to carry production to satisfy the parity check, production was copied from a read, and every secret in it went in **empty** - the merge preserved nothing because the body named every key with a blank value. The 9 Dec incident was the same shape with 17 secrets. The recovery PATCH that fixed it proves the merge rule from the other side: it named only the keys it set, and production went 57 to 58 keys with all 41 plain-text values intact.
 
 The shape that is safe, proven 22 Dec by the recovery PATCH: **a body carrying only the keys you intend to set, with values taken from a source of truth.** Omission preserves a key, `null` deletes it, and an empty string blanks it - so a body built from a read of `env_vars` is the one shape that must never be sent.
 
