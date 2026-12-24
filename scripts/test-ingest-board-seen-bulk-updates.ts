@@ -33,6 +33,7 @@ import {
   tryBulkUpdateChunk,
   unchangedStampPlan,
   updateExistingJobs,
+  workForRow,
   type BoardSeenEntry,
   type DisappearanceCheck,
 } from './ingest';
@@ -124,6 +125,13 @@ function makeClient(opts: {
             reject(err);
           }
         },
+      };
+      // upsert() is the description batch write's shape: recorded like a write so a cell can count it, and answered the
+      // way the caller reads it (data null, no error).
+      chain.upsert = (payload: any) => {
+        const write: Recorded = { kind: 'update', table, filters: [], payload };
+        recorded.push(write);
+        return { then: (resolve: any) => resolve({ data: null, error: null }) };
       };
       // update() switches the same chain to a write, so `.update(...).in(...)` is awaited as the write it is.
       chain.update = (payload: any) => {
@@ -809,6 +817,80 @@ async function main() {
     const write = client.recorded.find((r: Recorded) => r.kind === 'update' && r.payload?.is_active === false);
     assert.deepStrictEqual(write?.payload, { is_active: false, status: 'expired', expires_at: write?.payload.expires_at }, 'the close shape is unchanged');
     assert.ok(typeof write?.payload.expires_at === 'string', 'the close carries an expires_at');
+  }
+
+  // -----------------------------------------------------------------------------------------------------------------
+  // One call per source (24 Dec): the body and the re-derived value ride in the bulk payload instead of two more
+  // requests. Off at merge, so the cell that matters most is the one that says the payload is unchanged with the flag
+  // off - a flag that silently changes the payload when it is off is worse than no flag.
+  // -----------------------------------------------------------------------------------------------------------------
+  {
+    process.env.INGEST_BULK_UPDATES = 'true';
+    process.env.INGEST_ONE_CALL_UPDATES = 'true';
+    const body =
+      'We need a backend engineer who owns the write path. You will work in TypeScript and SQL, ' +
+      'with Postgres, Redis and Docker, and you will keep the ingest pipeline honest. '.repeat(20).trim();
+    const rows = [
+      { id: 'id-a1', item: { title: 'Engineer', skills: ['sql'] }, original: { source_job_id: 'a1', title: 'Engineer', description: body } },
+      { id: 'id-a2', item: { title: 'Engineer', skills: ['sql'] }, original: { source_job_id: 'a2', title: 'Engineer', description: body } },
+    ] as any;
+
+    const on = makeClient({ jobs: boardJobs() });
+    const onStats = emptyStats();
+    await updateExistingJobs(on, rows, onStats, true, 0, 25, iso(0));
+    const calls = on.recorded.filter((r: Recorded) => r.kind === 'rpc' && r.rpc === 'jobs_apply_updates');
+    assert.strictEqual(calls.length, 1, 'one call for the chunk');
+    const payload = (calls[0] as any).args.p_updates;
+    assert.strictEqual(payload[0].description_text, body, 'the payload carries the whole body, not a snippet');
+    assert.ok(payload[0].scoring_inputs, 'and the value derived from it');
+    assert.strictEqual(
+      on.recorded.filter((r: Recorded) => r.table === 'job_descriptions' && r.kind !== 'select').length,
+      0,
+      'no separate description write (the stored-body read is a read, and it stays)'
+    );
+    assert.strictEqual(on.recorded.filter((r: Recorded) => r.kind === 'update' && r.table === 'jobs').length, 0, 'no per-row re-derive write');
+    assert.strictEqual(onStats.updated, 2, 'both rows counted once, not once per path');
+
+    delete process.env.INGEST_ONE_CALL_UPDATES;
+    const off = makeClient({ jobs: boardJobs() });
+    await updateExistingJobs(off, rows, emptyStats(), true, 0, 25, iso(0));
+    const offCalls = off.recorded.filter((r: Recorded) => r.kind === 'rpc' && r.rpc === 'jobs_apply_updates');
+    assert.strictEqual(offCalls.length, 1, 'one call for the chunk either way');
+    assert.strictEqual((offCalls[0] as any).args.p_updates[0].description_text, undefined, 'flag off: the payload is exactly what it was');
+    assert.strictEqual(
+      off.recorded.filter((r: Recorded) => r.table === 'job_descriptions' && r.kind !== 'select').length,
+      1,
+      'flag off: the description is its own write, as today'
+    );
+
+    // The rule that has already burned us once: a stored body is never replaced by a shorter one, and the decision
+    // stays in JS where the cells are. The function refuses it a second time, on its own.
+    const stored = new Map([['id-a1', body + ' And one more line.']]);
+    const shrink = workForRow({
+      id: 'id-a1',
+      original: { source_job_id: 'a1', title: 'Engineer', description: body } as any,
+      hasJobDescriptionsTable: true,
+      storedBodies: stored,
+    });
+    assert.strictEqual(shrink.desc, undefined, 'a shorter body is not offered for writing at all');
+    assert.strictEqual(shrink.rescore, undefined, 'and nothing is re-derived from it');
+
+    // The staging lever: the flag on, but only for the types named. A source of another type keeps today's payload,
+    // which is what lets the rollout be one source type for one fire.
+    process.env.INGEST_ONE_CALL_UPDATES = 'true';
+    process.env.INGEST_ONE_CALL_TYPES = 'bamboohr';
+    const staged = makeClient({ jobs: boardJobs() });
+    await updateExistingJobs(staged, rows, emptyStats(), true, 0, 25, iso(0), false, 'greenhouse');
+    const stagedPayload = (staged.recorded.find((r: Recorded) => r.kind === 'rpc' && r.rpc === 'jobs_apply_updates') as any).args.p_updates;
+    assert.strictEqual(stagedPayload[0].description_text, undefined, 'a type outside the list is not staged: payload unchanged');
+    const stagedIn = makeClient({ jobs: boardJobs() });
+    await updateExistingJobs(stagedIn, rows, emptyStats(), true, 0, 25, iso(0), false, 'bamboohr');
+    const stagedInPayload = (stagedIn.recorded.find((r: Recorded) => r.kind === 'rpc' && r.rpc === 'jobs_apply_updates') as any).args.p_updates;
+    assert.strictEqual(stagedInPayload[0].description_text, body, 'the named type carries the body');
+    delete process.env.INGEST_ONE_CALL_TYPES;
+    delete process.env.INGEST_ONE_CALL_UPDATES;
+
+    delete process.env.INGEST_BULK_UPDATES;
   }
 
   process.env.INGEST_BOARD_SEEN = saved.boardSeen;

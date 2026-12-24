@@ -91,6 +91,8 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-backfill-drain.ts", command: "npx tsx scripts/test-backfill-drain.ts", classification: "offline" },
   { name: "scripts/test-test-posting-title.ts", command: "npx tsx scripts/test-test-posting-title.ts", classification: "offline" },
   { name: "scripts/test-ingest-heartbeat-wiring.ts", command: "npx tsx scripts/test-ingest-heartbeat-wiring.ts", classification: "offline" },
+  { name: "scripts/test-ingest-board-seen-bulk-updates.ts", command: "npx tsx scripts/test-ingest-board-seen-bulk-updates.ts", classification: "offline" },
+  { name: "scripts/test-ingest-apply-updates-function.ts", command: "npx tsx scripts/test-ingest-apply-updates-function.ts", classification: "offline" },
   { name: "scripts/test-ingest-expiry-refresh.ts", command: "npx tsx scripts/test-ingest-expiry-refresh.ts", classification: "offline" },
   { name: "scripts/test-ingest-visit-order-wiring.ts", command: "npx tsx scripts/test-ingest-visit-order-wiring.ts", classification: "offline" },
   { name: "scripts/test-ingest-run-start-row-wiring.ts", command: "npx tsx scripts/test-ingest-run-start-row-wiring.ts", classification: "offline" },
