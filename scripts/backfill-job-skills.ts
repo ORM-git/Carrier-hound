@@ -29,6 +29,8 @@ import { extractJobSkills } from "../src/lib/jobs/skillExtraction";
 dotenv.config({ path: ".env.local" });
 
 const BATCH = 500;
+/** Recorded on every row this pass writes; the undo filter in the migration matches it. */
+const EXTRACTOR_PASS = "extract-2026-12-24.v1";
 const DESCRIPTION_CHARS = 8000;
 
 const args = process.argv.slice(2);
@@ -124,7 +126,13 @@ async function main() {
         continue;
       }
       if (APPLY) {
-        const { error: upErr } = await supabase.from("jobs").update({ skills }).eq("id", row.id);
+        // Only ever write a row that is still empty, and record which pass wrote it so the write is
+        // reversible by value (supabase/migrations/20261224b_jobs_skills_source.sql).
+        const { error: upErr } = await supabase
+          .from("jobs")
+          .update({ skills, skills_source: EXTRACTOR_PASS })
+          .eq("id", row.id)
+          .or("skills.is.null,skills.eq.{}");
         if (upErr) {
           console.error(`Update failed for ${row.id}:`, upErr.message);
           process.exit(1);
