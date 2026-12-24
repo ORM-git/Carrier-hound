@@ -132,11 +132,43 @@ const RULE_CASES = [
   ["salesforce lead consultant", "Consulting", "Consulting", null, "unchanged"],
   // a mechanical title carrying "electrical" stays mechanical
   ["mechanical technician - hardware engineering", "Software/Internet/AI", "Production/Manufacturing", null, "fix:production-engineering"],
-  // seniority
-  ["director of sales", "Human Resource/Administrative/Legal", "Sales", null, "fix:seniority-function-word"],
-  ["director of strategy", "Human Resource/Administrative/Legal", "Consulting", null, "fix:seniority-function-word"],
+  // seniority by domain (24 Dec 2026). The domain word decides before the function word, so a seniority title whose
+  // subject is another field lands in that field. Each ordering that matters is pinned here.
+  ["director of mechanical engineering", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
+  ["director of sales engineering", "Human Resource/Administrative/Legal", "Sales", null, "fix:seniority-domain"],
+  ["director of manufacturing engineering", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
+  ["director of electrical engineering", "Human Resource/Administrative/Legal", "Electrical Engineering", null, "fix:seniority-domain"],
+  ["director of civil engineering", "Human Resource/Administrative/Legal", "Real Estate/Architecture", "Construction", "fix:seniority-domain"],
+  // A bare engineering director is Software: the broad word is the last engineering entry, below the narrow ones.
+  ["director of engineering", "Human Resource/Administrative/Legal", "Software/Internet/AI", null, "fix:seniority-domain"],
+  // quality sits BELOW the engineering block, so its four orderings all differ and each is pinned:
+  // a bare quality director is a manufacturing role; quality ENGINEERING is software; manufacturing quality is
+  // production because "manufactur" fires first; clinical quality is healthcare because "clinical" fires first.
+  ["director of quality", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
+  ["director of quality engineering", "Human Resource/Administrative/Legal", "Software/Internet/AI", null, "fix:seniority-domain"],
+  ["director of manufacturing quality", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
+  ["director of clinical quality", "Human Resource/Administrative/Legal", "Healthcare", null, "fix:seniority-domain"],
+  // business and clinical domains above the engineering words
+  ["director of nursing", "Human Resource/Administrative/Legal", "Healthcare", null, "fix:seniority-domain"],
+  ["director of finance", "Human Resource/Administrative/Legal", "Finance", null, "fix:seniority-domain"],
+  // the public-sector clinical rule, and the legal exclusion that makes it safe: a lawyer is not a clinician
+  ["licensed clinical social worker (lcsw)", "Public Sector and Government", "Healthcare", "Clinical & Regulatory", "fix:public-sector-clinical"],
+  ["senior counsel, u.s. policy legal", "Public Sector and Government", "Public Sector and Government", null, "unchanged"],
+  ["counsel, government contracts & compliance", "Public Sector and Government", "Public Sector and Government", null, "unchanged"],
+  // THREE FIXTURES MOVED ON 24 DEC 2026, and here is why rather than only what:
+  //
+  // `director of sales` and `director of strategy` keep their destination - Sales and Consulting - and change only the
+  // rule id, because the domain rule now fires before the function-word rule. The rule that decides them is the same
+  // decision as before; the name of the rule that made it moved.
+  //
+  // `director of quality` CHANGED DESTINATION: it was pinned to null with the rule `fix:seniority-no-function-word`,
+  // whose name was the reason - "quality" was not treated as a function word, so the title stayed blank. The decision
+  // is now that a bare quality director is a manufacturing role, so the pin is Production/Manufacturing. The rule name
+  // changes with it. This was decided, not overlooked: the entry that decides it sits BELOW the engineering block so
+  // that a quality ENGINEERING director stays Software.
+  ["director of sales", "Human Resource/Administrative/Legal", "Sales", null, "fix:seniority-domain"],
+  ["director of strategy", "Human Resource/Administrative/Legal", "Consulting", null, "fix:seniority-domain"],
   ["director of operations", "Human Resource/Administrative/Legal", null, null, "fix:seniority-no-function-word"],
-  ["director of quality", "Human Resource/Administrative/Legal", null, null, "fix:seniority-no-function-word"],
   ["technical director fire protection", "Human Resource/Administrative/Legal", "Real Estate/Architecture", "Construction", "fix:seniority-domain"],
   ["director of mechanical engineering", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
   ["electrical director", "Human Resource/Administrative/Legal", "Electrical Engineering", null, "fix:seniority-domain"],

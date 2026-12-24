@@ -263,6 +263,18 @@ export const HR_WORDS =
  */
 export const COLLISION_RULES = [
   {
+    id: "fix:public-sector-clinical",
+    from: "Public Sector and Government",
+    when: /(therapist|lcsw|licsw|lmsw|lmhc|lpcc|lmft|\blpc\b|psychotherapist|mental health counselor|licensed counselor|residential counselor|substance abuse counselor|addiction counselor|clinical social worker|psychologist|psychiatric)/,
+    // Legal counsel lives in this category too: "Senior Counsel, U.S. Policy Legal" and "Counsel,
+    // Government Contracts & Compliance" both match a bare "counsel", so the legal nouns are excluded.
+    not: /(attorney|legal counsel|general counsel|senior counsel|contracts|court|litigation|policy legal)/,
+    to: "Healthcare",
+    section: "Clinical & Regulatory",
+    why: "licensed clinical social work, therapy and counselling sat in Public Sector and Government; a licensed clinician is Healthcare. Statutory social work stays in Public Sector - it is a public-sector job and there is no social-services category.",
+    proof: "Licensed Clinical Social Worker (LCSW)",
+  },
+  {
     id: "fix:data-warehouse",
     from: "Logistics/Supply Chain",
     when: /(data warehouse|datawarehouse|\betl\b|\bdbt\b|snowflake|redshift|bigquery|analytics engineer|data engineer|data scien|business intelligence|\bsql\b|data platform)/,
@@ -356,10 +368,34 @@ export const COLLISION_RULES = [
 
 /** Seniority titles resolve by domain before the function word, because the function word can be the wrong domain. */
 export const SENIORITY_DOMAIN_RULES = [
+  // Order is precedence: the first match decides. A seniority title ("Director of X") with a domain
+  // word in it gets that domain's category; a seniority title with none of these words stays blank.
+  // Two orderings are load-bearing and each is pinned by a cell in the tests:
+  //   * the narrow engineering words (mechanical, electrical, civil) sit ABOVE the broad
+  //     engineer|engineering entry and BELOW the business domains, so "Director of Sales Engineering"
+  //     is Sales, "Director of Mechanical Engineering" is Production, "Director of Engineering" is
+  //     Software;
+  //   * "quality" sits BELOW the engineering block, so "Director of Manufacturing Quality" is
+  //     Production (manufactur fires first), "Director of Quality" is Production (nothing else
+  //     matches), and "Director of Quality Engineering" is Software (engineer fires first).
+  // Counts in the comments are active rows on 24 Dec 2026 that were blank and would move.
+  { when: /(food\s*(&|and)?\s*beverage|\bf&b\b|culinary|restaurant|banquet|hotel|hospitality)/, to: "Hospitality", section: null }, // 66
+  { when: /(account management|\baccount\b|\bsales\b|capture|business develop|revenue)/, to: "Sales", section: null },           // 32
+  { when: /(manufactur|production|supply chain|procurement|logistic)/, to: PRODUCTION, section: null },                             // part of 180
+  { when: /(clinical|medical|pharma|biostat|nurs|health|patient|regulatory affairs|toxicolog|pharmacovigilance|preclinical)/, to: "Healthcare", section: null }, // 135
   { when: /(mechanical|hvac|process engineer)/, to: PRODUCTION, section: null },
   { when: /(electrical|electronics)/, to: "Electrical Engineering", section: null },
   { when: /(civil|structural|construction|fire protection)/, to: REAL_ESTATE, section: "Construction" },
-  { when: /(hotel|hospitality|building|facilit|property|plant|maintenance)/, to: PRODUCTION, section: null },
+  { when: /(building|facilit|property|plant|maintenance)/, to: PRODUCTION, section: null },
+  { when: /(engineer|engineering|technical|technology|software|cloud|security|architect|data science|\bit\b|information technology)/, to: SOFTWARE, section: null }, // 88
+  { when: /\bquality\b/, to: PRODUCTION, section: null },                                                                          // part of 180
+  { when: /(product management|product|design|creative)/, to: "Product", section: null },                                            // 77
+  { when: /(accounting|\btax\b|\baudit\b|controllership|controller)/, to: "Accounting", section: null },                            // part of 49
+  { when: /(finance|financial|fp&a|treasur)/, to: "Finance", section: null },                                                        // part of 49
+  { when: /(legal|counsel|compliance|contract|\brisk\b)/, to: "Legal Services", section: null },                                    // 25
+  { when: /(marketing|brand|communication|growth)/, to: "Marketing", section: null },                                                // 16
+  { when: /(education|academic|school|curriculum|student)/, to: "Education and Training", section: null },                           // 28
+  { when: /(consult|advisory|strateg)/, to: "Consulting", section: null },                                                           // 35
 ];
 
 /** Coverage rules: only for a title that has no category at all. Order is precedence. */
