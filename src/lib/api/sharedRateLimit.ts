@@ -51,6 +51,55 @@ export interface CheckSharedRateLimitOptions {
   failClosed?: boolean;
   client?: any;
   env?: Record<string, any>;
+  /**
+   * The identity whose allow decision may be reused for a few seconds (21 Dec 2026).
+   *
+   * Two calls from one visitor inside the demo funnel - the mint, then the read - each paid a full Supabase round trip,
+   * and every Supabase call costs about a second: `docs/perf/supabase-call-latency.md` measured this exact RPC at
+   * 746-1,014ms, a read that touches no table at 1.27-1.33s, and a mean statement execution of 3.45ms over 196,586
+   * calls. Paying that twice for one visitor is the cost this removes.
+   *
+   * Unset means no reuse at all, which is what every existing caller gets: nothing changes for a route that does not
+   * ask for it.
+   */
+  shareDecisionAs?: string;
+  /** How long a reused decision lives. Defaults to SHARED_DECISION_REUSE_MS. */
+  shareDecisionReuseMs?: number;
+}
+
+/**
+ * How long one identity's allow is reused, and the store of those decisions (21 Dec 2026).
+ *
+ * The trade, stated so nobody has to infer it: inside the window the store is not consulted for that identity, so its
+ * count can lag by the calls made in those seconds. The caller's own in-memory limiter still enforces the same max and
+ * window inside this isolate, so one isolate's ceiling does not move. Only an ALLOW is ever reused - a refusal is the
+ * answer that has to stay authoritative, so it is never cached.
+ */
+export const SHARED_DECISION_REUSE_MS = 30_000;
+const recentAllowedDecisions = new Map<string, number>();
+
+/**
+ * Record that a store allowed this identity, so the next call in the funnel can reuse that answer (21 Dec 2026).
+ *
+ * The limiter has two stores: Redis answers the mint first (`src/lib/api/redisRateLimit.ts`), and Supabase answers
+ * whatever Redis did not decide. The reuse has to work whichever one answered, so this is the same write
+ * `checkSharedRateLimit` performs for its own Supabase allow, exported for a caller whose allow came from elsewhere.
+ *
+ * Two rules, both of them the caller's: call it only on an allow (a refusal must be asked again every time), and pass
+ * the same window the other path uses. A cheaper store does not buy a longer memory.
+ */
+export function recordSharedDecision(identity: string, reuseMs: number = SHARED_DECISION_REUSE_MS) {
+  if (!identity) return;
+  recentAllowedDecisions.set(identity, Date.now() + reuseMs);
+  if (recentAllowedDecisions.size > 2000) {
+    const now = Date.now();
+    for (const [key, until] of recentAllowedDecisions) if (until <= now) recentAllowedDecisions.delete(key);
+  }
+}
+
+/** Test hook: forget every reused decision. */
+export function _resetSharedDecisionReuse() {
+  recentAllowedDecisions.clear();
 }
 
 const ALERT_DEDUPE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
@@ -152,6 +201,23 @@ export async function checkSharedRateLimit(
   const isStrict = Boolean(options?.failClosed || !memoryFallback);
   const client = getRateLimitClient(options?.client, options?.env);
 
+  // A decision the store already gave this identity moments ago, reused instead of buying a second round trip.
+  const shareAs = options?.shareDecisionAs;
+  if (shareAs) {
+    const until = recentAllowedDecisions.get(shareAs) ?? 0;
+    if (until > Date.now()) {
+      // The store said yes for this identity inside the window. Reuse the allow, but still apply the caller's own
+      // budget, so this route's ceiling is exactly what it was inside this isolate.
+      if (memoryFallback) {
+        const local = memoryFallback();
+        if (!local.allowed) return { ...local, source: "memory" };
+        return { allowed: true, retryAfter: 0, currentCount: local.currentCount, source: "memory" };
+      }
+      return { allowed: true, retryAfter: 0, currentCount: 0, source: "memory" };
+    }
+    if (until) recentAllowedDecisions.delete(shareAs);
+  }
+
   if (!client) {
     recordSharedStoreFailure(key, "client_unconfigured", "Supabase client unconfigured or missing credentials");
     if (isStrict) {
@@ -177,6 +243,10 @@ export async function checkSharedRateLimit(
       } else {
         const row = Array.isArray(data) ? data[0] : data;
         if (row && typeof row.allowed === "boolean") {
+          // Only an allow is remembered: a refusal must be asked again every time.
+          if (shareAs && row.allowed) {
+            recordSharedDecision(shareAs, options?.shareDecisionReuseMs ?? SHARED_DECISION_REUSE_MS);
+          }
           return {
             allowed: row.allowed,
             retryAfter: row.retry_after ?? 0,

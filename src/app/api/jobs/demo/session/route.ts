@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { getRequestContext } from "@cloudflare/next-on-pages";
 import { checkRateLimit, getClientIpFromRequest, getRuntimeEnv, getSupabaseAdminClient } from "@/lib/ai/serviceHandler";
 import { checkRedisRateLimit } from "@/lib/api/redisRateLimit";
-import { checkSharedRateLimit, searchRateLimitStore } from "@/lib/api/sharedRateLimit";
+import {
+  SHARED_DECISION_REUSE_MS,
+  checkSharedRateLimit,
+  recordSharedDecision,
+  searchRateLimitStore,
+} from "@/lib/api/sharedRateLimit";
 import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import { DEMO_GUEST_MAX_IDS, DEMO_GUEST_OPEN_IDS, DEMO_SESSION_MAX_IDS, mintDemoSession } from "@/lib/demo/demoSession";
 import { demoScoreModeFor } from "@/lib/demo/demoScoreMode";
@@ -393,7 +398,13 @@ async function mintSession(request: Request, timings: MintTimings): Promise<Resp
         maxRequests: DEMO_SESSION_RATE_LIMIT.maxRequests,
         windowSeconds: DEMO_SESSION_RATE_LIMIT.windowSeconds,
       });
-      if (redisLimit) return redisLimit;
+      if (redisLimit) {
+        // Redis answered for this visitor, so the read that follows has no Supabase decision to inherit: record this
+        // allow under the same identity and window the Supabase path records, and the funnel still pays one round trip.
+        // A refusal is never recorded - it has to be asked again every time.
+        if (redisLimit.allowed) recordSharedDecision(`demo-ip:${clientIp}`, SHARED_DECISION_REUSE_MS);
+        return redisLimit;
+      }
     }
     const sharedLimit = await withResponseDeadline<
       Awaited<ReturnType<typeof checkSharedRateLimit>> | null
@@ -403,7 +414,10 @@ async function mintSession(request: Request, timings: MintTimings): Promise<Resp
           `demo-session:ip:${clientIp}`,
           DEMO_SESSION_RATE_LIMIT.maxRequests,
           DEMO_SESSION_RATE_LIMIT.windowSeconds,
-          localLimit
+          localLimit,
+          // The read that follows this mint within seconds is the same visitor paying the same cost guard's round trip
+          // again (docs/perf/supabase-call-latency.md: about a second per Supabase call). One identity, one decision.
+          { shareDecisionAs: `demo-ip:${clientIp}` }
         ),
       DEMO_RATE_LIMIT_BUDGET_MS,
       (elapsedMs) => {
