@@ -103,7 +103,9 @@ export const TOOL_FIELD_GATE: Record<string, RegExp> = {
   SEO: TITLE_FIELDS.marketing,
   SEM: TITLE_FIELDS.marketing,
   GCP: TITLE_FIELDS.cloud,
-  SAP: OR(TITLE_FIELDS.finance, TITLE_FIELDS.planning, /\b(?:sap|abap|erp|engineer\w*|engenheiro\w*|projects?)\b/i),
+  SAP: OR(TITLE_FIELDS.finance, TITLE_FIELDS.planning, /\b(?:sap|abap|erp|s\/4hana|hana|fico|abap|bw|mm|sd|erp\s+consultant|engenheiro\w*)\b/i),
+  HRIS: /\b(?:hr|human\s+resources?|people|talent|payroll|benefits|workforce|recruit\w*)\b/i,
+  LLM: /\b(?:ai|ml|machine\s+learning|data\s+scientist|nlp|research\s+(?:scientist|engineer)|genai|llm|prompt)\b/i,
   Playwright: SOFTWARE_TEST_TITLE,
   Selenium: SOFTWARE_TEST_TITLE,
 };
@@ -130,6 +132,31 @@ const TECHNICAL_SKILL = /^(?:Python|Java|JavaScript|TypeScript|C\+\+|C#|Go|Golan
  * them. A sentence with no such cue keeps its skills, so "you will use the OpenAI API" survives.
  */
 const COMPANY_MENTION_RE = /\b(?:trusted by|used by|customers? include|our customers|partnered with|partners? include|customer logos?|logo wall|backed by|investors include|companies\s+\(?including)|\(including\b/i;
+
+/**
+ * Rule 4 (24 Dec 2026): a page that is not a posting.
+ *
+ * "Join Our Talent Network" produced Agile, Scrum, Jest and Cypress from a page that lists every technology the
+ * company uses and requires none of them. Detecting the page type is cheaper and more reliable than any word list:
+ * a talent pool, a general application, a "don't see the role you want" page carries no requirement at all, so
+ * nothing is extracted from it.
+ */
+const BOILERPLATE_PAGE_RE = /\b(?:join\s+(?:our|the)\s+(?:talent|future)\s+(?:network|pool|community)|talent\s+(?:network|pool|pipeline)|general\s+application|don'?t\s+see\s+(?:a|the)\s+(?:role|position|job)|no\s+(?:suitable|matching)\s+(?:role|position)|speculative\s+application|open\s+application|submit\s+your\s+(?:cv|resume)\s+for\s+future)\b/i;
+
+/**
+ * Rule 5 (24 Dec 2026): an ordinary English word that is also a skill name.
+ *
+ * "Recruiting" on six Social Worker - Child Protection rows was the word about recruiting foster parents, not a
+ * skill. A name in this list only counts when the sentence it sits in is a requirements construction ("experience
+ * with", "proficiency in", "knowledge of", "you will use", a qualifications heading) or the title itself names it.
+ */
+const ORDINARY_WORD_SKILLS = new Set([
+  "Recruiting", "Onboarding", "Forecasting", "Budgeting", "Auditing", "Employee Relations",
+  "Operations Management", "Product Management", "Market Research", "Content Strategy", "Copywriting",
+  "Prototyping", "Wireframing", "Performance Optimization", "Data Analysis", "Data Visualization",
+  "Data Modeling", "Valuation", "Financial Analysis", "Financial Modeling", "Business Development",
+]);
+const REQUIREMENT_CONTEXT_RE = /\b(?:experience\s+(?:with|in|using)|proficien\w*|skilled?\s+(?:in|with)|knowledge\s+of|familiar\w*\s+with|ability\s+to|requirements?|qualifications?|you\s+will\s+(?:use|work\s+with)|must\s+have|hands-on|expertise\s+in|strong\s+\w+\s+skills?|skills?\s*(?::|include))\b/i;
 
 function sentenceAround(text: string, index: number): string {
   const before = text.slice(0, index);
@@ -192,6 +219,10 @@ export interface SkillExtractionResult {
   technicalTitleRejected: number;
   /** How many skills were rejected because the sentence describes the employer, not the role. */
   companyMentionRejected: number;
+  /** How many ordinary English words were rejected for want of a requirements construction. */
+  ordinaryWordRejected?: number;
+  /** True when the page was recognised as boilerplate and nothing was extracted. */
+  boilerplatePage?: boolean;
   /** Characters of description actually scanned. */
   descriptionChars: number;
 }
@@ -232,11 +263,16 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
     return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, descriptionChars: fullDescription.length, skippedDescriptionChars };
   }
 
+  if (BOILERPLATE_PAGE_RE.test(title) || BOILERPLATE_PAGE_RE.test(haystack.slice(0, 600))) {
+    return { skills: [], fromTitle: false, contextRejected: 0, fieldRejected: 0, technicalTitleRejected: 0, companyMentionRejected: 0, ordinaryWordRejected: 0, boilerplatePage: true, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  }
+
   const found = new Set<string>();
   let contextRejected = 0;
   let fieldRejected = 0;
   let technicalTitleRejected = 0;
   let companyMentionRejected = 0;
+  let ordinaryWordRejected = 0;
   let fromTitle = false;
   const nonTechnicalTitle = NON_TECHNICAL_TITLE.test(title) && !TECHNICAL_TITLE.test(title);
 
@@ -267,9 +303,18 @@ export function extractJobSkills(input: SkillExtractionInput, options: SkillExtr
         continue;
       }
     }
+    // Rule 5: an ordinary English word counts only inside a requirements construction, or in the title.
+    if (ORDINARY_WORD_SKILLS.has(skill.name) && !skill.pattern.test(title)) {
+      const hit = skill.pattern.exec(haystack);
+      const sentence = hit ? sentenceAround(haystack, hit.index) : "";
+      if (!REQUIREMENT_CONTEXT_RE.test(sentence)) {
+        ordinaryWordRejected++;
+        continue;
+      }
+    }
     found.add(skill.name);
     if (!fromTitle && skill.pattern.test(title)) fromTitle = true;    if (found.size >= SKILL_MATCH_LIMIT) break;
   }
 
-  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, technicalTitleRejected, companyMentionRejected, descriptionChars: fullDescription.length, skippedDescriptionChars };
+  return { skills: Array.from(found), fromTitle, contextRejected, fieldRejected, technicalTitleRejected, companyMentionRejected, ordinaryWordRejected, boilerplatePage: false, descriptionChars: fullDescription.length, skippedDescriptionChars };
 }
