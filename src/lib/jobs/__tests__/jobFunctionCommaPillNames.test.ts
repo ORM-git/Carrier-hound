@@ -34,7 +34,9 @@ describe("a pill name containing a comma", () => {
         expect(parsed).not.toEqual([firstFragment]);
       }
       // Both routes build their args here, so the count and the feed ask for the same set by construction.
-      expect(jobFunctionFilterArgs({ pill }).p_pill).toEqual([pill]);
+      const args = jobFunctionFilterArgs({ pill });
+      expect(args).not.toBeNull();
+      expect(args!.p_pill).toEqual([pill]);
     });
   }
 
