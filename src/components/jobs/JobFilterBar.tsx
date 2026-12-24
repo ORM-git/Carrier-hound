@@ -81,6 +81,12 @@ interface JobFilterBarProps {
    *  becomes part of the filter payload. */
   onClearSearch?: () => void;
   onChange: (updated: Partial<JobFilterValues>) => void;
+  /**
+   * The filters the rows on screen were actually fetched with, set only while the reader's newest filter is still
+   * loading. The strip names THESE, so old rows are never labelled with a filter they were not fetched with, and a
+   * trailing "Updating results..." pill says what is happening. Absent means the strip is in step and reads `filters`.
+   */
+  appliedFilters?: JobFilterValues | null;
   onClearAll: () => void;
   activeCount: number;
   hiddenCount: number;
@@ -137,6 +143,7 @@ function formatMultiLabel(val: string, defaultLabel: string, labels?: Record<str
 
 export default function JobFilterBar({
   filters,
+  appliedFilters = null,
   search,
   onClearSearch,
   onChange,
@@ -160,6 +167,9 @@ export default function JobFilterBar({
   // Every filter except the Function/Role chip is locked for a guest or a Free reader (owner, 14 Dec). The locked
   // chips keep the lock look they already had and become buttons, so the tap lands on the paywall instead of nowhere.
   const locked = filtersLocked(isPro, planUnknown) && Boolean(onLockedFilterTap);
+  // The strip reads the applied filters while a newer pick is loading. The controls above keep reading `filters`,
+  // so the pick the reader just made is visible where they made it and the strip stays honest about the rows.
+  const chipFilters = appliedFilters ?? filters;
   // One ladder for the slider, the chip and the aria text, so the range a reader sees is the range they can pick in.
   const salaryLadder = salaryFloorLadder(salaryCurrency);
   // `tourAnchor` marks the one locked chip the tour points at. The filters step used to anchor on the All Filters
@@ -1444,7 +1454,7 @@ export default function JobFilterBar({
       {/* Two counts, two meanings: the badge counts drawer filters (activeCount) and must not include the keyword,
           because the badge labels the drawer; the strip shows everything applied, and Search is a chip on it with its
           own remove button, so a search-only state must not hide the strip that carries it. */}
-      {(activeCount > 0 || Boolean(search?.trim()) || savedFilterRows.length > 0) && (
+      {(activeCount > 0 || Boolean(search?.trim()) || savedFilterRows.length > 0 || Boolean(appliedFilters)) && (
         // Real touch targets stay inside each chip, including when rows wrap.
         // Desktop only: on mobile the Filters count badge is the summary (the strip is removed there).
         <div data-testid="active-filters-strip" className="hidden md:flex flex-wrap items-center gap-2 pt-1 border-t border-[#E2E8F0] text-xs">
@@ -1464,13 +1474,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.countryCode && (
+          {chipFilters.countryCode && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Country: {filters.countryCode}</span>
+              <span>Country: {chipFilters.countryCode}</span>
               <button
                 type="button"
                 onClick={() => onChange({ countryCode: "" })}
-                aria-label={`Remove country filter ${filters.countryCode}`}
+                aria-label={`Remove country filter ${chipFilters.countryCode}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1478,13 +1488,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.location && (
+          {chipFilters.location && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.location}</span>
+              <span>{chipFilters.location}</span>
               <button
                 type="button"
                 onClick={() => onChange({ location: "" })}
-                aria-label={`Remove location filter ${filters.location}`}
+                aria-label={`Remove location filter ${chipFilters.location}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1492,13 +1502,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.category && (
+          {chipFilters.category && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{categoryPickLabel(filters.category)}</span>
+              <span>{categoryPickLabel(chipFilters.category)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ category: "" })}
-                aria-label={`Remove category filter ${filters.category}`}
+                aria-label={`Remove category filter ${chipFilters.category}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1506,13 +1516,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.level && (
+          {chipFilters.level && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filterValuesLabel(EXPERIENCE_LEVEL_LABELS, filters.level)}</span>
+              <span>{filterValuesLabel(EXPERIENCE_LEVEL_LABELS, chipFilters.level)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ level: "" })}
-                aria-label={`Remove level filter ${filters.level}`}
+                aria-label={`Remove level filter ${chipFilters.level}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1520,13 +1530,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.jobType && (
+          {chipFilters.jobType && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filterValuesLabel(JOB_TYPE_FILTER_LABELS, filters.jobType)}</span>
+              <span>{filterValuesLabel(JOB_TYPE_FILTER_LABELS, chipFilters.jobType)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ jobType: "" })}
-                aria-label={`Remove job type filter ${filters.jobType}`}
+                aria-label={`Remove job type filter ${chipFilters.jobType}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1534,13 +1544,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.workModel && (
+          {chipFilters.workModel && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filterValuesLabel(WORK_MODEL_FILTER_LABELS, filters.workModel)}</span>
+              <span>{filterValuesLabel(WORK_MODEL_FILTER_LABELS, chipFilters.workModel)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ workModel: "" })}
-                aria-label={`Remove work model filter ${filters.workModel}`}
+                aria-label={`Remove work model filter ${chipFilters.workModel}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1548,13 +1558,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.datePosted && filters.datePosted !== "all" && (
+          {chipFilters.datePosted && chipFilters.datePosted !== "all" && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filterValueLabel(DATE_POSTED_FILTER_LABELS, filters.datePosted)}</span>
+              <span>{filterValueLabel(DATE_POSTED_FILTER_LABELS, chipFilters.datePosted)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ datePosted: "" })}
-                aria-label={`Remove date posted filter ${filters.datePosted}`}
+                aria-label={`Remove date posted filter ${chipFilters.datePosted}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1562,13 +1572,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.experience && filters.experience !== "all" && (
+          {chipFilters.experience && chipFilters.experience !== "all" && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>{filters.experience}</span>
+              <span>{chipFilters.experience}</span>
               <button
                 type="button"
                 onClick={() => onChange({ experience: "" })}
-                aria-label={`Remove experience filter ${filters.experience}`}
+                aria-label={`Remove experience filter ${chipFilters.experience}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
@@ -1591,7 +1601,7 @@ export default function JobFilterBar({
             </span>
           ))}
 
-          {filters.hidden && (
+          {chipFilters.hidden && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               <span>Viewing Hidden Jobs</span>
               <button
@@ -1605,13 +1615,13 @@ export default function JobFilterBar({
             </span>
           )}
 
-                    {filters.salaryMin && (
+                    {chipFilters.salaryMin && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
               {/* Rows 196 and 179: this chip printed dollars for every floor - "$1200k+" for a request carrying
                   salaryMin=1200000 with salaryMinCurrency=INR, and "$250k+" beside a Current filters panel reading
                   "2.5L+/year" for the same request. It now names the floor in the currency the request sends, from
                   the same formatter the control above uses, so one screen cannot describe one floor two ways. */}
-              <span>Min Salary: {salaryFloorLabel(filters.salaryMin, salaryCurrency).replace("/year", "")}</span>
+              <span>Min Salary: {salaryFloorLabel(chipFilters.salaryMin, salaryCurrency).replace("/year", "")}</span>
               <button
                 type="button"
                 onClick={() => onChange({ salaryMin: "" })}
@@ -1623,9 +1633,9 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.sourceType && filters.sourceType !== "all" && (
+          {chipFilters.sourceType && chipFilters.sourceType !== "all" && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Source: {filterValueLabel(SOURCE_TYPE_FILTER_LABELS, filters.sourceType)}</span>
+              <span>Source: {filterValueLabel(SOURCE_TYPE_FILTER_LABELS, chipFilters.sourceType)}</span>
               <button
                 type="button"
                 onClick={() => onChange({ sourceType: "" })}
@@ -1637,17 +1647,34 @@ export default function JobFilterBar({
             </span>
           )}
 
-          {filters.company && (
+          {chipFilters.company && (
             <span className="inline-flex items-center gap-1 pl-2.5 pr-0 py-0 lg:px-2.5 lg:py-1 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-medium text-[11px]">
-              <span>Company: {filters.company}</span>
+              <span>Company: {chipFilters.company}</span>
               <button
                 type="button"
                 onClick={() => onChange({ company: "" })}
-                aria-label={`Remove company filter ${filters.company}`}
+                aria-label={`Remove company filter ${chipFilters.company}`}
                 className="inline-flex items-center justify-center w-[44px] h-[44px] shrink-0 lg:w-auto lg:h-auto hover:text-rose-600 transition"
               >
                 <X className="w-3 h-3" />
               </button>
+            </span>
+          )}
+
+          {appliedFilters && (
+            /* The pick is loading: the strip is still describing the rows on screen, and this says so rather than
+               letting the reader believe the list in front of them already answers their new filter. */
+            <span
+              data-testid="active-filters-updating"
+              role="status"
+              aria-busy="true"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-dashed border-[#93C5FD] text-[#1D4ED8] font-medium text-[11px]"
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full border-2 border-[#BFDBFE] border-t-[#2563EB] animate-spin motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              Updating results…
             </span>
           )}
 

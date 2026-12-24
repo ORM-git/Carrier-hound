@@ -158,9 +158,13 @@ async function run() {
   // ---------------------------------------------------------------------------
   console.log("\nTEST 3: Verifying 'Country: XX' chip in active filters strip...");
 
+  // The strip reads `chipFilters` when a newer filter is loading over rows already on screen, and `filters` the rest
+  // of the time (owner, 24 Dec). Both are the same object at rest, so the guard accepts either name: it is checking
+  // that the chip renders with a removal handler, not which local holds the values.
+  const countrySource = barCode.includes("Country: {chipFilters.countryCode}") ? "chipFilters" : "filters";
   const hasCountryChip =
-    barCode.includes("filters.countryCode &&") &&
-    barCode.includes("Country: {filters.countryCode}") &&
+    barCode.includes(`${countrySource}.countryCode &&`) &&
+    barCode.includes(`Country: {${countrySource}.countryCode}`) &&
     barCode.includes('onChange({ countryCode: "" })');
 
   if (!hasCountryChip) {

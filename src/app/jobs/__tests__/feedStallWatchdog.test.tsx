@@ -145,10 +145,11 @@ describe("the feed with nothing on screen", () => {
     expect(degraded()).toBeNull();
   });
 
-  it("still ends a filter change in the error card when the old rows are only in memory", async () => {
-    // A filter change keeps the previous rows in state while the list shows skeletons. Those rows are not on
-    // screen, so the ceiling must not be disarmed by them: if the new request never returns, the reader gets the
-    // error card, not skeletons that never resolve.
+  it("still ends a filter change in the error card when the old rows are kept on screen", async () => {
+    // Owner, 24 Dec 2026: a filter change no longer blanks the list - the previous rows stay, dimmed and inert,
+    // until the new answer lands. Those rows are not the new question's answer, so the ceiling must not be
+    // disarmed by them: if the new request never returns, the reader gets the error card, not a dimmed list that
+    // never updates. Both halves are asserted, because either one alone passes for the wrong reason.
     vi.useFakeTimers();
     h.desktop = true;
     h.user = USER;
@@ -173,8 +174,11 @@ describe("the feed with nothing on screen", () => {
     });
     await flush();
     expect(h.calls.length).toBe(2);
-    // The old rows are in memory, but the reader is looking at skeletons.
-    expect(skeletons()).not.toBeNull();
+    // The old rows are still on screen, marked as the previous list, with the click answered in place.
+    expect(skeletons()).toBeNull();
+    expect(cardIds().length).toBe(25);
+    expect(screen.queryByTestId("feed-updating")).not.toBeNull();
+    expect(document.querySelectorAll('[data-feed-stale="true"]').length).toBe(25);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(FEED_STALL_DEADLINE_MS + 100);
@@ -183,5 +187,7 @@ describe("the feed with nothing on screen", () => {
 
     expect(degraded()).not.toBeNull();
     expect(skeletons()).toBeNull();
+    // The block replaces the stale list instead of sitting over rows that answer a filter nobody can see.
+    expect(cardIds().length).toBe(0);
   });
 });

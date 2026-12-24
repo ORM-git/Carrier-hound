@@ -24,6 +24,8 @@ export const h = {
   proDefinitive: true,
   apps: [] as any[],
   prefs: null as any,
+  /** The tracker read itself, so a test can make it fail while the rows it last returned stay on screen. */
+  trackerRead: null as null | (() => Promise<any>),
   /** The preferences read itself, when a test needs to hold it open or watch when it is issued. */
   prefsRead: null as null | ((id: string) => Promise<any>),
   /** The tier read itself, for the same reason: a test can hold billing open or make it never answer. */
@@ -51,6 +53,7 @@ export function resetHarness() {
   h.proDefinitive = true;
   h.apps = [];
   h.prefs = null;
+  h.trackerRead = null;
   h.prefsRead = null;
   h.proRead = null;
   h.transport = async () => ({ jobs: [], totalCount: 0, hasNextPage: false, nextCursor: null });
@@ -104,7 +107,7 @@ export const trackerMock = async () => {
   const actual = await vi.importActual<typeof import("@/lib/tracker/storage")>("@/lib/tracker/storage");
   return {
     ...actual,
-    getTrackedApplications: async () => h.apps,
+    getTrackedApplications: async () => (h.trackerRead ? h.trackerRead() : h.apps),
     // Writes stay blocked by default: a test that only reads must not be able to change the tracker by accident. A test
     // that asserts what a SAVE reports sets h.allowTrackerWrites, which is the smallest door that lets the real handler
     // run its own branch.

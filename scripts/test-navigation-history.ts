@@ -132,16 +132,19 @@ export const ROUTER_REPLACE_ALLOWLIST: RouterReplaceAllowlistEntry[] = [
     expectedCount: 1,
     requiredSnippets: [{ snippet: "router.replace(target)", count: 1 }],
   },
-  // State-only filter/reset URL sync (2 sites) on `/jobs`, plus the guest demo's own redirect: a reader who already
-  // has a session and lands on /demo is moved to their own feed, and replace (not push) means Back does not drop them
-  // back into a guest tour of a product they already own (owner, 14 Dec).
+  // One replace left on `/jobs`: the guest demo's own redirect, where a reader who already has a session and lands on
+  // /demo is moved to their own feed, and replace (not push) means Back does not drop them back into a guest tour of a
+  // product they already own (owner, 14 Dec).
+  //
+  // Ten to seven on 18 Dec, and seven to one on 24 Dec 2026: the two state-only filter/reset URL syncs no longer go
+  // through the router. They are written with `history.replaceState` (syncAddressBar) because the address has to move
+  // on the CLICK, not when the answer lands - a router replace commits only after the new route renders, which on this
+  // page waits on the feed request (measured: the old URL stayed for 11 s after a category click). Same path, same
+  // replace semantics, no entry added; the count went down because the file now navigates from fewer places.
   {
     file: "src/app/jobs/page.tsx",
-    expectedCount: 3,
-    requiredSnippets: [
-      { snippet: "router.replace(newUrl, { scroll: false })", count: 2 },
-      { snippet: 'router.replace("/jobs")', count: 1 },
-    ],
+    expectedCount: 1,
+    requiredSnippets: [{ snippet: 'router.replace("/jobs")', count: 1 }],
   },
   // Already-authenticated auto-redirect and successful password sign-in on `/login` replace the login screen so Back does not revisit it
   {
