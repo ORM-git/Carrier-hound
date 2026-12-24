@@ -1428,6 +1428,16 @@ function JobsPageInner() {
     activeTab,
     debouncedSearch,
     selectedCategory,
+    // The effect WRITES the three jobFunction params (:1398-1400) but never listed them, so a pick only reached the URL
+    // when it also changed something else in this array. A jobFunction pick clears the coarse category - and if no
+    // coarse category was set, clearing it changes nothing, nothing here changes, and the effect never re-runs. That is
+    // why a reader with "Category: All" picks Healthcare, presses Confirm, and watches the URL stay bare: the state was
+    // right and nothing published it. Verified live 24 Dec on the Pro account: row click (246x37) then Confirm left the
+    // URL at /jobs and the list unchanged, while the same pick with a coarse category set would have re-run the effect
+    // because clearing that category changes the array.
+    selectedJobFunction.category,
+    selectedJobFunction.section,
+    selectedJobFunction.pill,
     selectedLocation,
     selectedLevel,
     selectedJobType,
