@@ -113,7 +113,7 @@ export default function TermsPage() {
 
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Recurring Billing &amp; Cancellations</h2>
         <p className="mb-2">
-          Paid membership plans are billed on a recurring basis (weekly, monthly, or quarterly) depending on the tier selected at checkout. By authorizing a payment mandate via Razorpay or Stripe, you consent to automated recurring deductions at your plan's stated rate until you cancel. You are responsible for cancelling your subscription at least 24 hours before the renewal timestamp if you do not wish to continue for the next billing cycle.
+          Paid membership plans are billed on a recurring basis (weekly, monthly, or quarterly) depending on the tier selected at checkout. By authorizing a payment mandate via Razorpay or Stripe, you consent to automated recurring deductions at your plan&apos;s stated rate until you cancel. You are responsible for cancelling your subscription at least 24 hours before the renewal timestamp if you do not wish to continue for the next billing cycle.
         </p>
         <p className="mb-2">
           Cancelling your subscription is separate from closing your account.
