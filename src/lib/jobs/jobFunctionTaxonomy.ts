@@ -112,6 +112,24 @@ export function mergeCounts(base: TaxonomyCategory[], rows: FacetCountRow[]): Ta
 }
 
 /** Every category and section name the definition contains, for validating a caller's filter against the definition. */
+/**
+ * Every pill name the definition knows, as a set (24 Dec 2026).
+ *
+ * The parser needs it because a comma is two things at once in a filter value: the separator in a list, and part of a
+ * name in "Machine Learning, Deep Learning". A parser that cannot tell them apart split the name and answered nothing,
+ * or - worse - answered the page of a different pill: "Product Manager, B2B/SaaS", "Product Manager, Consumer
+ * Software" and "Product Manager, Hardware/Robotics/IoT" all served the "Product Manager" page, measured live 24 Dec.
+ * The set is built once and kept, because it is a definition and never changes at runtime.
+ */
+let pillNameSet: Set<string> | null = null;
+export function knownPillNames(): Set<string> {
+  if (pillNameSet) return pillNameSet;
+  const out = new Set<string>();
+  for (const category of curatedTree()) for (const section of category.sections) for (const pill of section.pills) out.add(pill.pill);
+  pillNameSet = out;
+  return out;
+}
+
 export function knownNames(base: TaxonomyCategory[]): { categories: Set<string>; sections: Set<string> } {
   const categories = new Set<string>();
   const sections = new Set<string>();

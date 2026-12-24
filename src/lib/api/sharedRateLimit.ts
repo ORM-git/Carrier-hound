@@ -45,15 +45,121 @@ export interface SharedLimitResult {
   retryAfter: number;
   currentCount: number;
   source: "shared" | "memory" | "unavailable";
+  /**
+   * Set only when this answer came from a decision recorded moments earlier, naming which path granted it (24 Dec).
+   *
+   * "store" means the shared store itself said yes; "local" means the store did not answer and the caller's own
+   * in-memory limiter did. Those are different answers, so a reused one carries its origin: a read served off a local
+   * allow is not the same evidence as a read the shared limiter allowed, and once both are cached under one name
+   * nothing downstream can tell them apart again.
+   */
+  reusedDecisionFrom?: SharedDecisionGrant;
 }
+
+/** Which path granted a decision that may be reused: the shared store, or the caller's local counter (24 Dec). */
+export type SharedDecisionGrant = "store" | "local";
 
 export interface CheckSharedRateLimitOptions {
   failClosed?: boolean;
   client?: any;
   env?: Record<string, any>;
+  /**
+   * The identity whose allow decision may be reused for a few seconds (21 Dec 2026).
+   *
+   * Two calls from one visitor inside the demo funnel - the mint, then the read - each paid a full Supabase round trip,
+   * and every Supabase call costs about a second: `docs/perf/supabase-call-latency.md` measured this exact RPC at
+   * 746-1,014ms, a read that touches no table at 1.27-1.33s, and a mean statement execution of 3.45ms over 196,586
+   * calls. Paying that twice for one visitor is the cost this removes.
+   *
+   * Unset means no reuse at all, which is what every existing caller gets: nothing changes for a route that does not
+   * ask for it.
+   */
+  shareDecisionAs?: string;
+  /** How long a reused decision lives. Defaults to SHARED_DECISION_REUSE_MS. */
+  shareDecisionReuseMs?: number;
+}
+
+/**
+ * How long one identity's allow is reused, and the store of those decisions (21 Dec 2026).
+ *
+ * The trade, stated so nobody has to infer it: inside the window the store is not consulted for that identity, so its
+ * count can lag by the calls made in those seconds. The caller's own in-memory limiter still enforces the same max and
+ * window inside this isolate, so one isolate's ceiling does not move. Only an ALLOW is ever reused - a refusal is the
+ * answer that has to stay authoritative, so it is never cached.
+ */
+export const SHARED_DECISION_REUSE_MS = 30_000;
+
+/**
+ * One recorded decision, with the path that granted it (24 Dec).
+ *
+ * `grantedBy` is not decoration. On 24 Dec the store stopped answering inside the budget this module gives it
+ * (`RATE_LIMIT_RPC_TIMEOUT_MS`), so in production every allow is now a local one. Caching both under a single name
+ * would hide that, and the first question anyone asks of a reused allow - was this the shared limiter's answer, or an
+ * isolate's own counter? - would have no answer in the record.
+ */
+interface SharedDecision {
+  until: number;
+  grantedBy: SharedDecisionGrant;
+}
+
+const recentAllowedDecisions = new Map<string, SharedDecision>();
+
+/**
+ * Record that an allow was granted for this identity, so the next call in the funnel can reuse that answer (21 Dec).
+ *
+ * Two paths grant an allow here and both record through this function, named by `grantedBy`:
+ *  - "store": the shared store answered `allowed: true` - Supabase below, or Redis when a caller records its own
+ *    answer (`src/lib/api/redisRateLimit.ts`).
+ *  - "local": the store did not answer - timed out, errored, or is unconfigured - and the caller's in-memory limiter
+ *    allowed. This is the path production takes today, because the RPC is slower than its 250ms budget every time.
+ *
+ * Three rules, all of them the caller's: record only an allow (a refusal must be asked again every time), pass the
+ * same window the other path uses, and name the path honestly.
+ */
+export function recordSharedDecision(
+  identity: string,
+  grantedBy: SharedDecisionGrant,
+  reuseMs: number = SHARED_DECISION_REUSE_MS,
+) {
+  if (!identity) return;
+  recentAllowedDecisions.set(identity, { until: Date.now() + reuseMs, grantedBy });
+  if (recentAllowedDecisions.size > 2000) {
+    const now = Date.now();
+    for (const [key, decision] of recentAllowedDecisions) if (decision.until <= now) recentAllowedDecisions.delete(key);
+  }
+}
+
+/** Test hook: forget every reused decision. */
+export function _resetSharedDecisionReuse() {
+  recentAllowedDecisions.clear();
+}
+
+/** Test hook: read one stored decision, path included. */
+export function _peekSharedDecision(
+  identity: string,
+): { until: number; grantedBy: SharedDecisionGrant } | undefined {
+  const decision = recentAllowedDecisions.get(identity);
+  return decision ? { ...decision } : undefined;
 }
 
 const ALERT_DEDUPE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+
+/**
+ * How long `check_rate_limit` may take before the request stops waiting for it (24 Dec).
+ *
+ * The function itself is a single-row primary-key upsert, so its own work is single-digit milliseconds; measured on the
+ * owner's page it took 1440ms warm and 5545ms cold, because the RPC needs a second connection while the feed query is
+ * holding one, on the same pooler. `ratelimit;dur` on that read was 5545 of a 6500ms deadline, and 1581ms of it was on
+ * the critical path after the pool had already returned - which is the difference between the page ranking and the page
+ * falling back to floor-scored rows.
+ *
+ * A store that is too slow to answer is the same failure as a store that answers with an error, and this module already
+ * falls through to the caller's in-memory limiter when that happens. It simply never covered slowness: only an error or
+ * an empty payload triggered the fallback, so a slow store was waited out indefinitely. This constant closes that gap
+ * rather than adding a new behaviour - the limit is exactly as strict as it was on the healthy path, and while the store
+ * is slow each isolate enforces its own count, which is already what happens today on a store error.
+ */
+export const RATE_LIMIT_RPC_TIMEOUT_MS = 250;
 const alertDedupeStore = new Map<string, number>();
 const fallbackWarnDedupeStore = new Map<string, number>();
 
@@ -106,7 +212,15 @@ function notifySentryIfInitialized(message: string, extra?: Record<string, any>)
   }
 }
 
-function recordSharedStoreFailure(key: string, reason: string, details?: any) {
+function recordSharedStoreFailure(
+  key: string,
+  reason: string,
+  details?: any,
+  // A slow store is not a down store (24 Dec). The state is recorded either way, so a caller can still see that the
+  // shared store did not answer, but only a real failure raises the alert: `[RATE-LIMIT-SHARED-STORE-DOWN]` has to keep
+  // meaning what it says, or a continuous slow spell buries the one outage it exists to catch.
+  options?: { alert?: boolean },
+) {
   const keyClass = getKeyClass(key);
   const now = Date.now();
   const lastAlert = alertDedupeStore.get(keyClass) || 0;
@@ -114,8 +228,12 @@ function recordSharedStoreFailure(key: string, reason: string, details?: any) {
   if (now - lastAlert >= ALERT_DEDUPE_WINDOW_MS) {
     alertDedupeStore.set(keyClass, now);
     const msg = `[RATE-LIMIT-SHARED-STORE-DOWN] Shared rate limit store failure (${reason}) for key class '${keyClass}' (key: '${key}')`;
-    log.error(msg, { detail: details !== undefined ? details : "" });
-    notifySentryIfInitialized(msg, { key, keyClass, reason, details: details ? String(details) : undefined });
+    if (options?.alert === false) {
+      log.warn(msg, { detail: details !== undefined ? details : "", alerted: false });
+    } else {
+      log.error(msg, { detail: details !== undefined ? details : "" });
+      notifySentryIfInitialized(msg, { key, keyClass, reason, details: details ? String(details) : undefined });
+    }
   }
 }
 
@@ -152,6 +270,44 @@ export async function checkSharedRateLimit(
   const isStrict = Boolean(options?.failClosed || !memoryFallback);
   const client = getRateLimitClient(options?.client, options?.env);
 
+  // A decision the store already gave this identity moments ago, reused instead of buying a second round trip.
+  const shareAs = options?.shareDecisionAs;
+  if (shareAs) {
+    const decision = recentAllowedDecisions.get(shareAs);
+    if (decision && decision.until > Date.now()) {
+      // An allow was granted for this identity inside the window - by the store, or by a local counter when the store
+      // did not answer. Reuse it, but still apply the caller's own budget, so this route's ceiling is exactly what it
+      // was inside this isolate.
+      //
+      // Logged with its origin on every reuse: the mark shows the milliseconds this saved, and this line says which
+      // path granted the allow that saved them.
+      log.info("[rate-limit] reused a decision", {
+        keyClass: getKeyClass(key),
+        grantedBy: decision.grantedBy,
+        remainingMs: decision.until - Date.now(),
+      });
+      if (memoryFallback) {
+        const local = memoryFallback();
+        if (!local.allowed) return { ...local, source: "memory" };
+        return {
+          allowed: true,
+          retryAfter: 0,
+          currentCount: local.currentCount,
+          source: "memory",
+          reusedDecisionFrom: decision.grantedBy,
+        };
+      }
+      return {
+        allowed: true,
+        retryAfter: 0,
+        currentCount: 0,
+        source: "memory",
+        reusedDecisionFrom: decision.grantedBy,
+      };
+    }
+    if (decision) recentAllowedDecisions.delete(shareAs);
+  }
+
   if (!client) {
     recordSharedStoreFailure(key, "client_unconfigured", "Supabase client unconfigured or missing credentials");
     if (isStrict) {
@@ -163,20 +319,56 @@ export async function checkSharedRateLimit(
       };
     }
   } else {
+    const rpcStartedAt = Date.now();
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { data, error } = await rpcWithRetry(() => client.rpc("check_rate_limit", {
+      // One call, raced against a budget. The losing branch is left to settle on its own with a catch attached, so a
+      // late rejection can never surface as an unhandled rejection after the response has already gone out.
+      const call = rpcWithRetry(() => client.rpc("check_rate_limit", {
         p_key: key,
         p_max_requests: maxRequests,
         p_window_seconds: windowSeconds,
       }));
+      const raced = await Promise.race([
+        call.then((result: any) => ({ kind: "settled" as const, result })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timeoutHandle = setTimeout(() => resolve({ kind: "timeout" }), RATE_LIMIT_RPC_TIMEOUT_MS);
+        }),
+      ]);
 
-      if (error) {
+      if (raced.kind === "timeout") {
+        call.catch(() => {});
+        const elapsedMs = Date.now() - rpcStartedAt;
+        // Named for what it is and carrying the elapsed time: how often this fires is itself the measurement, and a
+        // store that is merely slow must not be reported to the caller as a broken one.
+        recordSharedStoreFailure(
+          key,
+          "rpc_timeout",
+          `check_rate_limit did not answer within ${RATE_LIMIT_RPC_TIMEOUT_MS}ms (elapsed ${elapsedMs}ms)`,
+          { alert: false },
+        );
+        log.warn("[rate-limit] check_rate_limit timed out, falling back to the local counter", {
+          keyClass: getKeyClass(key),
+          budgetMs: RATE_LIMIT_RPC_TIMEOUT_MS,
+          elapsedMs,
+        });
+      }
+
+      const { data, error } = raced.kind === "settled" ? raced.result : { data: null, error: null };
+
+      if (raced.kind === "timeout") {
+        // Nothing else to read: the fallback below is the answer.
+      } else if (error) {
         recordSharedStoreFailure(key, "rpc_error", error);
       } else if (!data) {
         recordSharedStoreFailure(key, "empty_payload", "check_rate_limit RPC returned empty data");
       } else {
         const row = Array.isArray(data) ? data[0] : data;
         if (row && typeof row.allowed === "boolean") {
+          // Only an allow is remembered, and it is remembered as the store's: a refusal must be asked again every time.
+          if (shareAs && row.allowed) {
+            recordSharedDecision(shareAs, "store", options?.shareDecisionReuseMs ?? SHARED_DECISION_REUSE_MS);
+          }
           return {
             allowed: row.allowed,
             retryAfter: row.retry_after ?? 0,
@@ -188,6 +380,8 @@ export async function checkSharedRateLimit(
       }
     } catch (err) {
       recordSharedStoreFailure(key, "rpc_exception", err);
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
     }
   }
 
@@ -221,7 +415,14 @@ export async function checkSharedRateLimit(
   }
 
   warnMemoryFallback(key);
-  return { ...memoryFallback(), source: "memory" };
+  const local = memoryFallback();
+  // The store never answered, so this allow is the local counter's (24 Dec). It is recorded like a store allow - the
+  // funnel's next call may reuse it - but it is recorded as what it is, so a read served off it can be told apart from
+  // one the shared limiter allowed.
+  if (shareAs && local.allowed) {
+    recordSharedDecision(shareAs, "local", options?.shareDecisionReuseMs ?? SHARED_DECISION_REUSE_MS);
+  }
+  return { ...local, source: "memory" };
 }
 
 export interface SharedPeekResult {

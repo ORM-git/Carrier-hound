@@ -489,8 +489,14 @@ export async function cheapDegradedResponse(
       // two paths resolving one vocabulary - if the taxonomy is ever renamed, this filter renames with it instead of
       // silently diverging into an empty page. No RPC needed: the column predicate is the one search already applies
       // (search/route.ts:1110), and if it makes the cheap read too slow the read answers null and the 503 says so.
-      const jobFunctionNames = parseJobFunctionNames(params.get("jobFunctionCategory"));
-      if (jobFunctionNames.length > 0) withPlan = withPlan.in("job_function_category", jobFunctionNames);
+      // Both levels: a reader who picks a SECTION with no category is the common case, and filtering on the category
+      // alone leaves that reader completely unfiltered. A PILL-only pick is different: search resolves it through
+      // jobs_matching_job_function_filter (search/route.ts:905 and :1085), a join on job_function_pill_map that this
+      // direct PostgREST query cannot express, so a pill-only pick stays unfiltered in the fallback and only here.
+      const jobFunctionCategories = parseJobFunctionNames(params.get("jobFunctionCategory"));
+      const jobFunctionSections = parseJobFunctionNames(params.get("jobFunctionSection"));
+      if (jobFunctionCategories.length > 0) withPlan = withPlan.in("job_function_category", jobFunctionCategories);
+      if (jobFunctionSections.length > 0) withPlan = withPlan.in("job_function_section", jobFunctionSections);
       for (const step of plan.steps) {
         if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
       }

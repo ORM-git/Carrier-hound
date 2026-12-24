@@ -4,6 +4,7 @@ import { decodeEntitiesDeep } from '../utils/xml-entities';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -77,7 +78,7 @@ export class PersonioAdapter implements SourceAdapter {
         const employment = observedEmploymentType(title, employmentType.trim().toLowerCase() === 'permanent' ? null : employmentType);
         const hours = observedEmploymentType(title, schedule);
         const jobType = employment === 'contract' || employment === 'internship' ? employment : hours ?? employment;
-        const description = cleanAndTruncateDescription(combinedDesc, 4000);
+        const description = cleanAndTruncateDescription(combinedDesc, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(combinedDesc);
         const postedAt = normalizeDate(createdAt);
         const category = source.category || detectCategory(title, [department]);

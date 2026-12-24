@@ -6,7 +6,7 @@
  * Human Resource/Administrative/Legal, with the category the word table must produce. Run:
  *   node scripts/test-job-function-word-categories.mjs
  */
-import { resolveDirectorWord, WORD_CATEGORY_VERSION } from "./job-function-word-categories.mjs";
+import { resolveDirectorWord, decideJobFunction, WORD_CATEGORY_VERSION, JOB_FUNCTION_RULES_VERSION, LEADERSHIP_SECTIONS, leadershipSectionFor } from "./job-function-word-categories.mjs";
 
 /** [titleKey, expected category] */
 const CASES = [
@@ -57,7 +57,50 @@ const CASES = [
   ["associate director", null],
 ];
 
+// ---------------------------------------------------------------------------
+// Defect B (24 Dec 2026): the leadership section override.
+// ---------------------------------------------------------------------------
+const LEADERSHIP_CASES = [
+  ["director of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["vp of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["head of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["sales director", "Sales", "Sales Management", "Sales Director/VP"],
+  ["hr director", "Human Resource/Administrative/Legal", "Human Resource", "Human Resource Manager/Director"],
+  ["director of operations", "Production/Manufacturing", "Operations & Safety", "Operations Manager/Director"],
+  ["creative director", "Creative & Design", "Art/3D/Animation", "Creative/Art Director"],
+  // THE TRAP: a director title in a category with no leadership section keeps its section and stays unpilled. It must
+  // never be pushed into some other category's leadership section to give it a pill.
+  ["director of nursing", "Healthcare", null, null],
+  ["head of marketing", "Marketing", null, null],
+  ["director of marketing", "Marketing", null, null],
+  // Finance holds no director pill at all, so its director titles are in the left-alone set: section unchanged.
+  ["director of finance", "Finance", null, null],
+  // the pill's distinctive word must appear in the title, or the row keeps its section: the Legal section sits inside
+  // the HR category, so a legal director must not take the HR director pill
+  ["director of legal affairs", "Human Resource/Administrative/Legal", null, null],
+  // Sales holds one function, so the category is the evidence: this takes the Sales director pill rather than being
+  // rejected for not repeating the word "sales".
+  ["director, account management", "Sales", "Sales Management", "Sales Director/VP"],
+  // short forms a real posting uses
+  ["vp of eng", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["ops director", "Production/Manufacturing", "Operations & Safety", "Operations Manager/Director"],
+  ["art director", "Creative & Design", "Art/3D/Animation", "Creative/Art Director"],
+  ["director of people & culture", "Human Resource/Administrative/Legal", "Human Resource", "Human Resource Manager/Director"],
+  // not a leadership title at all
+  ["head chef", "Production/Manufacturing", null, null],
+];
+
 let failed = 0;
+for (const [titleKey, category, section, pill] of LEADERSHIP_CASES) {
+  const got = leadershipSectionFor(titleKey, category);
+  const gotSection = got ? got.section : null;
+  const gotPill = got ? got.pill : null;
+  if (gotSection !== section || gotPill !== pill) {
+    failed += 1;
+    console.error(`FAIL leadership ${JSON.stringify(titleKey)} want ${section}/${pill} got ${gotSection}/${gotPill}`);
+  }
+}
+
 for (const [titleKey, expected] of CASES) {
   const got = resolveDirectorWord(titleKey);
   if (got.category !== expected) {
@@ -67,3 +110,78 @@ for (const [titleKey, expected] of CASES) {
 }
 console.log(`${WORD_CATEGORY_VERSION}: ${CASES.length - failed}/${CASES.length} fixtures pass`);
 if (failed) process.exit(1);
+
+// ----------------------------------------------------------------------------
+// The 24 Dec 2026 rule set: one cell per rule, each carrying the title that proved it.
+// ----------------------------------------------------------------------------
+
+/** [title, was, want, wantSection, rule] */
+const RULE_CASES = [
+  // collision rules
+  ["data warehouse and etl developer", "Logistics/Supply Chain", "Software/Internet/AI", "Data & Analytics", "fix:data-warehouse"],
+  ["wellness sales consultant", "Consulting", "Sales", null, "fix:consultant-sales"],
+  ["heavy equipment field technician (mechanic)", "Real Estate/Architecture", "Production/Manufacturing", null, "fix:trades-out-of-realestate"],
+  ["registered nurses - ai training", "Software/Internet/AI", "Healthcare", null, "fix:health-out-of-software"],
+  ["legal professionals - ai training", "Software/Internet/AI", "Legal Services", null, "fix:legal-out-of-software"],
+  ["physics teacher", "Software/Internet/AI", "Education and Training", null, "fix:education-out-of-software"],
+  ["mechanical engineering intern", "Software/Internet/AI", "Production/Manufacturing", null, "fix:production-engineering"],
+  ["systems engineering intern - mems", "Software/Internet/AI", "Electrical Engineering", null, "fix:electrical-engineering"],
+  ["civil engineering internship- site design", "Software/Internet/AI", "Real Estate/Architecture", "Construction", "fix:civil-engineering"],
+  ["ai business strategy associate", "Software/Internet/AI", "Consulting", null, "fix:business-strategy-out-of-software"],
+  // the word "sales" inside "salesforce" must not decide Sales
+  ["salesforce lead consultant", "Consulting", "Consulting", null, "unchanged"],
+  // a mechanical title carrying "electrical" stays mechanical
+  ["mechanical technician - hardware engineering", "Software/Internet/AI", "Production/Manufacturing", null, "fix:production-engineering"],
+  // seniority
+  ["director of sales", "Human Resource/Administrative/Legal", "Sales", null, "fix:seniority-function-word"],
+  ["director of strategy", "Human Resource/Administrative/Legal", "Consulting", null, "fix:seniority-function-word"],
+  ["director of operations", "Human Resource/Administrative/Legal", null, null, "fix:seniority-no-function-word"],
+  ["director of quality", "Human Resource/Administrative/Legal", null, null, "fix:seniority-no-function-word"],
+  ["technical director fire protection", "Human Resource/Administrative/Legal", "Real Estate/Architecture", "Construction", "fix:seniority-domain"],
+  ["director of mechanical engineering", "Human Resource/Administrative/Legal", "Production/Manufacturing", null, "fix:seniority-domain"],
+  ["electrical director", "Human Resource/Administrative/Legal", "Electrical Engineering", null, "fix:seniority-domain"],
+  ["hr director", "Human Resource/Administrative/Legal", "Human Resource/Administrative/Legal", null, "unchanged"],
+  // the old software default
+  ["senior engineer", "Software/Internet/AI", null, null, "fix:bare-engineer"],
+  ["software engineer", "Software/Internet/AI", "Software/Internet/AI", null, "unchanged"],
+  ["senior software engineers", "Software/Internet/AI", "Software/Internet/AI", null, "unchanged"],
+  // coverage, only where nothing is there to correct
+  ["psychiatrist (md)", null, "Healthcare", null, "cover:psychiatry"],
+  ["part-time nurse", null, "Healthcare", null, "cover:nursing"],
+  ["psychotherapist", null, "Healthcare", null, "cover:clinical"],
+  ["openstack engineer", null, "Software/Internet/AI", null, "cover:tech-vocabulary"],
+  ["talent acquisition partner", null, "Human Resource/Administrative/Legal", null, "cover:hr"],
+  ["sales representative", null, "Sales", null, "cover:sales"],
+  ["supply chain analyst", null, "Logistics/Supply Chain", null, "cover:logistics"],
+  ["application developer", null, "Software/Internet/AI", null, "cover:software"],
+  ["accountant", null, "Accounting", null, "cover:accounting"],
+  ["paralegal virtual assistant", null, "Legal Services", null, "cover:legal"],
+  ["math teacher", null, "Education and Training", null, "cover:education"],
+  ["production operator - days", null, "Production/Manufacturing", null, "cover:production"],
+  ["field marketing manager", null, "Marketing", null, "cover:marketing"],
+  ["customer service representative", null, "Customer Service", null, "cover:customer-service"],
+  ["senior fp&a analyst", null, "Finance", null, "cover:finance"],
+  ["it field technician", null, "Software/Internet/AI", null, "cover:it-technician"],
+  ["apartment maintenance technician", null, "Production/Manufacturing", null, "cover:maintenance-technician"],
+  // a coverage rule must not reach past its exclusions
+  ["now hiring hosts, cashiers & dishwashers", null, null, null, "unchanged"],
+  ["rooms quality inspector - housekeeping", null, null, null, "unchanged"],
+  ["massage therapist", null, null, null, "unchanged"],
+  // a rule never fires outside the category it names
+  ["data warehouse and etl developer", "Software/Internet/AI", "Software/Internet/AI", null, "unchanged"],
+];
+
+let ruleFailed = 0;
+for (const [title, was, want, wantSection, wantRule] of RULE_CASES) {
+  const got = decideJobFunction(title, was);
+  const sectionOk = wantSection === undefined || got.section === wantSection;
+  if (got.category !== want || !sectionOk || got.rule !== wantRule) {
+    ruleFailed += 1;
+    console.error(
+      `FAIL ${JSON.stringify(title)} (was ${was}) want ${want}/${wantSection ?? "-"}/${wantRule} ` +
+        `got ${got.category}/${got.section ?? "-"}/${got.rule}`,
+    );
+  }
+}
+console.log(`rules ${JOB_FUNCTION_RULES_VERSION}: ${RULE_CASES.length - ruleFailed}/${RULE_CASES.length} fixtures pass`);
+if (ruleFailed) process.exit(1);

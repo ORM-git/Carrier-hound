@@ -190,13 +190,19 @@ describe("offline payment flow pack (mocked Razorpay, current behaviour)", () =>
       expect(ent).toMatchObject({ isPro: true, status: "active", inGracePeriod: false });
     });
 
-    it("with auto-renew dormant, subscription.* is acknowledged and ignored (no grant)", async () => {
+    // Rewritten 24 Dec 2026, and this cell used to assert the bug. It read "with auto-renew dormant,
+    // subscription.* is acknowledged and ignored (no grant)" - a 200 {ignored: AUTORENEW_DISABLED} with no RPC -
+    // which tells Razorpay "delivered, stop retrying" while a real charge takes the customer's money and no access is
+    // granted and nothing records that they paid. The flag gates CREATING a mandate (the subscription route refuses at
+    // 503 before auth), never honouring one: turning the flag off after a single mandate exists must not silently take
+    // money every cycle. So with the flag off a paid event is still processed, and the RPC is still called.
+    it("with auto-renew dormant, a paid subscription.* event is still honoured, not acknowledged-and-ignored", async () => {
       process.env.NEXT_PUBLIC_AUTORENEW_ENABLED = "false";
       const { handler, db } = makeHandler(() => ({ success: true }));
       const res = await handler(post(activatedEvent()));
       expect(res.statusCode).toBe(200);
-      expect(JSON.parse(res.body)).toMatchObject({ ignored: true, reason: "AUTORENEW_DISABLED" });
-      expect(db.rpc).not.toHaveBeenCalled();
+      expect(JSON.parse(res.body)).not.toMatchObject({ ignored: true });
+      expect(db.rpc).toHaveBeenCalled();
     });
 
     it("no subscription row -> free", async () => {

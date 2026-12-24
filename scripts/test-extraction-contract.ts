@@ -15,7 +15,8 @@ import {
   looksSingular,
   type Extraction,
 } from '../src/lib/jobs/extraction/contract';
-import { describeInput } from '../src/lib/jobs/extraction/input';
+import { describeInput, CUT_FLOOR } from '../src/lib/jobs/extraction/input';
+import { DESCRIPTION_STORE_CHARS } from './utils/sanitizer';
 import { classifyModelError, extractViaGroq, numberedLines, parseRetryAfterMs } from '../src/lib/jobs/extraction/transport';
 import { TokenPacer } from '../src/lib/jobs/extraction/pace';
 import { trimSummaryInPayload, SUMMARY_MAX_CHARS } from '../src/lib/jobs/extraction/summary';
@@ -324,7 +325,7 @@ const codes = (payload: unknown) => {
   assert.ok(negative.evidence[0].quote.includes('do not use Excel'), 'the gate accepts a negation - this is the documented limitation');
 
   // 22 - a stored body cut at the cap is labelled truncated, so a fill number can separate cut inputs from whole ones.
-  const cut = 'Requirements\n- Strong Kubernetes and Terraform experience\n' + 'x'.repeat(3_960) + '...';
+  const cut = 'Requirements\n- Strong Kubernetes and Terraform experience\n' + 'x'.repeat(CUT_FLOOR - 40) + '...';
   const cutProvenance = describeInput(cut, 'stored_text');
   assert.strictEqual(cutProvenance.truncated, true, 'a stored body ending in the cap marker is truncated');
   assert.strictEqual(cutProvenance.truncation, 'ellipsis_at_cap');
@@ -342,16 +343,16 @@ const codes = (payload: unknown) => {
 
   // 26 - a heavy-markup row is cut at 4,000 raw and strips to 1,733 characters. Judging the cut by the stripped length
   // called it whole; the test belongs on the stored string. Real row: job 4b5c2b51.
-  const rawStored = '<p>' + '<span style="font-weight: 400;">Java</span> '.repeat(90) + 'enthusias...';
-  const stripped = 'Java '.repeat(90) + 'enthusias...';
-  assert.ok(rawStored.length >= 3_900 && stripped.length < 1_000);
+  const rawStored = '<p>' + '<span style="font-weight: 400;">Java</span> '.repeat(400) + 'enthusias...';
+  const stripped = 'Java '.repeat(400) + 'enthusias...';
+  assert.ok(rawStored.length >= CUT_FLOOR && stripped.length < rawStored.length / 4);
   assert.strictEqual(describeInput(stripped, 'stored_text').truncated, false, 'stripped length alone cannot see the cut');
   assert.strictEqual(describeInput(stripped, 'stored_text', rawStored).truncated, true, 'the stored string shows the cut');
   assert.strictEqual(describeInput(stripped, 'ingest_full', rawStored).truncated, false, 'the adapter copy is whole');
 
   // 27 - a cut body's last line ends mid-word and the model copies it faithfully. The item keeps the requirement and
   // loses the broken word and the words left dangling after it. Real text, job 4b5c2b51, 22 Dec.
-  const { trimTruncatedItems: trim, trimTruncatedTail } = require('../src/lib/jobs/extraction/contract') as typeof import('../src/lib/jobs/extraction/contract');
+  const { trimTruncatedItems: trim, trimTruncatedTail, ITEM_MAX_CHARS } = require('../src/lib/jobs/extraction/contract') as typeof import('../src/lib/jobs/extraction/contract');
   assert.strictEqual(
     trimTruncatedTail('Successfully applied some Agile/XP/Scrum practices and are enthusias...'),
     'Successfully applied some Agile/XP/Scrum practices',
@@ -421,6 +422,54 @@ const codes = (payload: unknown) => {
   // 29 - no marker anywhere means no change, even on a truncated row.
   const noMarker: any = base();
   assert.strictEqual(trim(noMarker, true).trimmed, 0, 'nothing ends in a marker, so nothing is trimmed');
+  assert.strictEqual(trim(noMarker, true).fitted, 0, 'and nothing is over the item ceiling');
+
+  // 35 - an item over ITEM_MAX_CHARS used to come back with trimmed_items 0 and then fail the gate as out_of_range,
+  // which spends an attempt and leaves the posting unextracted. It is fitted whatever the row, at a sentence end when
+  // one keeps enough of the item.
+  const longItem: any = base();
+  const sentence = 'Own the ingest pipeline end to end and review every adapter change before it ships. ';
+  const written = sentence.repeat(6).trim(); // ~480 chars, over the 400 ceiling
+  longItem.sections.responsibilities[0] = {
+    text: written,
+    evidence: [{ line: 4, quote: 'Own the ingest pipeline end to end' }],
+  };
+  assert.ok(longItem.sections.responsibilities[0].text.length > ITEM_MAX_CHARS);
+  assert.ok(!validateExtraction(longItem, POSTING).ok, 'over the item ceiling the row is rejected as it stands');
+  const fittedWhole = trim(longItem, false);
+  assert.strictEqual(fittedWhole.fitted, 1, 'the over-length item is fitted on a whole row');
+  assert.strictEqual(fittedWhole.trimmed, 0, 'nothing was truncated, so nothing was tail-trimmed');
+  const fittedText = (fittedWhole.payload as any).sections.responsibilities[0].text as string;
+  assert.ok(fittedText.length <= ITEM_MAX_CHARS, `the fitted item is inside the ceiling (${fittedText.length})`);
+  assert.ok(fittedText.endsWith('.'), 'the fit lands on a sentence end when one keeps enough of the item');
+  assert.ok(written.startsWith(fittedText), 'the fitted item is a prefix of what the model wrote, not a rewrite');
+  assert.ok(validateExtraction(fittedWhole.payload, POSTING).ok, 'fitted before the gate, the same row now passes');
+
+  // 36 - with no sentence end close enough to the ceiling the fit lands on the last word boundary, never mid-word.
+  const runOn: any = base();
+  runOn.sections.required[0] = {
+    text: 'TypeScript Postgres '.repeat(30).trim(), // 629 chars, no sentence end at all
+    evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }],
+  };
+  const fittedRunOn = trim(runOn, false);
+  assert.strictEqual(fittedRunOn.fitted, 1);
+  const runOnText = (fittedRunOn.payload as any).sections.required[0].text as string;
+  assert.ok(runOnText.length <= ITEM_MAX_CHARS, `the run-on item is inside the ceiling (${runOnText.length})`);
+  assert.strictEqual(runOnText, 'TypeScript Postgres '.repeat(30).trim().slice(0, runOnText.length), 'the fit is a prefix of the text');
+  assert.ok(/[A-Za-z]$/.test(runOnText), 'the fit stops after a whole word, never in the middle of one');
+  assert.ok(validateExtraction(fittedRunOn.payload, POSTING).ok, 'the run-on row now passes the gate too');
+
+  // 37 - an item exactly at the ceiling is untouched: the repair is for what the gate would reject, not a tidy-up.
+  const atCeiling: any = base();
+  atCeiling.sections.required[0] = {
+    text: 'x'.repeat(ITEM_MAX_CHARS),
+    evidence: [{ line: 7, quote: '5+ years of experience with TypeScript and Postgres' }],
+  };
+  assert.strictEqual(trim(atCeiling, false).fitted, 0, 'an item at the ceiling is already inside it');
+
+  // 38 - the cut floor follows the storage cap. Two numbers that must agree, in two files: if the cap moves and the
+  // floor does not, every body over the old floor is labelled truncated and gets reworded when it was whole.
+  assert.strictEqual(CUT_FLOOR, DESCRIPTION_STORE_CHARS - 100, 'the cut floor is the storage cap less the trim margin');
 
   // 34 - the budget is arithmetic, not hope: 8,000 tokens a minute per key against ~1,600 a row is ten rows a minute
   // on two keys and five on one, and a run only claims what it can afford to write.

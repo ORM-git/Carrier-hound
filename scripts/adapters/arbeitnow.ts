@@ -4,6 +4,7 @@ import { isSourceSelfCompany } from '../utils/sourceSelfName';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -108,7 +109,7 @@ export class ArbeitnowAdapter implements SourceAdapter {
         const location = cleanText(j.location || (j.remote ? 'Remote' : 'Unspecified'));
         const remote = detectRemote(title, location, j.remote);
         const jobType = observedEmploymentType(title, j.job_types);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
         const salary = parseSalary(description, { title, location });
         const postedAt = normalizeDate(j.created_at == null ? null : j.created_at * 1000);

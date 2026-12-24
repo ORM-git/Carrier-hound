@@ -1,7 +1,7 @@
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch, politeFetchText } from '../utils/polite-fetch';
-import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
@@ -197,7 +197,7 @@ export class CareerPlugAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(`https://${slug}.careerplug.com/jobs/${j.id}`, { rateLimitMs: CAREERPLUG_INTERVAL_MS });
-        const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), 4000);
+        const desc = cleanAndTruncateDescription(parseCareerPlugDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseCareerPlugDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
         if (descFull) descriptionFullById.set(j.id, descFull);

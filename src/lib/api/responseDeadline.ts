@@ -50,6 +50,24 @@ export const SEARCH_DEADLINE_ENV = "JOBS_SEARCH_RESPONSE_DEADLINE_MS";
  * request, and the second is what the user experiences. Adding a stage budget does not make the total safe.
  */
 export const DEFAULT_RESPONSE_DEADLINE_MS = 6500;
+
+/**
+ * The search route's own default deadline (24 Dec 2026).
+ *
+ * Separate from DEFAULT_RESPONSE_DEADLINE_MS on purpose: that one also defaults the recommended route, and the recommended
+ * route's 6500 is not what this change is about. Raising the shared constant would have moved both.
+ *
+ * Why 9000. The windowed search budget is `deadline - SEARCH_WINDOWED_RESERVE_MS (3100)`, so at 6500 it is 3400ms, and
+ * that figure was sized against "the slowest measured single read (1818ms, San Francisco)". Measured on 24 Dec a cold
+ * search read costs 3.4-5.0 seconds: twelve of seventeen probe reads were cut at exactly that budget and answered 503
+ * with `jobs: []`. The 1818ms premise expired; the arithmetic was never wrong. At 9000 the budget is 5900ms, which covers
+ * every one of those twelve with the 2400ms ladder floor and the 700ms send intact.
+ *
+ * The cost, stated where the next reader will find it: a guest's slowest read waits up to ~8.3s instead of ~6.4s. A slow
+ * page is the trade for a page at all - a 503 carrying `jobs: []` reads as "no jobs match", which is the outcome the owner
+ * objects to most and the one a first-time visitor meets.
+ */
+export const SEARCH_DEFAULT_RESPONSE_DEADLINE_MS = 9000;
 export const MIN_RESPONSE_DEADLINE_MS = 500;
 
 /**
@@ -84,9 +102,10 @@ export const SEARCH_WINDOWED_MIN_BUDGET_MS = 400;
 /**
  * The windowed search branch's budget: the configured budget, or whatever is left before the request deadline once the
  * ladder floor and the send are held back - whichever is smaller. With the production numbers (configured 8000,
- * deadline 6500) that is 6500 - 3100 = 3400ms, so the budget expires at 3.4s, the floor gets its 2.4s, the send gets
- * its 0.7s, and the request still lands inside the deadline. 3400 still covers the slowest measured single read
- * (1818ms, San Francisco) plus most of a second one, so the floor did not cost a city its page.
+ * deadline 9000 since 24 Dec) that is 9000 - 3100 = 5900ms, so the budget expires at 5.9s, the floor gets its 2.4s, the
+ * send gets its 0.7s, and the request still lands inside the deadline. At the previous 6500 this was 3400ms, sized against
+ * a slowest measured read of 1818ms; a cold read now costs 3.4-5.0s, so 3400 cut twelve of seventeen probe reads into a
+ * 503 with an empty list. See SEARCH_DEFAULT_RESPONSE_DEADLINE_MS for the measurement and the trade.
  *
  * A caller that passes no deadline (anything that is not the wrapped route) keeps the configured budget unchanged.
  */
@@ -124,10 +143,18 @@ export function resolveWindowedBudgetMs(
   return Math.min(configuredBudgetMs, Math.max(SEARCH_WINDOWED_MIN_BUDGET_MS, remaining));
 }
 
-/** An unset, empty or unparsable override keeps the default: a bad env value must not remove the bound. */
-export function resolveResponseDeadlineMs(raw: string | undefined | null): number {
+/**
+ * An unset, empty or unparsable override keeps the default: a bad env value must not remove the bound.
+ *
+ * `defaultMs` lets a route carry its own default without moving every other route's (24 Dec: the search route's 9000). It
+ * defaults to DEFAULT_RESPONSE_DEADLINE_MS, so every existing caller is unchanged.
+ */
+export function resolveResponseDeadlineMs(
+  raw: string | undefined | null,
+  defaultMs: number = DEFAULT_RESPONSE_DEADLINE_MS,
+): number {
   const parsed = Number.parseInt(raw ?? "", 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_RESPONSE_DEADLINE_MS;
+  if (!Number.isFinite(parsed) || parsed <= 0) return defaultMs;
   return Math.max(MIN_RESPONSE_DEADLINE_MS, parsed);
 }
 

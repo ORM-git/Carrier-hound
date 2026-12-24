@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
-// The tree pick must reach the URL. Live, 22 Dec: pick a section in the Job function tree, press Confirm, and the
+// The job-function pick must reach the URL. Live, 22 Dec: pick a node in the Job function tree, press Confirm, and the
 // URL stayed at /jobs with no chip - the drawer put the three fields in its draft and both apply handlers on the page
 // dropped them. These cells pin the client half; the route half is its own change.
+//
+// 24 Dec 2026: the drawer's tree became the two-pane flyout and the PILL is the only selectable unit, so the cell picks
+// a pill through the flyout and then presses the sheet's own Confirm - the path a reader actually takes.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -69,22 +72,27 @@ async function mount() {
 }
 
 describe("a Job function tree pick reaches the URL", () => {
-  it("puts the section in the feed request and keeps the reader's pick visible", async () => {
+  it("puts the pill in the feed request and keeps the reader's pick visible", async () => {
     await mount();
 
     fireEvent.click(screen.getByRole("button", { name: /open all filters drawer/i }));
     const dialog = await screen.findByRole("dialog");
 
-    // The tree renders only once the flag's payload is in, so wait for its first category node.
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Expand Healthcare$/ }));
-    fireEvent.click(await within(dialog).findByRole("button", { name: /^Clinical & Regulatory/ }));
+    // The flyout renders only once the flag's payload is in, so wait for its field.
+    fireEvent.click(await within(dialog).findByTestId("af-job-category-field-trigger"));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Clinical Research Associate" }));
+    fireEvent.click(within(dialog).getByTestId("af-job-category-confirm"));
     await new Promise((r) => setTimeout(r, 100));
     fireEvent.click(within(dialog).getByRole("button", { name: /^confirm$/i }));
 
     // The page hands its filters to the service, so the call it makes is the proof the pick left the sheet.
     await waitFor(() => {
       const calls = decodeURIComponent(h.calls.map((c: any) => JSON.stringify(c)).join(" "));
-      expect(calls).toContain("Clinical & Regulatory");
+      expect(calls).toContain("Clinical Research Associate");
+      // The options object carries the pick, which is this cell's contract with the service. Whether the service then
+      // puts it on the wire is a separate question, and it was the one that failed live on 24 Dec - pinned in
+      // src/lib/jobs/__tests__/recommendedCarriesJobFunction.test.ts.
+      expect(calls).toContain('"jobFunctionPill":"Clinical Research Associate"');
     }, { timeout: 4000 });
   });
 });

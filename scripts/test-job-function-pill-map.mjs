@@ -16,6 +16,19 @@ const index = buildSectionIndex(taxonomy);
 const resolve = (title, cat, sec) => resolvePill(title, cat, sec, index);
 
 const cases = [
+  // Defect A (24 Dec 2026): a slash names alternatives, so either side may match. Before this, "Engineering
+  // Director/VP" required engineering+director+vp together on its first variant, so "Director of Engineering"
+  // matched nothing while a bare "vp" matched any title at all.
+  ["Director of Engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["VP of Engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["Sales Director", "Sales", "Sales Management", "Sales Director/VP"],
+  ["C++ Engineer", "Software/Internet/AI", "Backend Engineering", "C/C++ Engineer"],
+  // A comma still names a qualifier of the same role, so nothing about comma-named pills moved: this resolves the
+  // same way it did before the change, and the pill it lands on is pinned so a future edit cannot drift it.
+  ["Machine Learning, Deep Learning Engineer", "Software/Internet/AI", "Machine Learning & AI", "Machine Learning Engineer"],
+  // A director title that sits in a ROLE section still gets nothing: the director pill lives under Technical
+  // Leadership, and no pill rule can move a row between sections (that is the classifier's override, not this pass).
+  ["Director of Engineering", "Software/Internet/AI", "Backend Engineering", null],
   // a section-scoped pill match on a title that a section rule had already claimed
   ["Senior Warehouse Manager - Night Shift", "Logistics/Supply Chain", "Logistics Operations", "Warehouse Manager"],
   ["Manager, Residential Property", "Real Estate/Architecture", "Real Estate", "Property Manager"],

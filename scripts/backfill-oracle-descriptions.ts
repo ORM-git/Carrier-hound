@@ -48,7 +48,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { politeFetchJson } from './utils/polite-fetch';
-import { cleanAndTruncateDescription } from './utils/sanitizer';
+import { cleanAndTruncateDescription, DESCRIPTION_STORE_CHARS } from './utils/sanitizer';
 import { DESCRIPTION_STUB_FLOOR } from './adapters/descriptionFetch';
 import { SourceConfig } from './types';
 import { rowSkillsForIngest } from '../src/lib/ingest/rowSkills';
@@ -268,7 +268,7 @@ async function main() {
         const body = [detail?.ExternalDescriptionStr, detail?.ExternalQualificationsStr, detail?.ExternalResponsibilitiesStr]
           .filter((x): x is string => !!x && !!x.trim())
           .join('\n\n');
-        const desc = cleanAndTruncateDescription(body, 4000);
+        const desc = cleanAndTruncateDescription(body, DESCRIPTION_STORE_CHARS);
         if (desc) pending.push({ row, description: desc });
         else {
           // The request succeeded and the source has no body for this requisition. Counted, not retried.

@@ -3,6 +3,7 @@ import { FetchContext, SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   stripHtml,
   cleanAndTruncateDescription,
@@ -165,7 +166,7 @@ export class LeverAdapter implements SourceAdapter {
 
         const jobType = sourceEmploymentType(title, j.categories?.commitment);
         const rawDesc = j.descriptionPlain || stripHtml(j.description);
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
 
         // Structured salaryRange extraction

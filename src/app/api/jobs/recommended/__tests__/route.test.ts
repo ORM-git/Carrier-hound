@@ -5019,6 +5019,65 @@ describe("Narrow candidate query (no exact count; Pro-only columns hydrated for 
     expect(ask[1]).toBe(3);
   }, 20000);
 
+  // 24 Dec: the posting-body read now STARTS before hydration so the two overlap, instead of queueing behind it. Live
+  // measurement on a ranked Pro page: hydrate 808ms, then jobdesc 901ms, serially, with `hydrateids n=25,calls=1` - the
+  // ids it waited for were the ids it already had, and the reader paid 1.7s for two reads of the same twenty-five rows.
+  // The one case where the ids asked for are not the ids served is a refill. What these cells pin is COVERAGE: every
+  // row the response returns must have been asked for by one of the reads, in both cases. The body itself does not
+  // travel on a lean list row (route.ts blanks `description` on the list path on purpose, and scoring and keywords read
+  // it server-side), so coverage of the REQUEST is the observable that stands for "no row lost its text".
+  const allBodies = () => {
+    state.tables.jobs = state.tables.jobs.map((j: any) => ({ ...j, description: "" }));
+    state.tables.jobs_public = state.tables.jobs;
+    state.tables.job_descriptions = state.tables.jobs.map((j: any) => ({ job_id: j.id, description_text: `body-for-${j.id}` }));
+  };
+
+  it("every returned row is covered by the page read, and there is exactly one", async () => {
+    allBodies();
+    state.descRequestIds.length = 0;
+    state.descReads.length = 0;
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+    const served = (payload.jobs || []).map((j: any) => String(j.id));
+    expect(served.length, "the fixture served a page").toBeGreaterThan(0);
+    expect(state.descRequestIds, "no refill, so exactly one description read").toHaveLength(1);
+    const asked = new Set(state.descRequestIds[0]);
+    const uncovered = served.filter((id: string) => !asked.has(id));
+    expect(uncovered, "every served row was asked for").toEqual([]);
+  }, 20000);
+
+  it("a refill is covered by a second read of the refilled rows alone, and every served row stays covered", async () => {
+    allBodies();
+    const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
+    const victim = String(before.jobs[0].id);
+    state.descRequestIds.length = 0;
+    state.descReads.length = 0;
+    state.queries = [];
+    const origPush = state.queries.push.bind(state.queries);
+    let changed = false;
+    state.queries.push = ((q: any) => {
+      if (!changed && !isHydrate(q)) {
+        state.tables.jobs.find((j: any) => j.id === victim).is_active = false;
+        changed = true;
+      }
+      return origPush(q);
+    }) as any;
+
+    const res = await recommendedRoute(req(url, "tok-pro-with-answers"));
+    const payload = await res.json();
+    expect(res.status, JSON.stringify(payload)).toBe(200);
+    expect(changed, "the row went inactive between ranking and hydration").toBe(true);
+
+    const askedFirst = new Set(state.descRequestIds[0] || []);
+    const servedIds = (payload.jobs || []).map((j: any) => String(j.id));
+    const uncovered = servedIds.filter((id: string) => !askedFirst.has(id));
+    expect(uncovered.length, "the refill put back a row the first read never asked for").toBeGreaterThan(0);
+    expect(state.descRequestIds[1], "the second read asks for exactly those rows, not the page again").toEqual(uncovered);
+    const covered = new Set([...(state.descRequestIds[0] || []), ...(state.descRequestIds[1] || [])]);
+    expect(servedIds.filter((id: string) => !covered.has(id)), "every served row was asked for by one of the two reads").toEqual([]);
+  }, 20000);
+
   it("a hydration query error with some jobs gone inactive serves the page instead of a 503", async () => {
     const before = await (await recommendedRoute(req(url, "tok-pro-with-answers"))).json();
     state.tables.jobs.find((j: any) => j.id === before.jobs[2].id).is_active = false;
@@ -7266,13 +7325,22 @@ describe("the forced deadline is unreachable without both keys (22 Dec)", () => 
 // pin the route half: the relation is asked for the section, and EVERY read that serves rows goes through it, because
 // a filtered page 1 with an unfiltered continuation is a worse lie than no filter at all.
 describe("a job-function section narrows the feed", () => {
+  let jobsBefore: any[] = [];
   beforeEach(() => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
     process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
     const base = state.tables.jobs[0];
+    // The two rows behind the reader's pick, carrying the taxonomy the predicate reads, plus the relation's own answer
+    // kept in place so a regression that reaches for the RPC still has something to return.
+    jobsBefore = state.tables.jobs;
+    state.tables.jobs = [
+      { ...base, id: "jf-1", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      { ...base, id: "jf-2", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      ...state.tables.jobs,
+    ];
     state.tables["jobs_rpc_jobs_matching_job_function_filter"] = [
-      { ...base, id: "jf-1" },
-      { ...base, id: "jf-2" },
+      { ...base, id: "jf-1", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
+      { ...base, id: "jf-2", job_function_category: "Healthcare", job_function_section: "Clinical & Regulatory" },
     ];
     state.rpcCalls.length = 0;
   });
@@ -7280,9 +7348,18 @@ describe("a job-function section narrows the feed", () => {
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
     delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
+    state.tables.jobs = jobsBefore;
   });
 
-  it("serves the relation's rows instead of a full page, and every read goes through the relation", async () => {
+  it("answers a section pick as a column predicate, and no discovering read escapes it", async () => {
+    // Main, 24 Dec 2026, replacing this cell's original shape. The cell used to pin the RELATION for a section pick,
+    // because the relation was the only way the filter reached a read. That mechanism is what made the route answer 503
+    // - the function returns SETOF public.jobs, cannot be inlined, so the route's ORDER BY and LIMIT ran over the
+    // whole matching set: measured live, ?jobFunctionCategory=Healthcare answered 503 pool-timeout-empty at 5.8s and
+    // deadline-empty at 8.8s with country=IN, while the same pick on /api/jobs/search answered 200. A section or
+    // category pick is now a plain column predicate on the table, the form the partial index serves
+    // (search/route.ts:1094-1096). The invariant this cell has always protected is unchanged and is what it asserts:
+    // every read that can DISCOVER a row carries the reader's pick, so no page of this request can escape the filter.
     const res = await recommendedRoute(
       new Request(
         "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionCategory=Healthcare&jobFunctionSection=Clinical%20%26%20Regulatory",
@@ -7292,28 +7369,26 @@ describe("a job-function section narrows the feed", () => {
 
     const body = await res.json();
     expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(200);
-    // Asked once, with the reader's own section.
-    expect(state.rpcCalls[0]?.name).toBe("jobs_matching_job_function_filter");
-    expect(state.rpcCalls[0]?.args?.p_section).toEqual(["Clinical & Regulatory"]);
-    expect(state.rpcCalls[0]?.args?.p_category).toEqual(["Healthcare"]);
-    // Two rows behind the section means two rows, not 25: the number is the point.
+    // The relation is for a PILL pick only, so a section/category pick must not ask for it at all.
+    expect(state.rpcCalls.length, "no relation for a section or category pick").toBe(0);
+    // Two rows behind the section means two rows, not 25: the number is still the point, and it now comes from the
+    // table read carrying the reader's own values.
     expect(body.jobs.length).toBe(2);
-    // Coverage: nothing read the plain table, so no page of this request can escape the filter.
+    expect((body.jobs || []).map((j: any) => j.id).sort()).toEqual(["jf-1", "jf-2"]);
+    // Coverage: every read that can DISCOVER a row carries the pick. A hydrate by primary key is not a leak - those ids
+    // came out of a filtered read - so it is excluded here exactly as it was before.
     expect(state.reads.length).toBeGreaterThan(0);
-    // A hydrate by primary key is not a leak: those ids came out of the relation, so it can only return rows the
-    // filter already allowed. Every read that can DISCOVER a row must go through the relation.
     const discovering = state.reads.filter(
       (r) => !r.table.startsWith("jobs_rpc_") && !r.calls.some((c) => c.startsWith("in:id="))
     );
-    expect(discovering).toEqual([]);
+    expect(discovering.length, "at least one read can discover rows").toBeGreaterThan(0);
+    for (const r of discovering) {
+      expect(r.calls, "the category predicate rides every discovering read").toContain("in:job_function_category=Healthcare");
+      expect(r.calls, "and the section predicate does too").toContain("in:job_function_section=Clinical & Regulatory");
+    }
   });
 });
 
-// Main, 23 Dec 2026 (row 334): the feed read the dead column, so three in four of the newest cards showed no
-// description while the site held the text in public.job_descriptions (74.66% of the 5,000 newest active rows have it
-// only there, 18.20% only in jobs.description, 0.86% both). The search route has hydrated from the table since 19 Dec;
-// the feed had no reference to the helper at all, so the card was empty and the score and the keywords were derived
-// from an empty string on the feed and from the real text in search.
 describe("the feed hydrates the posting body from job_descriptions", () => {
   it("reads this page's ids once, through the same helper search uses", async () => {
     const body = "The posting body that lives only in job_descriptions.";
@@ -7403,4 +7478,83 @@ describe("a denied limiter wins over an early failure", () => {
     expect(denied.status, "a refused caller got the 400 instead of the refusal").toBe(429);
     expect(denied.headers.get("retry-after")).toBe("3");
   }, 30000);
+});
+
+// 24 Dec 2026, measured live: `jobFunctionPill=Sales Manager&industriesInclude=["cybersecurity"]` answered 200 with
+// four rows, none of them Sales. Two filters that each narrow the feed were both accepted, and then the pool read
+// chose one: `buildPoolQuery` prefers the industry relation over `feedSource()`, so the pool never saw `p_pill`. The
+// gate that should have refused the pair was asked with a hardcoded `industryActive: false`, so it never fired.
+//
+// This is the interim fix and it is deliberately the same answer /api/jobs/search already gives: refuse the pair
+// rather than serve rows the reader did not ask for. The real fix is a pool read that carries BOTH predicates (a
+// follow-up, not this change), and until it lands a refusal is the only honest answer.
+describe("a pill and an industry filter cannot both be served", () => {
+  const URL_BOTH =
+    "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionPill=Sales%20Manager&industriesInclude=%5B%22cybersecurity%22%5D";
+  const URL_PILL_ONLY = "http://localhost/api/jobs/recommended?page=1&pageSize=25&jobFunctionPill=Sales%20Manager";
+  const URL_INDUSTRY_ONLY =
+    "http://localhost/api/jobs/recommended?page=1&pageSize=25&industriesInclude=%5B%22cybersecurity%22%5D";
+
+  beforeEach(() => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-key";
+    process.env.JOB_FUNCTION_PILL_FILTER_ENABLED = "true";
+    process.env.CM_INDUSTRY_FILTER_RPC = "1";
+    const base = state.tables.jobs[0];
+    state.tables["jobs_rpc_jobs_matching_job_function_filter"] = [{ ...base, id: "jf-ind-1" }];
+    state.tables["jobs_rpc_jobs_matching_industry_filter"] = [{ ...base, id: "ind-1" }, { ...base, id: "ind-2" }];
+    state.rpcCalls.length = 0;
+  });
+  afterEach(() => {
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    delete process.env.JOB_FUNCTION_PILL_FILTER_ENABLED;
+    delete process.env.CM_INDUSTRY_FILTER_RPC;
+    delete state.tables["jobs_rpc_jobs_matching_job_function_filter"];
+    delete state.tables["jobs_rpc_jobs_matching_industry_filter"];
+  });
+
+  it("refuses the pair instead of serving another category's rows", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_BOTH, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    const body = await res.json();
+    expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(503);
+    expect(body.code).toBe("JOB_FUNCTION_FILTER_UNAVAILABLE");
+    expect(body.jobs).toEqual([]);
+    // A refusal that queried first could still serve a page from the read it should not have made.
+    expect(state.rpcCalls.map((c) => c.name)).not.toContain("jobs_matching_industry_filter");
+  });
+
+  it("still serves the pill on its own", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_PILL_ONLY, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    expect(res.status).toBe(200);
+    expect(state.rpcCalls.map((c) => c.name)).toContain("jobs_matching_job_function_filter");
+  });
+
+  it("still serves the industry filter on its own", async () => {
+    const res = await recommendedRoute(
+      new Request(URL_INDUSTRY_ONLY, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    expect(res.status).toBe(200);
+    expect(state.rpcCalls.map((c) => c.name)).toContain("jobs_matching_industry_filter");
+  });
+
+  it("answers the same refusal /api/jobs/search answers for the same pair", async () => {
+    const { GET: searchRoute } = await import("@/app/api/jobs/search/route");
+    const recRes = await recommendedRoute(
+      new Request(URL_BOTH, { headers: { Authorization: "Bearer tok-free-with-answers" } })
+    );
+    const searchRes = await searchRoute(
+      new Request(
+        "http://localhost/api/jobs/search?pageSize=5&jobFunctionPill=Sales%20Manager&industriesInclude=%5B%22cybersecurity%22%5D",
+        { headers: { Authorization: "Bearer tok-free-with-answers" } }
+      )
+    );
+    const searchBody = await searchRes.json();
+    // The disagreement was the bug: search refused this pair and the feed served it.
+    expect(searchRes.status).toBe(503);
+    expect(recRes.status).toBe(searchRes.status);
+    expect(searchBody.jobs).toEqual([]);
+  });
 });

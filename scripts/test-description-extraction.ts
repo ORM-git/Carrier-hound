@@ -17,30 +17,32 @@ import assert from 'assert';
 import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
-  DESCRIPTION_STORED_MAX_CHARS,
+  DESCRIPTION_STORE_CHARS,
   DESCRIPTION_EXTRACT_MAX_CHARS,
 } from './utils/sanitizer';
 
 // Cell 1 - the whole point: the requirement is past the storage cap, so the stored body cannot contain it and the
 // extraction body must.
-const filler = 'We offer a competitive package, a friendly team and a calm office. '.repeat(90); // ~5.7k chars
+const filler = 'We offer a competitive package, a friendly team and a calm office. '.repeat(260); // ~17k chars: past the 16,000 store cap, inside the 20,000 read bound
 const posting = `<div><h2>About us</h2><p>${filler}</p><h2>Requirements</h2><p>You will work with <strong>Kubernetes</strong> and Terraform every day.</p></div>`;
 
-const stored = cleanAndTruncateDescription(posting, DESCRIPTION_STORED_MAX_CHARS);
+const stored = cleanAndTruncateDescription(posting, DESCRIPTION_STORE_CHARS);
 const full = cleanDescriptionForExtraction(posting);
 
+assert.ok(filler.length > DESCRIPTION_STORE_CHARS, 'the filler alone is past the storage cap');
+assert.ok(filler.length + 200 < DESCRIPTION_EXTRACT_MAX_CHARS, 'and the requirement sits inside the extraction bound');
 assert.ok(stored !== null, 'the stored body exists');
 assert.ok(full !== null, 'the extraction body exists');
-assert.ok((stored as string).length <= DESCRIPTION_STORED_MAX_CHARS, `stored body stays inside the cap (${(stored as string).length})`);
+assert.ok((stored as string).length <= DESCRIPTION_STORE_CHARS, `stored body stays inside the cap (${(stored as string).length})`);
 assert.strictEqual((stored as string).includes('Kubernetes'), false, 'the stored body does not reach the requirement');
-assert.ok((full as string).length > DESCRIPTION_STORED_MAX_CHARS, 'the extraction body is longer than the stored cap');
+assert.ok((full as string).length > DESCRIPTION_STORE_CHARS, 'the extraction body is longer than the stored cap');
 assert.ok((full as string).includes('Kubernetes'), 'the extraction body carries the requirement');
 assert.ok((full as string).includes('Terraform'), 'the extraction body carries the second requirement');
 
 // Cell 2 - a posting shorter than the cap must come out identical either way: the change may not alter what a short
 // body looks like, or every existing row's derivation would shift.
 const short = '<p>We need <strong>Python</strong> and SQL.</p>';
-assert.strictEqual(cleanDescriptionForExtraction(short), cleanAndTruncateDescription(short, DESCRIPTION_STORED_MAX_CHARS), 'a short posting is the same text both ways');
+assert.strictEqual(cleanDescriptionForExtraction(short), cleanAndTruncateDescription(short, DESCRIPTION_STORE_CHARS), 'a short posting is the same text both ways');
 
 // Cell 3 - the ordinary refusals still hold.
 assert.strictEqual(cleanDescriptionForExtraction(null), null, 'null is not a body');
@@ -64,9 +66,10 @@ for (let offset = DESCRIPTION_EXTRACT_MAX_CHARS - 6; offset <= DESCRIPTION_EXTRA
   checked++;
 }
 
-// Cell 5 - the stored cap itself is unchanged. If a future edit raises it, this cell fails and the storage and
-// read-weight budgets have to be re-argued rather than drifting.
-assert.strictEqual(DESCRIPTION_STORED_MAX_CHARS, 4000, 'the stored cap is still 4,000');
-assert.ok(DESCRIPTION_EXTRACT_MAX_CHARS > DESCRIPTION_STORED_MAX_CHARS, 'extraction reads more than we store');
+// Cell 5 - the stored cap is pinned. If a future edit moves it, this cell fails and the storage and read-weight
+// budgets have to be re-argued rather than drifting. 16,000 is the owner's decision of 24 Dec 2026 against 1,557 live
+// postings (p50 4,956, p95 8,209, p99 9,661, max 14,469).
+assert.strictEqual(DESCRIPTION_STORE_CHARS, 16000, 'the stored cap is 16,000');
+assert.ok(DESCRIPTION_EXTRACT_MAX_CHARS > DESCRIPTION_STORE_CHARS, 'extraction still reads more than we store');
 
 console.log(`description extraction test: 5 cells, ${checked + 12} checks passed`);

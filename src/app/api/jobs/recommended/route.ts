@@ -465,6 +465,20 @@ async function getHandler(
       jobFunctionRelation
         ? (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
         : supabaseAdmin.from(targetTable);
+    /**
+     * The section and category picks, applied as plain column predicates on whatever relation this read is using.
+     *
+     * Same rule as the search route (search/route.ts:1094-1096): `.in()` rather than an `or=` expression, because that
+     * is the form the partial index serves. Called at every read site so a filtered page 1 cannot be followed by an
+     * unfiltered continuation - the reason the filter went through one relation in the first place.
+     */
+    const applyJobFunctionDirect = (q: any) => {
+      if (!jobFunctionDirect) return q;
+      let out = q;
+      if (jobFunctionDirect.p_section?.length) out = out.in("job_function_section", jobFunctionDirect.p_section);
+      if (jobFunctionDirect.p_category?.length) out = out.in("job_function_category", jobFunctionDirect.p_category);
+      return out;
+    };
     // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
     // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
     // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
@@ -997,6 +1011,27 @@ async function getHandler(
     if (categoryResolution.kind === "unknown") {
       return rateLimitedInstead(() => respond({ error: "Unknown category", code: "UNKNOWN_CATEGORY", category: categoryResolution.raw, jobs: [], totalCount: null }, { status: 400 }));
     }
+    // Industry include/exclude, read HERE rather than beside the excluded-skill check below, because whether an
+    // industry filter is active is an input to the job-function gate: `buildPoolQuery` prefers the industry relation
+    // over the feed source, so the two cannot both be applied by choosing one. Until 24 Dec this gate was asked with a
+    // hardcoded `industryActive: false`, so a pill plus a saved industry filter passed it, the pool read then took the
+    // industry relation, and the reader was served another category's jobs with nothing saying why (measured live 24
+    // Dec: `jobFunctionPill=Sales Manager&industriesInclude=["cybersecurity"]` answered 4 rows, none of them Sales).
+    // /api/jobs/search already refuses this pair; this route now refuses it the same way instead of serving rows the
+    // reader did not ask for. The real fix is a pool read that carries both predicates, and that is not this change.
+    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
+    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
+    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
+    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
+    const industryParse = parseIndustryParams(searchParams);
+    if (!industryParse.ok) {
+      return rateLimitedInstead(() => respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 }));
+    }
+    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
+    const industryInclude = industryReady ? industryParse.include : [];
+    const industryExclude = industryReady ? industryParse.exclude : [];
+    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
+
     // Job function section/pill filter (the taxonomy tree), resolved once here so every read below can ask the same
     // question. Live, 22 Dec: the feed ignored these three params entirely, so the sheet's section and pill levels
     // rendered, the client sent the pick, and the reader was shown the unfiltered feed with no signal - worse than the
@@ -1012,9 +1047,25 @@ async function getHandler(
       flagOn: jobFunctionFlagOn,
       hasServiceKey,
       args: jobFunctionArgsForQuery,
-      industryActive: false,
+      // The real value, not a literal: this is the line that let a pill and an industry filter both look servable.
+      industryActive,
     });
-    const jobFunctionRelation = jobFunctionServable.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
+    // The relation function is for the PILL and nothing else (mirrors search/route.ts:886-891, main 24 Dec). A section or
+    // category pick is a plain equality on a column that already carries a partial index whose key order is this route's
+    // order - jobs_active_section_feed_idx (job_function_section, posted_at DESC NULLS LAST, id DESC) and its category
+    // twin - so the table query itself can answer it, with PostgREST ordering and limiting against the index.
+    //
+    // Through the relation it could not be: the function returns SETOF public.jobs, every column including the body, and
+    // because it carries `SET search_path TO ''` Postgres cannot inline it, so the ORDER BY and LIMIT this route applies
+    // are evaluated on the function's whole result. Measured live 24 Dec on the Pro account: ?jobFunctionCategory=Healthcare
+    // answered 503 pool-timeout-empty at 5.8s (Software, Sales and Product too) and deadline-empty at 8.8s for Healthcare
+    // with country=IN, while the same pick on /api/jobs/search answered 200. The search route was fixed this way on 23 Dec
+    // and this route kept the whole-set read; one filter, two implementations, and the correct one already existed.
+    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
+    const jobFunctionDirect =
+      jobFunctionServable.servable && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    const jobFunctionRelation =
+      jobFunctionServable.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
       // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
       return rateLimitedInstead(() => respond(
@@ -1072,19 +1123,10 @@ async function getHandler(
       isPro,
       hasPreferredSkills: (answers.preferredSkills?.length ?? 0) > 0,
       needsSkillsForExclusion,
+      // A category or section pick is a column predicate on the table, so the row can carry the taxonomy it was
+      // selected by and the card can print that instead of the old classifier.
+      jobFunctionActive: Boolean(jobFunctionDirect),
     });
-    // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
-    // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
-    // industry filter was silently decorative on the tab most readers land on (owner report, 12 Dec). Same contract as
-    // /api/jobs/search: a malformed param is a 400, and an unready flag ignores the filter rather than failing the feed.
-    const industryParse = parseIndustryParams(searchParams);
-    if (!industryParse.ok) {
-      return rateLimitedInstead(() => respond({ error: "Invalid industries", jobs: [], totalCount: 0 }, { status: 400 }));
-    }
-    const industryReady = hasServiceKey && industryFilterRpcReady(getRuntimeEnv("CM_INDUSTRY_FILTER_RPC", cfEnv));
-    const industryInclude = industryReady ? industryParse.include : [];
-    const industryExclude = industryReady ? industryParse.exclude : [];
-    const industryActive = industryInclude.length > 0 || industryExclude.length > 0;
     // Two relation RPCs cannot be combined: industry together with excluded skills fails closed (retryable).
     if (industryActive && excludedSkillKeys.length > 0) {
       return rateLimitedInstead(() => respond({ error: "Filters unavailable", jobs: [], totalCount: null, degraded: true }, { status: 503 }));
@@ -1327,12 +1369,14 @@ async function getHandler(
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
-    const relationRpc = industryActive;
+    const relationRpc = industryActive || Boolean(jobFunctionRelation);
     let query = (industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : feedSource())
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
+    // A section or category pick is a column predicate, so it rides on the table read and the count still works.
+    query = applyJobFunctionDirect(query);
 
     if (hasServiceKey) {
       query = query.eq("is_active", true);
@@ -1798,6 +1842,7 @@ async function getHandler(
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
       let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      q = applyJobFunctionDirect(q);
       if (hasServiceKey) q = q.eq("is_active", true);
       const { data, error: pageError } = await q.in("id", ids);
       const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
@@ -2040,6 +2085,7 @@ async function getHandler(
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      query = applyJobFunctionDirect(query);
       // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
       // built, so it is inserted there rather than moved to one end.
       query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
@@ -2075,6 +2121,7 @@ async function getHandler(
      */
     const readCountryBoundedNewest = async () => {
       let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      q = applyJobFunctionDirect(q);
       if (hasServiceKey) q = q.eq("is_active", true);
       if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
       // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
@@ -2369,6 +2416,10 @@ async function getHandler(
     // which is the trade: the limit still holds and still counts the request before anything is served.
     const ipLimit = await ipLimitPromise;
     if (ipLimit) {
+      // CUMULATIVE from `limiterStartedAt` (set at the top of the handler, before the pool), not this request's
+      // wait for the limiter. The await above is reached after the pool has been paid for, so on a 2.4s pool this
+      // mark reads ~2.6s when the limiter itself cost ~170ms. Kept under the same name because the perf lane
+      // parses it; read it as elapsed-since-handler-start and subtract the pool.
       serverTiming.push(`ratelimit;dur=${Date.now() - limiterStartedAt}`);
       if (!ipLimit.allowed) {
         plainPoolHedge?.cancel();
@@ -3670,6 +3721,21 @@ async function getHandler(
     // Pro cards, details and the paid display score need the wide columns; fetch them for the returned rows only.
     // Tail rows are excluded: they carry their own columns already (see tailPageRows above).
     const pageRowsForHydration = tailPageRows.length > 0 ? paginatedJobs.slice(0, paginatedJobs.length - tailPageRows.length) : paginatedJobs;
+    // The description map is started HERE, before hydration, and not after it (24 Dec). It used to wait for hydration
+    // because hydration can REPLACE paginatedJobs with refilled rows - but the ids it waited for were almost always the
+    // ids it already had, and the wait was serial. Measured live on a ranked Pro page: hydrate 808ms, then jobdesc
+    // 901ms, with hydrateids n=25 calls=1, i.e. no refill at all, and the reader paid 1.7s for two reads of the same
+    // twenty-five ids. Started here the two overlap; a refill is covered below by one small read for the rows the
+    // first read never asked for. `jobDescReadMs` is captured inside the promise so the mark reports this read's own
+    // cost rather than whatever it happened to be waiting behind.
+    const jobDescStart = Date.now();
+    const jobDescIdsAsked = new Set<string>(paginatedJobs.map((r: any) => String(r.id)).filter(Boolean));
+    const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+    let jobDescReadMs = 0;
+    const descMapPromise: Promise<Map<string, string>> = (jobDescIdsAsked.size > 0
+      ? raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, [...jobDescIdsAsked]), jobDescBudget, new Map<string, string>())
+      : Promise.resolve(new Map<string, string>())
+    ).then((m) => { jobDescReadMs = Date.now() - jobDescStart; return m; });
     if (isPro && hasServiceKey && pageRowsForHydration.length > 0) {
       const hydrateStart = Date.now();
       timing.begin("hydrate");
@@ -3685,6 +3751,7 @@ async function getHandler(
       // reported). This read is small, starts here so it runs ALONGSIDE hydration rather than after it, and fails open
       // to the page exactly as it stands. Rows that a refill adds come from hydration and already carry their mark.
       const logoStart = Date.now();
+      let logoReadMs = 0;
       const logoPageIds = paginatedJobs.map((row: any) => String(row.id));
       const logoMarkPromise: Promise<Map<string, string>> = (async () => {
         try {
@@ -3709,7 +3776,7 @@ async function getHandler(
           log.warn("Company logo read failed; cards keep the mark they already had", { error: logoErr?.message || String(logoErr) });
           return new Map<string, string>();
         }
-      })();
+      })().then((m) => { logoReadMs = Date.now() - logoStart; return m; });
       // What hydration is actually asked for, and in how many calls. The slice is otherwise only inferable as total
       // minus strict minus tier, and the page's row count is not that number: tail rows are excluded from the page
       // slice, and a refill asks for the rest of the pool rather than for the one row it is replacing.
@@ -3772,13 +3839,38 @@ async function getHandler(
           return mark ? { ...row, companyLogoUrl: mark } : row;
         });
       }
-      serverTiming.push(`logo;dur=${Date.now() - logoStart}`);
+      // The logo read's OWN duration. It is awaited after hydration, so `Date.now() - logoStart` here would have
+      // reported hydration's duration whenever hydration was the slower of the two - a mark naming someone
+      // else's cost is worse than no mark, because it gets quoted as fact.
+      serverTiming.push(`logo;dur=${logoReadMs}`);
       // Always emitted, whichever way hydration went: without it the hydration slice can only be inferred as
       // total minus strict minus tier, and that residual also holds the pre-pool reads and formatting.
       serverTiming.push(`hydrate;dur=${Date.now() - hydrateStart}`);
       // How much that slice was asked to do, which its duration cannot say: 500ms carrying 25 ids in one call is a
       // different fact from 500ms carrying the page plus a refill of the rest of the pool in two.
       serverTiming.push(`hydrateids;dur=0;desc="n=${hydrateIds},calls=${hydrateCalls}"`);
+    }
+
+    // Collected here, after hydration has had its say. In the common case the map was started before hydration and is
+    // already in hand, so this costs nothing. A refill can add rows the first read never asked for; those get ONE small
+    // second read rather than the whole page being read again. The test is against the ids ASKED, not against the map's
+    // contents: a row with no stored body is legitimately absent from the map, and testing the map would re-read it on
+    // every page for ever.
+    {
+      const descMap = await descMapPromise;
+      const finalIds = paginatedJobs.map((r: any) => String(r.id)).filter(Boolean);
+      const uncovered = finalIds.filter((id) => !jobDescIdsAsked.has(id));
+      if (uncovered.length > 0) {
+        const refillStart = Date.now();
+        const refillBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
+        const refillMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, uncovered), refillBudget, new Map<string, string>());
+        for (const [id, text] of refillMap) descMap.set(id, text);
+        serverTiming.push(`jobdesc2;dur=${Date.now() - refillStart};desc="ids=${uncovered.length}"`);
+      }
+      for (const row of paginatedJobs as any[]) {
+        row.description = resolveDescription(row.description, descMap.get(String(row.id)));
+      }
+      serverTiming.push(`jobdesc;dur=${jobDescReadMs};desc="ids=${jobDescIdsAsked.size},refill=${uncovered.length}"`);
     }
 
     timing.rows("rankedRows", cappedJobs.length);
@@ -4002,18 +4094,8 @@ async function getHandler(
     // ids. It is deliberately here and not at the pool: the first deploy read the POOL's ids (up to 500 rows), the
     // bodies are large, and the read could not fit in the cap - measured live as jobdesc;dur=1200 on every request,
     // the cap firing, the map empty, the page unchanged, and the reader paying 1.1-1.3s for it.
-    if (paginatedJobs.length > 0) {
-      const pageIds = paginatedJobs.map((r: any) => r.id).filter(Boolean);
-      const jobDescStart = Date.now();
-      // Bounded like every other read on this path: supabase-js has no timeout of its own, so a stalled table would
-      // otherwise hold the page open. On a budget the map is empty and the rows keep whatever their column carried.
-      const jobDescBudget = Math.max(DESCRIPTION_READ_FLOOR_MS, Math.min(DESCRIPTION_READ_CAP_MS, tierDeadline - Date.now()));
-      const pageDescMap = await raceWithBudget(loadJobDescriptionsMap(supabaseAdmin, pageIds), jobDescBudget, new Map<string, string>());
-      for (const row of paginatedJobs as any[]) {
-        row.description = resolveDescription(row.description, pageDescMap.get(String(row.id)));
-      }
-      serverTiming.push(`jobdesc;dur=${Date.now() - jobDescStart}`);
-    }
+    // (The description map now runs above, alongside hydration: see the `descMapPromise` block. The serial version
+    // that read the page's ids here, after hydration had finished, was the 901ms second half of a 1.7s wait.)
 
     const formattedJobs = enforceOpenRowCount(paginatedJobs.map((row: any) => {
       const categoryMatch = categoryMatchOf(row);
@@ -4039,6 +4121,12 @@ async function getHandler(
           salary_display: displaySalary,
           salary_original: originalSalary,
           category: row.category || "other",
+          // The taxonomy the filter actually selected on, when a job-function pick is active (main, 24 Dec). The card
+          // printed `category` - the old 23-value classifier - under a chip that filtered on `job_function_category`,
+          // the 19 Jobright categories, so under Healthcare 12 of 100 rows read other/engineering/sales/data/hospitality
+          // and the card contradicted the filter the reader had just picked. Present only when a pick is active; the
+          // card falls back to `category` otherwise.
+          jobFunctionCategory: row.job_function_category || null,
           remote: Boolean(row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,

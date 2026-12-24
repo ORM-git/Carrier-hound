@@ -2,6 +2,7 @@ import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -59,7 +60,7 @@ export class WeWorkRemotelyAdapter implements SourceAdapter {
           title = cleanText(parts.slice(1).join(':'));
         }
 
-        const description = cleanAndTruncateDescription(rawDesc, 4000);
+        const description = cleanAndTruncateDescription(rawDesc, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(rawDesc);
         const salary = parseSalary(description, { title, location: 'Remote' });
         const jobType = sourceEmploymentType(title, undefined);

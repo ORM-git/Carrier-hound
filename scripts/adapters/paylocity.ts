@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
@@ -119,7 +119,7 @@ export class PaylocityAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(`https://recruiting.paylocity.com/recruiting/jobs/Details/${jobId}`);
-        const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), 4000);
+        const desc = cleanAndTruncateDescription(parsePaylocityDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parsePaylocityDetail(page || ''));
         if (desc) descriptionById.set(jobId, desc);
         if (descFull) descriptionFullById.set(jobId, descFull);

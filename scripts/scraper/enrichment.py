@@ -872,18 +872,35 @@ def assign_legacy_category(title: str | None, role_category: str) -> str:
     if role_category == "DATA":
         return "data"
     t = (title or "").lower()
-    if re.search(r"\b(design|ui|ux)\b", t):
+    # Each check names the title forms that actually occur. Deliberately NOT here, so nobody re-litigates it:
+    # "controller" (also a finance-system word), "account manager" (collides with account-management tooling),
+    # "tester" (a pen tester is security, not QA - "other" is a better answer than a wrong claim).
+    # "designers?" because the agent noun is how design postings are actually titled: "Product Designer",
+    # "Graphic Designer", "Content Designer" name the function and matched nothing before this. It stays an
+    # explicit word list rather than design\w*, which would also claim "Designated" and "Designated hitter".
+    if re.search(r"\b(design|designers?|ui|ux)\b", t):
         return "design"
-    if re.search(r"\b(product manager|program manager|project manager|\btpm\b)\b", t):
+    if re.search(r"\b(product manager|product owner|product management|head of product|program manager|project manager|\btpm\b)\b", t):
         return "product"
-    if re.search(r"\b(marketing|growth|seo|brand)\b", t):
+    if re.search(r"\b(marketing|marketer|growth|seo|brand)\b", t):
         return "marketing"
-    if re.search(r"\b(sales|account executive|business development|\bbdr\b)\b", t):
+    if re.search(r"\b(sales|salesperson|seller|account executive|business development|\bbdr\b|\bsdr\b)\b", t):
         return "sales"
     if re.search(r"\b(qa|quality assurance|test engineer|sdet)\b", t):
         return "qa-testing"
-    if re.search(r"\b(finance|accountant|payroll)\b", t):
+    # "financial" but not "financial aid": a Financial Aid Advisor is a student-services role, not a finance
+    # one. A narrow exception rather than an education check - a new dimension brings its own false positives.
+    if re.search(r"\b(finance|financial(?!\s+aid)|accountant|payroll)\b", t):
         return "finance"
-    if re.search(r"\b(recruiter|talent|human resources|\bhr\b)\b", t):
+    if re.search(r"\b(recruiter|talent|human resources|\bhr\b|\bhrbp\b)\b", t):
         return "hr"
-    return "engineering"
+    # No title term matched. An engineering posting is still engineering: this mapper has no engineering branch of
+    # its own and used to rely on the default for every SDE row, so removing the default without saying so here
+    # would move every SDE posting to "other". What must not be engineering is a posting that names no function
+    # at all - "Operations Associate", "Program Coordinator" - which is what the default was doing, and that is
+    # the opposite of the 8 Dec decision ("5 new categories + Other, engineering default removed"). "other" is a
+    # real legacy slug (src/data/categories.ts); src/lib/onboarding/roleCategories.ts already applies the same
+    # rule with no default at all.
+    if role_category == "SDE":
+        return "engineering"
+    return "other"

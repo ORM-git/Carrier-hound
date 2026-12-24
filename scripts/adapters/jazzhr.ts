@@ -3,6 +3,7 @@ import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -84,7 +85,7 @@ export class JazzHRAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.type || undefined),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 4000),
+        description: cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(j.description),
         apply_url: j.url,
         source_url: j.url,

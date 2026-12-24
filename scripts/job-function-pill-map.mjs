@@ -36,6 +36,12 @@
  *   node scripts/job-function-pill-map.mjs --apply               # write the table
  *   node scripts/job-function-pill-map.mjs --input rows.json     # offline: array of {title_key,category,section,jobs}
  *   node scripts/job-function-pill-map.mjs --emit /tmp/pills.jsonl --apply
+ *   node scripts/job-function-pill-map.mjs --title-filter director --apply   # one slice, minutes -> seconds
+ *
+ * Chunking (24 Dec 2026): the whole-table read is ~434k titles in pages of `--page-size`, which is hundreds of round
+ * trips and runs for minutes - past any two-minute cap a runner puts on it. `--title-filter` and `--section` push the
+ * slice into the query, so a run is one slice of the table and finishes well inside a minute. Slices are independent
+ * and idempotent (the write is an upsert on title_key), so a stalled run costs only its own slice.
  *
  * Requires NEXT_PUBLIC_SUPABASE_URL (or SUPABASE_URL) and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY).
  * The write is an upsert on title_key, so a re-run is idempotent and an interrupted run resumes by re-running.
@@ -83,8 +89,13 @@ export function normalizeTitle(title) {
   return { norm: out.join(" "), toks: new Set(out) };
 }
 
+/** Short tokens that are real role words on their own, so a variant made of one of them still counts. */
+const SHORT_ROLE_TOKENS = new Set(["vp", "qa", "ux", "ui", "ml", "ai", "hr", "it", "pr", "ar", "ap", "er", "sre", "sde"]);
+
 export function pillVariants(pill) {
-  const parts = String(pill).split(/[/,]/).map((s) => s.trim()).filter(Boolean);
+  // "C/C++" is one skill, not two alternatives: folding it first keeps the split below from producing a bare "c".
+  const source = String(pill).replace(/c\/c\+\+/gi, "cpp");
+  const parts = source.split(/[/,]/).map((s) => s.trim()).filter(Boolean);
   if (!parts.length) return [];
   const head = parts[parts.length - 1].toLowerCase().split(/\s+/).pop();
   const out = [];
@@ -97,8 +108,20 @@ export function pillVariants(pill) {
     }
     if (!toks.length) toks = p.toLowerCase().split(/\s+/).filter((x) => x && x !== "of");
     if (!toks.length) continue;
-    if (!toks.includes(head) && !NOISE.has(head)) toks = [...toks, head];
+    // The head token is appended everywhere EXCEPT across a slash, and that distinction is the whole of this fix
+    // (24 Dec 2026). A comma names a qualifier of the same role - "Product Manager, B2B/SaaS" is a Product Manager -
+    // so the head still belongs to every part and self-resolution stays intact. A slash names ALTERNATIVES -
+    // "Engineering Director/VP" is director OR vp - and appending the head across it made the first variant require
+    // "engineering" + "director" + "vp" together, so a title saying "Director of Engineering" matched nothing while a
+    // bare "vp" matched anything. Each side of a slash now stands on its own.
+    // A slash means alternatives only when the name has no comma. "Product Manager, B2B/SaaS" is a Product Manager
+    // with a qualifier that happens to contain a slash, and reading its qualifier as a role of its own is what made
+    // the generic pill win the tie and swallow the specific one.
+    const hasSlash = String(pill).includes("/") && !String(pill).includes(",");
+    if (!hasSlash && !toks.includes(head) && !NOISE.has(head)) toks = [...toks, head];
     if (toks.length === 1 && GENERIC.has(toks[0])) continue;
+    // A one-token variant of two characters is a fragment ("c"), not a role; a real short role word still counts.
+    if (toks.length === 1 && toks[0].length < 3 && !SHORT_ROLE_TOKENS.has(toks[0])) continue;
     out.push(toks);
   }
   return out;
@@ -129,6 +152,13 @@ export const EXTRA_RULES = [
 
 const key = (cat, sec) => `${cat}\u0000${sec}`;
 
+/** Every token the pill's own name is made of, deduped - what "the title names the whole pill" is measured against. */
+export function pillNameTokens(pill) {
+  const set = new Set();
+  for (const toks of pillVariants(pill)) for (const t of toks) set.add(t);
+  return [...set];
+}
+
 export function buildSectionIndex(taxonomy) {
   const index = new Map();
   for (const [cat, sections] of Object.entries(taxonomy)) {
@@ -149,9 +179,26 @@ export function resolvePill(title, category, section, index) {
   for (const [cat, sec, rx, pill] of EXTRA_RULES) {
     if (cat === category && sec === section && rx.test(spaced)) return pill;
   }
+  // Specificity, not list order (24 Dec 2026). Once a slash-named pill is allowed to match on either side, a generic
+  // "Machine Learning/AI Researcher" and a specific "Machine Learning, Deep Learning" both match a Machine Learning
+  // title with the same number of tokens, and whichever sits first in the list wins - which swallowed the specific
+  // pills. So every candidate is scored: how much of the PILL's own name the title actually contains, then how many
+  // tokens matched, then the longer name. A title that names the whole pill beats one that names half of it.
+  let best = null;
   for (const { tokens, pill } of index.get(key(category, section)) || []) {
-    if (tokens.every((t) => toks.has(t))) return pill;
+    if (!tokens.every((t) => toks.has(t))) continue;
+    const nameTokens = pillNameTokens(pill);
+    const covered = nameTokens.filter((t) => toks.has(t)).length;
+    const score = [nameTokens.length ? covered / nameTokens.length : 0, tokens.length, pill.length];
+    if (
+      !best ||
+      score[0] > best.score[0] ||
+      (score[0] === best.score[0] && (score[1] > best.score[1] || (score[1] === best.score[1] && score[2] > best.score[2])))
+    ) {
+      best = { pill, score };
+    }
   }
+  if (best) return best.pill;
   return null;
 }
 
@@ -165,6 +212,8 @@ function parseArgs(argv) {
     if (a === "--apply") out.apply = true;
     else if (a === "--input") out.input = argv[++i];
     else if (a === "--emit") out.emit = argv[++i];
+    else if (a === "--title-filter") out.titleFilter = argv[++i];
+    else if (a === "--section") out.section = argv[++i];
     else if (a === "--page-size") out.pageSize = Number(argv[++i]);
     else if (a === "--batch") out.batch = Number(argv[++i]);
   }
@@ -178,17 +227,37 @@ function restConfig() {
   return { url: url.replace(/\/$/, ""), key: keyValue };
 }
 
-async function fetchMapRows(cfg, pageSize) {
+/**
+ * The slice a run is responsible for, as PostgREST query parameters.
+ *
+ * A filter is applied by the DATABASE, not after the read: the point of chunking is to stop paying for the rows a run
+ * does not need. `title_filter` is a case-insensitive substring on the normalised title, which is what a "director"
+ * slice means; `section` is an exact match on the section the title was classified into.
+ */
+function sliceQuery(args) {
+  const params = [];
+  if (args.titleFilter) params.push(`title_key=ilike.${encodeURIComponent(`*${args.titleFilter}*`)}`);
+  if (args.section) params.push(`section=eq.${encodeURIComponent(args.section)}`);
+  return params.length ? `&${params.join("&")}` : "";
+}
+
+async function fetchMapRows(cfg, pageSize, args = {}) {
   const rows = [];
+  const slice = sliceQuery(args);
   for (let offset = 0; ; offset += pageSize) {
-    const res = await fetch(`${cfg.url}/rest/v1/job_function_title_map?select=title_key,category,section&order=title_key&limit=${pageSize}&offset=${offset}`, {
+    const res = await fetch(`${cfg.url}/rest/v1/job_function_title_map?select=title_key,category,section&order=title_key&limit=${pageSize}&offset=${offset}${slice}`, {
       headers: { apikey: cfg.key, Authorization: `Bearer ${cfg.key}` },
     });
     if (!res.ok) throw new Error(`read failed at offset ${offset}: ${res.status} ${await res.text()}`);
     const page = await res.json();
     rows.push(...page);
+    // Progress on the read, because a slice that is silently slow is indistinguishable from a hung one.
+    if (rows.length % (pageSize * 10) === 0 || page.length < pageSize) {
+      process.stdout.write(`  read ${rows.length} titles\r`);
+    }
     if (page.length < pageSize) break;
   }
+  if (rows.length) process.stdout.write("\n");
   return rows;
 }
 
@@ -218,7 +287,7 @@ async function main() {
 
   const rows = args.input
     ? JSON.parse(fs.readFileSync(args.input, "utf8"))
-    : await fetchMapRows(restConfig(), args.pageSize);
+    : await fetchMapRows(restConfig(), args.pageSize, args);
 
   const per = new Map();
   const out = [];

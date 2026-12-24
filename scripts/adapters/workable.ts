@@ -3,6 +3,7 @@ import { SourceAdapter } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
@@ -67,7 +68,7 @@ export class WorkableAdapter implements SourceAdapter {
         const location = locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified';
         const remote = Boolean(j.telecommuting) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type);
-        const description = cleanAndTruncateDescription(j.description, 4000);
+        const description = cleanAndTruncateDescription(j.description, DESCRIPTION_STORE_CHARS);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
         // created_at is the requisition's creation date and is what the freshness gate trusts: measured over 48
         // hours on 15 Dec 2026, published_on moved on 2 of 5,596 postings to the day of observation while

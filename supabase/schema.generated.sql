@@ -1,7 +1,7 @@
 -- ==============================================================================
 -- CareerMonke Schema Representation (Generated from Migrations)
 -- Freshness Header: Generated on 2026-12-24
--- Migrations Count: 147
+-- Migrations Count: 150
 -- DO NOT EDIT DIRECTLY. Regenerate using: npx tsx scripts/generate-schema-dump.ts
 -- ==============================================================================
 
@@ -19221,4 +19221,248 @@ grant execute on function public.ingest_release_sources(text[], text) to service
 --   select lane, count(*) filter (where expires_at > now()) as held, count(*) as rows from public.ingest_source_claims group by lane;
 --   select last_visited_lane, count(*) from public.ingest_source_claims
 --    where last_visited_at > now() - interval '1 hour' group by 1;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261224e_job_function_count_rpc.sql
+-- ------------------------------------------------------------------------------
+-- 20261224e_job_function_count_rpc.sql
+--
+-- One number for the job function flyout's Confirm(N) (owner, 24 Dec 2026: the reference shows a coarse result
+-- count on the confirm button and no count on any row).
+--
+-- Why a function and not a count on the feed route: the feed's count comes back null on the pill relation path, and
+-- counting the page in the browser would be a number about 25 rows, not about the filter. This counts the SAME
+-- relation the feed reads (public.jobs_matching_job_function_filter, 20261220c): same predicates, same pill join,
+-- same category disambiguation - so the number can never argue with the list underneath it.
+--
+-- The statement timeout lives on the function, not on the caller: a count that cannot answer in under a second is
+-- not worth a reader waiting for, and the control shows no number rather than an approximate or stale one.
+--
+-- ROLLBACK: DROP FUNCTION IF EXISTS public.jobs_matching_job_function_count(text[], text[], text[]);
+
+CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_count(
+  p_category text[] DEFAULT NULL,
+  p_section  text[] DEFAULT NULL,
+  p_pill     text[] DEFAULT NULL
+)
+RETURNS bigint
+LANGUAGE sql
+STABLE
+SET search_path TO ''
+SET statement_timeout TO '900ms'
+AS $function$
+  -- Counted THROUGH the relation, not re-implemented beside it (24 Dec). The first body re-ran the predicates over
+  -- jobs joined to job_function_pill_map and disagreed with the list it sits under: 'Business Development' 5988
+  -- against the feed's 6028, 'Software/Internet/AI' 118145 against 118450. A second implementation of a filter is a
+  -- number that can argue with the list, so this reads the one the feed reads.
+  --
+  -- The all-null edge: the relation's own fourth branch is `where false`, so the feed returns nothing when no filter
+  -- is set, while a plain count over the same arguments would return every active job. Return 0 there so the count
+  -- agrees with the list at the edge as well as in the middle.
+  SELECT CASE
+    WHEN p_category IS NULL AND p_section IS NULL AND p_pill IS NULL THEN 0::bigint
+    ELSE (
+      SELECT count(DISTINCT j.id)::bigint
+      FROM public.jobs_matching_job_function_filter(p_category, p_section, p_pill) j
+    )
+  END;
+$function$;
+
+COMMENT ON FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]) IS
+  'Coarse result count for the job function flyout. Same relation as jobs_matching_job_function_filter; 900ms statement timeout so a slow count answers nothing instead of a reader waiting.';
+
+REVOKE ALL ON FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_count(text[], text[], text[]) TO service_role;
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261224g_subscription_gateway_period.sql
+-- ------------------------------------------------------------------------------
+-- ============================================================================
+-- Migration: 20261224g_subscription_gateway_period.sql
+-- Status: NOT APPLIED — owner runs it (see the unlock list). Additive and
+-- idempotent: one new function, no table, column, constraint or data change.
+--
+-- Why: Razorpay bills monthly and 3-calendar-month subscriptions on calendar
+-- dates, while plans.duration_days is a fixed 7/30/90. A 31-day month therefore
+-- expired access one day before the next charge, and a 28-day February left
+-- access running a day past the paid period. The fulfilment RPC keeps its
+-- entitlement rule (the plan's day count, plus any owed prepaid time); this
+-- function records the period the gateway itself says was paid for, and can only
+-- ever move current_period_end forward.
+--
+-- Called by the webhook after a successful fulfil_subscription_renewal /
+-- subscription.activated. Missing function is tolerated by the app (access keeps
+-- the day count), so shipping the code before this migration is safe.
+--
+-- Record after applying manually in the Supabase SQL editor:
+--   node scripts/record-migration.cjs 20261224g_subscription_gateway_period.sql
+-- ============================================================================
+
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.extend_subscription_to_gateway_period(
+  p_razorpay_subscription_id text,
+  p_period_start timestamptz,
+  p_period_end timestamptz,
+  p_expected_mode text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_sub public.subscriptions%ROWTYPE;
+  v_previous_end timestamptz;
+  v_new_end timestamptz;
+  v_new_start timestamptz;
+  v_stored_mode text;
+BEGIN
+  IF p_razorpay_subscription_id IS NULL OR length(btrim(p_razorpay_subscription_id)) = 0 THEN
+    RETURN jsonb_build_object('success', false, 'code', 'INVALID_SUBSCRIPTION_ID');
+  END IF;
+
+  IF p_period_end IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'code', 'MISSING_PERIOD_END');
+  END IF;
+
+  SELECT * INTO v_sub
+  FROM public.subscriptions
+  WHERE subscription_id = btrim(p_razorpay_subscription_id)
+  ORDER BY created_at DESC
+  LIMIT 1
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    -- Not our mandate: nothing to extend. The caller already decided what to do with the payment.
+    RETURN jsonb_build_object('success', false, 'code', 'SUBSCRIPTION_NOT_FOUND');
+  END IF;
+
+  -- Mode isolation: never let a test-mode payload touch a live row, or the reverse.
+  v_stored_mode := v_sub.metadata->>'mode';
+  IF p_expected_mode IS NOT NULL AND v_stored_mode IS NOT NULL AND v_stored_mode <> p_expected_mode THEN
+    RETURN jsonb_build_object('success', false, 'code', 'MODE_MISMATCH');
+  END IF;
+
+  -- Only a live entitlement may be extended; a cancelled or expired row must not be resurrected by an old event.
+  IF v_sub.status IS NOT NULL AND v_sub.status NOT IN ('active', 'trialing', 'in_grace_period', 'past_due') THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'NOT_ACTIVE',
+      'status', v_sub.status
+    );
+  END IF;
+
+  v_previous_end := v_sub.current_period_end;
+  v_new_end := greatest(COALESCE(v_sub.current_period_end, p_period_end), p_period_end);
+
+  -- Keep the earliest paid start, so the billing view never shows a period that begins after it was paid for.
+  v_new_start := CASE
+    WHEN p_period_start IS NULL THEN v_sub.current_period_start
+    WHEN v_sub.current_period_start IS NULL THEN p_period_start
+    ELSE least(v_sub.current_period_start, p_period_start)
+  END;
+
+  IF v_new_end = v_previous_end AND v_new_start IS NOT DISTINCT FROM v_sub.current_period_start THEN
+    RETURN jsonb_build_object(
+      'success', true,
+      'changed', false,
+      'current_period_end', v_new_end
+    );
+  END IF;
+
+  UPDATE public.subscriptions
+  SET
+    current_period_start = v_new_start,
+    current_period_end = v_new_end,
+    metadata = jsonb_set(
+      COALESCE(metadata, '{}'::jsonb),
+      '{gateway_period_end}',
+      to_jsonb(v_new_end),
+      true
+    ),
+    updated_at = now()
+  WHERE id = v_sub.id;
+
+  RETURN jsonb_build_object(
+    'success', true,
+    'changed', true,
+    'previous_period_end', v_previous_end,
+    'current_period_end', v_new_end
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.extend_subscription_to_gateway_period(text, timestamptz, timestamptz, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.extend_subscription_to_gateway_period(text, timestamptz, timestamptz, text) FROM anon, authenticated;
+
+COMMENT ON FUNCTION public.extend_subscription_to_gateway_period(text, timestamptz, timestamptz, text) IS
+  'Stores the paid period Razorpay reports for a subscription cycle. Monotonic: only lengthens current_period_end. Called by the Razorpay webhook after a successful grant.';
+
+COMMIT;
+
+-- ============================================================================
+-- ROLLBACK (run manually as its own statement, after the COMMIT above):
+--   DROP FUNCTION IF EXISTS public.extend_subscription_to_gateway_period(text, timestamptz, timestamptz, text);
+-- Dropping it changes no row: the function writes current_period_end only when it is called, and every period it has
+-- already written stays written. What it costs: the webhook's call becomes a no-op it tolerates (a missing function is
+-- tolerated by the app by design), so access falls back to plans.duration_days - the 7/30/90 day count that expired a
+-- 31-day month one day early and left a 28-day February running a day long. Nothing else reads it.
+-- ============================================================================
+
+
+-- ------------------------------------------------------------------------------
+-- Migration: 20261224h_job_function_pill_count.sql
+-- ------------------------------------------------------------------------------
+-- 20261224f_job_function_pill_count.sql
+--
+-- The one number a PILL pick can honestly show (owner, 24 Dec 2026; the flyout's Confirm count).
+--
+-- Why a second function instead of the one that was dropped. `jobs_matching_job_function_count` (20261224e) was
+-- dropped because a CATEGORY count through it took 20,860ms: an aggregate body with SET search_path TO '' cannot be
+-- inlined, so it was planned without the parameter values and scanned the same volume for every call. That is a
+-- property of the wide predicates - a category is 67,662 rows, Software 91,105.
+--
+-- A PILL is a different size of question, and it is the only one left that a column predicate cannot answer: the pill
+-- lives in `job_function_pill_map` keyed by lower(btrim(title)), so the predicate is a join. Measured on production
+-- 24 Dec before the general function was dropped: Backend Engineer 2,385 rows in 0.37s, Clinical Research Associate
+-- 168 in 0.35s, the two-pill union 2,553 in 1.01s, "Machine Learning, Deep Learning" 378 in 0.59s.
+--
+-- The 900ms statement timeout is kept as a backstop, but the bound that protects a reader is the route's own race: a
+-- function-level SET cannot shorten a budget that has already been spent, and a count that cannot answer must answer
+-- nothing rather than something stale.
+--
+-- ROLLBACK (manual, in the SQL editor):
+--   DROP FUNCTION IF EXISTS public.jobs_matching_job_function_pill_count(text[]);
+
+CREATE OR REPLACE FUNCTION public.jobs_matching_job_function_pill_count(
+  p_pill text[]
+)
+RETURNS bigint
+LANGUAGE sql
+STABLE
+SET search_path TO ''
+SET statement_timeout TO '900ms'
+AS $function$
+  SELECT count(*)::bigint
+  FROM public.jobs j
+  WHERE j.is_active
+    AND j.status = 'active'
+    AND p_pill IS NOT NULL
+    AND EXISTS (
+      SELECT 1
+      FROM public.job_function_pill_map p
+      WHERE p.title_key = lower(btrim(j.title))
+        AND p.pill = ANY (p_pill)
+        AND p.category = j.job_function_category
+    );
+$function$;
+
+COMMENT ON FUNCTION public.jobs_matching_job_function_pill_count(text[]) IS
+  'Result count for a job-function PILL pick: the EXISTS join through job_function_pill_map that a column predicate cannot express. Pill-only by design; category and section counts stay on the route''s own column query.';
+
+REVOKE ALL ON FUNCTION public.jobs_matching_job_function_pill_count(text[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.jobs_matching_job_function_pill_count(text[]) TO service_role;
 

@@ -609,6 +609,22 @@ export const BASELINE_CACHE_CATALOG: Record<string, RouteCacheBaseline> = {
     directiveProvidesNoStore: true,
     needsRemediation: false,
   },
+  "src/app/api/jobs/job-functions/count/route.ts": {
+    filePath: "src/app/api/jobs/job-functions/count/route.ts",
+    authRequirement: "Public (service key on the server; flag JOB_FUNCTION_PILL_FILTER_ENABLED gates it)",
+    classification: "public cacheable",
+    hasCacheControl: true,
+    expectedHeaderSnippet: "public, s-maxage=120, stale-while-revalidate=60",
+    // Stores its own answer in the Workers Cache API (caches.default in the handler): a separate fact from the
+    // Cache-Control header, and the same pair the job-functions route above carries.
+    usesWorkerCacheApi: true,
+    needsRemediation: false,
+    // 24 Dec: the one number the flyout's Confirm button shows, counted through the same relation the feed reads
+    // (jobs_matching_job_function_count) rather than the sheet's facet snapshot. The count is the same for every
+    // reader, so a shared two-minute cache is safe; the RPC carries a 900ms statement timeout and a count that
+    // cannot answer inside it answers ok:false with no-store, which is why the no-store answers are the degraded
+    // ones and the cacheable answer is the one that actually carries a number.
+  },
   "src/app/api/jobs/job-functions/route.ts": {
     filePath: "src/app/api/jobs/job-functions/route.ts",
     authRequirement: "Public (service key on the server; flag JOB_FUNCTION_PILL_FILTER_ENABLED gates it)",

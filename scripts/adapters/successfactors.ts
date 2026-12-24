@@ -4,6 +4,7 @@ import { politeFetchText } from '../utils/polite-fetch';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   stripSuccessFactorsGradePrefix,
   cleanAndTruncateDescription,
@@ -201,7 +202,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(new URL(j.href, `https://${host}`).toString());
-        const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 4000);
+        const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), DESCRIPTION_STORE_CHARS);
         const descFull = cleanDescriptionForExtraction(parseSfDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
         if (descFull) descriptionFullById.set(j.id, descFull);

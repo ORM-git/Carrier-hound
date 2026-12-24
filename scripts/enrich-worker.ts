@@ -430,7 +430,7 @@ async function main(): Promise<void> {
       for (const issue of result.issues) counts.issues_by_code[issue.code] = (counts.issues_by_code[issue.code] ?? 0) + 1;
       await record(row, {
         status: 'failed', bodyHash, output: null,
-        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
+        evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, fitted_items: trimmed.fitted, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
         rejected: result.issues, model: modelName, tokensIn, tokensOut,
       });
       await markState(row.job_id, 'failed', 'contract: see job_enrichment.rejected');
@@ -439,7 +439,7 @@ async function main(): Promise<void> {
 
     await record(row, {
       status: 'done', bodyHash, output: result.value,
-      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
+      evidence: { source: origin, ...provenance, dropped_unevidenced: response.dropped_unevidenced, located: located.located, trimmed_items: trimmed.trimmed, fitted_items: trimmed.fitted, summary_trimmed: summarised.trimmed, unlocatable: located.notFound.slice(0, 20) },
       rejected: null, model: modelName, tokensIn, tokensOut,
     });
     await markState(row.job_id, 'ok');

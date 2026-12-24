@@ -73,6 +73,12 @@ export interface LiveJob {
   experience?: string | null;
   category: string;
   /**
+   * The taxonomy a job-function pick selected on, when one is active (24 Dec). The card prints this in place of
+   * `category`, which is the old classifier: under a Healthcare pick 12 of 100 rows read other/engineering/sales and
+   * the card contradicted the filter the reader had just chosen. Null on every request without a pick.
+   */
+  jobFunctionCategory?: string | null;
+  /**
    * Whether the route's own category predicate admitted this row (recommended feed only, and only when a category
    * filter is resolved). A bridged chip is answered by title terms, so its rows carry another category's value and
    * only this field can say they belong above the boundary.
@@ -719,6 +725,9 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
     includedCompanies,
     excludedCompanies,
     requiredYears: explicitYears,
+    jobFunctionCategory,
+    jobFunctionSection,
+    jobFunctionPill,
     cursor,
     tailCursor,
   } = options;
@@ -885,6 +894,15 @@ export async function getLiveJobs(options: GetJobsOptions = {}): Promise<GetJobs
           if (prefCountry && prefCountry !== "all") recParams.set("countryCode", String(prefCountry));
         }
         if (category && category !== "all") recParams.set("category", category);
+        // The job function travels on the recommended feed too (24 Dec 2026). It never did: the search branch has set
+        // these three since 20 Dec, the recommended branch never did, so a pill pick reached the URL and stopped there.
+        // Measured live on careermonke.com: the URL carried jobFunctionPill=Clinical Research Associate and the page
+        // asked /api/jobs/recommended with countryCode and jobType only, so the list came back unfiltered and the
+        // reader saw a pick that did nothing. The route has read all three params all along (recommended/route.ts:998);
+        // it was the request that never carried them.
+        if (jobFunctionCategory) recParams.set("jobFunctionCategory", jobFunctionCategory);
+        if (jobFunctionSection) recParams.set("jobFunctionSection", jobFunctionSection);
+        if (jobFunctionPill) recParams.set("jobFunctionPill", jobFunctionPill);
         if (remoteOnly) recParams.set("remoteOnly", "true");
         if (location && location !== "all") recParams.set("location", location);
         if (effectiveLevel && effectiveLevel !== "all") {

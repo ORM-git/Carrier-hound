@@ -2,7 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { DESCRIPTION_STORE_CHARS, cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
 // Live since before 2026-12-10: 58 configured boards, 53 answering, 832 postings in the 10 Dec health file. The earlier
 // "DRAFT, owner-gated, flag OFF" header was stale (corrected 2026-12-12). GET https://{slug}.zohorecruit.com/jobs/Careers (.eu/.in: put the full host in
@@ -80,7 +80,7 @@ export class ZohoRecruitAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.Job_Type),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.Job_Description, 4000),
+        description: cleanAndTruncateDescription(j.Job_Description, DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(j.Job_Description),
         apply_url: url,
         source_url: url,

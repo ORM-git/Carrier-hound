@@ -4,6 +4,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetch } from '../utils/polite-fetch';
 import {
+  DESCRIPTION_STORE_CHARS,
   cleanText,
   stripHtml,
   cleanAndTruncateDescription,
@@ -93,7 +94,7 @@ export class WpJobsAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, typeNames),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), 4000),
+        description: cleanAndTruncateDescription(str(p.content && p.content.rendered), DESCRIPTION_STORE_CHARS),
         descriptionFull: cleanDescriptionForExtraction(str(p.content && p.content.rendered)),
         apply_url: applyUrl,
         source_url: applyUrl,

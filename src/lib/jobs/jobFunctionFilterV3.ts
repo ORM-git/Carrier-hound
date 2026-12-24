@@ -15,6 +15,8 @@
  * a pill is a name in Jobright's list, not a search string.
  */
 
+import { knownPillNames } from "@/lib/jobs/jobFunctionTaxonomy";
+
 export const JOB_FUNCTION_PILL_FILTER_FLAG = "JOB_FUNCTION_PILL_FILTER_ENABLED";
 export const JOB_FUNCTION_FILTER_RPC = "jobs_matching_job_function_filter";
 export const JOB_FUNCTION_FACETS_RPC = "job_function_facet_counts";
@@ -35,10 +37,28 @@ const MAX_VALUE_LENGTH = 120;
  * "C/C++ Engineer"), so a comma inside a name is the one thing that cannot survive: it is the separator. Callers
  * that need an exact pill containing a comma send it as the only value, which this keeps whole.
  */
+/**
+ * Multi-value separator (24 Dec 2026). Twelve pill names carry a comma - "Machine Learning, Deep Learning",
+ * "Product Manager, B2B/SaaS" - so a comma-joined list cannot carry them: the picker joins a multi-pill selection
+ * with a pipe instead, and the pipe is the separator whenever one is present. A single pill (or an older
+ * comma-joined link) has no pipe and keeps splitting on the comma, so nothing already in the wild changes meaning.
+ */
+export const JOB_FUNCTION_LIST_SEPARATOR = "|";
+
 export function parseJobFunctionNames(raw: string | null | undefined): string[] {
   if (!raw) return [];
   const out: string[] = [];
-  for (const part of raw.split(",")) {
+  // A comma is a list separator AND part of a name ("Machine Learning, Deep Learning"), so the whole string is asked
+  // first: if it IS a pill name it stays whole and nothing is split. Splitting first served the wrong page - three
+  // different Product Manager pills all answered with the "Product Manager" page, measured live 24 Dec 2026 - and for
+  // the Machine Learning names it answered nothing at all. A genuine list ("Sales Manager,Data Scientist") is not a
+  // pill name, so it falls through to the split below unchanged.
+  const whole = raw.trim().replace(/\s+/g, " ");
+  if (whole.length <= MAX_VALUE_LENGTH && !whole.includes(JOB_FUNCTION_LIST_SEPARATOR) && knownPillNames().has(whole)) {
+    return [whole];
+  }
+  const separator = raw.includes(JOB_FUNCTION_LIST_SEPARATOR) ? JOB_FUNCTION_LIST_SEPARATOR : ",";
+  for (const part of raw.split(separator)) {
     const value = part.trim().replace(/\s+/g, " ");
     if (!value || value.toLowerCase() === "all") continue;
     if (value.length > MAX_VALUE_LENGTH) continue;
