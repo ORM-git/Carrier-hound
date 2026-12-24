@@ -32,6 +32,16 @@ CREATE TABLE public.jobs (
   is_active boolean DEFAULT true, status text DEFAULT 'active', created_at timestamptz
 );
 
+-- Added 24 Dec with the card label: the recommended route also reads job_descriptions for rows whose own description
+-- is empty, and the fixture had no such table - so the re-record captured PGRST205 "Could not find the table" as if a
+-- missing table were the expected answer. A recording of a 404 is not evidence of anything.
+-- Shape as production has it (migration 20261001_phase1_storage_optimization.sql:53).
+CREATE TABLE public.job_descriptions (
+  job_id uuid PRIMARY KEY REFERENCES public.jobs(id) ON DELETE CASCADE,
+  description_text text,
+  updated_at timestamptz DEFAULT now()
+);
+
 CREATE TABLE public.user_preferences (
   user_id uuid PRIMARY KEY, roles text[], experience_level text, remote_preference text, locations text[],
   employment_types text[], categories text[], min_salary numeric, salary_currency text,
@@ -55,7 +65,8 @@ WHERE is_active = true OR status = 'active';
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT SELECT ON public.jobs_public TO anon, authenticated, service_role;
-GRANT SELECT ON public.jobs, public.companies, public.user_preferences TO service_role;
+GRANT SELECT ON public.jobs, public.companies, public.user_preferences, public.job_descriptions TO service_role;
+GRANT SELECT ON public.job_descriptions TO anon, authenticated;
 
 INSERT INTO public.companies (id, name, slug, domain) VALUES
   ('c0000000-0000-4000-8000-000000000001', 'Acme', 'acme', 'acme.example'),
