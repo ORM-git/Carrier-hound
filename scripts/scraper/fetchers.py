@@ -410,7 +410,12 @@ def build_normalized_job(
     infer_country_from_location: bool = True,
     country_unknown_as_location: bool = True,
     posted_at_missing_as_now: bool = False,
-    description_limit: int | None = 4000,
+    # Mirrors DESCRIPTION_STORE_CHARS in scripts/utils/sanitizer.ts (16,000). The TS adapters and this writer both
+    # store jobs.description, and a greenhouse board is read by both paths, so the two ceilings have to be one
+    # number: whichever lane ran last used to decide the stored length, and the Python half was cutting at 4,000
+    # while the TS half had moved to 16,000. A call site that passes None is deliberately uncapped and is not
+    # changed by this - fetch_greenhouse does, and scripts/scraper/test_greenhouse_canary.py asserts it.
+    description_limit: int | None = 16000,
     description_fallback: bool = False,
     remote_eligibility: str | None = None,
     source_layer: str = "layer1",
