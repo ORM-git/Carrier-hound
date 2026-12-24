@@ -94,8 +94,10 @@ it("signed-in phone: no Preferences row; Filters opens the filter sheet, not the
   render(<JobsPage />);
   await flush(10);
   expect(screen.queryByText("Recommended uses your saved preferences")).toBeNull();
-  // Saved roles + employment types: 2 counted preferences on the Filters badge.
-  expect(within(screen.getByTestId("mobile-reference-filters")).getByText("2")).toBeTruthy();
+  // The badge counts the filters the button's own sheet applies, not the saved preferences (23 Dec, live walk: a
+  // reader with a filter applied and saved preferences saw the wrong number, and a reader with only saved preferences
+  // saw a count for a sheet that had nothing applied). Nothing is applied here, so there is no count.
+  expect(within(screen.getByTestId("mobile-reference-filters")).queryByText(/^\d+$/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Open filter settings" }));
   await flush();
   // Owner, 15 Dec: the phone's Filters tap opens the filter sheet for everyone, signed in or not. The preferences
@@ -103,7 +105,12 @@ it("signed-in phone: no Preferences row; Filters opens the filter sheet, not the
   // Preferences keeps its own entry through the saved-summary row's Edit.
   const dialog = screen.getByRole("dialog", { name: "Filter positions" });
   expect(within(dialog).queryByText(/Update saves these to your account/)).toBeNull();
-  expect(screen.getByTestId("active-filters-strip").className.split(/\s+/)).toEqual(expect.arrayContaining(["hidden", "md:flex"]));
+  // Nothing is applied here, and the strip renders only when something is (`activeCount > 0 || search` in
+  // JobFilterBar). It used to render on this reader because the badge counted their saved preferences, so the cell
+  // found a strip whose whole purpose on a phone was to be hidden. Absent is the stronger statement and the true one:
+  // a phone reader with no applied filter has no strip at all. Where a filter IS applied the strip still carries
+  // `hidden md:flex`, which the cell below pins.
+  expect(screen.queryByTestId("active-filters-strip")).toBeNull();
 });
 
 it("guest phone: Filters keeps the transient video filter sheet (no saved preferences to edit)", async () => {
