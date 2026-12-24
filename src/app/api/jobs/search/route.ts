@@ -218,21 +218,24 @@ function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   } catch {
     // Same: the shared path is a record here, never the gate.
   }
-  // 3. A deny the shared count reported on an earlier request still applies, until its own retry window passes.
+  // 3. A deny the shared count reported on an earlier request applies to exactly this request, and is then consumed.
+  //    Consuming it is what makes the lag exactly one request: a store that keeps denying records a fresh deny on every
+  //    request, so the second, third and later ones are all denied, while a store that starts allowing clears the hold
+  //    one request after it does. Holding it for the retry window instead made a deny with no retry-after advice
+  //    permanent, which is how a cell that expected 200 got 429.
   const held = readSharedLimitVerdict();
   if (held && held.allowed === false) {
     const elapsed = Math.max(0, Date.now() - held.seenAt);
     const retryAfter = Math.max(1, held.retryAfter - Math.floor(elapsed / 1000));
-    if (held.retryAfter === 0 || retryAfter > 0) {
-      return Promise.resolve({
-        allowed: false,
-        retryAfter,
-        currentCount: local.currentCount,
-        source: "shared" as const,
-      });
-    }
     clearSharedLimitVerdict();
+    return Promise.resolve({
+      allowed: false,
+      retryAfter,
+      currentCount: local.currentCount,
+      source: "shared" as const,
+    });
   }
+  clearSharedLimitVerdict();
   return Promise.resolve({
     allowed: local.allowed,
     retryAfter: local.retryAfter,
