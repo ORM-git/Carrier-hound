@@ -248,11 +248,16 @@ function JobFunctionFlyout({
   /** The latest commit, for the outside-click listener, which must not close over a stale draft. */
   const commitRef = useRef<() => void>(() => {});
 
+  // The applied selection as one stable string. `applied` is a fresh array every render, so depending on it directly
+  // would reset the draft on every keystroke and on every count that lands; the key carries the same information
+  // without the identity churn.
+  const appliedKey = applied.join("|");
   // A pick applied elsewhere (a shared link, the phone sheet) is what the field must show.
   useEffect(() => {
     setDraft(applied);
     setTouched(false);
-  }, [applied.join("|")]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- appliedKey IS applied's content; see the note above.
+  }, [appliedKey]);
 
   useEffect(() => {
     if (!activeCategory && categories.length) setActiveCategory(categories[0].category);
