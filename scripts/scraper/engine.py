@@ -343,32 +343,6 @@ def should_replace_stored_body(stored: Any, incoming: Any) -> bool:
     return len(next_body) >= len(current)
 
 
-def _normalise_for_compare(value: Any) -> tuple[str, Any]:
-    if isinstance(value, bool):
-        return ("bool", value)
-    if isinstance(value, (int, float)):
-        return ("num", float(value))
-    if isinstance(value, (list, tuple)):
-        return ("list", [str(v) for v in value])
-    if isinstance(value, dict):
-        return ("dict", json.dumps(value, sort_keys=True, default=str))
-    if isinstance(value, str):
-        return ("str", value)
-    if value is None:
-        return ("none", None)
-    return ("other", str(value))
-
-
-def values_equal(existing_value: Any, incoming_value: Any) -> bool:
-    """Type-aware equality: 1, 1.0 and a JSON number from PostgREST are the same value; a list is compared
-    element by element as strings so a keyword list that did not change does not force a write."""
-    return _normalise_for_compare(existing_value) == _normalise_for_compare(incoming_value)
-
-
-# Columns derived from a posting's body. A run that fetched no body omits all three rather than writing empties over
-# the stored ones: skills and top_keywords are computed from the description, so an empty description would empty them
-# too. See the update path in sync_jobs_set_diff.
-BODY_DERIVED_COLUMNS = ("description", "skills", "top_keywords")
 
 
 def should_drop_body_columns(incoming: Any, stored: Any) -> bool:
