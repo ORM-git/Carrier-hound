@@ -393,6 +393,62 @@ export function buildVisitIndex(rows: readonly any[]): Map<string, string> {
 }
 
 /**
+ * Evidence-first visit index (24 Dec 2026): a fire that is cancelled writes no run row, so every source it read is
+ * missing from `buildVisitIndex` and looks unvisited to the next fire. The evidence table survives cancellation - one
+ * row per board fetch, written as the run goes - so the same facts are available from it, keyed `source:board`, which
+ * is exactly `buildSourceId(type, target)`.
+ *
+ * This is the mapping from that key back to the config id the ordering uses. A source whose target cannot produce a key
+ * is left out: the run-row index still covers it, and a throw here would cost the whole visit.
+ */
+export function evidenceKeyIndex(slice: readonly { id: string; type: string; target: string }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const source of slice) {
+    try {
+      out.set(buildSourceId(source.type, source.target), source.id);
+    } catch {
+      // An unusable type or target cannot be joined. Not fatal: the run-row index is unchanged and still applies.
+    }
+  }
+  return out;
+}
+
+/**
+ * Merge evidence rows into a visit index built from run rows.
+ *
+ * Only ever moves a source's last-seen time forward, so a run row and an evidence row that disagree cannot make a
+ * source look older than either of them says. Returns how many sources the evidence added or moved, which is the
+ * number that says whether the read earned its place in the run.
+ */
+export function mergeEvidenceVisits(
+  lastVisited: Map<string, string>,
+  evidence: readonly { source?: unknown; board?: unknown; created_at?: unknown }[],
+  keyToId: ReadonlyMap<string, string>
+): number {
+  let merged = 0;
+  for (const row of evidence) {
+    const source = String(row?.source ?? '').toLowerCase();
+    const board = String(row?.board ?? '').toLowerCase();
+    const at = String(row?.created_at ?? '');
+    if (!source || !board || !at) continue;
+    const id = keyToId.get(`${source}:${board}`);
+    if (!id) continue;
+    const previous = lastVisited.get(id);
+    if (previous && at <= previous) continue;
+    lastVisited.set(id, at);
+    merged++;
+  }
+  return merged;
+}
+
+/**
+ * How far back the evidence read looks. Two days covers the fires that could have been cancelled since the newest run
+ * row, without pulling a week of evidence for every board in the slice. It is a recency window for a recovery read,
+ * not a coverage window.
+ */
+export const EVIDENCE_VISIT_WINDOW_HOURS = 48;
+
+/**
  * What a never-visited source costs before it is visited, which is the number that decides how many of them one visit can
  * afford to promote.
  *
@@ -3839,6 +3895,57 @@ async function loadRunHistory(
 }
 
 /**
+ * The visit evidence a cancelled fire leaves behind (24 Dec 2026).
+ *
+ * Reads job_fetch_evidence for the boards in this visit's slice over the last EVIDENCE_VISIT_WINDOW_HOURS and returns
+ * the rows, newest first. Scoped to the slice on purpose: a shard holds ~1,500 boards, so this is a handful of requests
+ * rather than a week of the whole catalogue.
+ *
+ * Best effort in every direction. No client, a missing table, a failed request or an oversized result all return what
+ * was read so far, and the caller's ordering then falls back to the run-row index it has always used. The cost of a
+ * failed read here is the behaviour we have today, not a lost visit.
+ */
+export async function loadEvidenceVisits(
+  supabase: SupabaseClient | null,
+  slice: readonly { type: string; target: string }[],
+  sinceIso: string,
+  deps: { chunk?: number; maxRows?: number } = {}
+): Promise<{ source: string; board: string; created_at: string }[]> {
+  if (!supabase || slice.length === 0) return [];
+  const chunkSize = deps.chunk ?? 150;
+  const maxRows = deps.maxRows ?? 20_000;
+  const boards: string[] = [];
+  for (const source of slice) {
+    const target = String(source?.target ?? "");
+    if (target) boards.push(target);
+  }
+  const rows: { source: string; board: string; created_at: string }[] = [];
+  for (let i = 0; i < boards.length; i += chunkSize) {
+    if (rows.length >= maxRows) break;
+    const chunk = boards.slice(i, i + chunkSize);
+    try {
+      const { data, error } = await supabase
+        .from("job_fetch_evidence")
+        .select("source,board,created_at")
+        .gte("created_at", sinceIso)
+        .in("board", chunk)
+        .order("created_at", { ascending: false });
+      if (error || !data) continue;
+      for (const row of data as { source?: unknown; board?: unknown; created_at?: unknown }[]) {
+        const source = String(row?.source ?? "");
+        const board = String(row?.board ?? "");
+        const at = String(row?.created_at ?? "");
+        if (source && board && at) rows.push({ source, board, created_at: at });
+      }
+    } catch {
+      // ALLOWLISTED: one unreadable chunk means those boards keep the run-row index, which is today's behaviour.
+      continue;
+    }
+  }
+  return rows;
+}
+
+/**
  * The changed-column counts a source reports, split the way the diagnosis needs them (17 Dec).
  *
  * The run already accumulates a count per compared column and prints the top five per source; nothing kept them, so the
@@ -4151,6 +4258,25 @@ async function main() {
     // Never attempted first, then longest wait. The cursor is not used here: it resumes at a position in an order that
     // no longer exists, and the ordering itself is what carries a cut run's leftovers into the next visit.
     const lastVisited = buildVisitIndex(runHistory);
+    // A cancelled fire writes no run row, so everything it read is missing from the index above and looks unvisited to
+    // this visit - the whole slice gets re-walked from the same place. The evidence table survives cancellation, so the
+    // boards that fire read are recovered from it and merged in before anything is ordered (24 Dec 2026).
+    try {
+      const evidenceRows = await loadEvidenceVisits(
+        supabase,
+        sources,
+        new Date(Date.now() - EVIDENCE_VISIT_WINDOW_HOURS * 3600_000).toISOString()
+      );
+      const recovered = mergeEvidenceVisits(lastVisited, evidenceRows, evidenceKeyIndex(sources));
+      if (recovered > 0) {
+        console.log(
+          `   [Visit Order] ${recovered} source(s) in this slice were read by a run that left no run row (cancelled or killed); their evidence ordered them instead.`
+        );
+      }
+    } catch (evidenceVisitErr: any) {
+      // ALLOWLISTED: the run-row index alone is the behaviour before this read existed.
+      console.warn(`   [Visit Order] evidence read skipped: ${evidenceVisitErr?.message ?? evidenceVisitErr}`);
+    }
     // What the previous visit to this shard deferred, so a source's wait is a number carried across visits rather than
     // a fresh draw from config order every time (22 Dec).
     const carryOver = deferredQueueFrom(runHistory, SHARD_INDEX);
