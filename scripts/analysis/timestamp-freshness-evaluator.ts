@@ -10,6 +10,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { BOARD_SEEN_WINDOW_DAYS } from "../../src/lib/ingestion/boardSeenWindow";
+
+/** The field a corpus uses to state that a row's board was read, and when. Optional: absent means no board evidence. */
+export const BOARD_SEEN_FIELD = "board_seen_at";
 
 export const TS_FIELDS = ["posted_at", "created_at", "first_seen_at", "discovered_at", "last_seen_at", "expires_at"] as const;
 type TsField = (typeof TS_FIELDS)[number];
@@ -72,7 +76,14 @@ export function evaluateTimestamps(rows: unknown, params: unknown): Evaluation {
     }
     if (t.created_at !== undefined && t.last_seen_at !== undefined && t.created_at > t.last_seen_at) add("created_after_last_seen", `${r.created_at} > ${r.last_seen_at}`);
     if (listed && t.last_seen_at === undefined) add("missing_last_seen_while_listed", "active row with no last_seen_at");
-    if (listed && t.last_seen_at !== undefined && now - t.last_seen_at > p.staleAfterHours * 3600e3)
+    // 24 Dec 2026: a fresh board read counts as a fresh sighting. The board-seen flag stops moving `last_seen_at` for a
+    // board it read completely, so judging liveness on the stamp alone would report the whole active corpus as stale
+    // the moment the flag went on - and this evaluator is how we tell a healthy crawl from a broken one. A row that
+    // carries no board liveness is judged on the stamp, exactly as before, so the corpus that has no such field is
+    // unaffected. The field is read, never inferred: no board_seen_at means no board evidence, not a filled-in one.
+    const boardSeenMs = Date.parse(String((r as Record<string, unknown>)[BOARD_SEEN_FIELD] ?? ""));
+    const boardFresh = Number.isFinite(boardSeenMs) && now - boardSeenMs <= BOARD_SEEN_WINDOW_DAYS * 86400e3;
+    if (listed && t.last_seen_at !== undefined && !boardFresh && now - t.last_seen_at > p.staleAfterHours * 3600e3)
       add("stale_but_listed", `not seen for ${Math.round((now - t.last_seen_at) / 3600e3)}h > ${p.staleAfterHours}h`);
     if (listed && t.expires_at !== undefined && t.expires_at <= now) add("expired_but_listed", `expires_at ${r.expires_at} <= now`);
 

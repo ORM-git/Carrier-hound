@@ -67,6 +67,44 @@ function parseArgs(argv: string[]) {
   };
 }
 
+/** The board-seen flag, read exactly as scripts/ingest.ts reads it (name and rule are the contract). */
+const BOARD_SEEN_FLAG = "INGEST_BOARD_SEEN";
+function boardSeenOn(): boolean {
+  return (process.env[BOARD_SEEN_FLAG] ?? "").trim().toLowerCase() === "true";
+}
+
+const DB_COLUMNS = "id, title, company, apply_url, source, source_id, last_seen_at, posted_at, first_seen_at";
+const SCAN_PAGE = 500;
+/** How far one pass may look for rows the sweep should actually check. A cap, not a target: a pass that hits it says so. */
+const MAX_SCAN = 20_000;
+
+/**
+ * Boards read completely inside the window, keyed by source_id (24 Dec 2026).
+ *
+ * With the board-seen flag on, `last_seen_at` stops moving for a board the crawl read completely, so ordering the
+ * universe by it puts every such board at the head of the queue permanently and the sweep re-checks the same rows
+ * every pass - the "22 rows a day" spin the ordering comment below records fixing once, rebuilt from the other side.
+ * A board read recently is the LEAST likely to have dropped a posting, so it goes to the back of the queue: that is
+ * what this set is for.
+ */
+async function loadFreshBoards(client: any, nowIso: string): Promise<Set<string>> {
+  const fresh = new Set<string>();
+  const cutoff = new Date(Date.parse(nowIso) - BOARD_SEEN_WINDOW_DAYS * 86400e3).toISOString();
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await client
+      .from("job_board_seen")
+      .select("source_id, seen_at")
+      .gte("seen_at", cutoff)
+      .order("source_id", { ascending: true })
+      .range(from, from + 999);
+    if (error) return fresh; // No board liveness: the old ordering, which is always safe.
+    const page = (data ?? []) as Array<{ source_id?: string }>;
+    for (const row of page) if (row.source_id) fresh.add(row.source_id);
+    if (page.length < 1000) break;
+  }
+  return fresh;
+}
+
 async function loadDb(sources: string[], limit: number): Promise<UniverseRow[]> {
   const dotenv = await import("dotenv");
   dotenv.config({ path: ".env.local" });
@@ -74,20 +112,57 @@ async function loadDb(sources: string[], limit: number): Promise<UniverseRow[]> 
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) notRun("Supabase URL or service key not configured (.env.local); this pass needs the service role to read and write jobs.");
   const { createClient } = await import("@supabase/supabase-js");
-  const { data, error } = await createClient(url, key)
-    .from("jobs")
-    .select("id, title, company, apply_url, source, last_seen_at, posted_at, first_seen_at")
-    .eq("is_active", true)
-    .in("source", sources)
-    .not("apply_url", "is", null)
-    // Oldest first, nulls first: the rows a board stopped listing are the ones whose last_seen_at is oldest, and a
-    // row that was never stamped at all is the stalest of the lot. Newest-first re-read the same recent rows every
-    // pass and advanced only by the handful it expired - 22 rows a day out of a corpus that needs a sweep, which is
-    // spinning rather than cleaning.
-    .order("last_seen_at", { ascending: true, nullsFirst: true })
-    .limit(limit);
-  if (error) notRun(`database query failed: ${error.message}`);
-  return (data ?? []) as UniverseRow[];
+  const client = createClient(url, key);
+  // Oldest first, nulls first: the rows a board stopped listing are the ones whose last_seen_at is oldest, and a
+  // row that was never stamped at all is the stalest of the lot. Newest-first re-read the same recent rows every
+  // pass and advanced only by the handful it expired - 22 rows a day out of a corpus that needs a sweep, which is
+  // spinning rather than cleaning.
+  //
+  // 24 Dec: with board-seen on, the stamp is frozen for every board read completely, so "oldest stamp" stops meaning
+  // "least recently read". The fresh-board set is applied as an exclusion, and the pass walks forward until it has
+  // `limit` rows that are worth checking - reporting how far it looked, because a sweep that has to walk the whole
+  // corpus to find one eligible row is a number the reader needs to see, not a detail.
+  const fresh = boardSeenOn() ? await loadFreshBoards(client, new Date().toISOString()) : new Set<string>();
+  const page = (from: number) =>
+    client
+      .from("jobs")
+      .select(DB_COLUMNS)
+      .eq("is_active", true)
+      .in("source", sources)
+      .not("apply_url", "is", null)
+      .order("last_seen_at", { ascending: true, nullsFirst: true })
+      .order("id", { ascending: true })
+      .range(from, from + SCAN_PAGE - 1);
+
+  const rows: UniverseRow[] = [];
+  let scanned = 0;
+  let skippedFrozen = 0;
+  for (let from = 0; rows.length < limit && scanned < MAX_SCAN; from += SCAN_PAGE) {
+    const { data, error } = await page(from);
+    if (error) notRun(`database query failed: ${error.message}`);
+    const batch = (data ?? []) as Array<UniverseRow & { source_id?: string | null }>;
+    if (batch.length === 0) break;
+    scanned += batch.length;
+    for (const row of batch) {
+      if (row.source_id && fresh.has(row.source_id)) {
+        skippedFrozen++;
+        continue;
+      }
+      if (rows.length < limit) rows.push(row);
+    }
+    if (batch.length < SCAN_PAGE) break;
+  }
+  if (fresh.size > 0) {
+    console.log(
+      `Board liveness:   ${fresh.size} board(s) read inside ${BOARD_SEEN_WINDOW_DAYS} days; ${skippedFrozen} row(s) skipped as recently-read, ${scanned} row(s) scanned to find ${rows.length}.`
+    );
+    if (rows.length < limit && scanned >= MAX_SCAN) {
+      console.log(
+        `                  the scan cap (${MAX_SCAN}) was reached before the limit: this pass checked ${rows.length} of ${limit}.`
+      );
+    }
+  }
+  return rows;
 }
 
 function loadFixture(path: string): UniverseRow[] {

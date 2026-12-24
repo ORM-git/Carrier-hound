@@ -9,6 +9,63 @@ import {
   type ReadAcceptanceIndex,
   type ReadVerdict,
 } from '../src/lib/ingestion/readAcceptance';
+import {
+  BOARD_SEEN_FLAG,
+  BOARD_SEEN_WINDOW_DAYS,
+  boardSeenCutoffIso,
+  boardSeenFlagOn,
+  boardSeenWithinWindow,
+  freshSighting,
+  type BoardSeenIndex,
+} from '../src/lib/ingestion/boardSeenWindow';
+
+/**
+ * Why a row counts as freshly sighted, in words a dry-run log can print.
+ *
+ * Two signals, and the log has to say which one did the work: a board read completely today and a stamp from last
+ * week are different evidence, and a reader deciding whether an exemption is doing its job needs to see which fired.
+ */
+export function freshSightingWhy(
+  job: { source_id?: string | null; last_seen_at?: string | null },
+  ctx: { boardSeen?: BoardSeenIndex; unseenCutoff: string; boardSeenNow?: string }
+): string {
+  const nowIso = ctx.boardSeenNow ?? new Date().toISOString();
+  if (boardSeenWithinWindow(job.source_id, ctx.boardSeen, nowIso)) {
+    return `board ${job.source_id} read inside ${BOARD_SEEN_WINDOW_DAYS} days (last seen ${job.last_seen_at})`;
+  }
+  return `last seen ${job.last_seen_at} >= cutoff`;
+}
+
+/**
+ * Boards read completely inside the window, for the sources in this pass's candidate set (24 Dec 2026).
+ *
+ * One read per pass, filtered to the source ids the candidates actually carry, so it costs a few hundred rows at
+ * most. Null on any problem, and null means "no board liveness" - every exemption falls back to `last_seen_at`,
+ * which is the pre-flag behaviour and is always safe. It is never read as "no board was read".
+ */
+export async function loadBoardSeenWindow(
+  supabase: SupabaseClient,
+  sourceIds: readonly (string | null | undefined)[],
+  nowIso: string
+): Promise<BoardSeenIndex | null> {
+  const ids = Array.from(new Set(sourceIds.filter((id): id is string => !!id)));
+  if (ids.length === 0) return new Map();
+  try {
+    const { data, error } = await supabase
+      .from('job_board_seen')
+      .select('source_id, seen_at')
+      .in('source_id', ids)
+      .gte('seen_at', boardSeenCutoffIso(nowIso));
+    if (error) return null;
+    const index = new Map<string, string>();
+    for (const row of (data ?? []) as Array<{ source_id: string; seen_at: string }>) {
+      if (row?.source_id && row?.seen_at) index.set(row.source_id, row.seen_at);
+    }
+    return index;
+  } catch {
+    return null;
+  }
+}
 
 export interface UnseenCleanupSafetyCheckParams {
   isScheduled: boolean;
@@ -558,6 +615,14 @@ export function decideExpiry(
     maxPostedDays: number;
     isUsablePostedAt: (postedAt: string, floor: string) => boolean;
     /**
+     * Boards read completely inside the window, keyed by source_id (24 Dec). Absent means no board liveness was
+     * loaded - the flag is off, the table is missing, or the read failed - and every exemption falls back to the
+     * stamp, which is exactly the pre-flag behaviour.
+     */
+    boardSeen?: BoardSeenIndex;
+    /** The instant board liveness is judged against. Defaults to the row's own pass when absent. */
+    boardSeenNow?: string;
+    /**
      * Whether this row's board was read completely. Absent means the pass holds NO read evidence - a failed or skipped
      * evidence read - and that is now the shielding case, not the permissive one: a date alone never expires a row
      * (23 Dec). A caller that can look at fetch evidence supplies it.
@@ -586,7 +651,7 @@ export function decideExpiry(
       // unjudged, so the one date rule that IS retention policy never ran on exactly the rows most likely to need it -
       // a board that stopped being read keeps its rows forever. Set the shield and fall through, the way rule 2 does.
       shieldedByRead = `expires_at (${job.expires_at}) < now, but the source read is not accepted (${expiryVerdict}): a date is not proof without a complete recent read of the board`;
-    } else if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
+    } else if (isAtsJob(job) && freshSighting(job, ctx)) {
       // The same exemption rule 3 carries, for the same reason. `expires_at` is not proof of death: on 18 Dec 2026,
       // 4,490 of the 4,535 active rows past it had been seen on their board inside seven days (3,427 inside one day),
       // and five of five sampled were postings the board was still listing. Expiring them would have deactivated live
@@ -607,7 +672,10 @@ export function decideExpiry(
   //    forever.
   if (!ctx.skipUnseenCheck && job.last_seen_at && job.last_seen_at < ctx.unseenCutoff) {
     const verdict: ReadVerdict = ctx.readAcceptance ? ctx.readAcceptance(job) : 'unread';
-    if (unseenExpiryAllowed(verdict)) {
+    // 24 Dec: a stale STAMP is not the same as an absent job. With board-seen on, a board read completely today
+    // leaves its rows' last_seen_at frozen, so this rule would expire live jobs on a stamp the flag stopped moving.
+    // A fresh sighting - board liveness first, the stamp second - means the absence proves nothing here.
+    if (unseenExpiryAllowed(verdict) && !freshSighting(job, ctx)) {
       return { expire: true, reason: `last_seen_at (${job.last_seen_at}) < ${ctx.unseenCutoff} (${ctx.unseenExpiryDays}d unseen)`, preserved: false };
     }
     const unseenShield = `source read not accepted (${verdict}): a timed-out or partial read is not a miss (last seen ${job.last_seen_at})`;
@@ -619,15 +687,17 @@ export function decideExpiry(
   if (job.posted_at && job.posted_at < ctx.postedCutoff && ctx.isUsablePostedAt(job.posted_at, ctx.usablePostedFloor)) {
     // Open ATS board job protection: a job seen recently on the employer's board is an active opening the employer
     // chose to keep live. NOT gated on skipUnseenCheck - that gate is what let a dispatched run expire live jobs.
-    if (isAtsJob(job) && job.last_seen_at && job.last_seen_at >= ctx.unseenCutoff) {
-      return { expire: false, reason: `Active open board job (last seen ${job.last_seen_at} >= cutoff; employer still listing role)`, preserved: true };
+    // 24 Dec: reads board liveness first and the stamp second (freshSighting), because last_seen_at is exactly the
+    // column the board-seen flag freezes - an exemption written against it is an exemption the flag disables.
+    if (isAtsJob(job) && freshSighting(job, ctx)) {
+      return { expire: false, reason: `Active open board job (${freshSightingWhy(job, ctx)}; employer still listing role)`, preserved: true };
     }
     return { expire: true, reason: `posted_at (${job.posted_at}) < ${ctx.postedCutoff} (${ctx.maxPostedDays}d max age)`, preserved: false };
   }
   if (preservedByBoard) {
     return {
       expire: false,
-      reason: `Active open board job (expires_at ${job.expires_at} passed, but last seen ${job.last_seen_at} >= cutoff; employer still listing role)`,
+      reason: `Active open board job (expires_at ${job.expires_at} passed, but ${freshSightingWhy(job, ctx)}; employer still listing role)`,
       preserved: true,
     };
   }
@@ -814,6 +884,31 @@ export async function runJobCleanup(
   if (!canCallFunction) {
     console.warn('   \u26a0\ufe0f [Cleanup] this client has no rpc; reading expiry candidates with the existing query.');
   }
+  // 24 Dec 2026: with board-seen on, the candidate read MUST be the shielded one. The fallback query has no board-seen
+  // clause - it cannot, that is a correlated NOT EXISTS - and with the flag on the rows it returns carry a frozen
+  // `last_seen_at`, so rule 2 would expire live jobs on a stamp the crawl stopped moving. A candidate set nobody
+  // shielded is the same class of thing as a candidate set nobody read: not evidence about any job. So the run expires
+  // nothing and fails loudly instead of falling through to the old query.
+  const boardSeenOn = boardSeenFlagOn(process.env[BOARD_SEEN_FLAG]);
+  // One exit for both fallback branches, so "refused to read unshielded" cannot be spelled two different ways.
+  const refuseUnshielded = (message: string): CleanupResult => {
+    console.error(`\u274c [Cleanup] ${message}`);
+    failures.push({ stage: 'select-expired', message });
+    return {
+      markedExpired: 0,
+      permanentlyDeleted: 0,
+      preservedBoardJobs: 0,
+      purgeRowsShielded: 0,
+      failures,
+      expiryReadSource: 'query',
+    };
+  };
+  if (boardSeenOn && !canCallFunction) {
+    return refuseUnshielded(
+      `${BOARD_SEEN_FLAG} is on but this client cannot call job_expiry_candidates, so the board-seen shield cannot be ` +
+        `applied to the candidate read. Expiring nothing this pass rather than reading unshielded candidates.`
+    );
+  }
   const plan = expiryReadPlan(canCallFunction, expiryBound);
   // What this read can deliver at most, and therefore all it can honestly claim about the set: a function call is
   // capped by the API, the query path pages up to the run's own bound.
@@ -845,6 +940,14 @@ export async function runJobCleanup(
       };
       console.log('   - [Cleanup] Expiry candidates read through job_expiry_candidates (boards seen in the last 7 days are excluded).');
     } else if (isFunctionMissingError(rpc.error)) {
+      // Not applied, and that is only safe while the shield is not needed. With board-seen on the shield IS the read,
+      // so a missing function is a failed run, not a fallback (24 Dec 2026).
+      if (boardSeenOn) {
+        return refuseUnshielded(
+          `${BOARD_SEEN_FLAG} is on but job_expiry_candidates is not applied (${rpc.error.message}), so the board-seen ` +
+            `shield cannot be applied. Expiring nothing this pass rather than reading unshielded candidates.`
+        );
+      }
       // Not applied: the query this file has always used, unchanged.
       console.log('   - [Cleanup] job_expiry_candidates is not applied; reading candidates with the existing query.');
       expiryReadSource = 'query';
@@ -971,6 +1074,27 @@ export async function runJobCleanup(
       );
     }
   }
+  // Board liveness, loaded once per pass and only when the flag is on (24 Dec 2026). Null on any problem, and null
+  // means every exemption falls back to `last_seen_at` - the pre-flag behaviour, which is always safe. It is never
+  // read as "no board was read".
+  let boardSeen: BoardSeenIndex | undefined;
+  if (boardSeenOn && expiredJobs && expiredJobs.length > 0) {
+    const loaded = await loadBoardSeenWindow(
+      supabase,
+      expiredJobs.map((j: any) => j.source_id),
+      nowIso
+    );
+    if (loaded === null) {
+      console.warn(
+        '   \u26a0\ufe0f [Cleanup] Board liveness unreadable: every exemption falls back to last_seen_at this pass.'
+      );
+    } else {
+      boardSeen = loaded;
+      console.log(
+        `   - [Cleanup] Board liveness: ${loaded.size} board(s) read inside ${BOARD_SEEN_WINDOW_DAYS} days govern ${expiredJobs.length} candidate row(s)`
+      );
+    }
+  }
   // What ONE run would actually act on, and what a dry run must therefore report (main, 19 Dec). The dry run reads up
   // to drainMaxRows candidates while a real run stops at MAX_EXPIRY_ROWS_PER_RUN, so below the real bound the two
   // agree and above it the dry run reports a number no single run will ever act on - the reader decides on that number.
@@ -988,6 +1112,7 @@ export async function runJobCleanup(
       // One decision, in one place, exported so the rule can be tested without a database: see decideExpiry.
       const decision = decideExpiry(job, {
         nowIso, unseenCutoff, postedCutoff, usablePostedFloor, skipUnseenCheck, unseenExpiryDays, maxPostedDays, isUsablePostedAt, readAcceptance,
+        boardSeen, boardSeenNow: nowIso,
       });
       if (decision.preserved) {
         // The 23 Dec gate reports "the source read is not accepted" in its own words; both spellings belong in the same

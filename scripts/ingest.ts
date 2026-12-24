@@ -295,6 +295,12 @@ export function visitOrderEnabled(value: string | undefined | null): boolean {
  *
  * Default off. INGEST_BOARD_SEEN must be exactly 'true'; an absent variable is off, because this changes what a
  * cleanup run sees and it is the owner's call when that starts.
+ *
+ * Two writers, one column (24 Dec 2026): this flag stops THIS writer stamping `last_seen_at` for a board it read
+ * completely, but scripts/board-ingest.ts still stamps it directly on upsert. So once the flag is on the column is
+ * frozen per writer, not globally, and a row last touched by board-ingest looks fresher than one last touched here.
+ * Anything that reads `last_seen_at` as "when was this job last seen" should ask
+ * src/lib/ingestion/boardSeenWindow.ts instead - `freshSighting` is that question, answered from board liveness first.
  */
 export const INGEST_BOARD_SEEN_FLAG = 'INGEST_BOARD_SEEN';
 
