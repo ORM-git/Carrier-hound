@@ -75,7 +75,9 @@ describe("the rebuilt function is production's function", () => {
     const r = await pg.query<{ d: string }>("select pg_get_functiondef('public.job_function_stamp_on_insert'::regproc) as d");
     const def = r.rows[0].d;
     // The guard is the property; the digest is recorded rather than asserted, because production's quoted figure
-    // (1,043 chars, md5 af2c613c) is the length of prosrc - the body - while pg_get_functiondef returns the whole
+    // (prosrc 1,043 / af2c613c, pg_get_functiondef 1,214 / bfbab86d) differs from this one by exactly 270 characters,
+    // which is comments in the body: production's function was hand-patched at 03:43:48Z from a working copy, not from
+    // this file. - the body - while pg_get_functiondef returns the whole
     // CREATE statement. Pinning a length here would pin the wrong object. The body digest is printed so the next
     // comparison against production has a number to compare with.
     const body = (await pg.query<{ d: string }>("select prosrc as d from pg_proc where proname = 'job_function_stamp_on_insert'")).rows[0].d;
@@ -83,6 +85,7 @@ describe("the rebuilt function is production's function", () => {
     expect(def).toContain("IF NOT (COALESCE(NEW.source, '') = ANY (ctl.source_types)) THEN");
     expect(def).not.toContain("NEW.source_type");
     expect(body).toContain("COALESCE(NEW.source, '')");
+    expect(body).toContain("NEW.job_function_category := hit.category;");
   });
 });
 
