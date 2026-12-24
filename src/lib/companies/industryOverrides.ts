@@ -22,6 +22,8 @@
 import type { IndustryId } from "./industryTaxonomy";
 
 export const INDUSTRY_OVERRIDES: Readonly<Record<string, IndustryId>> = {
+  // Building-materials marketplace: the word "bank" in the name is not a bank (measured, 24 Dec dry run).
+  materialbank: "real-estate-construction",
   // ---- Indian IT services (the largest single block of jobs on the board) ----
   tcs: "it-services",
   tataconsultancyservices: "it-services",
@@ -195,7 +197,11 @@ export const INDUSTRY_OVERRIDES: Readonly<Record<string, IndustryId>> = {
   reliance: "retail-ecommerce",
 
   // ---- Healthcare / pharma ----
-  apollo: "healthcare",
+  // Bare "apollo" was a healthcare override, and it caught Apollo.io (sales-intelligence SaaS) through its
+  // domain label. The override is keyed on the name/domain label alone, so a key that means two companies means
+  // the wrong one for at least one of them: name the hospitals, and let the SaaS fall through to its own terms.
+  apollohospitals: "healthcare",
+  apollopharmacy: "healthcare",
   practo: "healthcare",
   pharmeasy: "healthcare",
   netmeds: "healthcare",
