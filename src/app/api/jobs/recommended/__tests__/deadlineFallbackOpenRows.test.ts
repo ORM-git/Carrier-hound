@@ -44,6 +44,8 @@ function jobRows(n = ROW_COUNT) {
 }
 
 const selects: string[] = [];
+// THROWAWAY DIAGNOSTIC (22 Dec 2026): the .or() expression this file's read states.
+const ors: string[] = [];
 
 function fakeClient(rows: any[]) {
   const builder: any = {};
@@ -53,6 +55,7 @@ function fakeClient(rows: any[]) {
       // The column list is the half a mock cannot show by returning rows: this fake hands back whole row objects
       // whatever is selected, so a select that omits apply_url would still pass a cell that only reads the rows.
       if (method === "select" && typeof arg === "string") selects.push(arg);
+      if (method === "or" && typeof arg === "string") ors.push(arg);
       return builder;
     };
   }
@@ -201,6 +204,8 @@ describe("the deadline fallback opens exactly five rows for a signed-in Free rea
     // so the served order is deterministic and is the order this cell should be written against - pinning the
     // fixture's order instead tests the plan, not the rule.
     const served = body.jobs.map((j: any) => j.id);
+    // THROWAWAY DIAGNOSTIC (22 Dec 2026): what was served, what was opened, what the read asked for.
+    console.log("[DIAG-OPENROWS] " + JSON.stringify({ servedIds: body.jobs.map((j: any) => j.id), openIds: open.map((j: any) => j.id), maskedIds: masked.map((j: any) => j.id), ors, lastSelects: selects.slice(-3), rowCountConstant: ROW_COUNT }));
     expect(open.map((j: any) => j.id)).toEqual(served.slice(0, 5));
     expect(masked.map((j: any) => j.id)).toEqual(served.slice(5));
     for (const j of open) {
