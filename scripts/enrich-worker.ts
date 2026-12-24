@@ -31,6 +31,7 @@ import { jobDescriptionText } from '../src/lib/jobs/descriptionText';
 import { EXTRACTION_CONTRACT_VERSION, SUMMARY_MIN_CHARS, locateMissingEvidence, trimTruncatedItems, validateExtraction, type Issue } from '../src/lib/jobs/extraction/contract';
 import { trimSummaryInPayload } from '../src/lib/jobs/extraction/summary';
 import { describeInput, type InputProvenance } from '../src/lib/jobs/extraction/input';
+import { TokenPacer, sleep } from '../src/lib/jobs/extraction/pace';
 import { assertProviderHealthy, readProviderConfig } from '../src/lib/jobs/extraction/provider';
 import { classifyModelError, extractViaGroq, extractViaSpace, type ModelResponse } from '../src/lib/jobs/extraction/transport';
 
@@ -54,6 +55,15 @@ const MAX_ATTEMPTS = 3;
  */
 const PROVIDER = (process.env.EXTRACT_PROVIDER || 'space').toLowerCase();
 const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+/**
+ * The free tier is a budget, not an outage: 8,000 tokens a minute per key, about 1,596 tokens a row, so roughly ten
+ * rows a minute across two keys. The worker spends against that budget before each call instead of firing the batch
+ * and collecting 429s (23 Dec: 25 claimed, 4 written, every key refused inside the first minute).
+ */
+const GROQ_TOKENS_PER_MINUTE = Number(process.env.GROQ_TOKENS_PER_MINUTE || '8000');
+const GROQ_TOKENS_PER_ROW = Number(process.env.GROQ_TOKENS_PER_ROW || '1600');
+/** Minutes of model calls a run plans for; the workflow's own timeout is 25, so the claim leaves room to finish. */
+const RUN_BUDGET_MINUTES = Number(process.env.WORKER_BUDGET_MINUTES || '20');
 
 /**
  * Built on first use, after the provider guard has run. Constructing it at import time meant a missing Supabase
@@ -94,7 +104,7 @@ async function sha256(text: string): Promise<string> {
 
 async function assertModelHealthy(): Promise<void> {
   // The guard lives in a dependency-free module so a cell can hold it: see scripts/test-extraction-contract.ts.
-  await assertProviderHealthy(readProviderConfig(), LIMIT);
+  await assertProviderHealthy(readProviderConfig(), batchLimit());
 }
 
 /**
@@ -231,11 +241,53 @@ function groqKeys(): string[] {
 }
 
 /**
+ * Built on first use, after the provider guard has run, for the same reason the database client is: a missing key must
+ * reach the guard's message, not crash the import.
+ */
+let groqPacer: TokenPacer | null = null;
+function pacer(): TokenPacer {
+  if (!groqPacer) {
+    groqPacer = new TokenPacer({
+      keys: groqKeys(),
+      tokensPerRow: GROQ_TOKENS_PER_ROW,
+      perKeyWindowTokens: GROQ_TOKENS_PER_MINUTE,
+    });
+  }
+  return groqPacer;
+}
+
+/**
+ * How many rows this run can afford to claim. Claiming more than the budget can write is not free: 23 Dec claimed 25,
+ * wrote 4, and released 21 rows that had to be re-queued, which costs a claim and a page fetch each time.
+ */
+function batchLimit(): number {
+  // No keys means the guard has a message to give; keep the number it was told about rather than shrinking it to one.
+  if (PROVIDER !== 'groq' || groqKeys().length === 0) return LIMIT;
+  return Math.min(LIMIT, pacer().batchCap(RUN_BUDGET_MINUTES));
+}
+
+/**
  * The transports live in src/lib/jobs/extraction/transport.ts, with no Supabase import, so a harness can run a real
  * row end to end without a database client. Same prompt, same numbered lines, same contract on both.
  */
 async function callModel(text: string): Promise<ModelResponse> {
-  if (PROVIDER === 'groq') return extractViaGroq(text, { keys: groqKeys(), model: GROQ_MODEL });
+  if (PROVIDER === 'groq') {
+    const paced = pacer();
+    const { key, waitMs, fallbacks } = paced.next();
+    // Wait for room in the budget rather than spending a request to discover the limit.
+    if (waitMs > 0) await sleep(waitMs);
+    try {
+      const response = await extractViaGroq(text, { keys: [key, ...fallbacks], model: GROQ_MODEL });
+      paced.record(response.key ?? key, (response.usage?.prompt_tokens ?? 0) + (response.usage?.completion_tokens ?? 0));
+      return response;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // The provider's count is the one that decides: a key that refuses is spent for its window, whatever the
+      // arithmetic believed, so the next row waits instead of walking into the same wall.
+      if (classifyModelError(message) === 'provider') paced.noteRefusal(key, 60_000);
+      throw err;
+    }
+  }
   const base = (process.env.EXTRACT_URL || '').replace(/\/$/, '');
   return extractViaSpace(text, { baseUrl: base, authToken: process.env.EXTRACT_AUTH_TOKEN ?? null });
 }
@@ -309,7 +361,7 @@ async function main(): Promise<void> {
 
   let batch: QueueRow[];
   try {
-    batch = await claimBatch(LIMIT);
+    batch = await claimBatch(batchLimit());
   } catch (err) {
     const e = err as ClaimUnavailable;
     // Its own word and its own exit code: "claim_unavailable" is not "nothing to do".
