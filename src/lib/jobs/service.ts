@@ -10,6 +10,7 @@ import { createClient } from "../supabase/client";
 import { CANDIDATE_MATCH_TERM_CAP, extractTitleTerms } from "@/lib/jobs/titleTerms";
 import { wireJobType } from "@/lib/jobs/formatJobType";
 import { cleanJobTitle } from "@/lib/jobs/jobTitle";
+import { proUnlockJobTitle } from "@/lib/jobs/proUnlockJobTitle";
 import { appendExcludedSkillParams, appendIndustryParams, appendCompanyTypeParams, normalizeCompanyTypes, appendRequiredYearsParams } from "@/lib/preferences/advancedFilters";
 import { normalizeIndustryIds } from "@/lib/companies/industryTaxonomy";
 import { appendPreferenceExclusionParams, preferenceExclusionsActive } from "@/lib/jobs/preferenceExclusions";
@@ -2621,7 +2622,7 @@ async function loadLiveJobById(jobId: string, isPro: boolean = false): Promise<J
               status: "found",
               job: {
                 id: job.id,
-                title: stripHtmlAndExecutableMarkup(job.title || "Untitled Position"),
+                title: proUnlockJobTitle(job.title),
                 company: stripHtmlAndExecutableMarkup(job.company || ""),
                 location: job.comp_masked === true ? "" : stripHtmlAndExecutableMarkup(job.location || (job.remote ? "Remote (Worldwide)" : "Remote")),
                 date: formatPostedDate(job.posted_at || job.first_seen_at || job.created_at),
