@@ -5,7 +5,8 @@ Measured 24 Dec 2026 on two samples of active rows that carry description text a
 | sample | rows | yield (>=1 skill) | instances | precision (hand read) |
 | --- | --- | --- | --- | --- |
 | first slice | 517 | 149 (28.8%) before, 103 (19.9%) after | 325 | ~78% before, ~96% on 100 rows after |
-| second slice | 2,185 | 521 (23.8%) | 1,372 | ~91% on 200 rows |
+| second slice, before the six-name gate | 2,185 | 521 (23.8%) | 1,372 | ~91% on 200 rows |
+| second slice, after the six-name gate | 2,185 | 469 (21.5%) | 1,284 | ~97% on 200 rows |
 
 The second sample is the honest one: bigger, and it carries the healthcare, trades, education and admin roles that the first slice underrepresented. 91% is below the 95% bar, so this is not shippable as it stands.
 
@@ -15,7 +16,11 @@ The second sample is the honest one: bigger, and it carries the healthcare, trad
 2. **Ordinary English that is also a skill name** (Recruiting, Onboarding, Forecasting, Budgeting, Auditing, Product Management, Data Analysis, ...). Counts only inside a requirements construction ("experience with", "proficiency in", "knowledge of", "you will use", a qualifications heading) or when the title itself names it. 211 rejections in the second slice, 68 in the first.
 3. **Domain-crossing tool nouns.** The per-field gate already existed; three gates were wrong. SAP's own pattern admitted any title containing "engineer", which is how a Structural Engineer got SAP. HRIS is now gated to HR/people/payroll titles and LLM to AI/ML titles, which removes HRIS from an Identity Platform Engineer and LLM from an EDI Developer. 151 rejections in the second slice.
 
-## The tail that is still wrong
+## The six-name gate (added after the 200-row read)
+
+Security, Talent Acquisition, Recruiting, Lead Generation, PPC, Airflow, Tableau, Photoshop and CSS now carry a per-field gate like the existing tool gates. Security needs a security/infrastructure/IT title ("engineer" alone is not enough - that was the leak), the HR names need an HR title, the marketing names need a marketing title, Airflow and Tableau need a data/analytics title, Photoshop a creative one, and CSS a web/software one. Cost: 52 rows of yield (23.8% to 21.5%) and 88 instances; field rejections rose from 151 to 301.
+
+## The tail that was still wrong before the gate
 
 About 48 false instances in the 200 rows read, concentrated in six names rather than spread:
 
