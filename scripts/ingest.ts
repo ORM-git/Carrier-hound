@@ -309,6 +309,15 @@ export const INGEST_BOARD_SEEN_FLAG = 'INGEST_BOARD_SEEN';
  */
 export const INGEST_BULK_UPDATES_FLAG = 'INGEST_BULK_UPDATES';
 
+/**
+ * One call per source (24 Dec): the stored body and the re-derived scoring_inputs ride in the bulk payload instead of
+ * being written by two further requests. Off at merge, because it needs the function from
+ * docs/proposed/20261224b_jobs_apply_updates_one_call.NOT_APPLIED.sql applied first - with this flag on and the old
+ * function in place, the body and the re-derive would silently not be written. Staged on one source type, one fire,
+ * then on.
+ */
+export const INGEST_ONE_CALL_FLAG = 'INGEST_ONE_CALL_UPDATES';
+
 /** Rows per bulk update call. The spec's number, and the same 25 the one-by-one fallback re-walks on a failed call. */
 export const BULK_UPDATE_CHUNK = 25;
 
@@ -2965,9 +2974,23 @@ export async function tryBulkUpdateChunk(
   stats: SourceStats,
   fetchInstant: string | undefined,
   onApplied: (row: { id: string; item: any; original: NormalizedJob }) => void,
-  onRaceLost: () => void
+  onRaceLost: () => void,
+  /**
+   * The body and the re-derived value for a row, when the one-call path is on: they ride in the same request instead of
+   * being written by two more. Absent means today's payload, byte for byte.
+   */
+  rowExtras?: (row: { id: string; item: any; original: NormalizedJob }) => Record<string, unknown>
 ): Promise<boolean> {
-  const rows = chunk.map(({ id, item }) => buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant)));
+  const rows = chunk.map(({ id, item, original }) => {
+    const base = buildBulkUpdateRow(id, item, updateSeenAt(item, fetchInstant));
+    if (!rowExtras) return base;
+    const extras = rowExtras({ id, item, original });
+    // A null description is "no body to write", never "write null": the function's own predicate refuses a null body
+    // anyway, but sending it would read as an intent to clear the column.
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(extras)) if (v !== undefined) cleaned[k] = v;
+    return { ...base, ...cleaned };
+  });
   const write = await jobsWrite(() => supabase.rpc('jobs_apply_updates', { p_updates: rows }), { rows: rows.length });
   if (write.status === 'deferred') {
     bulkUpdateStats.deferred++;
@@ -3008,6 +3031,64 @@ export async function tryBulkUpdateChunk(
  * Two copies of this is how a bulk write stops growing a stored body, or stops re-deriving a value the new body
  * changes - and neither failure shows up in a row count. Both paths call this, so both owe the same thing.
  */
+/**
+ * The body and the re-derived value one row owes, decided once (24 Dec).
+ *
+ * Both write paths need this answer and they need it at different moments: the one-call path must know it BEFORE its
+ * request (the values ride in the payload), the one-by-one path knows it after its own write. Copying the block into
+ * both is how a bulk write stops growing a stored body - the failure the comment inside records - so it lives here and
+ * both paths call it.
+ */
+export function workForRow(args: {
+  id: string;
+  original: NormalizedJob | undefined;
+  hasJobDescriptionsTable: boolean;
+  storedBodies: Map<string, string> | null;
+}): {
+  desc?: { job_id: string; description_text: string; updated_at: string } & Record<string, unknown>;
+  rescore?: { id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> };
+} {
+  const { id, original, hasJobDescriptionsTable, storedBodies } = args;
+  if (
+    !(
+      hasJobDescriptionsTable &&
+      original?.description &&
+      storedBodies &&
+      shouldReplaceStoredBody(storedBodies.get(id), original.description)
+    )
+  ) {
+    return {};
+  }
+  const desc = {
+    job_id: id,
+    description_text: original.description,
+    updated_at: new Date().toISOString(),
+    ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
+  };
+  // The stored value was derived from a body no longer than the one being replaced, and stored bodies only grow
+  // (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies the provenance
+  // rule against that value's own `from`. This is what stops a value taken from a 300-character snippet from
+  // outliving the real body that replaced it - the second half of the freeze rule.
+  const storedBody = (storedBodies!.get(id) ?? '').trim();
+  const nextBody = original.description.trim();
+  // The growth test compares what is STORED (that is what the stored value was derived from); the derivation itself
+  // reads the extraction-length body.
+  const nextExtractionBody = (original.descriptionFull ?? original.description).trim();
+  if (!bodyGrewMaterially(storedBody.length, nextBody.length)) return { desc };
+  try {
+    const derived = deriveScoringInputs({
+      title: original.title ?? '',
+      description: nextExtractionBody,
+      skills: rowSkillsForIngest(original),
+      category: original.category ?? undefined,
+    });
+    return saysNothing(derived) ? { desc } : { desc, rescore: { id, scoring_inputs: derived } };
+  } catch (deriveErr) {
+    console.warn(`   \u26a0\ufe0f scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
+    return { desc };
+  }
+}
+
 function recordAppliedUpdate(args: {
   id: string;
   original: NormalizedJob | undefined;
@@ -3016,45 +3097,19 @@ function recordAppliedUpdate(args: {
   storedBodies: Map<string, string> | null;
   descRows: Array<{ job_id: string; description_text: string; updated_at: string } & Record<string, unknown>>;
   rescoreRows: Array<{ id: string; scoring_inputs: ReturnType<typeof deriveScoringInputs> }>;
+  /**
+   * True when the call that applied this row already wrote its body and its re-derived value, because they rode in the
+   * payload. The counters still run - the row applied either way - but the two follow-up requests do not.
+   */
+  alreadyWritten?: boolean;
 }): void {
-  const { id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows } = args;
+  const { id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows, alreadyWritten } = args;
   stats.updated++;
   if (original?.source_job_id) stats.writtenSourceJobIds?.add(original.source_job_id);
-  if (
-    hasJobDescriptionsTable &&
-    original?.description &&
-    storedBodies &&
-    shouldReplaceStoredBody(storedBodies.get(id), original.description)
-  ) {
-    descRows.push({
-      job_id: id,
-      description_text: original.description,
-      updated_at: new Date().toISOString(),
-      ...descriptionSectionsFields(original.description, original.source, original.source_job_id, original.descriptionFull),
-    });
-    // The stored value was derived from a body no longer than the one being replaced, and stored bodies only
-    // grow (shouldReplaceStoredBody), so a body that at least doubled and grew 200 characters also satisfies
-    // the provenance rule against that value's own `from`. This is what stops a value taken from a 300-character
-    // snippet from outliving the real body that replaced it - the second half of the freeze rule.
-    const storedBody = (storedBodies.get(id) ?? '').trim();
-    const nextBody = original.description.trim();
-    // The growth test compares what is STORED (that is what the stored value was derived from); the
-    // derivation itself reads the extraction-length body.
-    const nextExtractionBody = (original.descriptionFull ?? original.description).trim();
-    if (bodyGrewMaterially(storedBody.length, nextBody.length)) {
-      try {
-        const derived = deriveScoringInputs({
-          title: original.title ?? '',
-          description: nextExtractionBody,
-          skills: rowSkillsForIngest(original),
-          category: original.category ?? undefined,
-        });
-        if (!saysNothing(derived)) rescoreRows.push({ id, scoring_inputs: derived });
-      } catch (deriveErr) {
-        console.warn(`   ⚠️ scoring_inputs re-derive skipped for ${id} (non-fatal): ${(deriveErr as Error)?.message || deriveErr}`);
-      }
-    }
-  }
+  if (alreadyWritten) return;
+  const work = workForRow({ id, original, hasJobDescriptionsTable, storedBodies });
+  if (work.desc) descRows.push(work.desc);
+  if (work.rescore) rescoreRows.push(work.rescore);
 }
 
 export async function updateExistingJobs(
@@ -3069,7 +3124,12 @@ export async function updateExistingJobs(
    * True on the end-of-shard pass. A row still contended then is left where it is: it is not evidence about the source
    * either way, and a retry that re-queues itself is a loop, not a retry.
    */
-  retryPass: boolean = false
+  retryPass: boolean = false,
+  /**
+   * The adapter type this source came from, when the caller knows it. Only the one-call staging reads it: the rollout is
+   * one source type for one fire first, and without the type in hand there is nothing to stage on.
+   */
+  sourceType?: string
 ): Promise<string | null> {
   let firstError: string | null = null;
   let raceLost = 0;
@@ -3086,6 +3146,17 @@ export async function updateExistingJobs(
     // Bulk path first (22 Dec 2026). One call for the chunk; if it cannot answer, the per-row loop below runs the same
     // chunk exactly as it always has, so the flag can only change how many round trips a run makes, never what a row
     // ends up holding.
+    // One call per source (24 Dec): the body and the re-derived value ride in the bulk payload, so a row that lands
+    // costs no further request. Off unless the flag is on AND the function that writes them is in place - with the flag
+    // on and the old function, the two writes would silently not happen, which is why the flag is off at merge.
+    const oneCallTypes = (process.env.INGEST_ONE_CALL_TYPES ?? '')
+      .split(',')
+      .map((t) => t.trim())
+      .filter(Boolean);
+    const oneCall =
+      ingestFlagOn(process.env[INGEST_ONE_CALL_FLAG]) &&
+      hasBulkUpdateFunction &&
+      (oneCallTypes.length === 0 || (sourceType !== undefined && oneCallTypes.includes(sourceType)));
     const bulkSettled =
       ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && hasBulkUpdateFunction && chunk.length > 1
         ? await tryBulkUpdateChunk(
@@ -3094,10 +3165,32 @@ export async function updateExistingJobs(
             stats,
             fetchInstant,
             ({ id, original }) =>
-              recordAppliedUpdate({ id, original, stats, hasJobDescriptionsTable, storedBodies, descRows, rescoreRows }),
+              recordAppliedUpdate({
+                id,
+                original,
+                stats,
+                hasJobDescriptionsTable,
+                storedBodies,
+                descRows,
+                rescoreRows,
+                alreadyWritten: oneCall,
+              }),
             () => {
               raceLost++;
-            }
+            },
+            oneCall
+              ? ({ id, original }) => {
+                  const work = workForRow({ id, original, hasJobDescriptionsTable, storedBodies });
+                  const extras: Record<string, unknown> = {};
+                  if (work.desc) {
+                    extras.description_text = work.desc.description_text;
+                    extras.description_sections = (work.desc as Record<string, unknown>).sections ?? null;
+                    extras.description_sections_version = (work.desc as Record<string, unknown>).sections_version ?? null;
+                  }
+                  if (work.rescore) extras.scoring_inputs = work.rescore.scoring_inputs;
+                  return extras;
+                }
+              : undefined
           )
         : false;
     if (!bulkSettled) {
@@ -4805,7 +4898,9 @@ async function main() {
                   // 25 with the bulk path, 5 without: the chunk is the bulk call's batch size, and leaving it at 5 when
                   // the flag is off keeps this run's requests exactly what they were (five rows in flight, not 25).
                   ingestFlagOn(process.env[INGEST_BULK_UPDATES_FLAG]) && hasBulkUpdateFunction ? BULK_UPDATE_CHUNK : 5,
-                  sourceFetchedAt
+                  sourceFetchedAt,
+                  false,
+                  source.type
                 );
                 if (firstUpdateError) {
                   console.warn(`   ⚠️ [Write Error] ${source.name}: job update failed after retry: ${firstUpdateError}`);
