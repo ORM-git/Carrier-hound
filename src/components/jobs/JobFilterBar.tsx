@@ -574,9 +574,21 @@ export default function JobFilterBar({
 
                   <JobFunctionPicker
                     value={draftFilters.category}
-                    onChange={(v) => setDraftFilters((prev) => ({ ...prev, category: v }))}
+                    onChange={() =>
+                      // The top bar is category-only (owner, 24 Dec 2026): a pick writes `job_function_category` and
+                      // nothing else, so the legacy one-level clear path has nothing of its own to clear. Clearing the
+                      // taxonomy is what the reader means by clearing here.
+                      setDraftFilters((prev) => ({
+                        ...prev,
+                        category: "",
+                        jobFunctionCategory: "",
+                        jobFunctionSection: "",
+                        jobFunctionPill: "",
+                      }))
+                    }
                     idPrefix="bar-job-function"
                     tier={categoryTier}
+                    categoryOnly
                     selection={{
                       category: draftFilters.jobFunctionCategory || "",
                       section: draftFilters.jobFunctionSection || "",
