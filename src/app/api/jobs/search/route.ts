@@ -29,7 +29,7 @@ import { scoreInputRevision } from "@/lib/matcher/scoring";
 import { OCCUPATION_FLAG, occupationSearchFields } from "@/lib/jobs/occupationClassifier";
 import { measureRouteBudget } from "@/lib/api/routeBudget";
 import {
-  cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
+  cutReasonFor, forceDeadlineRequested, SEARCH_DEADLINE_ENV, SEARCH_DEFAULT_RESPONSE_DEADLINE_MS, SEARCH_LADDER_FLOOR_MS, SEARCH_SEND_RESERVE_MS, SEARCH_WINDOWED_MIN_BUDGET_MS, resolveResponseDeadlineMs, resolveWindowedBudgetMs, withResponseDeadline } from "@/lib/api/responseDeadline";
 import { getServerEntitlement } from "@/lib/billing/serverEntitlement";
 import { formatSalaryUnlessUnknown } from "@/lib/salary/parser";
 import { LOCK_LOCATION_SALARY_FLAG, lockLocationSalaryEnabled, withLockedFields } from "@/lib/jobs/lockedFields";
@@ -3237,7 +3237,7 @@ async function withSearchDeadline(
   work: (deadlineAt: number, debug: DebugTrace | null) => Promise<Response>,
 ): Promise<Response> {
   const debug = wantsDebugTiming(req) ? { t0: Date.now(), marks: [] as DebugMark[] } : null;
-  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV));
+  const deadlineMs = resolveResponseDeadlineMs(getRuntimeEnv(SEARCH_DEADLINE_ENV), SEARCH_DEFAULT_RESPONSE_DEADLINE_MS);
   // The instant, not just the length: a stage inside the handler has to stop before this, or its own degraded answer
   // never gets a chance to be sent (17 Dec).
   const deadlineAt = Date.now() + deadlineMs;
