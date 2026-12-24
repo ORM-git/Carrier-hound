@@ -17,12 +17,12 @@ acceptable: they are plpgsql row variables, not wire payloads.
 
 ### Justified full-row reads (keep)
 
-| Site | Table | Why `*` is correct |
+| Site (stable key) | Table | Why `*` is correct |
 | --- | --- | --- |
-| `src/lib/account/exportHandler.ts:163` | per-table loop | Data-export handler: the whole point is returning every column of the user's rows. A column list would silently drop fields added later. |
-| `src/lib/account/exportHandler.ts:177` | per-table loop | Same export path, email-keyed tables. |
-| `src/lib/account/deleteHandler.ts:418` | subscriptions | Reads the full row immediately before deletion so the audit record captures what was removed. |
-| `src/lib/resume/storage.ts:159` | candidate_profiles | The fetched profile is returned whole to the caller. |
+| `src/lib/account/exportHandler.ts::handleAccountExportRequest::.select("*")#0` (line 163 at 24 Dec) | per-table loop | Data-export handler: the whole point is returning every column of the user's rows. A column list would silently drop fields added later. |
+| `src/lib/account/exportHandler.ts::handleAccountExportRequest::.select("*")#1` (line 177 at 24 Dec) | per-table loop | Same export path, email-keyed tables. |
+| `src/lib/account/deleteHandler.ts:418` | subscriptions | Reads the full row immediately before deletion so the audit record captures what was removed. (Narrowed on 23 Dec when the lane named the columns; kept here as the record of why the read was full-row while it existed.) |
+| `src/lib/resume/storage.ts::getCandidateProfile::.select("*")#0` (line 159 at 24 Dec) | candidate_profiles | The fetched profile is returned whole to the caller. |
 
 ### Billing reads kept as `*` (owner to confirm)
 
@@ -46,9 +46,9 @@ acceptable: they are plpgsql row variables, not wire payloads.
 
 ### Bounded scans under review elsewhere (keep, tracked by rank 46)
 
-| Site | Table | Note |
+| Site (stable key) | Table | Note |
 | --- | --- | --- |
-| `src/lib/cron/digestStorage.ts:61` | daily_digests | Single latest digest row per user. |
+| `src/lib/cron/digestStorage.ts::getTodayDigest::.select("*")#0` (line 61 at 24 Dec) | daily_digests | Single latest digest row per user. |
 | `src/lib/events/failedEvents.ts:670` | failed_events | Replay batch read (bounded batch, see rank 46 doc); the replay needs the full payload column set. |
 
 ## Guard
@@ -56,3 +56,13 @@ acceptable: they are plpgsql row variables, not wire payloads.
 `selectStarGuard.test.ts` scans `src/**` (`.ts` and `.tsx`) for `.select("*")` /
 `.select('*')` and fails when a call site is not in the allowlist above. To add
 a site deliberately, add it here and to the allowlist in the same PR.
+
+A site is keyed by where it is in the code, not by where it sits on the page:
+`path::enclosingFunction::.select("*")#n`, with `n` counting that same statement
+inside that function. The line number in this doc is a locator for a reader,
+not the identity the guard matches on. Before row 340 the key was `path:line`,
+so one import added above a reviewed site reported it as new, and naming that
+site's columns then left the entry stale and failed the guard the other way
+("expected 4 to be 5"). Both were false positives caused by code moving.
+Adding a star select inside a function that already has one still reports the
+new occurrence index, which is the review this guard exists to ask for.
