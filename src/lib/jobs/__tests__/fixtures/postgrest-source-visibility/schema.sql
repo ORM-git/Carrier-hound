@@ -18,6 +18,12 @@ CREATE TABLE public.jobs (
   title text NOT NULL, location text NOT NULL, country text, country_code text,
   remote boolean DEFAULT false, is_remote boolean DEFAULT false, remote_scope text, remote_eligibility text,
   job_type text, category text, role_category text, top_keywords text[] DEFAULT '{}'::text[], seniority text,
+  -- Added 24 Dec with the card label: the pool select now carries BOTH taxonomy columns on every service-key read,
+  -- because the card prints the section (falling back to the taxonomy category) instead of the legacy `category`.
+  -- Without them the re-record answers 400 "column jobs.job_function_category does not exist" - a fixture that cannot
+  -- represent the request it is supposed to pin. Names and types as production has them (job_function_section is the
+  -- text column added in migration 20261220a; there is no job_function_pill column - the pill is a per-title table).
+  job_function_category text, job_function_section text,
   salary_text text, salary_min numeric, salary_max numeric, salary_period text, currency text DEFAULT 'USD',
   description text, skills text[], apply_url text, logo_url text,
   source text, source_type text, source_id text, source_job_id text, source_url text, source_priority smallint DEFAULT 2,
