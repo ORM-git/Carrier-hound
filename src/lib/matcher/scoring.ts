@@ -838,9 +838,9 @@ export function withSharedScore(diagnostics: FitDiagnosticsResult, sharedScore: 
  * C# whole. 15 stays reachable (PREVIOUS_MATCH_SCORE_VERSION) so the same row can be scored both ways and the pair
  * logged; the golden corpus is re-baselined at 16.
  */
-export const MATCH_SCORE_VERSION = 16;
+export const MATCH_SCORE_VERSION = 17;
 /** The scorer the current one replaces. Reachable on purpose: see scoreJobRecommendation's shadow line. */
-export const PREVIOUS_MATCH_SCORE_VERSION = 15;
+export const PREVIOUS_MATCH_SCORE_VERSION = 16;
 
 /** FNV-1a 32-bit, hex: change detection for score inputs, not a security hash. */
 export function fnv1aHex(text: string): string {

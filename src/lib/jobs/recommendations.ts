@@ -272,7 +272,15 @@ function scorePreparedResume(job: JobScoringCandidate, resume: PreparedResume | 
 // and the breakdown carries which ones those were, so a job that says nothing about level cannot be quietly marked down for it.
 // =============================================================================
 
-export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15 } as const;
+export const SCORE_PART_MAX = { skills: 35, experience: 30, seniority: 20, industry: 15, role: 10 } as const;
+
+/**
+ * What a row that states nothing in any scored dimension earns from the one thing it does say: its title names the
+ * role the reader asked for. 0.25 puts such a row around 25 raw - above the zero it had, below every stated stretch
+ * (the smallest stated step in the mix is worth more), and below the 35 display floor, so the number a reader sees for
+ * these rows does not move. What moves is the ORDER and the fact that they are no longer reported as a minimum.
+ */
+export const ROLE_ONLY_CREDIT = 0.25;
 
 /** How many years short of the requirement it takes to reach 0 on the experience part. Same ramp the symmetric rule
  *  used on either side of the midpoint, kept so a shortfall still costs what it cost before. */
@@ -773,6 +781,31 @@ function resumeIndustryPart(job: JobScoringCandidate, resume: PreparedResume | n
     return { points, stated: true, reason: `Same field as your resume: ${matchedFields[0]} (derived from your titles and skills)` };
   }
   return { points: 0, stated: true, reason: "A different field from your resume" };
+}
+
+/**
+ * Role/title match, measured rather than vetoed (24 Dec 2026).
+ *
+ * Title match was already computed but only as a veto - `isRelevantPrepared` decides whether a row is offered, and
+ * `seniorityFactor` can zero one for being far above the reader's level, and neither can ever ADD a point. Measured on
+ * production: 171,272 active rows (21.55%) state nothing in any of the four scored dimensions, and 310 of the newest
+ * 1,000 (31.0%) do. For those rows the reader's clearest signal about the job - its title - was worth nothing.
+ *
+ * Full or zero, and only used where nothing else is measurable (see the `statedWeight === 0` branch). Field membership
+ * is already the industry part's job; a half-credit variant that scored it twice inverted `7.2 case 4`, which is why
+ * this asks one question: does the title name a role the reader asked for.
+ */
+function resumeRolePart(job: JobScoringCandidate, p: PreparedAnswers): ResumePartResult {
+  const profile = p.relevance;
+  if (!profile || profile.termRes.length === 0) {
+    return notStated("No target role could be read from your answers", "resume");
+  }
+  const title = (job.title || "").toLowerCase().trim();
+  if (!title) return notStated("This job has no title", "job");
+  if (profile.termRes.some((re) => re.test(title))) {
+    return { points: SCORE_PART_MAX.role, stated: true, reason: "The title names a role you asked for" };
+  }
+  return { points: 0, stated: true, reason: "A different role from the ones you asked for" };
 }
 
 // =============================================================================
@@ -1507,6 +1540,7 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   const experiencePart = resumeExperiencePart(job, p.resume);
   const seniorityPart = resumeSeniorityPart(job, p.resume, scorerVersion);
   const industryPart = resumeIndustryPart(job, p.resume);
+  const rolePart = resumeRolePart(job, p);
   for (const part of [skillsPart, experiencePart, seniorityPart, industryPart]) {
     if (part.reason) reasons.push(part.reason);
   }
@@ -1573,7 +1607,17 @@ function scorePreparedForLevel(job: JobScoringCandidate, p: PreparedAnswers, now
   // posting that shares nothing with the resume still scores 0 and prints the floor instead of being lifted by silence.
   const measuredMix = statedWeight === 0 ? 0 : statedPoints / statedWeight;
   const totalWeight = parts.reduce((n, x) => n + x.weight, 0);
-  const mix = statedWeight === 0 ? 0 : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
+  // 24 Dec: a row that states NOTHING in any scored dimension scored 0 even when its title was the reader's own
+  // target role. Measured on production: 171,272 active rows (21.55%) are missing all four, and 310 of the newest 1,000
+  // (31.0%). Title match could not help them because it enters the number only as a veto. This is the narrow fix: leave
+  // the four parts, the weights and every stated row exactly as they are, and give the nothing-measurable class its
+  // score from the one thing it does say - whether the title names the role the reader asked for.
+  //
+  // ROLE_ONLY_CREDIT is deliberately below every stated stretch, so this lifts the class off zero without putting it
+  // above a row that states real evidence. A row that matches nothing still scores 0: role points 0 -> mix 0.
+  const roleOnly =
+    statedWeight === 0 && rolePart.stated && rolePart.points > 0 ? ROLE_ONLY_CREDIT * (rolePart.points / SCORE_PART_MAX.role) : 0;
+  const mix = statedWeight === 0 ? roleOnly : (statedPoints + unmeasuredCredit * measuredMix) / totalWeight;
 
   // Recency is NOT part of the number any more (owner, 14 Dec): it orders rows that score the same. It is still returned in
   // the breakdown because the page-order tie-break reads it.
