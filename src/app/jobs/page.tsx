@@ -3154,6 +3154,7 @@ function JobsPageInner() {
       return !hiddenJobIds.includes(job.id);
     });
 
+
     // Each of these filters is one the server's ladder can step down. A row the server relaxed to bring in is shown
     // here too - otherwise the page drops exactly the rows that carry the "Broader match" pill, and a filter the
     // server deliberately opened looks on screen like it was never relaxed at all (owner, 14 Dec: engineering +
@@ -4606,7 +4607,7 @@ function JobsPageInner() {
       {/* Left Icon Rail (fixed 72px wide narrow / 240px expanded on desktop, bottom tab bar on mobile) */}
       {/* Nav prefetches are warmed on intent or idle here, not on mount: six of them plus the chunks behind them
           were landing inside the window between the route commit and the first tour step (measured 15 Dec). */}
-      <AppIconRail prefetchMode="intent" />
+      <AppIconRail prefetchMode="intent" isPro={isPro} planUnknown={planUnknown} />
       <NavPrefetchOnIdle hrefs={["/", "/resume", "/tracker", "/profile", "/radar", "/settings"]} />
 
       {/* Main Content Area (offset by 72px or 240px on desktop) */}
@@ -5094,7 +5095,13 @@ function JobsPageInner() {
                             : "Try clearing or broadening your filters to view all your saved roles."
                           : activeTab === "applied"
                           ? appliedCount === 0
-                            ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
+                            ? /* Live walk, 23 Dec: a Free reader was told "Mark jobs as applied to track interview stages,
+                                 application dates, and notes in one place" while that one place - the tracker - is the
+                                 paywall they were not told about. The gate is named where the reader meets it, in the
+                                 shape of "Job descriptions are part of Pro." */
+                              (isPro || planUnknown
+                                ? "Mark jobs as applied to track interview stages, application dates, and notes in one place."
+                                : "Tracking applications is part of Pro.")
                             : "Try clearing or broadening your filters to view all your applied positions."
                           : hasActiveFilters
                           ? emptyStateAdviceText
