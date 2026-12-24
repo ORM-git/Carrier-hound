@@ -112,6 +112,87 @@ export const WORD_CATEGORY = {
   strategic: null,
 };
 
+/**
+ * The leadership section of each category that HAS one, with the director pill it holds (24 Dec 2026).
+ *
+ * Jobright files a leadership title under its category's leadership section, not under the section its technical
+ * noun points at: "Director of Engineering" is `Software/Internet/AI / Technical Leadership / Engineering Director/VP`,
+ * while "System Software Engineer" stays in System Reliability & Security. Our section follows the technical noun, so
+ * the section has to be overridden where the section is assigned - here - rather than in the pill pass, which can
+ * only choose a pill inside the section a row already has.
+ *
+ * Reach, measured on production 24 Dec 2026 (`is_active and title ilike '%director%'`, 23,088 rows):
+ *   - 8,360 can be given a director pill by this rule - Sales 4,287, Software/Internet/AI 2,295,
+ *     Human Resource/Administrative/Legal 817, Creative & Design 729, Production/Manufacturing 232;
+ *   - 7,801 cannot, because their category holds no director pill;
+ *   - 6,927 cannot, because they have no category at all - 30% of the population, and no pill fix reaches them.
+ *
+ * Finance is deliberately absent: it holds no director pill (the five are the ones above), so its 726 director jobs
+ * stay in the left-alone set rather than being filed under VC/PE, which is not what those titles say.
+ */
+export const LEADERSHIP_SECTIONS = Object.freeze({
+  "Software/Internet/AI": {
+    section: "Technical Leadership",
+    pill: "Engineering Director/VP",
+    // The pill's own distinctive word, plus the short forms a real posting uses for it.
+    distinctive: ["engineering", "engineer", "eng", "software", "swe"],
+    // This category also holds Technical Sales, Technical Support and Project Management, so the distinctive word is
+    // required here too: a "Director of Technical Sales" filed here must not take the engineering director pill.
+    mixedFunction: true,
+  },
+  "Human Resource/Administrative/Legal": {
+    section: "Human Resource",
+    pill: "Human Resource Manager/Director",
+    distinctive: ["hr", "human", "people", "personnel"],
+    // The Legal and Executive and Administrative sections sit inside this category, so a legal director must not take
+    // the HR director pill. This is the case the guard exists for.
+    mixedFunction: true,
+  },
+  Sales: { section: "Sales Management", pill: "Sales Director/VP", distinctive: ["sales", "sale"] },
+  "Production/Manufacturing": {
+    section: "Operations & Safety",
+    pill: "Operations Manager/Director",
+    distinctive: ["operations", "operation", "ops"],
+    // ...and this one also holds Chemical Engineering, Environmental Protection and Automotive R&D.
+    mixedFunction: true,
+  },
+  "Creative & Design": {
+    section: "Art/3D/Animation",
+    pill: "Creative/Art Director",
+    distinctive: ["creative", "art", "design"],
+  },
+});
+
+/** A leadership head noun. "head" counts only as "head of": "Head Chef" is a kitchen role, not a leadership one. */
+const LEADERSHIP_HEAD = /\b(director|directors|vp|vice president)\b|\bhead\s+of\b/;
+
+/** Whether a title's head noun is a leadership one. */
+export function isLeadershipTitle(titleKey) {
+  return LEADERSHIP_HEAD.test(` ${String(titleKey ?? "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ")} `);
+}
+
+/**
+ * The section and pill a leadership title should take, or null when its category has no leadership section.
+ * Returning null is a decision, not a gap: the caller counts it.
+ */
+export function leadershipSectionFor(titleKey, category) {
+  if (!category || !isLeadershipTitle(titleKey)) return null;
+  const entry = LEADERSHIP_SECTIONS[category];
+  if (!entry) return null;
+  // The pill's distinctive word has to appear in the title before the title is moved into the pill's section
+  // (24 Dec 2026). Without this, "Director of Legal Affairs" - which the word table files in
+  // Human Resource/Administrative/Legal, because that category also holds the Legal section - would take the
+  // Human Resource Manager/Director pill. A wrong label on a real job is the failure this whole pass exists to avoid,
+  // so a title that does not name the function falls back to section level and is counted there.
+  // The distinctive word is required only where the category's own sections mix functions (24 Dec 2026). Sales and
+  // Creative & Design hold one function each - every Sales section is a kind of selling - so the category is already
+  // the evidence and a second test would only reject titles the category has already placed. Where a category does
+  // hold a foreign section, the test is what stops "Director of Legal Affairs" taking the HR director pill.
+  if (!entry.mixedFunction) return entry;
+  const titleToks = new Set(String(titleKey ?? "").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  return entry.distinctive.some((word) => titleToks.has(word)) ? entry : null;
+}
+
 /** Lowercase tokens with gender markers removed. */
 export function tokens(titleKey) {
   return String(titleKey ?? "")

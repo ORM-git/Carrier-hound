@@ -6,7 +6,7 @@
  * Human Resource/Administrative/Legal, with the category the word table must produce. Run:
  *   node scripts/test-job-function-word-categories.mjs
  */
-import { resolveDirectorWord, decideJobFunction, WORD_CATEGORY_VERSION, JOB_FUNCTION_RULES_VERSION } from "./job-function-word-categories.mjs";
+import { resolveDirectorWord, decideJobFunction, WORD_CATEGORY_VERSION, JOB_FUNCTION_RULES_VERSION, LEADERSHIP_SECTIONS, leadershipSectionFor } from "./job-function-word-categories.mjs";
 
 /** [titleKey, expected category] */
 const CASES = [
@@ -57,7 +57,50 @@ const CASES = [
   ["associate director", null],
 ];
 
+// ---------------------------------------------------------------------------
+// Defect B (24 Dec 2026): the leadership section override.
+// ---------------------------------------------------------------------------
+const LEADERSHIP_CASES = [
+  ["director of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["vp of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["head of engineering", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["sales director", "Sales", "Sales Management", "Sales Director/VP"],
+  ["hr director", "Human Resource/Administrative/Legal", "Human Resource", "Human Resource Manager/Director"],
+  ["director of operations", "Production/Manufacturing", "Operations & Safety", "Operations Manager/Director"],
+  ["creative director", "Creative & Design", "Art/3D/Animation", "Creative/Art Director"],
+  // THE TRAP: a director title in a category with no leadership section keeps its section and stays unpilled. It must
+  // never be pushed into some other category's leadership section to give it a pill.
+  ["director of nursing", "Healthcare", null, null],
+  ["head of marketing", "Marketing", null, null],
+  ["director of marketing", "Marketing", null, null],
+  // Finance holds no director pill at all, so its director titles are in the left-alone set: section unchanged.
+  ["director of finance", "Finance", null, null],
+  // the pill's distinctive word must appear in the title, or the row keeps its section: the Legal section sits inside
+  // the HR category, so a legal director must not take the HR director pill
+  ["director of legal affairs", "Human Resource/Administrative/Legal", null, null],
+  // Sales holds one function, so the category is the evidence: this takes the Sales director pill rather than being
+  // rejected for not repeating the word "sales".
+  ["director, account management", "Sales", "Sales Management", "Sales Director/VP"],
+  // short forms a real posting uses
+  ["vp of eng", "Software/Internet/AI", "Technical Leadership", "Engineering Director/VP"],
+  ["ops director", "Production/Manufacturing", "Operations & Safety", "Operations Manager/Director"],
+  ["art director", "Creative & Design", "Art/3D/Animation", "Creative/Art Director"],
+  ["director of people & culture", "Human Resource/Administrative/Legal", "Human Resource", "Human Resource Manager/Director"],
+  // not a leadership title at all
+  ["head chef", "Production/Manufacturing", null, null],
+];
+
 let failed = 0;
+for (const [titleKey, category, section, pill] of LEADERSHIP_CASES) {
+  const got = leadershipSectionFor(titleKey, category);
+  const gotSection = got ? got.section : null;
+  const gotPill = got ? got.pill : null;
+  if (gotSection !== section || gotPill !== pill) {
+    failed += 1;
+    console.error(`FAIL leadership ${JSON.stringify(titleKey)} want ${section}/${pill} got ${gotSection}/${gotPill}`);
+  }
+}
+
 for (const [titleKey, expected] of CASES) {
   const got = resolveDirectorWord(titleKey);
   if (got.category !== expected) {
