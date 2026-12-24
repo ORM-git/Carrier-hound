@@ -547,15 +547,6 @@ const rateLimitedResult = (retryAfterMs: number | null): GetJobsResult => ({
  * The route's own `error` string from a failed answer, or null. Read once per failed attempt: the body is gone after
  * this, so a caller that needs more (the 400's code) parses it itself before asking here.
  */
-async function readErrorField(res: Response): Promise<string | null> {
-  try {
-    const body: any = await res.json();
-    return typeof body?.error === "string" ? body.error : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * A failed response's own account of itself: the error string the page maps to a read, and the degraded name the route
  * publishes on the body (`degraded`) or on `x-cm-degraded`.
