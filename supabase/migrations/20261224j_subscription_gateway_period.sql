@@ -1,5 +1,5 @@
 -- ============================================================================
--- Migration: 20261224e_subscription_gateway_period.sql
+-- Migration: 20261224j_subscription_gateway_period.sql
 -- Status: NOT APPLIED — owner runs it (see the unlock list). Additive and
 -- idempotent: one new function, no table, column, constraint or data change.
 --
@@ -16,7 +16,7 @@
 -- the day count), so shipping the code before this migration is safe.
 --
 -- Record after applying manually in the Supabase SQL editor:
---   node scripts/record-migration.cjs 20261224e_subscription_gateway_period.sql
+--   node scripts/record-migration.cjs 20261224j_subscription_gateway_period.sql
 -- ============================================================================
 
 BEGIN;
