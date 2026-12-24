@@ -97,6 +97,18 @@ describe("the job function flyout", () => {
     expect(onSelect).toHaveBeenCalledWith({ category: "", section: "", pill: "Backend Engineer|Clinical Research Associate" });
   });
 
+  it("keeps the picks when the reader clicks away instead of pressing the flyout's Confirm", async () => {
+    // The sheet's own Confirm applies the drawer's draft, so a pick that only lived inside the popover would be lost
+    // by the reader who picks and then reaches straight for that button.
+    const { onSelect } = openPicker();
+    await openFlyout();
+
+    fireEvent.click(screen.getByRole("button", { name: "Backend Engineer" }));
+    fireEvent.mouseDown(document.body);
+
+    expect(onSelect).toHaveBeenCalledWith({ category: "", section: "", pill: "Backend Engineer" });
+  });
+
   it("refuses to confirm with no pills once the reader has changed something, and says why", async () => {
     openPicker();
     await openFlyout();

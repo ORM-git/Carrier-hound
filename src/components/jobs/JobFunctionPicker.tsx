@@ -245,6 +245,8 @@ function JobFunctionFlyout({
   const [count, setCount] = useState<number | null>(null);
   const [countLoading, setCountLoading] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  /** The latest commit, for the outside-click listener, which must not close over a stale draft. */
+  const commitRef = useRef<() => void>(() => {});
 
   // A pick applied elsewhere (a shared link, the phone sheet) is what the field must show.
   useEffect(() => {
@@ -256,11 +258,16 @@ function JobFunctionFlyout({
     if (!activeCategory && categories.length) setActiveCategory(categories[0].category);
   }, [activeCategory, categories]);
 
-  // Close on an outside click, without committing: the same "nothing changes until Confirm" rule as the rest.
+  // Closing by clicking away COMMITS what was picked (24 Dec 2026, main's catch): the chips are already in the field,
+  // so a reader who picks two pills and then reaches for the sheet's own Confirm must not lose them. Cancel is the one
+  // way to discard, and it is a button the reader has to mean.
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
+        commitRef.current();
+        setOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
@@ -329,6 +336,7 @@ function JobFunctionFlyout({
     onSelect({ category: "", section: "", pill: draft.join("|") });
     setOpen(false);
   };
+  commitRef.current = confirm;
 
   return (
     <div className="relative" ref={rootRef} data-testid={`${idPrefix}-field`}>
