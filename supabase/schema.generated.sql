@@ -17886,18 +17886,28 @@ alter table public.funnel_events
 --            src/lib/jobs/highVolumeEnrichment.ts, "ADVISORY CONTRACT" above computeDedupeHash,
 --            and docs/canonical-dedupe-hash.md section 4).
 --
--- Why now:   Measured on production 2026-12-21: 754,769 active jobs and 38,409 active groups
---            holding more than one distinct source_job_id (96,527 rows). A hash-keyed merge
---            would hide 58,118 live rows, 12.8% of the active feed. Four genuine Honeywell
---            `oracle` requisitions (163887 / 164224 / 164225 / 164227, "Intern (Bachelor's)
---            Strat Plan", Bengaluru) share hash 259cc790cb29aa879367fa5a077b9ac5a2b4b954be90be1d66233087a707c65d,
---            so re-attaching the trigger would silently expire real requisitions.
+-- Why now:   Measured on production 2026-12-24: 40,584 dedupe_hash values are shared by more
+--            than one distinct source_job_id, holding 102,494 active rows. A hash-keyed merge
+--            keeping one row per hash would hide 61,910 active rows, 7.88% of the feed.
+--
+--            13.04% of active rows sit in a shared group; 7.88% would disappear. The two
+--            numbers are different questions and only the second is a loss.
+--
+--            Four genuine Honeywell `oracle` requisitions - source_job_id ibqbjb-cx_1-163887,
+--            ibqbjb-cx_1-164224, ibqbjb-cx_1-164225, ibqbjb-cx_1-164227 ("Intern (Bachelor's)
+--            Strat Plan", Bengaluru) - share hash 259cc790cb29...b954be90be1d66233087a707c65d
+--            and are all four active and distinct. The hash is computed from company + title +
+--            location and ignores the source requisition id.
+--
+--            Correction to the earlier header: 20261202c was recorded as revoking this
+--            function's EXECUTE grant on 2 Dec. It did not take effect. service_role held
+--            EXECUTE until 2026-12-24, when the revoke was applied and verified against
+--            proacl and has_function_privilege. Eight days of a capability we believed gone.
 --
 --            The trigger was dropped in 20261116d, but the function itself is still present on
---            production: 20261202c revokes its EXECUTE grant on 2 Dec (so it existed then), and
---            it is still there on 21 Dec. Schema and migrations therefore disagree, and
---            docs/10m-schema-step1-rehearsal.md ("no merge_job_by_dedupe_priority function or
---            trigger") would fail against production for a reason that is not the runner's bug.
+--            production, and was still there on 21 Dec. Schema and migrations therefore disagree,
+--            and docs/10m-schema-step1-rehearsal.md ("no merge_job_by_dedupe_priority function
+--            or trigger") would fail against production for a reason that is not the runner's bug.
 --
 -- Status:    NOT APPLIED. Owner-run in the Supabase SQL editor; see Application below.
 -- Effect:    Drops one function (RETURNS trigger, service_role-only). No trigger depends on it,
