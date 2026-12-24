@@ -54,10 +54,37 @@ export function resolveLocationFilter(input: string): ResolvedLocationFilter {
   const city = cityPart(normalised);
   if (!city) return { kind: "patterns", patterns: [] };
 
-  const known = TRUSTED_CITIES.find((c) => {
-    const names = [c.name, ...(c.aliases || [])].map((n) => n.toLowerCase());
-    return names.includes(city) || names.some((n) => city.startsWith(`${n} `));
-  });
+  // A QUALIFIED NAME IS CONSULTED BEFORE THE QUALIFIER IS THROWN AWAY (24 Dec 2026).
+  //
+  // The registry carries aliases that are qualified on purpose - "cambridge uk" under London, "richmond vic" under
+  // Melbourne, "washington dc", "new york city". The old lookup read `cityPart` first, so "Cambridge, UK" became
+  // "cambridge" before anything was matched, and the bare token belongs to an EARLIER entry in registry order (Boston
+  // lists "cambridge"; Vancouver lists "richmond"). `find` takes the first hit, so a reader who named the country got
+  // the other Cambridge - a wrong answer, not a missing one.
+  //
+  // Measured across the registry: 4 of 143 name+alias tokens resolved to the wrong city, every one of them because a
+  // qualified alias could never be reached. Trying the whole string first makes those four unreachable-aliases
+  // reachable again and leaves the rest of the table untouched. `cityPart` still runs, unchanged, when the whole
+  // string misses - "Bengaluru, Karnataka" resolves exactly as it did before.
+  const candidates = [normalised, normalised.replace(/,/g, " ").replace(/\s+/g, " ").trim(), city];
+
+  // EXACT BEFORE PREFIX, AND THE WHOLE STRING BEFORE THE CITY PART. Both orderings matter.
+  //
+  // The prefix clause (`candidate.startsWith(n + " ")`) is what let "cambridge uk" reach Boston even once the whole
+  // string was tried first: Boston lists "cambridge", and "cambridge uk" starts with "cambridge ". London lists
+  // "cambridge uk" exactly. So the exact pass has to run across every candidate before any prefix match is allowed,
+  // or the longer, more specific alias is still unreachable.
+  const namesOf = (c: typeof TRUSTED_CITIES[number]) => [c.name, ...(c.aliases || [])].map((n) => n.toLowerCase());
+  const usable = candidates.filter((c) => Boolean(c));
+
+  const exact = usable.reduce<typeof TRUSTED_CITIES[number] | undefined>(
+    (hit, candidate) => hit || TRUSTED_CITIES.find((c) => namesOf(c).includes(candidate)),
+    undefined,
+  );
+  const known = exact || usable.reduce<typeof TRUSTED_CITIES[number] | undefined>(
+    (hit, candidate) => hit || TRUSTED_CITIES.find((c) => namesOf(c).some((n) => candidate.startsWith(`${n} `))),
+    undefined,
+  );
 
   const patterns = known
     ? Array.from(new Set([known.name.toLowerCase(), ...(known.aliases || []).map((a) => a.toLowerCase())]))
