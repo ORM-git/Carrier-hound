@@ -112,6 +112,8 @@ async function withinBudget<T>(work: PromiseLike<T>, ms: number): Promise<T | nu
   }
 }
 
+import { parseJobFunctionNames } from "@/lib/jobs/jobFunctionFilterV3";
+
 export async function cheapDegradedResponse(
   req: Request,
   timing: ReturnType<typeof recommendationTiming>,
@@ -474,7 +476,21 @@ export async function cheapDegradedResponse(
         eligibility: eligibilityCodes.length > 0 || eligibilityNames.length > 0 ? (x: any) => x.or(eligibilityIndexedFilter(eligibilityCodes, eligibilityNames)) : undefined,
         salary: Number.isFinite(salaryFloor) && salaryFloor > 0 ? (x: any) => x.gte("salary_min", salaryFloor) : undefined,
       });
-      const withPlan = applyReaderClauses(q, plan);
+      let withPlan = applyReaderClauses(q, plan);
+      // The taxonomy filter, which this path never learned. Six of the reader's seven filters were wired here; the job
+      // function was added to the feed afterwards and only ever reached the pool query, so a fallback page served
+      // "newest jobs from anywhere" under a banner that said only the ORDER had changed. Measured live 24 Dec on the Pro
+      // account: ?jobFunctionCategory=Healthcare returned 200, degraded "deadline-fallback", 25 rows, none of them
+      // healthcare.
+      //
+      // The value comes from the SAME parser the search route uses (parseJobFunctionNames -> p_category), not from the raw
+      // param: that parser is a pass-through with normalisation (split on commas, collapse whitespace, drop "all"), so a
+      // comma-separated pick is several values and a raw single-value .in() would match nothing. Reading it here keeps the
+      // two paths resolving one vocabulary - if the taxonomy is ever renamed, this filter renames with it instead of
+      // silently diverging into an empty page. No RPC needed: the column predicate is the one search already applies
+      // (search/route.ts:1110), and if it makes the cheap read too slow the read answers null and the 503 says so.
+      const jobFunctionNames = parseJobFunctionNames(params.get("jobFunctionCategory"));
+      if (jobFunctionNames.length > 0) withPlan = withPlan.in("job_function_category", jobFunctionNames);
       for (const step of plan.steps) {
         if (step.filter === "job_type" || step.filter === "seniority") applied.push(step.filter as Relaxation);
       }
