@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 import httpx
 
+from .source_claims import claim_boards, claims_enabled, release_boards
 from .engine import (
     DEFAULT_SEEDS_PATH,
     SupabaseSetDiffWriter,
@@ -562,12 +563,44 @@ async def run_master_ingestion(
             note_source_fetch(rep, started)
             return rep
 
+        # Cross-lane board claims (24 Dec 2026). The TypeScript lane and this one fetch overlapping boards with
+        # different normalisations and neither knew what the other was doing: on 24 Dec this lane rewrote all 350 rows
+        # of greenhouse:airbnb and greenhouse:figma minutes after that lane had written them, while its own previous
+        # runs updated 0 rows on both. Claim the boards this cohort is about to fetch and skip the ones a live run of
+        # either lane holds. Off unless the flag is on, and fail-open: a claim table that stops the crawl would be
+        # worse than a collision.
+        claim_run_id: str | None = None
+        claimed_ids: list[str] = []
+        if claims_enabled() and credentials is not None:
+            claim_run_id = f"python-{os.environ.get('GITHUB_RUN_ID', 'local')}-{cohort or 'all'}"
+            wanted = [p["id"] for p in selected_plan]
+            async with httpx.AsyncClient(timeout=30) as claim_client:
+                claimed, claim_degraded = await claim_boards(
+                    claim_client, credentials[0], credentials[1], wanted, claim_run_id
+                )
+            held = 0 if claim_degraded else len(wanted) - len(claimed)
+            if held or claim_degraded:
+                print(
+                    f"   \U0001F512 [Source Claims] {len(claimed)}/{len(wanted)} board(s) claimed, {held} held by the "
+                    f"other lane{' (DEGRADED: proceeding unclaimed)' if claim_degraded else ''}"
+                )
+            claimed_ids = sorted(claimed)
+            selected_plan = [p for p in selected_plan if p["id"] in claimed]
+
         other_tasks = [
             asyncio.create_task(run_general_source(p))
             for p in selected_plan if p["type"] != "workday"
         ]
         other_reports, workday_reports = await asyncio.gather(asyncio.gather(*other_tasks), run_workday_boards())
         task_reports = [*other_reports, *workday_reports]
+
+        # Release what this run held and record the visit for the cadence rule that comes later. A run that dies
+        # before this point leaves claims that expire with the run's own lifetime, which is why the TTL is the job
+        # timeout rather than a few minutes.
+        if claim_run_id and claimed_ids:
+            async with httpx.AsyncClient(timeout=30) as claim_client:
+                released = await release_boards(claim_client, credentials[0], credentials[1], claimed_ids, claim_run_id)
+            print(f"   \U0001F513 [Source Claims] released {released} board(s)")
 
         all_jobs: list[dict[str, Any]] = []
         source_reports: list[dict[str, Any]] = []

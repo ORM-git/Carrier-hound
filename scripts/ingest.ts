@@ -97,6 +97,7 @@ import {
 import { extendedExpiresAt } from './utils/expiresAt';
 import { dropFeedJobsAlreadyCoveredByAts } from './utils/crossSourceDedupe';
 import { assertCanonicalSourceIds, buildSourceId, RequisitionTracker } from '../src/lib/jobs/highVolumeEnrichment';
+import { claimSources, releaseSources, sourceClaimsEnabled } from './ingest/sourceClaims';
 import {
   boardCompanySlug,
   isEmployerAtsSourceType,
@@ -5084,6 +5085,30 @@ async function main() {
     summary.totalDeferredForGate = (summary.totalDeferredForGate || 0) + (stats.deferredForGate || 0);
   }
 
+  // Cross-lane board claims (24 Dec 2026). The Python lane and this one fetch overlapping boards with different
+  // normalisations and neither knew what the other was doing: on 24 Dec the Python run rewrote all 350 rows of two
+  // boards minutes after this lane had written them. Claim the boards this shard is about to fetch and skip the ones a
+  // live run of either lane already holds. Off unless the flag is on, and fail-open, so a missing function or a
+  // failed call leaves the run exactly as it was.
+  let claimRunId: string | null = null;
+  let claimedIds: string[] = [];
+  if (sourceClaimsEnabled()) {
+    claimRunId = runRowId ? `ts-${runRowId}` : `ts-${process.env.GITHUB_RUN_ID ?? 'local'}-${Date.now()}`;
+    const requested = sources.map((src) => buildSourceId(src.type, src.target));
+    const claim = await claimSources(supabase, requested, claimRunId);
+    claimedIds = Array.from(claim.claimed);
+    if (claim.heldByOtherLane > 0 || claim.degraded) {
+      console.log(
+        `   \u{1F512} [Source Claims] ${claim.claimed.size}/${requested.length} board(s) claimed, ` +
+          `${claim.heldByOtherLane} held by the other lane${claim.degraded ? ' (DEGRADED: proceeding unclaimed)' : ''}`
+      );
+    }
+    sources = sources.filter((src) => claim.claimed.has(buildSourceId(src.type, src.target)));
+    if (sources.length === 0) {
+      console.log('   \u{1F512} [Source Claims] every board in this shard is held by another run; nothing fetched this fire.');
+    }
+  }
+
   // Run sources with concurrency worker pool
   let nextIdx = 0;
   async function worker() {
@@ -5111,6 +5136,13 @@ async function main() {
   console.log(`Starting worker pool with ${poolSize} concurrent workers...`);
   const workers = Array.from({ length: poolSize }, () => worker());
   await Promise.all(workers);
+
+  // Release what this run held, and record the visit for the cadence rule that comes later. A run that dies before
+  // this point leaves claims that expire with the run's own lifetime, which is why the TTL is the job timeout.
+  if (claimRunId && claimedIds.length) {
+    const released = await releaseSources(supabase, claimedIds, claimRunId);
+    console.log(`   \u{1F513} [Source Claims] released ${released} board(s)`);
+  }
 
   // The end-of-shard retry for rows a lock timeout left unwritten (21 Dec). It runs before the final flush, so a row
   // it writes is in the same bookkeeping as every other, and it reports per source what it attempted and what landed.
