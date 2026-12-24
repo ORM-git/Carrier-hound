@@ -7,6 +7,7 @@ import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
   detectRemote,
+  workModelScope,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -65,7 +66,7 @@ export class PinpointAdapter implements SourceAdapter {
         );
         const wt = (j.workplace_type || '').toLowerCase();
         const remote = wt === 'remote' || (wt === '' && detectRemote(title, location));
-        const remoteScope: 'remote' | 'hybrid' | 'onsite' = wt === 'remote' ? 'remote' : wt === 'hybrid' ? 'hybrid' : wt === 'onsite' ? 'onsite' : remote ? 'remote' : 'onsite';
+        const remoteScope = workModelScope(remote, location, wt);
         const applyUrl = j.url || (j.path ? `https://${host}${j.path}` : `https://${host}/`);
         const stated = j.compensation_visible === true;
         const period = stated && j.compensation_frequency ? PERIODS[j.compensation_frequency.toLowerCase()] : undefined;

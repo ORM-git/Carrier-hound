@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, workModelScope, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Paylocity career pages (https://recruiting.paylocity.com/recruiting/jobs/All/{guid}) embed the board as
@@ -151,7 +151,7 @@ export class PaylocityAdapter implements SourceAdapter {
         location,
         country_code: detectCountryCode(location),
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),

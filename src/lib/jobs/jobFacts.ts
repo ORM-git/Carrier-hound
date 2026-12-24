@@ -32,7 +32,8 @@ export interface JobFacts {
   locationRepeatsWorkModel: boolean;
   /** Null when the source carries no job type; the row is then omitted rather than invented. */
   jobType: string | null;
-  workModel: string;
+  /** Null when nothing states a work model; the row is then omitted rather than shown as On-site. */
+  workModel: string | null;
   level: string;
   /** Always a value: the job's stated requirement, or UNKNOWN_EXPERIENCE. */
   experience: string;

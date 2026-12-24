@@ -461,10 +461,10 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                   </div>
 
                                   {/* Row 2, Col 1: Work model */}
-                                  <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
+                                  {facts.workModel && <div className="col-start-1 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
                                     <Laptop className="w-4 h-4 text-[#475569] shrink-0" />
                                     <span className="truncate">{facts.workModel}</span>
-                                  </div>
+                                  </div>}
 
                                   {/* Row 2, Col 2: Seniority level */}
                                   <div className="col-start-2 row-start-2 flex items-center gap-1.5 min-w-0 truncate h-5">
@@ -878,9 +878,9 @@ export default function JobCardContent({ job, index, isPro, openings, openingsRo
                                 <span data-testid="mobile-card-experience" className="col-start-3 row-start-1 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.experience}</span>
                                 </span>
-                                <span className="col-start-1 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
+                                {facts.workModel && <span className="col-start-1 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   {facts.workModel}
-                                </span>
+                                </span>}
                                 <span data-testid="mobile-card-level" className="col-start-2 row-start-2 h-6 px-1 py-0.5 rounded-md bg-[#F1F5F9] text-[#1E293B] text-[12px] font-semibold inline-flex items-center gap-1 min-w-0 truncate">
                                   <span className="truncate">{facts.level}</span>
                                 </span>

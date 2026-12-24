@@ -45,6 +45,7 @@ import {
   detectCountryCode,
   detectRemoteEligibility,
   detectRemote,
+  workModelScope,
   detectJobType,
   detectSeniority,
   detectCategory,
@@ -619,7 +620,7 @@ export function normalizeAtsJob(
       location,
       country_code: countryCode,
       remote,
-      remote_scope: remote ? 'remote' : 'onsite',
+      remote_scope: workModelScope(remote, location),
       remote_eligibility: detectRemoteEligibility(location, remote),
       job_type: detectJobType(title),
       seniority: detectSeniority(title),
@@ -658,7 +659,7 @@ export function normalizeAtsJob(
 
     const wp = (raw.workplaceType || '').trim().toLowerCase();
     let remote = false;
-    let remoteScope: 'remote' | 'hybrid' | 'onsite' = 'onsite';
+    let remoteScope: 'remote' | 'hybrid' | 'onsite' | undefined;
     if (wp === 'hybrid') {
       remote = false;
       remoteScope = 'hybrid';
@@ -670,7 +671,7 @@ export function normalizeAtsJob(
       remoteScope = 'onsite';
     } else {
       remote = detectRemote(title, location);
-      remoteScope = remote ? 'remote' : 'onsite';
+      remoteScope = workModelScope(remote, location);
     }
     const countryCode = detectCountryCode(location);
     const rawDesc = raw.descriptionPlain || raw.description;
@@ -774,7 +775,7 @@ export function normalizeAtsJob(
 
     const wp = (raw.workplaceType || '').trim().toLowerCase();
     let remote = false;
-    let remoteScope: 'remote' | 'hybrid' | 'onsite' = 'onsite';
+    let remoteScope: 'remote' | 'hybrid' | 'onsite' | undefined;
     if (wp === 'hybrid') {
       remote = false;
       remoteScope = 'hybrid';
@@ -786,7 +787,7 @@ export function normalizeAtsJob(
       remoteScope = 'onsite';
     } else {
       remote = detectRemote(title, location, raw.isRemote);
-      remoteScope = remote ? 'remote' : 'onsite';
+      remoteScope = workModelScope(remote, location);
     }
     const countryCode = detectCountryCode(location);
     const rawDesc = raw.descriptionPlain || raw.descriptionHtml;
@@ -1533,7 +1534,7 @@ export async function runBoardIngestion(options: IngestionOptions = {}): Promise
         company: j.company,
         location: j.location,
         remote: j.remote,
-        remote_scope: j.remote_scope || (j.remote ? 'remote' : 'onsite'),
+        remote_scope: j.remote_scope || (j.remote ? 'remote' : null),
         job_type: j.job_type,
         apply_url: j.apply_url,
         source_url: j.source_url || j.apply_url,

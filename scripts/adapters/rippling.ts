@@ -8,6 +8,7 @@ import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
   detectRemote,
+  workModelScope,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -288,7 +289,6 @@ export class RipplingAdapter implements SourceAdapter {
       const types = new Set(locs.map((l) => (l.workplaceType || '').toUpperCase()));
       const allRemote = locs.length > 0 && locs.every((l) => (l.workplaceType || '').toUpperCase() === 'REMOTE');
       const remote = allRemote || detectRemote(title, location);
-      const hybrid = types.has('HYBRID');
       const countryCodes = Array.from(new Set(locs.map((l) => l.countryCode).filter((x): x is string => !!x)));
       const applyUrl = item.url || `https://ats.rippling.com/${slug}/jobs/${item.id}`;
       out.push({
@@ -301,7 +301,7 @@ export class RipplingAdapter implements SourceAdapter {
         location,
         country_code: countryCodes.length === 1 ? countryCodes[0].toUpperCase() : detectCountryCode(location),
         remote,
-        remote_scope: remote ? 'remote' : hybrid ? 'hybrid' : 'onsite',
+        remote_scope: workModelScope(remote, location, Array.from(types).join(' ')),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, employmentTypeById.get(item.id)), // not in the list
         seniority: detectSeniority(title),

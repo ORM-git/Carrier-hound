@@ -26,7 +26,9 @@ describe("work-model filter agrees with the card label", () => {
       for (const r of ROWS) {
         const server = matchesPostgrestOr(clause, r);
         expect(server, JSON.stringify(r)).toBe(matchesWorkModelFilter(card(r), model));
-        if (server) expect(workModelLabel(card(r)), JSON.stringify(r)).toBe(LABEL[model]);
+        // The On-site filter still admits rows that state no work model; those carry no label, never another mode's.
+        const allowed = model === "onsite" ? [LABEL[model], null] : [LABEL[model]];
+        if (server) expect(allowed, JSON.stringify(r)).toContain(workModelLabel(card(r)));
       }
     });
   }

@@ -312,6 +312,20 @@ async function main() {
   const changedPlan = planExistingWrites([payloadRow({ title: 'Engineer II' })], [payloadRow({ title: 'Engineer II' }) as any], existing, compareColumns);
   check('a changed row plans an update naming the field', changedPlan.toUpdate.length === 1 && changedPlan.toUpdate[0].changedColumns?.join() === 'title', changedPlan.toUpdate[0]);
 
+  // Rows stored before "no evidence" meant null carry a guessed 'onsite'. That alone must not rewrite them.
+  const onsiteExisting = await findExistingJobs(fakeClient([storedRow({ remote_scope: 'onsite' })]).client, [payloadRow() as any], { canonical: true, compareColumns });
+  const noModel = payloadRow({ remote_scope: null });
+  const guessedPlan = planExistingWrites([noModel], [noModel as any], onsiteExisting, compareColumns);
+  check('a stored onsite with no stated work model is a heartbeat, not a rewrite',
+    guessedPlan.toUpdate.length === 0 && guessedPlan.unchanged.length === 1, guessedPlan.toUpdate);
+  const noModelNewTitle = payloadRow({ remote_scope: null, title: 'Engineer II' });
+  const retitledPlan = planExistingWrites([noModelNewTitle], [noModelNewTitle as any], onsiteExisting, compareColumns);
+  check('a row rewritten for another reason takes the empty work model',
+    retitledPlan.toUpdate[0]?.changedColumns?.join() === 'title' && retitledPlan.toUpdate[0]?.item.remote_scope === null, retitledPlan.toUpdate[0]);
+  const hybridNow = payloadRow({ remote_scope: 'hybrid' });
+  check('a stated work model still replaces a stored onsite',
+    planExistingWrites([hybridNow], [hybridNow as any], onsiteExisting, compareColumns).toUpdate[0]?.changedColumns?.join() === 'remote_scope');
+
   const insertPlan = planExistingWrites([payloadRow()], [payloadRow() as any], [undefined], compareColumns);
   check('an unseen row is still an insert', insertPlan.toInsert.length === 1 && insertPlan.toUpdate.length === 0);
 

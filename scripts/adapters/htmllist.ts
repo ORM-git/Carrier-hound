@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, workModelScope, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 
 // Plain HTML job list on an employer's own careers page: one anchor per job, same host. target = "host/path" (no scheme,
@@ -121,7 +121,7 @@ export class HtmlListAdapter implements SourceAdapter {
         location,
         country_code: null as any,
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined),
         seniority: detectSeniority(title),

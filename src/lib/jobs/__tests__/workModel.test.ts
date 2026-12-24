@@ -14,7 +14,9 @@ describe("workModelLabel", () => {
     [{ remote: false, remoteScope: "remote" }, "Remote"],
     [{ remote: true, remoteScope: "us-only" }, "Remote"],
     [{ remote: false, remoteScope: "any" }, "Flexible"],
-    [{ remote: false }, "On-site"],
+    [{ remote: false }, null],
+    [{ remote: false, location: "Pune, India" }, null],
+    [{ remote: false, location: "Onsite - Paris" }, "On-site"],
     [{ remote: true }, "Remote"],
   ] as const)("%j -> %s", (job, label) => {
     expect(workModelLabel(job)).toBe(label);
@@ -42,5 +44,11 @@ describe("workModelLabel", () => {
     expect(jobFacts({ title: "Designer", remote: false, remoteScope: "hybrid" }).workModel).toBe("Hybrid");
     expect(jobFacts({ title: "Designer", remote: true, remoteScope: "hybrid" }).workModel).toBe("Hybrid");
     expect(jobFacts({ title: "Designer", remote: false, remoteScope: "hybrid" }).workModel).not.toBe("On-site");
+  });
+
+  it("a job that states no work model shows none, instead of On-site", () => {
+    const facts = jobFacts({ title: "Designer", location: "Pune, India", remote: false, remoteScope: null });
+    expect(facts.workModel).toBeNull();
+    expect(facts.locationRepeatsWorkModel).toBe(false);
   });
 });

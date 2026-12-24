@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, detectRemote, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, detectRemote, workModelScope, detectCategory, detectSeniority, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { extractHtmlList, HTMLLIST_TARGET_RE } from './htmllist';
 
@@ -361,7 +361,7 @@ export class CareersPageAdapter implements SourceAdapter {
         location,
         country_code: countryCode as any,
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, r.jobType),
         seniority: detectSeniority(`${title} ${r.experience || ''}`),

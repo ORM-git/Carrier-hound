@@ -1082,12 +1082,12 @@ export default function JobDetailView({
                   <span className="truncate">{facts.jobType}</span>
                 </li>
               )}
-              <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
+              {facts.workModel && <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                 <Laptop className="w-4 h-4 text-[#64748B] shrink-0" />
                 <span className="truncate">
                   {facts.workModel}
                 </span>
-              </li>
+              </li>}
               {facts.level && (
                 <li className="flex items-center gap-2.5 text-[14px] text-[#0F172A] min-w-0">
                   <TrendingUp className="w-4 h-4 text-[#64748B] shrink-0" />
@@ -1131,10 +1131,10 @@ export default function JobDetailView({
                   <span>{facts.jobType}</span>
                 </div>
               )}
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
+              {(job.remoteScope || job.remote) && <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F1F5F9] text-[#334155] text-xs font-semibold">
                 <Globe className="w-3.5 h-3.5 text-[#64748B]" />
-                <span>{job.remoteScope || (job.remote ? "Remote (Worldwide)" : "On-site")}</span>
-              </div>
+                <span>{job.remoteScope || "Remote (Worldwide)"}</span>
+              </div>}
             </div>
 
             {/* Metadata in 2 columns x 3 rows with small icons (only the ones that exist!) */}
@@ -1157,10 +1157,10 @@ export default function JobDetailView({
                   </div>
                 )}
 
-                <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
+                {facts.workModel && <div className="flex items-center gap-2 min-w-0 py-0.5 text-[#0F172A]">
                   <Laptop className="w-4 h-4 text-[#0F172A] shrink-0" />
                   <span className="min-w-0 break-words">{facts.workModel}</span>
-                </div>
+                </div>}
               </div>
 
               {/* Col 2: level, experience */}

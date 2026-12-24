@@ -2,7 +2,7 @@ import { observedEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
-import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, stripHtml, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, workModelScope, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 import { placePart } from '../utils/placePart';
 
 // Comeet career pages (https://www.comeet.com/jobs/{name}/{uid}) embed the whole board as
@@ -89,7 +89,7 @@ export class ComeetAdapter implements SourceAdapter {
         location,
         country_code: detectCountryCode(location),
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location, p.workplace_type),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: observedEmploymentType(title, p.employment_type),
         seniority: detectSeniority(title),
