@@ -6,6 +6,8 @@ export interface Job {
   date: string;
   salary: string;
   category: string;
+  /** The taxonomy a job-function pick selected on, when one is active. The card prints this in place of `category`. */
+  jobFunctionCategory?: string | null;
   role_category?: string | null;
   company_category?: string | null;
   top_keywords?: string[];

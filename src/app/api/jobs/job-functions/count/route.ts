@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient, getRuntimeEnv } from "@/lib/ai/serviceHandler";
 import { getRequestContext } from "@cloudflare/next-on-pages";
+import { VISIBLE_SOURCE_FILTER } from "@/lib/jobs/sourcePolicy";
 import {
   JOB_FUNCTION_CATEGORY_PARAM,
   JOB_FUNCTION_PILL_FILTER_FLAG,
@@ -16,15 +17,26 @@ export const runtime = "edge";
  * The one number the job function flyout shows: a coarse result count on its Confirm button (owner, 24 Dec 2026).
  *
  * The reference shows no count on any category, section or pill row, and a single count on the confirm. That number
- * has to be about the same set the feed will return, so it is counted through the SAME relation the feed reads
- * (`jobs_matching_job_function_count`, 20261224e) rather than from the sheet's facet snapshot, which is a different
- * number computed at a different time for a different purpose.
+ * has to be about the same set the feed will return, so it counts the same rows the feed reads.
  *
- * The count is never exact and never approximate-by-guesswork: the RPC carries a 900ms statement timeout, and a
- * count that cannot answer inside it answers `ok:false`. The control then shows no number at all, which is the
- * honest state - a partial or stale figure on a confirm button is worse than a bare one.
+ * THE COUNT IS A ROUTE-SIDE QUERY, NOT A FUNCTION (main, 24 Dec 2026). It used to call
+ * `jobs_matching_job_function_count` (20261224e). That function took 20,860ms for a Healthcare count while the
+ * identical predicate as a direct query took 25.8ms on `Index Only Scan using jobs_active_facet_covering_idx` - same
+ * index, same rows, 800x apart - because an aggregate body cannot be folded into the caller's plan, so it was planned
+ * without the parameter values and scanned the same volume for every call (792,213 rows, 80,373 rows and 117,845 rows
+ * all took about twenty seconds). The function has been dropped from the database. This route must not call it again:
+ * `not-deployed` would then be the permanent answer instead of a deployment-order one.
+ *
+ * The count is never exact and never approximate-by-guesswork: the query is bounded HERE, on the route, because that
+ * is the only bound that protects a reader. A count that cannot answer inside the budget answers `ok:false`, and the
+ * control then shows no number at all - a partial or stale figure on a confirm button is worse than a bare one.
+ *
+ * A PILL pick has no number: it is a join through `job_function_pill_map` that a column predicate cannot express, and
+ * the set-returning relation that could answer it is the same 800x shape. The flyout shows a bare Confirm for it,
+ * which is honest, and the top bar no longer offers a pill at all (owner, 24 Dec: "In /jobs just keep category, no
+ * pills. For pills you would have to select in All Filters").
  */
-const COUNT_RPC = "jobs_matching_job_function_count";
+const COUNT_BUDGET_MS = 900;
 
 export async function GET(request: Request) {
   const env = (() => {
@@ -54,6 +66,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: true, count: null, reason: "no-filter" }, { headers: { "Cache-Control": "no-store" } });
   }
 
+  // A pill is not a column, so there is no predicate to count with. No number, not a wrong one.
+  if (args.p_pill?.length) {
+    return NextResponse.json({ ok: false, error: "unsupported" }, { status: 200, headers: { "Cache-Control": "no-store" } });
+  }
+
   const cache = (globalThis as any).caches?.default as
     | { match: (r: Request) => Promise<Response | undefined>; put: (r: Request, res: Response) => Promise<void> }
     | undefined;
@@ -76,30 +93,48 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: "unavailable" }, { status: 503 });
   }
 
-  let data: unknown = null;
-  let error: { code?: string; message?: string } | null = null;
+  // The feed's own predicate set: active, visible, and the reader's pick as a plain column predicate. The same shape
+  // the feed applies (recommended/route.ts feedSource), so the number is about the rows the feed will return.
+  let query: any = (supabase as any)
+    .from("jobs")
+    .select("id", { count: "exact", head: true })
+    .or(VISIBLE_SOURCE_FILTER)
+    .eq("status", "active")
+    .eq("is_active", true);
+  if (args.p_category?.length) query = query.in("job_function_category", args.p_category);
+  if (args.p_section?.length) query = query.in("job_function_section", args.p_section);
+
+  let count: number | null = null;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const out = await Promise.resolve((supabase as any).rpc(COUNT_RPC, args));
-    data = out?.data ?? null;
-    error = out?.error ?? null;
-  } catch (err: any) {
-    error = { code: "XX000", message: err?.message || String(err) };
+    const raced = await Promise.race([
+      Promise.resolve(query).then((out: any) => out),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), COUNT_BUDGET_MS);
+      }),
+    ]);
+    if (raced === null) {
+      timedOut = true;
+    } else if (raced?.error) {
+      const message = String(raced.error?.message || "");
+      const missing = String(raced.error?.code || "") === "PGRST202" || /does not exist/i.test(message);
+      const budgetHit = String(raced.error?.code || "") === "57014" || /statement timeout|canceling statement/i.test(message);
+      return NextResponse.json(
+        { ok: false, error: missing ? "not-deployed" : budgetHit ? "timeout" : "unavailable" },
+        { status: 200, headers: { "Cache-Control": "no-store" } }
+      );
+    } else if (typeof raced?.count === "number") {
+      count = raced.count;
+    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
 
-  if (error) {
-    const message = String(error?.message || "");
-    // The RPC not being deployed yet is the deployment order, not a fault: the flyout then shows a bare Confirm.
-    const missing = String(error?.code || "") === "PGRST202" || /could not find the function|does not exist/i.test(message);
-    // 57014 is the function's own statement_timeout firing. Same answer as missing: no number.
-    const timedOut = String(error?.code || "") === "57014" || /statement timeout|canceling statement/i.test(message);
-    return NextResponse.json(
-      { ok: false, error: missing ? "not-deployed" : timedOut ? "timeout" : "unavailable" },
-      { status: 200, headers: { "Cache-Control": "no-store" } }
-    );
+  if (timedOut) {
+    return NextResponse.json({ ok: false, error: "timeout" }, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
-
-  const count = typeof data === "number" ? data : Number(data);
-  if (!Number.isFinite(count) || count < 0) {
+  if (count === null || !Number.isFinite(count) || count < 0) {
     return NextResponse.json({ ok: false, error: "unavailable" }, { status: 200, headers: { "Cache-Control": "no-store" } });
   }
 

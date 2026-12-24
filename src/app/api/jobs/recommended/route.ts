@@ -465,6 +465,20 @@ async function getHandler(
       jobFunctionRelation
         ? (supabaseAdmin as any).rpc(JOB_FUNCTION_FILTER_RPC, jobFunctionRelation)
         : supabaseAdmin.from(targetTable);
+    /**
+     * The section and category picks, applied as plain column predicates on whatever relation this read is using.
+     *
+     * Same rule as the search route (search/route.ts:1094-1096): `.in()` rather than an `or=` expression, because that
+     * is the form the partial index serves. Called at every read site so a filtered page 1 cannot be followed by an
+     * unfiltered continuation - the reason the filter went through one relation in the first place.
+     */
+    const applyJobFunctionDirect = (q: any) => {
+      if (!jobFunctionDirect) return q;
+      let out = q;
+      if (jobFunctionDirect.p_section?.length) out = out.in("job_function_section", jobFunctionDirect.p_section);
+      if (jobFunctionDirect.p_category?.length) out = out.in("job_function_category", jobFunctionDirect.p_category);
+      return out;
+    };
     // A location filter cannot run against the view (21 Dec): jobs_public.location is a CASE that returns nothing for
     // an unpaid viewer - 0 of 754,399 rows carry it - so the filter could only match nothing and the reader would get
     // an empty page that reads as "no jobs there" instead of a refusal. Only reachable without the service key, which
@@ -1014,7 +1028,22 @@ async function getHandler(
       args: jobFunctionArgsForQuery,
       industryActive: false,
     });
-    const jobFunctionRelation = jobFunctionServable.servable && jobFunctionArgsForQuery ? jobFunctionArgsForQuery : null;
+    // The relation function is for the PILL and nothing else (mirrors search/route.ts:886-891, main 24 Dec). A section or
+    // category pick is a plain equality on a column that already carries a partial index whose key order is this route's
+    // order - jobs_active_section_feed_idx (job_function_section, posted_at DESC NULLS LAST, id DESC) and its category
+    // twin - so the table query itself can answer it, with PostgREST ordering and limiting against the index.
+    //
+    // Through the relation it could not be: the function returns SETOF public.jobs, every column including the body, and
+    // because it carries `SET search_path TO ''` Postgres cannot inline it, so the ORDER BY and LIMIT this route applies
+    // are evaluated on the function's whole result. Measured live 24 Dec on the Pro account: ?jobFunctionCategory=Healthcare
+    // answered 503 pool-timeout-empty at 5.8s (Software, Sales and Product too) and deadline-empty at 8.8s for Healthcare
+    // with country=IN, while the same pick on /api/jobs/search answered 200. The search route was fixed this way on 23 Dec
+    // and this route kept the whole-set read; one filter, two implementations, and the correct one already existed.
+    const jobFunctionPillOnly = Boolean(jobFunctionArgsForQuery?.p_pill?.length);
+    const jobFunctionDirect =
+      jobFunctionServable.servable && jobFunctionArgsForQuery && !jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
+    const jobFunctionRelation =
+      jobFunctionServable.servable && jobFunctionArgsForQuery && jobFunctionPillOnly ? jobFunctionArgsForQuery : null;
     if (jobFunctionArgs && !jobFunctionServable.servable && jobFunctionServable.reason !== "no-filter") {
       // A filter the route cannot serve is not the unfiltered feed: saying so is the whole point of this change.
       return rateLimitedInstead(() => respond(
@@ -1072,6 +1101,9 @@ async function getHandler(
       isPro,
       hasPreferredSkills: (answers.preferredSkills?.length ?? 0) > 0,
       needsSkillsForExclusion,
+      // A category or section pick is a column predicate on the table, so the row can carry the taxonomy it was
+      // selected by and the card can print that instead of the old classifier.
+      jobFunctionActive: Boolean(jobFunctionDirect),
     });
     // Industry include/exclude: real companies.category ids, decided in the database by jobs_matching_industry_filter
     // BEFORE paging. This route used to ignore the params the client already sends for the For-you tab, so the saved
@@ -1327,12 +1359,14 @@ async function getHandler(
     // the excluded-skills RPC. Owner report 13 Dec, measured from the route's own Server-Timing on a bare request
     // with no profile filters: the same pool query costs 288-404 ms on the table and 2,149-5,500 ms through the
     // RPC, i.e. one query at ten times the cost, and it sometimes runs to its budget ceiling instead of finishing.
-    const relationRpc = industryActive;
+    const relationRpc = industryActive || Boolean(jobFunctionRelation);
     let query = (industryActive
       ? (supabaseAdmin as any).rpc(INDUSTRY_FILTER_RPC, { p_include: industryInclude, p_exclude: industryExclude }, dbPaging && !feedNoCount ? { count: "estimated" } : undefined)
       : feedSource())
       .select(selectCols, dbPaging && !relationRpc && !feedNoCount ? { count: "estimated" } : undefined).or(VISIBLE_SOURCE_FILTER)
       .eq("status", "active");
+    // A section or category pick is a column predicate, so it rides on the table read and the count still works.
+    query = applyJobFunctionDirect(query);
 
     if (hasServiceKey) {
       query = query.eq("is_active", true);
@@ -1798,6 +1832,7 @@ async function getHandler(
     const fetchCachedPage = async (ids: string[]) => {
       if (ids.length === 0) return { data: [] as any[], error: null };
       let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      q = applyJobFunctionDirect(q);
       if (hasServiceKey) q = q.eq("is_active", true);
       const { data, error: pageError } = await q.in("id", ids);
       const byId = new Map<string, any>((data || []).map((r: any) => [r.id, r]));
@@ -2040,6 +2075,7 @@ async function getHandler(
         location: strictFilters.location ? (q: any) => applyLocationPoolFilter(q, strictFilters.location) : undefined,
       });
       let query = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      query = applyJobFunctionDirect(query);
       // is_active is not a reader filter; it sits between eligibility and category in the query this read has always
       // built, so it is inserted there rather than moved to one end.
       query = applyReaderClauses(query, cheapPlan, { category: hasServiceKey ? (q: any) => q.eq("is_active", true) : undefined });
@@ -2075,6 +2111,7 @@ async function getHandler(
      */
     const readCountryBoundedNewest = async () => {
       let q = feedSource().select(selectCols).or(VISIBLE_SOURCE_FILTER).eq("status", "active");
+      q = applyJobFunctionDirect(q);
       if (hasServiceKey) q = q.eq("is_active", true);
       if (eligibilityCodes.length > 0) q = q.in("country_code", eligibilityCodes);
       // The category stays. A page headed "Engineering & Software" filled with another category's rows is the same
@@ -4074,6 +4111,12 @@ async function getHandler(
           salary_display: displaySalary,
           salary_original: originalSalary,
           category: row.category || "other",
+          // The taxonomy the filter actually selected on, when a job-function pick is active (main, 24 Dec). The card
+          // printed `category` - the old 23-value classifier - under a chip that filtered on `job_function_category`,
+          // the 19 Jobright categories, so under Healthcare 12 of 100 rows read other/engineering/sales/data/hospitality
+          // and the card contradicted the filter the reader had just picked. Present only when a pick is active; the
+          // card falls back to `category` otherwise.
+          jobFunctionCategory: row.job_function_category || null,
           remote: Boolean(row.remote),
           remoteScope: row.remote_scope || undefined,
           remoteEligibility: row.remote_eligibility || undefined,
