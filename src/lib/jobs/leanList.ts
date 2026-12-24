@@ -1,5 +1,6 @@
 import { extractSkillsFromJob } from "@/lib/matcher/scoring";
 import { experienceFact } from "./jobFacts";
+import { seniorityExperience } from "./seniorityExperience";
 
 /**
  * Lean Pro list rows. The Recommended and Search list responses for a Pro viewer carry only what a card needs:
@@ -13,10 +14,79 @@ import { experienceFact } from "./jobFacts";
 export const EXPERIENCE_BUCKETS = ["1-3 Years", "3-5 Years", "5+ Years", "8+ Years"] as const;
 export type ExperienceBucket = (typeof EXPERIENCE_BUCKETS)[number];
 
+/**
+ * The years a band asks for, or null for a value that is not a band ("All Experience").
+ *
+ * A band is a question about years. Until 24 Dec the answer was a keyword test on the row's text, and the 3-5 band
+ * ended `|| !t.includes("senior")`, so EVERY row whose text did not say "senior" matched it - including a row that
+ * stated no years at all. A row with no years is not a row with 3-5 years; the honest answer is that it does not
+ * satisfy the band (owner, 24 Dec: "an empty result for a band is better than a wrong row in it").
+ */
+const EXPERIENCE_BANDS: Record<string, { min: number; max: number | null }> = {
+  "1-3 Years": { min: 1, max: 3 },
+  "3-5 Years": { min: 3, max: 5 },
+  "5+ Years": { min: 5, max: null },
+  "8+ Years": { min: 8, max: null },
+};
+
+export function experienceBand(bucket: string | null | undefined): { min: number; max: number | null } | null {
+  return bucket ? EXPERIENCE_BANDS[bucket] ?? null : null;
+}
+
+/**
+ * The years a row states, from the one extractor ingest uses, or from the structured bounds when the row carries them.
+ *
+ * Null means the row states no years. Nothing is inferred from a seniority word or a title: a title that says
+ * "Senior" is not a years value, and treating it as one is how a 10+ years card ended up under a 3-5 filter.
+ */
+export function statedYearsRange(job: {
+  title?: string | null;
+  description?: string | null;
+  type?: string | null;
+  job_type?: string | null;
+  min_experience_years?: unknown;
+  max_experience_years?: unknown;
+  requiredYearsMin?: unknown;
+}): { min: number | null; max: number | null } | null {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const lo = num(job.min_experience_years);
+  const hi = num(job.max_experience_years);
+  if (lo !== null || hi !== null) return { min: lo, max: hi };
+  const required = num(job.requiredYearsMin);
+  if (required !== null) return { min: required, max: null };
+  const years = seniorityExperience({
+    title: job.title,
+    type: job.type ?? job.job_type ?? null,
+    description: job.description,
+  }).years;
+  if (years.min !== null || years.max !== null) return { min: years.min, max: years.max };
+  return null;
+}
+
+/** True when the years a row states overlap the band: a stated 8+ does not satisfy 3-5, a stated 3 does. */
+export function yearsSatisfyBand(
+  range: { min: number | null; max: number | null } | null,
+  band: { min: number; max: number | null },
+): boolean {
+  if (!range) return false;
+  const rowMin = range.min ?? 0;
+  const rowMax = range.max ?? Number.POSITIVE_INFINITY;
+  const bandMin = band.min;
+  const bandMax = band.max ?? Number.POSITIVE_INFINITY;
+  return rowMin <= bandMax && bandMin <= rowMax;
+}
+
+/**
+ * The text rule, kept for callers that have text and nothing else.
+ *
+ * It can only answer a keyword question, never a years question, so the one band that used to be satisfied by the
+ * ABSENCE of a word no longer is: "3-5 Years" now needs the row to say 3-5 (or "mid"), exactly as the other bands
+ * need their own literal. A caller that has the row must use `jobMatchesExperience`, which reads the years.
+ */
 export function experienceTextMatches(bucket: string, text: string): boolean {
   const t = text.toLowerCase();
   if (bucket === "1-3 Years") return t.includes("1-3") || t.includes("1 to 3") || t.includes("entry") || t.includes("junior");
-  if (bucket === "3-5 Years") return t.includes("3-5") || t.includes("3 to 5") || t.includes("mid") || !t.includes("senior");
+  if (bucket === "3-5 Years") return t.includes("3-5") || t.includes("3 to 5") || t.includes("mid");
   if (bucket === "5+ Years") return t.includes("5+") || t.includes("5 years") || t.includes("senior") || t.includes("lead");
   if (bucket === "8+ Years") return t.includes("8+") || t.includes("8 years") || t.includes("staff") || t.includes("principal");
   return true;
@@ -27,20 +97,48 @@ export function experienceSourceText(job: { title?: string | null; description?:
 }
 
 /** Buckets a row matches, computed from its FULL text (call before the description is dropped). */
-export function experienceBucketsFor(job: { title?: string | null; description?: string | null; skills?: string[] | null }): ExperienceBucket[] {
-  const text = experienceSourceText(job);
-  return EXPERIENCE_BUCKETS.filter((b) => experienceTextMatches(b, text));
+export function experienceBucketsFor(job: {
+  title?: string | null;
+  description?: string | null;
+  skills?: string[] | null;
+  type?: string | null;
+  job_type?: string | null;
+  min_experience_years?: unknown;
+  max_experience_years?: unknown;
+  requiredYearsMin?: unknown;
+}): ExperienceBucket[] {
+  // Years, not keywords (24 Dec): a row that states no years belongs to no band. It still appears in the feed - this
+  // only decides which years filter can find it - and the bands get smaller as a result, which is the honest shape
+  // until the model arm fills the years in.
+  const range = statedYearsRange(job);
+  return EXPERIENCE_BUCKETS.filter((b) => yearsSatisfyBand(range, EXPERIENCE_BANDS[b]!));
 }
 
 /** Experience filter for one list row: lean rows use the server-derived buckets, full rows the text itself. */
 export function jobMatchesExperience(
-  job: { title?: string | null; description?: string | null; skills?: string[] | null; lean?: boolean; experienceBuckets?: string[] },
+  job: {
+    title?: string | null;
+    description?: string | null;
+    skills?: string[] | null;
+    lean?: boolean;
+    experienceBuckets?: string[];
+    type?: string | null;
+    job_type?: string | null;
+    min_experience_years?: unknown;
+    max_experience_years?: unknown;
+    requiredYearsMin?: unknown;
+  },
   bucket: string,
 ): boolean {
+  const band = experienceBand(bucket);
+  // Not a years band ("All Experience", or a value from an older link): no filter.
+  if (!band) return true;
   if (job.lean && Array.isArray(job.experienceBuckets)) {
-    return (EXPERIENCE_BUCKETS as readonly string[]).includes(bucket) ? job.experienceBuckets.includes(bucket) : true;
+    // A lean row carries the buckets the server derived from the full text, which is now the years rule. An empty
+    // list means the row stated no years, and no band can find it.
+    return job.experienceBuckets.includes(bucket);
   }
-  return experienceTextMatches(bucket, experienceSourceText(job));
+  return yearsSatisfyBand(statedYearsRange(job), band);
 }
 
 /**
