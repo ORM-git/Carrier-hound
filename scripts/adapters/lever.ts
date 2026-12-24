@@ -8,6 +8,7 @@ import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
   detectRemote,
+  workModelScope,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -147,7 +148,7 @@ export class LeverAdapter implements SourceAdapter {
         // Distinguish workplaceType (remote, hybrid, on-site)
         const wp = (j.workplaceType || '').trim().toLowerCase();
         let remote = false;
-        let remoteScope: 'remote' | 'hybrid' | 'onsite' = 'onsite';
+        let remoteScope: 'remote' | 'hybrid' | 'onsite' | undefined;
 
         if (wp === 'hybrid') {
           remote = false;
@@ -160,7 +161,7 @@ export class LeverAdapter implements SourceAdapter {
           remoteScope = 'onsite';
         } else {
           remote = detectRemote(title, location);
-          remoteScope = remote ? 'remote' : 'onsite';
+          remoteScope = workModelScope(remote, location);
         }
 
         const jobType = sourceEmploymentType(title, j.categories?.commitment);

@@ -2,7 +2,7 @@ import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchText } from '../utils/polite-fetch';
 import { tenantAllows } from '../utils/tenant-robots';
-import { cleanText, stripHtml, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
+import { cleanText, stripHtml, detectRemote, workModelScope, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility } from '../utils/sanitizer';
 import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { DESCRIPTION_STUB_FLOOR, detailBudget, detailPriority, emptyDetailStats, isStubDescription, logDetailPass, orderDetailCandidates, reusableStoredBody } from './descriptionFetch';
 
@@ -236,7 +236,7 @@ export class SoftgardenAdapter implements SourceAdapter {
         location,
         country_code: detectCountryCode(location),
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(j.title, undefined),
         seniority: detectSeniority(j.title),

@@ -104,7 +104,7 @@ import {
 } from '../src/lib/jobs/atsSourceTypes';
 import { writeJobLocations } from './utils/jobLocationsWrite';
 import { findExistingJobs, probeJobsColumn, type ExistingJobRef } from './utils/canonicalJobWrite';
-import { comparableJobColumns, diffJobFields, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
+import { comparableJobColumns, diffJobFields, isLegacyOnsiteDefault, isRowLive, isUnstatedPayloadValue } from './utils/jobContentFingerprint';
 import { clampPostingDate, POSTING_DATE_LOOKUP_COLUMNS } from './utils/postingDate';
 import { enqueueCompanyLogos } from '../src/lib/companies/logoQueue';
 import { ingestNormalizationColumns, educationLanguageIngestColumns } from '../src/lib/jobs/ingestNormalization';
@@ -2556,7 +2556,10 @@ export function planExistingWrites(
     const row = hit.row;
     if (row && isRowLive(row)) {
       const columns = compareColumns.filter(
-        (col) => col in updatePayload && !isUnstatedPayloadValue(col, updatePayload[col])
+        (col) =>
+          col in updatePayload &&
+          !isUnstatedPayloadValue(col, updatePayload[col]) &&
+          !isLegacyOnsiteDefault(col, row[col], updatePayload[col])
       );
       const changed = diffJobFields(row, updatePayload, columns);
       if (changed.length === 0) {
@@ -4657,7 +4660,8 @@ async function main() {
                 company: j.company,
                 location: j.location,
                 remote: j.remote,
-                remote_scope: j.remote_scope || (j.remote ? 'remote' : 'onsite'),
+                // No evidence of a work model is stored as null, never as onsite.
+                remote_scope: j.remote_scope || (j.remote ? 'remote' : null),
                 job_type: j.job_type,
                 apply_url: j.apply_url,
                 source_url: j.source_url || j.apply_url,

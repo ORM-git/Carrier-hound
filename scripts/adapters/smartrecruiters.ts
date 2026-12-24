@@ -7,6 +7,7 @@ import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
   detectRemote,
+  workModelScope,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -289,7 +290,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
       const isHybrid = Boolean(locObj?.hybrid);
       const isRemote = Boolean(locObj?.remote);
       let remote = false;
-      let remoteScope: 'remote' | 'hybrid' | 'onsite' = 'onsite';
+      let remoteScope: 'remote' | 'hybrid' | 'onsite' | undefined;
 
       if (isHybrid) {
         remote = false;
@@ -299,7 +300,7 @@ export class SmartRecruitersAdapter implements SourceAdapter {
         remoteScope = 'remote';
       } else {
         remote = detectRemote(title, location);
-        remoteScope = remote ? 'remote' : 'onsite';
+        remoteScope = workModelScope(remote, location);
       }
 
       const jobType = sourceEmploymentType(title, j.typeOfEmployment?.label);

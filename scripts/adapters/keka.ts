@@ -2,7 +2,7 @@ import { sourceEmploymentType } from '../utils/sourceEmploymentType';
 import { SourceAdapter, FetchContext } from './types';
 import { NormalizedJob, SourceConfig } from '../types';
 import { politeFetchJson } from '../utils/polite-fetch';
-import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
+import { cleanText, cleanAndTruncateDescription, cleanDescriptionForExtraction, detectRemote, workModelScope, detectCategory, detectSeniority, detectCountryCode, detectRemoteEligibility, normalizeDate } from '../utils/sanitizer';
 
 // Live since before 2026-12-10: 81 configured boards, 77 answering, 1,439 postings in the 10 Dec health file. The earlier
 // "DRAFT, owner-gated, flag OFF" header was stale and cost a reader an hour on 2026-12-12; if this ever stops being true,
@@ -75,7 +75,7 @@ export class KekaAdapter implements SourceAdapter {
         location,
         country_code: detectCountryCode(location),
         remote,
-        remote_scope: remote ? 'remote' : 'onsite',
+        remote_scope: workModelScope(remote, location),
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, undefined), // jobType is an unlabeled integer code
         seniority: detectSeniority(title),

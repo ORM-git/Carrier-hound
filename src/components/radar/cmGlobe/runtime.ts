@@ -302,7 +302,7 @@ const loadJobs = async (c) => {
   if (!res.ok) throw new Error(`jobs ${res.status}`);
   const payload = await res.json();
   const jobs = (payload.jobs || []).map((j) => ({
-    id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : 'On-site'),
+    id: j.id, title: j.title, co: j.company, area: j.location, mode: j.remoteScope === 'remote' ? 'Remote' : (j.remoteScope === 'hybrid' ? 'Hybrid' : (j.remoteScope === 'onsite' ? 'On-site' : '')),
     type: j.jobType || '', pay: j.salaryText || '', posted: j.postedAt, domain: j.domain ?? null, logoUrl: j.logoUrl ?? null, companyLogoUrl: j.companyLogoUrl ?? null,
     hrs: j.postedAt ? Math.max(1, Math.round((Date.now() - Date.parse(j.postedAt)) / 36e5)) : null,
     verified: !!j.verified, lg: LOGO[hash(j.company || 'Career Monke') % LOGO.length],
@@ -349,7 +349,7 @@ const renderJobs = async (skeleton) => {
       logo.append(img);
     }
     const tags = mk('div', 'tags');
-    tags.append(say(mk('span'), j.mode));
+    if (j.mode) tags.append(say(mk('span'), j.mode));
     // job_type is a raw column and 506,274 of 680k rows hold the literal "job". Print a type only when it says
     // something a reader can use; the mislabelled rows are an ingest question, not a drawer one.
     const TYPE_LABEL = { 'full-time': 'Full-time', 'part-time': 'Part-time', contract: 'Contract', internship: 'Internship' };

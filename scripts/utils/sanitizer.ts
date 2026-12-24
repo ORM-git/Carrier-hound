@@ -1286,6 +1286,24 @@ export function detectRemoteEligibility(
 }
 
 /**
+ * The work model a posting gives evidence for, or undefined when it gives none.
+ *
+ * "Not remote" is not evidence of on-site: the source may simply not say. Only the source's own workplace field
+ * (`stated`) or the location text can make a job hybrid or on-site.
+ */
+export function workModelScope(
+  remote: boolean,
+  location?: string | null,
+  stated?: string | null
+): 'remote' | 'hybrid' | 'onsite' | undefined {
+  if (remote) return 'remote';
+  const evidence = `${stated || ''} ; ${location || ''}`.replace(/[_-]+/g, ' ');
+  if (/\bhybrid\b/i.test(evidence)) return 'hybrid';
+  if (/\bon ?site\b/i.test(evidence) || /^in[_ -]office$/i.test((stated || '').trim())) return 'onsite';
+  return undefined;
+}
+
+/**
  * Detects if a job is remote based on title, location, or explicit boolean flags.
  */
 export function detectRemote(

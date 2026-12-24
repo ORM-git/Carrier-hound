@@ -8,6 +8,7 @@ import {
   cleanAndTruncateDescription,
   cleanDescriptionForExtraction,
   detectRemote,
+  workModelScope,
   detectCategory,
   detectSeniority,
   detectCountryCode,
@@ -119,7 +120,7 @@ export class AshbyAdapter implements SourceAdapter {
         // Ashby sets isRemote: true for both Remote and Hybrid; distinguish them authoritatively
         const wp = (j.workplaceType || '').trim().toLowerCase();
         let remote = false;
-        let remoteScope: 'remote' | 'hybrid' | 'onsite' = 'onsite';
+        let remoteScope: 'remote' | 'hybrid' | 'onsite' | undefined;
 
         if (wp === 'hybrid') {
           remote = false;
@@ -132,7 +133,7 @@ export class AshbyAdapter implements SourceAdapter {
           remoteScope = 'onsite';
         } else {
           remote = detectRemote(title, location, j.isRemote);
-          remoteScope = remote ? 'remote' : 'onsite';
+          remoteScope = workModelScope(remote, location);
         }
 
         const jobType = observedEmploymentType(title, j.employmentType);

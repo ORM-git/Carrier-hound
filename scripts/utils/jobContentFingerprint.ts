@@ -145,6 +145,15 @@ export function isUnstatedPayloadValue(column: string, value: unknown): boolean 
 }
 
 /**
+ * Writers used to store remote_scope 'onsite' whenever a source stated no work model. They now send null for those
+ * rows. Counting that as a change would rewrite nearly every live row on the next fetch, so on its own it is not one.
+ * A row written for any other reason does take the null. Correcting the rest is a separate, batched backfill.
+ */
+export function isLegacyOnsiteDefault(column: string, stored: unknown, incoming: unknown): boolean {
+  return column === "remote_scope" && stored === "onsite" && comparableValue(incoming) === "";
+}
+
+/**
  * A listed job is reactivated by the write (is_active: true, status: 'active'), and that must keep
  * happening: a row cleanup expired but the source still lists goes back to live on the next run,
  * exactly as it does today. So a row that is not currently live is never "unchanged", whatever its
