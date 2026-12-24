@@ -37,7 +37,7 @@ function summaryWith(sources: any[]) {
 const progress = {
   sources_attempted: 1,
   slice_size: 1,
-  sources_with_rows: 1,
+  sources_with_rows: 1, sources_with_write: 1,
   sources_left: 0,
   next_index: 1,
   jobs_fetched: 10,

@@ -10,6 +10,7 @@ import {
   selfHealEnabled,
   type BoardRecord,
 } from '../src/lib/ingest/boardSelfHeal';
+import { countSourcesWithRows, countSourcesWithWrite } from '../src/lib/ingest/coverageCounts';
 import { buildRunCoverage, cycleShardCount, readPreviousRunCoverage } from '../src/lib/observability/sourceHealth';
 import { findOwnedApplyUrls } from './utils/ownedApplyUrls';
 import { jobsWrite, jobsWriteGate } from './utils/jobsWriteGate';
@@ -3354,7 +3355,11 @@ export interface ShardProgress {
   /** The last source this run attempted, in slice order. The resume point is this id's position in today's slice. */
   last_source_id: string | null;
   sources_attempted: number;
+  /** Boards that ANSWERED (fetched > 0). Despite the name this is not the write-share - see sources_with_write. */
   sources_with_rows: number;
+  /** Boards that WROTE at least one row (inserted + updated). The write-share numerator, recorded 23 Dec because the
+   *  only way to read it before was to parse the run log, and sources_with_rows kept being mistaken for it. */
+  sources_with_write: number;
   sources_left: number;
   jobs_fetched: number;
   jobs_written: number;
@@ -3919,7 +3924,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       '',
       `- cycle: ${CYCLE_ID ?? '-'}`,
       `- started: ${summary.startedAt}  finished: ${summary.completedAt}  duration: ${summary.durationSeconds}s`,
-      `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
+      `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_with_write} wrote, ${shardProgress.sources_with_write} wrote, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
       `- next visit starts at source index: ${shardProgress.next_index}`,
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
@@ -5195,7 +5200,8 @@ async function main() {
     ...(deferredQueue.length > 0 ? { deferred_queue: deferredQueue } : {}),
     last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
-    sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
+    sources_with_rows: countSourcesWithRows(summary.sources),
+    sources_with_write: countSourcesWithWrite(summary.sources),
     sources_left: sourcesLeft,
     jobs_fetched: summary.totalFetched,
     jobs_written: summary.totalInserted + summary.totalUpdated,
@@ -5349,7 +5355,7 @@ async function main() {
     console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
-  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
+  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_with_write} wrote, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
   console.log(`======================================================\n`);
 
   // The same numbers in a file the workflow uploads, so they outlive the log.

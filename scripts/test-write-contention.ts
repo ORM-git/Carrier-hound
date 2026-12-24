@@ -176,7 +176,7 @@ async function main() {
       sources: [clean, hit],
     };
     const progress: any = {
-      shard_id: 3, slice_size: 2, next_index: 2, order: 'config', sources_attempted: 2, sources_with_rows: 2,
+      shard_id: 3, slice_size: 2, next_index: 2, order: 'config', sources_attempted: 2, sources_with_rows: 2, sources_with_write: 2,
       sources_left: 0, jobs_fetched: 12, jobs_written: 0, stopped_by: null, complete: true,
     };
     const jsonPath = writeIngestReport(summary, progress, dir);
