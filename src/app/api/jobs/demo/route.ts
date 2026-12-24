@@ -195,7 +195,7 @@ async function serveGuestCorpusPage(args: {
     const retryAfter = Math.max(1, limited.retryAfter);
     log.info("demo corpus: per-visitor limit reached", { retryAfter });
     return NextResponse.json(
-      { error: "rate_limited", retryAfter },
+      { error: "rate_limited", retryAfter: retryAfter },
       { status: 429, headers: { ...NO_STORE_HEADERS, "retry-after": String(retryAfter) } }
     );
   }
