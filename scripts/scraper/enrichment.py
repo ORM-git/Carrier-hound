@@ -886,4 +886,13 @@ def assign_legacy_category(title: str | None, role_category: str) -> str:
         return "finance"
     if re.search(r"\b(recruiter|talent|human resources|\bhr\b)\b", t):
         return "hr"
-    return "engineering"
+    # No title term matched. An engineering posting is still engineering: this mapper has no engineering branch of
+    # its own and used to rely on the default for every SDE row, so removing the default without saying so here
+    # would move every SDE posting to "other". What must not be engineering is a posting that names no function
+    # at all - "Operations Associate", "Program Coordinator" - which is what the default was doing, and that is
+    # the opposite of the 8 Dec decision ("5 new categories + Other, engineering default removed"). "other" is a
+    # real legacy slug (src/data/categories.ts); src/lib/onboarding/roleCategories.ts already applies the same
+    # rule with no default at all.
+    if role_category == "SDE":
+        return "engineering"
+    return "other"
