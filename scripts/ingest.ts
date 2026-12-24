@@ -21,6 +21,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { getAdapter } from './adapters';
 import { analyzeWork, refreshPlannerStats, shouldAnalyzeAfterIngest } from './lib/analyze-gate';
+import { countSourcesFetched, countSourcesWritten } from './lib/ingestCoverage';
 import { buildDescriptionSectionModel, persistedSectionsForStorage, contractVersion as DESCRIPTION_SECTIONS_VERSION } from '../src/lib/jobs/descriptionSectionPersistence';
 import type { FetchContext, KnownJob } from './adapters/types';
 
@@ -3412,6 +3413,8 @@ export interface ShardProgress {
   last_source_id: string | null;
   sources_attempted: number;
   sources_with_rows: number;
+  /** Sources that put at least one row into the corpus, which is what the coverage line prints. */
+  sources_written: number;
   sources_left: number;
   jobs_fetched: number;
   jobs_written: number;
@@ -4027,7 +4030,7 @@ export function writeIngestReport(summary: IngestionRunSummary, shardProgress: S
       '',
       `- cycle: ${CYCLE_ID ?? '-'}`,
       `- started: ${summary.startedAt}  finished: ${summary.completedAt}  duration: ${summary.durationSeconds}s`,
-      `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
+      `- sources: ${shardProgress.sources_attempted} of ${shardProgress.slice_size} attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_written} wrote rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}`,
       `- next visit starts at source index: ${shardProgress.next_index}`,
       `- jobs: fetched ${shardProgress.jobs_fetched}, written ${shardProgress.jobs_written}`,
       '',
@@ -5353,7 +5356,8 @@ async function main() {
     ...(deferredQueue.length > 0 ? { deferred_queue: deferredQueue } : {}),
     last_source_id: nextIndex > 0 ? (sliceIds[nextIndex - 1] ?? null) : null,
     sources_attempted: sourcesAttempted,
-    sources_with_rows: summary.sources.filter((row) => (row.fetched || 0) > 0).length,
+    sources_with_rows: countSourcesFetched(summary.sources),
+    sources_written: countSourcesWritten(summary.sources),
     sources_left: sourcesLeft,
     jobs_fetched: summary.totalFetched,
     jobs_written: summary.totalInserted + summary.totalUpdated,
@@ -5507,7 +5511,7 @@ async function main() {
     console.log(`AI Enrichment:    ${describeAiEnrichment(summary.aiEnrichment)}`);
   }
   console.log(`Duration:         ${summary.durationSeconds}s`);
-  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
+  console.log(`Coverage:         ${shardProgress.sources_attempted}/${shardProgress.slice_size} sources attempted, ${shardProgress.sources_with_rows} returned rows, ${shardProgress.sources_written} wrote rows, ${shardProgress.sources_left} left${shardProgress.stopped_by ? ` (${shardProgress.stopped_by})` : ''}, next visit resumes at ${shardProgress.next_index}`);
   console.log(`======================================================\n`);
 
   // The same numbers in a file the workflow uploads, so they outlive the log.
