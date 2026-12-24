@@ -94,7 +94,7 @@ export default function TermsPage() {
             <strong>Add-on packs:</strong> additional generation sets can only be added for additional usage on an active subscription; add-on sets are used only after your plan quota is exhausted and expire together with the subscription.
           </li>
           <li>
-            <strong>Plans and renewal:</strong> Weekly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}.
+            <strong>Plans and renewal:</strong> Weekly, Monthly and Quarterly plans are prepaid for a fixed period and do not renew automatically. Plan prices: {PREPAID_PRICE_SUMMARY}.
           </li>
           <li>
             <strong>Payment gateway:</strong> Payments will open soon. When active, all transactions are processed in Indian Rupees (INR) through Razorpay, supporting UPI, NetBanking, and cards. We do not collect or store your complete card numbers, UPI PINs, or netbanking credentials.
@@ -114,7 +114,7 @@ export default function TermsPage() {
         <h2 className="text-base font-semibold text-[#09090B] mt-6 mb-2">4. Cancellation, Renewal, and Access After Cancellation</h2>
         <ul className="list-disc pl-5 space-y-2 mb-2">
           <li>
-            Prepaid plans (Weekly, Quarterly) do not renew automatically. Your plan expires at the end of its paid period and your account returns to the free tier unless you choose to buy again.
+            Prepaid plans (Weekly, Monthly, Quarterly) do not renew automatically. Your plan expires at the end of its paid period and your account returns to the free tier unless you choose to buy again.
           </li>
           <li>
             If you stop using the service before the period ends, you keep premium access until the end of the period you already paid for. We do not provide refunds or credits for unused time or unused generation sets, except the limited payment-failure cases described in the{" "}
