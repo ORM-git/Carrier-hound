@@ -289,7 +289,7 @@ async function loadOnboardingProfileForRanking(
     if (!row || row.parse_status !== "parsed") return null;
     if (!pointerRes?.data?.storage_path || pointerRes.data.storage_path !== row.source_storage_path) return null;
     const profile = normalizeStoredProfile(row.profile);
-    if (!hasProfileSignal(profile)) return null;
+    if (!profile || !hasProfileSignal(profile)) return null;
     return { profile, freshAt: parseFreshAt(row.parsed_at) };
   } catch {
     return null;
