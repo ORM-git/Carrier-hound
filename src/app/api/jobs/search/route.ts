@@ -1,3 +1,4 @@
+import { clearSharedLimitVerdict, readSharedLimitVerdict, recordSharedLimitVerdict } from "@/lib/api/searchSharedLimitVerdict";
 import { withholdsSalary } from "@/lib/jobs/salaryWithhold";
 import { isRangePastEndError } from "@/lib/jobs/rangePastEnd";
 import { UUID_REGEX } from "@/lib/pagination/cursor";
@@ -153,14 +154,95 @@ function isLegacyLimiter(): boolean {
   return process.env.NODE_ENV === "test" && process.env.__CAREERMONKE_LEGACY_RATE_LIMIT === "true";
 }
 
+/**
+ * The last shared verdict this isolate saw lives in `@/lib/api/searchSharedLimitVerdict`, not here: a Next.js route
+ * file may export only its handlers and the reserved config names, and the reset the cells need is a test-only export
+ * that fails the route type check at build time when it sits in this file.
+ */
+
+/**
+ * One search request's IP limit (reworked 24 Dec).
+ *
+ * The gate is the in-memory counter: it answers before any network call, so a minute when the database is stalled
+ * cannot make the limiter itself time out and take the page with it. The shared Supabase check still runs, still
+ * records this request's usage, and still catches a caller spreading across isolates - but it is fire-and-forget, and
+ * its verdict is read at the start of the next request rather than awaited on this one.
+ *
+ * The tradeoff, stated where the next reader will find it: the count is now per isolate plus a lagged global view, so
+ * a caller who spreads deliberately can overshoot the limit before the shared verdict lands here. That is accepted,
+ * because the alternative was a second dependency on the hop that is already failing: the shared check is the same
+ * Supabase RPC on the same host as the list read, and it was 0.4-0.9s of the page's critical path on a good minute and
+ * a timeout risk on a bad one.
+ *
+ * A caller already over the shared limit gets ONE request admitted per isolate before the verdict applies: the request
+ * that triggers the deny is answered by the local counter, and the next one in that isolate is the 429. That is the
+ * one-request lag, and it is what makes the bound below a bound rather than an exact number.
+ *
+ * CEILING, read this instead of the constant. The steady-state bound is FEED_RATE_LIMIT.maxRequests (180 per 60s) plus
+ * one request of lag per isolate, not an exact 180: a caller spread across N isolates can reach 180 + N before the
+ * first of them denies, and a cold isolate (a restart, a new colo) gets exactly one request on an empty counter before
+ * the shared verdict denies it. That is the sustained-caller bound and it is the one the limit is for.
+ *
+ * It is NOT a burst bound, and the difference is measured, not asserted. A single IP firing concurrently gets one
+ * request into every isolate that spins up for it, each starting with an empty counter and no verdict: a cold pool of
+ * 12 isolates admitted 12 of 12 concurrent requests from one IP before any verdict landed, and denied all 12 on the
+ * next round (limiterOverlap.test.ts, 24 Dec). The live deployment served a 40-request concurrent burst from one IP in
+ * 1,919 ms, 40/40 answered from PDX (24 Dec, US vantage). Cloudflare publishes no per-route isolate cap - the Workers
+ * limits page says a single isolate can handle many concurrent requests - so the burst admitted before a verdict lands
+ * is whatever the pool is at that instant, and no number in this file can name it.
+ *
+ * The sentence that matters: 180 is a ceiling on sustained callers, not on bursts. And while the shared store is
+ * failing - it was 41% of reads during ingest on 23-24 Dec - no verdict arrives at all, so the only enforcement is each
+ * isolate's own counter, 180 a minute per isolate. If the shared store is unavailable, the local counter alone
+ * enforces: the same in-memory fallback checkSharedRateLimit already had (warnMemoryFallback), not a new hole. What
+ * changed is only that it is no longer the fallback but the gate.
+ */
 function startSearchIpLimit(req: Request): Promise<SharedLimitResult> {
   const clientIp = getClientIpFromRequest(req);
-  return checkSharedRateLimit(
-    `search:ip:${clientIp}`,
-    FEED_RATE_LIMIT.maxRequests,
-    FEED_RATE_LIMIT.windowSeconds,
-    () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
-  );
+  // 1. The gate: local, synchronous, and it cannot fail on the network.
+  const local = checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000);
+  // 2. The record: started, never awaited. Its verdict is stored for the next request in this isolate.
+  try {
+    checkSharedRateLimit(
+      `search:ip:${clientIp}`,
+      FEED_RATE_LIMIT.maxRequests,
+      FEED_RATE_LIMIT.windowSeconds,
+      () => checkRateLimit(clientIp, searchRateLimitStore, FEED_RATE_LIMIT.maxRequests, FEED_RATE_LIMIT.windowSeconds * 1000)
+    )
+      .then((v) => {
+        recordSharedLimitVerdict(v);
+      })
+      .catch(() => {
+        // A record that could not be written is not a reason to change this answer: the local gate already decided.
+      });
+  } catch {
+    // Same: the shared path is a record here, never the gate.
+  }
+  // 3. A deny the shared count reported on an earlier request applies to exactly this request, and is then consumed.
+  //    Consuming it is what makes the lag exactly one request: a store that keeps denying records a fresh deny on every
+  //    request, so the second, third and later ones are all denied, while a store that starts allowing clears the hold
+  //    one request after it does. Holding it for the retry window instead made a deny with no retry-after advice
+  //    permanent, which is how a cell that expected 200 got 429.
+  const held = readSharedLimitVerdict();
+  if (held && held.allowed === false) {
+    const elapsed = Math.max(0, Date.now() - held.seenAt);
+    const retryAfter = Math.max(1, held.retryAfter - Math.floor(elapsed / 1000));
+    clearSharedLimitVerdict();
+    return Promise.resolve({
+      allowed: false,
+      retryAfter,
+      currentCount: local.currentCount,
+      source: "shared" as const,
+    });
+  }
+  clearSharedLimitVerdict();
+  return Promise.resolve({
+    allowed: local.allowed,
+    retryAfter: local.retryAfter,
+    currentCount: local.currentCount,
+    // The source names what decided: "memory" for the gate that answered, never "shared" (which is now a record only).
+    source: "memory" as const,
+  });
 }
 
 async function getHandler(req: Request, opts: { revalidate?: boolean; timing?: { dbMs: number; rateLimitMs?: number; dbQueries?: number; shape?: string; rowsCacheState?: string; rowsCacheMs?: number }; deadlineAt?: number; handlerDeadlineAt?: number; abortSignal?: AbortSignal; debug?: DebugTrace | null; forcedDeadline?: boolean; limiterPromise?: Promise<SharedLimitResult> | null; limiterStartedAt?: number } = {}) {
