@@ -1627,7 +1627,18 @@ async function getHandler(
     // said what they want, so the pre-filter is off: that AND is what turned a category with hundreds of rows into a
     // page of 19 for a paying account whose profile is about something else. Ranking still scores the full profile.
     const prefilterClause = intent ? intent.relevanceOrClause : buildRelevancePrefilter(tierAnswers)?.orClause ?? null;
-    const relevancePrefilter = skipRelevance || explicitCategory || !prefilterClause ? null : prefilterClause;
+    // A SEARCH TERM IS THE READER SAYING WHAT THEY WANT, so it turns the prefilter off - the same rule this line
+    // already applies to an explicit category, and for the same reason (24 Dec 2026).
+    //
+    // Measured live on the Pro session: the feed's search box returned 0 rows for every query. The term reached the
+    // query (step 13 above) and then this ANDed it with the reader's profile - so "Nurse" for a reader whose saved
+    // roles say AI training matched titles and was then filtered to nothing. The comment above states the rule and the
+    // category was the only case it knew; a search term is the stronger statement of the two.
+    //
+    // Guarded on a NON-EMPTY trimmed term: a blank `search=` must leave For You personalised. `searchParam` is declared
+    // at :1088 from `q` or `search`, which is the name the client sends (service.ts:941).
+    const hasSearchTerm = Boolean(searchParam && searchParam.trim());
+    const relevancePrefilter = skipRelevance || explicitCategory || hasSearchTerm || !prefilterClause ? null : prefilterClause;
     if (relevancePrefilter) {
       query = query.or(relevancePrefilter);
     }

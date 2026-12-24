@@ -4244,6 +4244,72 @@ describe("5. Signed-in Free (no subscription): India + Open to Remote + intern",
   });
 });
 
+describe("5b. A search term is the reader saying what they want", () => {
+  // Live, 24 Dec 2026, signed-in Pro session: the feed's search box returned 0 rows for every query. The route reads
+  // the param (`:1088`) and applies it as a SQL predicate (`:1597-1615`); the NEXT step ANDs that with the relevance
+  // prefilter built from the reader's saved roles, resume titles, fields and skills (`:1630`), and that condition knew
+  // about `explicitCategory` but not about a search term. The route's own comment states the rule it was failing:
+  // "With an explicit category the reader has already said what they want, so the pre-filter is off."
+  //
+  // The reader here is `tok-pro-with-answers`: saved roles "Frontend Developer". The rows searched for are nurses, so
+  // the term matches the title and the profile matches nothing - the exact shape that produced the empty page.
+  const nurseRows = (n: number) => {
+    const template = generateTestCorpus(1)[0];
+    return Array.from({ length: n }, (_, i) => ({
+      ...template,
+      id: `99999999-9999-4999-8999-9999999999${String(i).padStart(2, "0")}`,
+      title: `Registered Nurse ${i + 1}`,
+      company: `Clinic ${i + 1}`,
+      company_id: `co_nurse_${i + 1}`,
+      category: "healthcare",
+      role_category: "OTHER",
+      location: "Remote (Worldwide)",
+      remote: true,
+      is_remote: true,
+      remote_scope: "worldwide",
+      country_code: "US",
+      job_type: "full-time",
+      skills: ["patient care"],
+      description: "Ward nursing.",
+      posted_at: new Date(Date.now() - 3600_000).toISOString(),
+      created_at: new Date(Date.now() - 3600_000).toISOString(),
+    }));
+  };
+
+  it("returns rows for a term outside the reader's profile", { timeout: 20000 }, async () => {
+    const corpus = [...nurseRows(12), ...generateTestCorpus(120)];
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.reads = [];
+    const body = await (await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=Nurse", "tok-pro-with-answers"),
+    )).json();
+    const titles: string[] = (body.jobs ?? []).map((j: any) => String(j.title ?? ""));
+    // eslint-disable-next-line no-console
+    console.log("SEARCH=Nurse rows:", titles.length, "degraded:", body.degraded, "first:", titles[0]);
+    // Diagnostic: same request, Pro subscription kept, saved preferences cleared.
+    // eslint-disable-next-line no-console
+
+    expect(titles.length).toBeGreaterThan(0);
+    expect(titles.some((t) => /nurse/i.test(t))).toBe(true);
+  });
+
+  it("still applies the profile prefilter when the search term is empty", { timeout: 20000 }, async () => {
+    // The guard on the fix: a blank `search=` must NOT turn the prefilter off, or For You stops being personalised.
+    const corpus = [...nurseRows(12), ...generateTestCorpus(120)];
+    state.tables.jobs = corpus;
+    state.tables.jobs_public = corpus;
+    state.reads = [];
+    const body = await (await recommendedRoute(
+      req("http://localhost/api/jobs/recommended?page=1&pageSize=25&search=%20%20", "tok-pro-with-answers"),
+    )).json();
+    const titles: string[] = (body.jobs ?? []).map((j: any) => String(j.title ?? ""));
+    // eslint-disable-next-line no-console
+    console.log("SEARCH=blank rows:", titles.length, "first:", titles[0]);
+    expect(titles.some((t) => /nurse/i.test(t))).toBe(false);
+  });
+});
+
 describe("6. Non-success HTTP from /api/jobs/recommended is a retryable error, not an empty feed", () => {
   const prefs: any = { roles: ["Software Engineer"], experienceLevel: "intern", remotePreference: "remote", locations: ["India"] };
   const call = () => getLiveJobs({ baseUrl: "http://localhost", sortBy: "match", page: 1, pageSize: 25, candidate: null, preferences: prefs });
