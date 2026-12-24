@@ -74,6 +74,8 @@ export const SUITES: SuiteSpec[] = [
   { name: "scripts/test-eightfold-adapter.ts", command: "npx tsx scripts/test-eightfold-adapter.ts", classification: "offline" },
   { name: "scripts/test-first-seen-provenance.ts", command: "npx tsx scripts/test-first-seen-provenance.ts", classification: "offline" },
   { name: "scripts/test-ingest-change-detection.ts", command: "npx tsx scripts/test-ingest-change-detection.ts", classification: "offline" },
+  // Registered with the change that added it (24 Dec 2026): the evidence half of the visit index.
+  { name: "scripts/test-ingest-evidence-visit-index.ts", command: "npx tsx scripts/test-ingest-evidence-visit-index.ts", classification: "offline" },
   { name: "scripts/test-write-contention.ts", command: "npx tsx scripts/test-write-contention.ts", classification: "offline" },
   { name: "scripts/test-run-watchdog.ts", command: "npx tsx scripts/test-run-watchdog.ts", classification: "offline" },
   { name: "scripts/test-ingest-pglite-integration.ts", command: "npx tsx scripts/test-ingest-pglite-integration.ts", classification: "offline" },
