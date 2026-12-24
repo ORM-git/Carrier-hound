@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { toast } from "react-toastify";
 import LoggedInAppShell from "@/components/shell/LoggedInAppShell";
 import MobileResumeDesktopNotice from "@/components/resume/MobileResumeDesktopNotice";
@@ -105,11 +106,26 @@ export default function ResumePage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  /**
+   * The "..." menu is drawn in a portal at a fixed position, not inside the row.
+   *
+   * The row lives in an `overflow-x-auto` wrapper inside an `overflow-hidden` card, and `overflow-x: auto` computes
+   * `overflow-y` to auto as well, so a menu laid out inside the row was clipped to the row's height and turned the
+   * wrapper into a vertical scroller. Measured live on careermonke.com, 22 Dec: the menu is 199px tall, the wrapper's
+   * visible box ends 23px below the menu's top edge, and its scrollHeight was 305 against a clientHeight of 129.
+   * Portalling it out keeps the menu's own look and lets it sit above the row it belongs to.
+   */
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const menuPanelRef = useRef<HTMLDivElement>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
 
   // Close dropdown on outside click
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideRow = Boolean(menuRef.current && menuRef.current.contains(target));
+      const insideMenu = Boolean(menuPanelRef.current && menuPanelRef.current.contains(target));
+      if (!insideRow && !insideMenu) {
         setIsMenuOpen(false);
       }
     };
@@ -118,6 +134,32 @@ export default function ResumePage() {
     }
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [isMenuOpen]);
+
+  // A fixed-position menu belongs to a moment: if the page or the row's own scroller moves, it closes rather than
+  // floating away from the row it names.
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const close = () => setIsMenuOpen(false);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [isMenuOpen]);
+
+  const MENU_WIDTH = 192; // w-48
+  const MENU_HEIGHT = 200; // measured 199px on the live page
+  const openMenu = useCallback(() => {
+    const el = moreButtonRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8));
+    const below = rect.bottom + 6;
+    const top = below + MENU_HEIGHT > window.innerHeight ? Math.max(8, rect.top - MENU_HEIGHT - 6) : below;
+    setMenuPos({ top, left });
+    setIsMenuOpen(true);
+  }, []);
 
   const loadData = useCallback(async (userId?: string) => {
     setReadFailed(false);
@@ -500,9 +542,18 @@ export default function ResumePage() {
 
                           {/* "..." More menu button matching target reference */}
                           <button
+                            ref={moreButtonRef}
                             type="button"
-                            onClick={() => setIsMenuOpen(!isMenuOpen)}
+                            onClick={() => {
+                              if (isMenuOpen) {
+                                setIsMenuOpen(false);
+                              } else {
+                                openMenu();
+                              }
+                            }}
                             aria-label="More options"
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
                             title="More options"
                             className="p-1.5 rounded-full text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition cursor-pointer"
                           >
@@ -510,8 +561,14 @@ export default function ResumePage() {
                           </button>
 
                           {/* Dropdown Menu */}
-                          {isMenuOpen && (
-                            <div className="absolute right-0 top-full mt-1.5 w-48 bg-white rounded-xl shadow-lg ring-1 ring-[#E2E8F0] py-1.5 z-30 text-left animate-fadeIn">
+                          {isMenuOpen && menuPos && typeof document !== "undefined" && createPortal(
+                            <div
+                              ref={menuPanelRef}
+                              role="menu"
+                              data-testid="resume-actions-menu"
+                              style={{ position: "fixed", top: menuPos.top, left: menuPos.left }}
+                              className="w-48 bg-white rounded-xl shadow-lg ring-1 ring-[#E2E8F0] py-1.5 z-[60] text-left animate-fadeIn"
+                            >
                               <button
                                 type="button"
                                 onClick={() => {
@@ -562,7 +619,8 @@ export default function ResumePage() {
                                 <Trash2 className="w-4 h-4 text-[#DC2626]" />
                                 <span>Delete Resume</span>
                               </button>
-                            </div>
+                            </div>,
+                            document.body
                           )}
                         </div>
                       </td>
