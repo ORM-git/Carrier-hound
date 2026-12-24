@@ -1302,10 +1302,22 @@ function JobsPageInner() {
     const qTab = params.get("tab");
     const qSort = params.get("sort") || params.get("sortBy");
     const qId = params.get("id") || params.get("jobId");
+    // The job-function tree's own three params (24 Dec 2026). They have been written to the URL since 18 Dec and were
+    // never read back: a direct load or a shared link restored every other filter and left these empty, and the sync
+    // effect then DELETED them from the address bar - so the link looked like it had worked while the feed ran
+    // unfiltered. Same strip class as #1856 for `search` and `category`: a key added to the writer without a reader.
+    const qJobFunctionCategory = params.get("jobFunctionCategory") || "";
+    const qJobFunctionSection = params.get("jobFunctionSection") || "";
+    const qJobFunctionPill = params.get("jobFunctionPill") || "";
 
     if (qYears.mode !== "inherit") setSelectedYears(qYears);
     if (qSearch) setSearch(qSearch);
     if (qCategory) setSelectedCategory(qCategory);
+    // A shared link's job-function pick is a filter, not decoration: it goes back into state here so the request
+    // carries it and the sync effect keeps it in the address bar.
+    if (qJobFunctionCategory || qJobFunctionSection || qJobFunctionPill) {
+      setSelectedJobFunction({ category: qJobFunctionCategory, section: qJobFunctionSection, pill: qJobFunctionPill });
+    }
     // A stale remote=true next to Remote + Hybrid/Onsite (written by the old handlers) is not a Remote-only link.
     if (qRemote && (!qWorkModel || isRemoteOnlyWorkModel(qWorkModel))) setRemoteOnly(true);
     if (qLocation) setSelectedLocation(qLocation);
