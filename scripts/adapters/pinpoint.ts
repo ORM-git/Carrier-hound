@@ -83,7 +83,7 @@ export class PinpointAdapter implements SourceAdapter {
           remote_eligibility: detectRemoteEligibility(location, remote),
           job_type: sourceEmploymentType(title, j.employment_type_text ?? j.employment_type),
           seniority: detectSeniority(title),
-          description: cleanAndTruncateDescription(j.description, 10000),
+          description: cleanAndTruncateDescription(j.description, 16000),
           descriptionFull: cleanDescriptionForExtraction(j.description),
           apply_url: applyUrl,
           source_url: applyUrl,

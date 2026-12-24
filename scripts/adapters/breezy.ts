@@ -126,7 +126,7 @@ export class BreezyAdapter implements SourceAdapter {
             : cleanText(j.location?.name || 'Unspecified');
         const remote = Boolean(j.location?.is_remote) || detectRemote(title, location);
         const jobType = sourceEmploymentType(title, j.type?.name ?? j.type?.id);
-        const description = cleanAndTruncateDescription(j.description, 10000);
+        const description = cleanAndTruncateDescription(j.description, 16000);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
         // published_date is what the live feed actually sends (found 11 Dec 2026: 2,760 jobs on one board, 0 dated).
         // updated_at is the board's last-modified time and is deliberately not used here: borrowing it made an

@@ -75,7 +75,7 @@ export class GreythrAdapter implements SourceAdapter {
         remote_eligibility: detectRemoteEligibility(location, remote),
         job_type: sourceEmploymentType(title, j.job_type),
         seniority: detectSeniority(title),
-        description: cleanAndTruncateDescription(j.description, 10000),
+        description: cleanAndTruncateDescription(j.description, 16000),
         descriptionFull: cleanDescriptionForExtraction(j.description),
         apply_url: url,
         source_url: url,

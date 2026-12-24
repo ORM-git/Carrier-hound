@@ -196,7 +196,7 @@ export class SuccessFactorsAdapter implements SourceAdapter {
       stats.fetched++;
       try {
         const page = await politeFetchText(new URL(j.href, `https://${host}`).toString());
-        const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 10000);
+        const desc = cleanAndTruncateDescription(parseSfDetail(page || ''), 16000);
         const descFull = cleanDescriptionForExtraction(parseSfDetail(page || ''));
         if (desc) descriptionById.set(j.id, desc);
         if (descFull) descriptionFullById.set(j.id, descFull);

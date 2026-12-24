@@ -51,7 +51,7 @@ export class RemoteOKAdapter implements SourceAdapter {
         const location = cleanText(j.location || 'Remote');
         const remote = true; // RemoteOK is 100% remote
         const jobType = sourceEmploymentType(title, undefined);
-        const description = cleanAndTruncateDescription(j.description, 10000);
+        const description = cleanAndTruncateDescription(j.description, 16000);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
 
         const salaryMin = typeof j.salary_min === 'number' && j.salary_min > 0 ? j.salary_min : null;

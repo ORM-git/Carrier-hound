@@ -56,7 +56,7 @@ export class RecruiteeAdapter implements SourceAdapter {
         const location = j.location || (locParts.length > 0 ? cleanText(locParts.join(', ')) : 'Unspecified');
         const remote = Boolean(j.remote) || detectRemote(title, location);
         const jobType = observedEmploymentType(title, employmentTypeCode(j.employment_type_code));
-        const description = cleanAndTruncateDescription(j.description, 10000);
+        const description = cleanAndTruncateDescription(j.description, 16000);
         const descriptionFull = cleanDescriptionForExtraction(j.description);
         const postedAt = normalizeDate(j.published_at);
         const category = source.category || detectCategory(title, [j.department || '']);
