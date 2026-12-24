@@ -48,10 +48,26 @@ on:
 
 concurrency:
   # Own group (owner 5 Dec 2026: ingest.yml runs hourly and must not wait behind this 4-hourly run). Python runs
-  # never overlap each other; in-progress runs are never cancelled. ingest.yml (TypeScript ingester) can now run
-  # at the same time. Safe because: expiry here is per board and only after 72h without being seen (a job the
-  # TypeScript run refreshed is not stale), the TypeScript cleanup uses multi-day cutoffs, rows are keyed per
-  # source with a unique (source, source_job_id), and a same-row write only waits on the row lock.
+  # never overlap each other; in-progress runs are never cancelled.
+  #
+  # The 5 Dec decision also let ingest.yml (the TypeScript ingester) run AT THE SAME TIME, and that part stands:
+  # the TypeScript fire occupies about 100 minutes of every 120, so a global cross-lane fire guard would skip 6 of 6
+  # Python fires and 3 of 8 TypeScript fires in a day (measured 24 Dec over the previous 24 hours). The lanes are
+  # supposed to overlap in time.
+  #
+  # What that decision's reasons did NOT cover, corrected 24 Dec 2026: it argued safety on three grounds - expiry
+  # here is per board and only after 72h without being seen, rows are keyed per source with a unique
+  # (source, source_job_id), and a same-row write only waits on the row lock - and all three are about expiry,
+  # identity and locking. None of them is about two lanes writing DIFFERENT CONTENT to the same row, which is what
+  # happens: on 24 Dec this lane fetched greenhouse:airbnb (198 rows) and greenhouse:figma (152) minutes after the
+  # TypeScript run had written them, found every one of the 350 rows different, and rewrote them - while its own two
+  # earlier runs that day updated 0 rows on both boards. Whichever lane finishes last decides what a job says, so the
+  # row a reader sees depends on scheduling.
+  #
+  # So boards are now claimed across lanes before they are fetched: table public.ingest_source_claims, functions
+  # ingest_claim_sources / ingest_release_sources, migration 20261224d, both lanes' halves behind
+  # INGEST_SOURCE_CLAIMS. That removes the concurrent write; the alternating rewrite on successive visits still needs
+  # a cadence rule, and the table already carries last_visited_at / last_visited_lane for it.
   group: python-ingest-pipeline
   cancel-in-progress: false
 

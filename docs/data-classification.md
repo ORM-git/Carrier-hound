@@ -52,6 +52,7 @@ Cross-references: `docs/retention-policy.md` (per-table retention classes),
 
 | Table | Contents |
 | --- | --- |
+| `ingest_source_claims` | One row per board claimed by an ingest run: the run id, the lane (`ts` / `python`), when it was claimed and when the claim expires, plus `last_visited_at` / `last_visited_lane` written on release. No personal data - board ids and run ids only. Service-role only; the row is coordination state, and an expired claim is simply claimable again. |
 | `admin_audit_log` | Admin mutations and `pii_read` access records (pseudonymous: salted IP hash, redacted metadata). Append-only, service-role only, 365-day retention. |
 | `admin_flag_overrides` | Admin runtime overrides for five platform switches (flag name, on/off, reason, who/when). No personal data. Service-role only; live code ignores it on any read error and falls back to the environment value. |
 | `admin_runtime_controls` | Admin AI controls (kill switch, daily token cap, max concurrency). No personal data. Service-role only; live code can only tighten limits from it and falls back to env on any error. |

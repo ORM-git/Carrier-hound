@@ -95,7 +95,7 @@ Measured 7 Nov 2026: 42 tables created by migrations, 0 duplicated in schema.sql
 
 <!-- guard-entries: one per line, parsed by schemaDriftBaseline.test.ts -->
 ```guard
-baseline-count: 80
+baseline-count: 81
 table: addon_packs | 20261103_plans_addons_usage.sql
 table: admin_audit_log | 20261020_admin_audit_log.sql
 table: admin_flag_overrides | 20261210b_admin_flag_overrides.sql
@@ -135,6 +135,7 @@ table: funnel_events | 20261106e_funnel_events.sql
 table: gmail_send_log | 20261029_early_access_emails.sql
 table: inbound_replies | 20261106j_inbound_replies.sql
 table: ingest_runs | 20261001_phase1_storage_optimization.sql
+table: ingest_source_claims | 20261224d_ingest_source_claims.sql
 table: ingestion_sources | 20261116b_ten_million_system_design_schema.sql
 table: job_board_seen | 20261223a_job_board_seen_and_expiry_candidates.sql
 table: job_descriptions | 20261001_phase1_storage_optimization.sql
