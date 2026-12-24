@@ -33,7 +33,7 @@ def limits() -> dict[str, int]:
         "run_budget_seconds": _env_int("WORKDAY_RUN_BUDGET_SECONDS", 1200, 60, 4800),
         "min_interval_seconds": _env_int("WORKDAY_MIN_INTERVAL_SECONDS", 3 * 3600, 0, 7 * 86400),
         "failure_base_seconds": _env_int("WORKDAY_FAILURE_BASE_SECONDS", 4 * 3600, 60, 7 * 86400),
-        "failure_cap_seconds": _env_int("WORKDAY_FAILURE_CAP_SECONDS", 24 * 3600, 60, 14 * 86400),
+        "failure_cap_seconds": _env_int("WORKDAY_FAILURE_CAP_SECONDS", 6 * 3600, 60, 14 * 86400),
     }
 
 
