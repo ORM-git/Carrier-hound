@@ -1160,6 +1160,8 @@ async function getHandler(
     // still have ended the feed with rows in the corpus.
     let rungProbe: ((rung: Relaxation) => Promise<boolean>) | null = null;
     let mintedEnd = false;
+    // Set only where the dated walk hands over to the null-posted segment: the one place this change adds a promise.
+    let handedNullHead = false;
     // A cursor was handed on that carries the next rung: the promise and the cursor are one decision (owner, 15 Dec).
     let cursorCarriesRung = false;
     // A rung read that did not answer: the page is degraded, and the walk stays on that rung rather than stepping past
@@ -4257,10 +4259,31 @@ async function getHandler(
         ? await (async () => {
             const pageRows = dbPageRows.slice(0, pageSize);
             const lastRow = pageRows[pageRows.length - 1];
-            // No probe row past this page means nothing follows it, so there is no cursor to hand back. Without this
-            // a list that ends exactly at a page boundary (or ends on its dated segment with no null-posted rows)
-            // still returned a cursor, and the next request walked into an empty page to find that out.
-            if (!dbHasNext) return {};
+            // No probe row past this page means the dated walk has no next DATED row. That is not the end of the
+            // list: the null-posted rows are a separate terminal segment, and this page is dated, so the segment has
+            // not been entered yet. Hand back its head cursor instead of {} - the walk that ended here was ending at
+            // every short page, which is the ordinary way a filtered feed ends, and every null-posted row behind it
+            // was unreachable. Already inside the segment (a null anchor) with no probe row is the real end.
+            if (!dbHasNext) {
+              if (dbCursor && dbCursor.at === null) return {};
+              if (lastRow?.posted_at) {
+                // Earn the promise before making it (owner, 24 Dec): the segment has to have a row for THIS filter, or
+                // the cursor leads nowhere and the client asks again for ever. One bounded probe, only on the last
+                // dated page of a walk. NULL_SEGMENT_HEAD is the max uuid, so id.lt(head) is the whole segment.
+                const nullHead = { cursor: { postedAt: null, id: NULL_SEGMENT_HEAD }, from: 0, to: 0, keyset: true };
+                const nullSegmentHasRows = await Promise.resolve(
+                  buildPoolQuery({} as OnboardingAnswers, true, false, nullHead, strictFilters, false)
+                )
+                  .then((r: any) => (r?.data?.length ?? 0) > 0)
+                  .catch(() => false);
+                if (nullSegmentHasRows) {
+                  handedNullHead = true;
+                  return { nextCursor: await signFeedTailCursor({ at: null, id: NULL_SEGMENT_HEAD }, cursorSecret) };
+                }
+                return {};
+              }
+              return {};
+            }
             if (dbCursor && dbCursor.at === null) {
               return lastRow ? { nextCursor: await signFeedTailCursor({ at: null, id: String(lastRow.id) }, cursorSecret) } : {};
             }
@@ -4408,7 +4431,7 @@ async function getHandler(
             ),
           }
         : ladderContinuation;
-    return respond({
+    const payload: Record<string, any> = {
       jobs: formattedJobs,
       // Which order these rows are in, and why when they are not ranked (22 Dec). Present on every answer, so no
       // consumer has to infer the contract from our source or from a re-sort it happens to apply.
@@ -4525,7 +4548,30 @@ async function getHandler(
       referenceInstant: new Date(scoredAt).toISOString(),
       ...(degradedReason ? { degraded: degradedReason } : {}),
       ...(fallbackWindowDays ? { windowed: true, windowDays: fallbackWindowDays } : {}),
-    }, { headers: {
+    };
+    // The continuation and the promise are ONE decision, made here - after every override in the object above, not as
+    // another participant in the chain (owner, 24 Dec 2026). A cursor present means there is a next page; a cursor
+    // absent means the list has ended. The null-posted segment is the case that made the two disagree: a dated page
+    // handed back the segment's head cursor while dbHasNext (false) said the list was over, so the client's
+    // look-ahead - gated on res.hasNextPage (page.tsx:2422) - never asked, and every null-posted row was unreachable
+    // to every signed-in reader. Both directions are the contract: the false one is what lets a reader stop at a real
+    // end instead of paging for ever.
+    //
+    // The two "we do not know" answers keep their cursor OUT of the body and still promise a next page, because the
+    // client holds the cursor it sent: a continuation that timed out, and a tail, terminal or rung read that failed,
+    // are not evidence that the list ended (owner, 15 Dec).
+    // THE RULE, in one place, because two cells assert different halves of it and a reader who takes either as the
+    // whole rule will "fix" the other back into a bug:
+    //   - hasNextPage true implies a cursor;
+    //   - a cursor does NOT imply true (deliberate: a cursor with nothing behind it gives the client an endless
+    //     spinner instead of a list that stops - companyCapPageParity asserts exactly this);
+    //   - no cursor implies false.
+    // So the flag stays whatever its own chain decided (dbHasNext, mintedEnd, the timeout and failed-read retries),
+    // and the only thing this line adds is the one promise the route can prove: a null-segment head that a bounded
+    // single-row probe has just confirmed has rows behind it. That probe is one extra read, on the last dated page of
+    // a walk, paid to stop the route promising pages it cannot fill.
+    payload.hasNextPage = handedNullHead ? true : payload.hasNextPage === true;
+    return respond(payload, { headers: {
       // Always set, `none` when nothing relaxed: absence used to mean both "nothing gave way" and "the shared
       // cache served this and dropped the header", so a reader of the header could not tell the two apart.
       // A last-resort answer names the rung that gave way, and only that rung: the location filter is on the ladder, so
