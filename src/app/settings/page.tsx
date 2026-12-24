@@ -13,6 +13,7 @@ import { categoriesForRoles } from "@/lib/onboarding/roleCategories";
 import { workModelsFromLegacy } from "@/lib/preferences/feedConstraints";
 import { defaultSalaryCurrency } from "@/lib/preferences/currencyFromCountry";
 import { readUserSubscription, cancelAutoRenewSubscription } from "@/lib/billing/subscription";
+import { PLAN_PRICING } from "@/config/plans";
 import BillingAccessSummary from "@/components/billing/BillingAccessSummary";
 import { UserSubscription } from "@/lib/billing/types";
 import { getCandidateProfile, deleteCandidateProfile } from "@/lib/resume/storage";
@@ -434,6 +435,25 @@ function SettingsPageInner() {
   const planKnown = subscriptionRead === "ready";
   const planPending = subscriptionRead === "loading";
 
+  /* Recurring-plan facts, read from the subscription rather than assumed (24 Dec). The renew block used to say
+     "₹799/month" and "renews monthly for up to 12 cycles" for every recurring plan, so a weekly or quarterly
+     reader was told the wrong price and the wrong cycle on the only screen where they can cancel. The mandate
+     check is the `sub_` prefix, the same rule the cancel endpoint enforces; a reader whose renewal is failing sits
+     in `in_grace_period`, which is not `active`, and used to lose the cancel control exactly when they needed it. */
+  const hasRecurringMandate = Boolean(subscription?.subscriptionId?.startsWith("sub_"));
+  const recurringPlanCode =
+    subscription?.planId === "weekly" || subscription?.planId === "quarterly" || subscription?.planId === "monthly"
+      ? subscription.planId
+      : null;
+  const recurringPlan = recurringPlanCode ? PLAN_PRICING[recurringPlanCode] : null;
+  const recurringCycle = recurringPlanCode === "weekly" ? "week" : recurringPlanCode === "quarterly" ? "quarter" : "month";
+  const recurringMaxCycles = recurringPlanCode === "weekly" ? 52 : recurringPlanCode === "quarterly" ? 4 : 12;
+  const canCancelAutoRenew =
+    hasRecurringMandate &&
+    (subscription?.status === "active" ||
+      subscription?.status === "trialing" ||
+      subscription?.status === "in_grace_period");
+
   return (
     <LoggedInAppShell pageLabel="SETTINGS" user={user} isPro={planKnown ? isPro : undefined} hasOwnPageHeading>
       <div className="max-w-[1180px] w-full mx-auto px-4 sm:px-8 pt-7 pb-5">
@@ -809,9 +829,9 @@ function SettingsPageInner() {
                 )}
               </div>
 
-              {isPro && subscription?.currentPeriodEnd && (
+              {subscription?.currentPeriodEnd && (hasRecurringMandate || isPro) && (
                 <div className="pt-3 border-t border-slate-200/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs">
-                  {subscription.subscriptionId?.startsWith("sub_") ? (
+                  {hasRecurringMandate ? (
                     subscription.cancelAtPeriodEnd ? (
                       <div>
                         <span className="text-amber-700 dark:text-amber-400 font-semibold block">
@@ -825,16 +845,18 @@ function SettingsPageInner() {
                       <>
                         <div>
                           <span className="text-slate-600 block">
-                            Auto-renews on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong> (₹799/month)
+                            Auto-renews on: <strong>{formatDate(subscription.currentPeriodEnd)}</strong>
+                            {recurringPlan ? ` (₹${recurringPlan.price_inr}/${recurringCycle})` : ""}
                           </span>
                           <span className="text-slate-400 text-[11px]">
-                            Renews monthly for up to 12 cycles unless cancelled. Cancel anytime before your renewal date.
+                            Renews every {recurringCycle} for up to {recurringMaxCycles} cycles unless cancelled. Cancel
+                            anytime before your renewal date.
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={handleCancelAutoRenew}
-                          disabled={isCancellingAutoRenew}
+                          disabled={isCancellingAutoRenew || !canCancelAutoRenew}
                           className="self-start sm:self-auto px-3 py-1.5 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 text-xs font-semibold transition disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
                         >
                           {isCancellingAutoRenew ? "Cancelling..." : "Cancel Auto-Renewal"}

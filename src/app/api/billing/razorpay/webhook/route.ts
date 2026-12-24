@@ -6,6 +6,7 @@ import { recordFailedEvent } from "@/lib/events/failedEvents";
 import { recordProviderPayment } from "@/lib/billing/paymentOrderPaymentId";
 import { reopenExpiredOrderForCapture } from "@/lib/billing/expiredOrderRecovery";
 import { retireUnentitledMandate } from "@/lib/billing/retireMandate";
+import { readGatewayPeriod } from "@/lib/billing/gatewayPeriod";
 import { createLogger } from "@/lib/observability/logger";
 import { verifyWebhookSignatureBytes } from "@/lib/billing/webhookSignature";
 import { verifyUserNotBanned } from "@/lib/admin/auth";
@@ -269,23 +270,19 @@ export async function POST(req: Request) {
       );
     }
 
-    // (1) Dormancy Gate: subscription.* events must be gated by NEXT_PUBLIC_AUTORENEW_ENABLED
+    /* Auto-renew flag scope (24 Dec). NEXT_PUBLIC_AUTORENEW_ENABLED gates whether we CREATE a mandate - the
+       subscription route refuses at 503 - and it must never gate whether we honour one. This route used to answer
+       200 {ignored: AUTORENEW_DISABLED} for every subscription.* event while the flag was off, which is the worst
+       possible answer: Razorpay stops retrying, the customer's card is charged for a cycle, and no access is
+       granted. Nothing records that they paid. Turning the flag off after a single mandate exists would silently
+       take money from that customer every cycle. So the flag is read here only to log the state; a paid event is
+       always processed, and the RPC decides from the subscription row whether the mandate is ours. */
     if (eventType.startsWith("subscription.")) {
       if (getRuntimeEnv("NEXT_PUBLIC_AUTORENEW_ENABLED", cfEnv) !== "true") {
-        log.info("[Razorpay Webhook] Auto-renew disabled; acknowledging and ignoring subscription event", {
+        log.info("[Razorpay Webhook] Auto-renew creation flag is off; still processing an existing mandate's event", {
           eventType,
           eventId,
         });
-        return NextResponse.json(
-          {
-            received: true,
-            ignored: true,
-            reason: "AUTORENEW_DISABLED",
-            event: eventType,
-            eventId,
-          },
-          { status: 200 }
-        );
       }
     }
 
@@ -487,6 +484,9 @@ export async function POST(req: Request) {
           ? payload.created_at
           : null;
 
+      // The paid period the gateway itself reports for this cycle (see gatewayPeriod.ts).
+      const gatewayPeriod = readGatewayPeriod(payload.payload?.subscription?.entity);
+
       // Execute atomic renewal/activation RPC
       const { data: renewalRes, error: renewalErr } = await supabaseAdmin.rpc(
         "fulfil_subscription_renewal",
@@ -615,6 +615,55 @@ export async function POST(req: Request) {
         );
       }
 
+      /* Paid period as the gateway reports it (24 Dec). The RPC above grants the plan's fixed 7/30/90 days; the
+         gateway bills calendar months, so a 31-day month ended access a day before the next charge. This extends the
+         stored period end to the gateway's own, monotonically - it can lengthen an access window, never shorten one.
+         Tolerated missing: the function is owner-applied DDL, so a build that ships before the migration must keep
+         granting (the day count is still correct, just tight). Every other failure asks Razorpay to retry. */
+      let gatewayPeriodExtended: boolean | null = null;
+      if (gatewayPeriod.end) {
+        const { data: periodRes, error: periodErr } = await supabaseAdmin.rpc(
+          "extend_subscription_to_gateway_period",
+          {
+            p_razorpay_subscription_id: cleanSubId,
+            p_period_start: gatewayPeriod.start,
+            p_period_end: gatewayPeriod.end,
+            p_expected_mode: serverMode,
+          }
+        );
+
+        if (periodErr) {
+          const functionMissing =
+            periodErr.code === "42883" ||
+            periodErr.code === "PGRST202" ||
+            /could not find the function|does not exist/i.test(periodErr.message || "");
+          if (functionMissing) {
+            log.warn("[Razorpay Webhook] Gateway-period extension not applied yet; access keeps the plan day count", {
+              subId: cleanSubId,
+              gatewayPeriodEnd: gatewayPeriod.end,
+            });
+          } else {
+            log.error("[Razorpay Webhook] Could not extend access to the gateway's paid period", {
+              error: periodErr.message || String(periodErr),
+              subId: cleanSubId,
+              gatewayPeriodEnd: gatewayPeriod.end,
+            });
+            return NextResponse.json(
+              { error: "Could not apply the paid period; retry", code: "PERIOD_EXTEND_FAILED" },
+              { status: 500 }
+            );
+          }
+        } else {
+          gatewayPeriodExtended = Boolean((periodRes as any)?.success);
+          if (gatewayPeriodExtended === false) {
+            log.warn("[Razorpay Webhook] Gateway-period extension declined", {
+              subId: cleanSubId,
+              reason: (periodRes as any)?.code || (periodRes as any)?.reason || "unknown",
+            });
+          }
+        }
+      }
+
       // The grant has landed, so the feed's cached entitlement must not outlive it (23 Dec). The reader is looked up
       // here rather than carried from the pre-grant check, which sits in a narrower scope. Fire and forget: a cache
       // that cannot be reached costs at most the 45s TTL, never the grant.
@@ -684,6 +733,7 @@ export async function POST(req: Request) {
           renewed: true,
           eventId,
           alreadyProcessed: Boolean(renewalRes.already_processed),
+          periodExtended: gatewayPeriodExtended,
           testMode: serverMode === "test" || Boolean(renewalRes.test_mode),
           isPro: serverMode === "live" && Boolean(renewalRes.is_pro),
           details: renewalRes,
