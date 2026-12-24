@@ -2607,6 +2607,12 @@ function JobsPageInner() {
   }, [
     retryNonce,
     selectedCategory,
+    // The job function is a filter this effect passes to getLiveJobs, and it was not in this list: a pick changed
+    // state, the effect did not re-run, and no request was made at all (live, 24 Dec - the taxonomy control's pick
+    // left "Active:" empty and fired nothing). Same class as #3445's dependency array.
+    selectedJobFunction.category,
+    selectedJobFunction.section,
+    selectedJobFunction.pill,
     debouncedSearch,
     remoteOnly,
     selectedLocation,
@@ -4300,6 +4306,14 @@ function JobsPageInner() {
     selectedIncludedCompanies,
     selectedExcludedCompanies,
     selectedYears,
+    // The job function is a filter like any other, and it was missing from this list. The memo builds
+    // `jobFunctionCategory`/`Section`/`Pill` from this state, so without it a pick produced an identical `filterValues`
+    // object, the fetch effect never saw a change, and nothing was requested - the bar wrote the URL and the list did
+    // not move (live, 24 Dec: the taxonomy control's pick left "Active:" empty and fired no request). Same class as
+    // #3445's dependency array.
+    selectedJobFunction.category,
+    selectedJobFunction.section,
+    selectedJobFunction.pill,
     // viewHiddenJobs is not read here; effectiveViewHiddenJobs is, and it is already listed.
     effectiveViewHiddenJobs,
     sortBy,

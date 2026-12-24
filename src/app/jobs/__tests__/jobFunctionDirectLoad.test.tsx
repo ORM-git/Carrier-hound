@@ -6,7 +6,7 @@
 // said it had failed. These cells pin the read.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { h, installBrowserStandIns, resetHarness } from "./jobsHarness";
 
 vi.mock("@/lib/jobs/service", async () => (await import("./jobsHarness")).jobsServiceMock());
@@ -33,6 +33,50 @@ beforeEach(() => {
   h.desktop = true;
   installBrowserStandIns();
   window.history.replaceState(null, "", SHARED);
+});
+
+describe("a pick in the top bar's category control", () => {
+  it("fires the feed request and carries the pick", async () => {
+    // The bar's own path, not the URL: the taxonomy control wrote `jobFunctionCategory` and nothing else happened,
+    // because `filterValues` is a useMemo that did not list `selectedJobFunction` among its inputs - so a pick
+    // produced an identical object, the fetch effect saw no change, and no request was made. Live on 24 Dec: the
+    // pick left "Active:" empty and fired no /api/jobs/recommended call at all.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: any) => {
+        if (String(url).includes("/api/jobs/job-functions/count")) {
+          return new Response(JSON.stringify({ ok: true, count: 12 }), { status: 200 });
+        }
+        if (String(url).includes("/api/jobs/job-functions")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              categories: [{ category: "Sales", jobs: 40, sections: [{ section: "Account Management", jobs: 10, pills: [{ pill: "Account Executive", jobs: 5 }] }] }],
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      })
+    );
+    render(<JobsPage />);
+    await waitFor(() => expect(h.calls.length).toBeGreaterThan(0), { timeout: 4000 });
+    const before = h.calls.length;
+
+    fireEvent.click(screen.getByLabelText(/job category filter/i));
+    const option = await screen.findByRole("option", { name: "Sales" });
+    fireEvent.click(option);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await waitFor(() => {
+      expect(h.calls.length).toBeGreaterThan(before);
+    }, { timeout: 4000 });
+    await waitFor(() => {
+      expect(h.calls.some((c: any) => c.jobFunctionCategory === "Sales")).toBe(true);
+    }, { timeout: 4000 });
+    // And the reader can see what is on: the trigger names the applied category rather than "Category".
+    expect(screen.getByLabelText(/job category filter/i).textContent).toContain("Sales");
+  });
 });
 
 describe("a direct load of a shared job-function link", () => {
